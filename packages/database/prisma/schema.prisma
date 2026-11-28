@@ -1,0 +1,28 @@
+// =============================================================================
+// Enterprise Travel Accounting ERP — Authoritative Prisma Schema (Phase 01B Baseline)
+// =============================================================================
+// GOVERNANCE RULES (ADR-003, ADR-005, ADR-009, ADR-015):
+// 1. Single authoritative schema & migration history for the entire monorepo.
+// 2. Uses Prisma 7 GA multi-schema support (`schemas = [...]`) across the 12
+//    approved logical PostgreSQL schemas within one physical PostgreSQL database.
+// 3. All 12 schemas live outside Supabase's default `public` PostgREST schema
+//    and MUST NOT be exposed to `anon` or `authenticated` Data API roles.
+// 4. Supabase-managed `auth` and `storage` schemas are NEVER modified here.
+// 5. Phase 01B establishes schema namespace configuration ONLY — business, IAM,
+//    and double-entry ledger models are intentionally deferred to Phase 02+.
+// 6. Connection URLs are configured outside this file:
+//    - Migrations: `prisma.config.ts` -> DIRECT_DATABASE_URL (port 5432)
+//    - Runtime:    `@prisma/adapter-pg` + `pg.Pool` -> DATABASE_URL (Supavisor :6543)
+// 7. NEVER apply migrations to remote/production Supabase instances without explicit approval.
+// =============================================================================
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["platform", "accounting", "travel", "airlines", "finance", "business", "assets", "compliance", "audit", "integration", "reporting", "config"]
+}

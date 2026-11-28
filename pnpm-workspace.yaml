@@ -1,0 +1,22 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+minimumReleaseAgeExclude:
+  - '@eslint/config-array@0.23.7'
+  - eslint-config-prettier@10.1.9
+  - eslint@10.16.0
+
+allowBuilds:
+  '@prisma/engines': true
+  '@swc/core': true
+  esbuild: true
+  prisma: true
+  protobufjs: true
+  '@scarf/scarf': false
+  cpu-features: false
+  msgpackr-extract: false
+  ssh2: false
+
+overrides:
+  effect: '3.22.5'

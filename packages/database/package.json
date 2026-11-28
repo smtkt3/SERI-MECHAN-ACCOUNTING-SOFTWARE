@@ -1,0 +1,38 @@
+{
+  "name": "@erp/database",
+  "version": "0.1.0",
+  "private": true,
+  "files": [
+    "dist",
+    "prisma",
+    "prisma.config.ts"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "prisma generate --config ./prisma.config.ts && tsc -p tsconfig.build.json",
+    "typecheck": "prisma generate --config ./prisma.config.ts && tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "prisma:validate": "prisma validate --config ./prisma.config.ts",
+    "prisma:generate": "prisma generate --config ./prisma.config.ts",
+    "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\""
+  },
+  "dependencies": {
+    "@erp/config": "workspace:*",
+    "@erp/contracts": "workspace:*",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "dotenv": "18.0.10",
+    "prisma": "7.10.1"
+  }
+}

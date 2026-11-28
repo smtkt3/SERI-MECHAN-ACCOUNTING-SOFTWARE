@@ -1,0 +1,24 @@
+# Exclude VCS, local environments, secrets, host dependencies, build artifacts, and docs
+.git
+.gitignore
+.github
+.agents
+.env
+.env.*
+!.env.example
+node_modules
+**/node_modules
+dist
+**/dist
+.turbo
+**/.turbo
+coverage
+**/coverage
+docs
+tests
+.tmp-*
+*.log
+npm-debug.log*
+pnpm-debug.log*
+*.pem
+*.key

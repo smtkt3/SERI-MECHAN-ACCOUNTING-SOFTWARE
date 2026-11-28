@@ -1,0 +1,5 @@
+# Deployment Infrastructure (`infrastructure/deployment`)
+
+Target initial deployment platform: **Railway** (or equivalent managed container hosting) for stateless `apps/api` and `apps/worker` containers behind **Cloudflare** (DNS/WAF/TLS), connecting to isolated Dev/Staging/Production **Supabase** projects (ADR-023).
+
+Deployment manifests and release runbooks will be finalised in Phase 02 prior to Staging provisioning.

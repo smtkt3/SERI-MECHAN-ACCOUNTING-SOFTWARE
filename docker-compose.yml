@@ -1,0 +1,44 @@
+name: travel-accounting-erp-local
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: erp-local-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: travel_erp_dev
+      POSTGRES_USER: erp_migrator
+      POSTGRES_PASSWORD: local_dev_migrator_only
+      TZ: UTC
+    ports:
+      - '127.0.0.1:${ERP_LOCAL_PG_PORT:-5432}:5432'
+    volumes:
+      - erp_pg_data:/var/lib/postgresql/data
+      - ./infrastructure/docker/postgres/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U erp_migrator -d travel_erp_dev']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Optional local Redis for BullMQ worker development (no paid Redis required in Phase 01)
+  # Start with: docker compose --profile redis up -d
+  redis:
+    image: redis:7-alpine
+    container_name: erp-local-redis
+    profiles: ['redis']
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:${ERP_LOCAL_REDIS_PORT:-6379}:6379'
+    volumes:
+      - erp_redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  erp_pg_data:
+  erp_redis_data:

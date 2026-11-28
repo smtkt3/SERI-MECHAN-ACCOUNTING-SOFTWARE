@@ -1,0 +1,141 @@
+name: CI — Build, Typecheck, Lint, Architecture, PostgreSQL & Docker
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Lint, Format, Build & Unit/Architecture Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate Prisma 12-schema baseline
+        run: pnpm prisma:validate
+
+      - name: Build workspace packages and apps
+        run: pnpm build
+
+      - name: Run workspace TypeScript strict typecheck
+        run: pnpm typecheck
+
+      - name: Run root test TypeScript strict typecheck
+        run: pnpm typecheck:root
+
+      - name: Run ESLint checks
+        run: pnpm lint
+
+      - name: Run Prettier format checks
+        run: pnpm format:check
+
+      - name: Run unit, smoke, and AST architecture boundary tests
+        run: pnpm test
+
+      - name: Audit production dependencies
+        run: pnpm audit --prod
+
+      - name: Audit high and critical advisories
+        run: pnpm audit --audit-level=high
+
+  postgres-integration:
+    name: Real PostgreSQL Bootstrap & Integration Tests
+    runs-on: ubuntu-latest
+    needs: verify
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: travel_erp_test
+          POSTGRES_USER: erp_migrator
+          POSTGRES_PASSWORD: ci_disposable_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U erp_migrator -d travel_erp_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace
+        run: pnpm build
+
+      - name: Verify local PostgreSQL role bootstrap SQL (init-roles.sql)
+        env:
+          PGPASSWORD: ci_disposable_password
+        run: psql -h localhost -U erp_migrator -d travel_erp_test -v ON_ERROR_STOP=1 -f infrastructure/docker/postgres/init-roles.sql
+
+      - name: Run real PostgreSQL integration tests
+        env:
+          NODE_ENV: test
+          TEST_DATABASE_URL: postgresql://erp_migrator:ci_disposable_password@localhost:5432/travel_erp_test
+        run: pnpm test:integration
+
+  docker-build-verify:
+    name: Docker Production Image Builds & Startup Smoke
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build API production Docker image
+        run: docker build -f infrastructure/docker/api.Dockerfile -t travel-erp-api:ci .
+
+      - name: Build Worker production Docker image
+        run: docker build -f infrastructure/docker/worker.Dockerfile -t travel-erp-worker:ci .
+
+      - name: Smoke-test API container liveness & readiness
+        run: |
+          docker run -d --name erp-api-ci -p 3001:3001 -e NODE_ENV=development -e PORT=3001 travel-erp-api:ci
+          sleep 4
+          curl -fsS http://127.0.0.1:3001/api/v1/health/live
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3001/api/v1/health/ready)
+          test "$STATUS" -eq 503
+          docker stop erp-api-ci && docker rm erp-api-ci
+
+      - name: Smoke-test Worker container standby liveness & graceful shutdown
+        run: |
+          docker run -d --name erp-worker-ci -p 3002:3002 -e NODE_ENV=development -e WORKER_MODE=standby -e WORKER_HEALTH_PORT=3002 travel-erp-worker:ci
+          sleep 4
+          curl -fsS http://127.0.0.1:3002/health/live
+          curl -fsS http://127.0.0.1:3002/health/ready
+          docker stop erp-worker-ci && docker rm erp-worker-ci

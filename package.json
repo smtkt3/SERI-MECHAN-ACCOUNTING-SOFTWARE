@@ -1,0 +1,51 @@
+{
+  "name": "travel-accounting-erp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Enterprise Travel Accounting ERP for Malaysian travel agencies (Seri Mechan Travel Sdn. Bhd. — Multi-Tenant SaaS Foundation)",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=24.18.0 <27",
+    "pnpm": ">=12.0.0 <13"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev:api": "pnpm --filter @erp/api dev",
+    "dev:worker": "pnpm --filter @erp/worker dev",
+    "typecheck": "turbo run typecheck",
+    "typecheck:root": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "pnpm test:unit && pnpm test:architecture",
+    "test:unit": "turbo run test",
+    "test:architecture": "vitest run --config vitest.architecture.config.mts",
+    "test:integration": "vitest run --config vitest.integration.config.mts",
+    "test:all": "pnpm test && pnpm test:integration",
+    "prisma:validate": "pnpm --filter @erp/database prisma:validate",
+    "clean": "turbo run clean"
+  },
+  "devDependencies": {
+    "@erp/database": "workspace:*",
+    "@eslint/js": "10.0.1",
+    "@swc/core": "1.16.22",
+    "@swc/helpers": "0.5.24",
+    "@testcontainers/postgresql": "12.2.2",
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "globals": "17.14.0",
+    "pg": "8.23.1",
+    "prettier": "3.10.1",
+    "testcontainers": "12.2.2",
+    "tsx": "4.23.15",
+    "turbo": "2.11.13",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "unplugin-swc": "2.0.0",
+    "vitest": "5.1.2"
+  }
+}

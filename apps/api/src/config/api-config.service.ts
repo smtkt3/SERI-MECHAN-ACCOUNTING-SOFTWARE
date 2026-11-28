@@ -1,0 +1,117 @@
+import { Injectable } from '@nestjs/common';
+import { type AppEnvConfig, type TrustProxySetting } from '@erp/config';
+
+export const APP_ENV_CONFIG_TOKEN = Symbol('APP_ENV_CONFIG_TOKEN');
+
+@Injectable()
+export class ApiConfigService {
+  constructor(private readonly env: AppEnvConfig) {}
+
+  get raw(): AppEnvConfig {
+    return this.env;
+  }
+
+  get nodeEnv(): AppEnvConfig['NODE_ENV'] {
+    return this.env.NODE_ENV;
+  }
+
+  get isProduction(): boolean {
+    return this.env.NODE_ENV === 'production';
+  }
+
+  get isHardenedEnv(): boolean {
+    return this.env.NODE_ENV === 'staging' || this.env.NODE_ENV === 'production';
+  }
+
+  get port(): number {
+    return this.env.PORT;
+  }
+
+  get host(): string {
+    return this.env.HOST;
+  }
+
+  get databaseUrl(): string | undefined {
+    return this.env.DATABASE_URL;
+  }
+
+  get databasePoolMax(): number {
+    return this.env.DATABASE_POOL_MAX;
+  }
+
+  get databaseConnectTimeoutMs(): number {
+    return this.env.DATABASE_CONNECT_TIMEOUT_MS;
+  }
+
+  get databaseStatementTimeoutMs(): number {
+    return this.env.DATABASE_STATEMENT_TIMEOUT_MS;
+  }
+
+  get databaseQueryTimeoutMs(): number {
+    return this.env.DATABASE_QUERY_TIMEOUT_MS;
+  }
+
+  get databaseHealthTimeoutMs(): number {
+    return this.env.DATABASE_HEALTH_TIMEOUT_MS;
+  }
+
+  get redisUrl(): string | undefined {
+    return this.env.REDIS_URL;
+  }
+
+  get supabaseUrl(): string | undefined {
+    return this.env.SUPABASE_URL;
+  }
+
+  get supabaseAuthIssuer(): string | undefined {
+    return this.env.SUPABASE_AUTH_ISSUER;
+  }
+
+  get supabaseAuthAudience(): string {
+    return this.env.SUPABASE_AUTH_AUDIENCE;
+  }
+
+  get supabaseStorageBucket(): string {
+    return this.env.SUPABASE_STORAGE_BUCKET;
+  }
+
+  get corsAllowedOrigins(): readonly string[] {
+    return this.env.CORS_ALLOWED_ORIGINS;
+  }
+
+  get swaggerEnabled(): boolean {
+    return this.env.SWAGGER_ENABLED;
+  }
+
+  get trustProxy(): TrustProxySetting {
+    return this.env.TRUST_PROXY;
+  }
+
+  get rateLimitMax(): number {
+    return this.env.RATE_LIMIT_MAX;
+  }
+
+  get rateLimitWindowMs(): number {
+    return this.env.RATE_LIMIT_WINDOW_MS;
+  }
+
+  get httpConnectionTimeoutMs(): number {
+    return this.env.HTTP_CONNECTION_TIMEOUT_MS;
+  }
+
+  get httpRequestTimeoutMs(): number {
+    return this.env.HTTP_REQUEST_TIMEOUT_MS;
+  }
+
+  get httpKeepAliveTimeoutMs(): number {
+    return this.env.HTTP_KEEP_ALIVE_TIMEOUT_MS;
+  }
+
+  get otelServiceName(): string {
+    return this.env.OTEL_SERVICE_NAME;
+  }
+
+  get otelEndpoint(): string | undefined {
+    return this.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+  }
+}

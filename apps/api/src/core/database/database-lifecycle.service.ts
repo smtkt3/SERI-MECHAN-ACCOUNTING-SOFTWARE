@@ -1,0 +1,102 @@
+import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { redactConnectionUrl } from '@erp/config';
+import type { DependencyCheckResult } from '@erp/contracts';
+import {
+  createManagedPgPool,
+  inspectPostgresConnectionUrl,
+  probeDatabaseReadiness,
+} from '@erp/database';
+import type { Pool } from 'pg';
+import { ApiConfigService } from '../../config/api-config.service';
+
+@Injectable()
+export class DatabaseLifecycleService implements OnModuleDestroy {
+  private readonly logger = new Logger(DatabaseLifecycleService.name);
+  private readonly pool: Pool | null;
+  private readonly isConfigured: boolean;
+  private readonly redactedTarget: string;
+
+  constructor(private readonly config: ApiConfigService) {
+    const dbUrl = this.config.databaseUrl;
+    this.redactedTarget = redactConnectionUrl(dbUrl);
+
+    if (!dbUrl) {
+      this.pool = null;
+      this.isConfigured = false;
+      this.logger.warn(
+        'DATABASE_URL is not configured. API liveness remains available, while readiness will report database=unconfigured.',
+      );
+      return;
+    }
+
+    const inspection = inspectPostgresConnectionUrl(dbUrl);
+    if (inspection.mode === 'supabase_transaction_pooler' && !inspection.pgbouncerFlagPresent) {
+      this.logger.warn(
+        { target: this.redactedTarget },
+        'Supabase Supavisor Transaction Pooler URL detected without ?pgbouncer=true; ensure named prepared statements are disabled or Supavisor native prepared statements are explicitly enabled.',
+      );
+    }
+
+    this.pool = createManagedPgPool({
+      connectionString: dbUrl,
+      environment: this.config.nodeEnv,
+      maxConnections: this.config.databasePoolMax,
+      connectTimeoutMs: this.config.databaseConnectTimeoutMs,
+      statementTimeoutMs: this.config.databaseStatementTimeoutMs,
+      queryTimeoutMs: this.config.databaseQueryTimeoutMs,
+      applicationName: this.config.otelServiceName,
+      onPoolError: (error) => {
+        this.logger.error(
+          {
+            target: this.redactedTarget,
+            errorName: error.name,
+            errorMessage: error.message,
+          },
+          'Unexpected idle PostgreSQL pool client error handled safely',
+        );
+      },
+    });
+    this.isConfigured = true;
+
+    this.logger.log(
+      {
+        mode: inspection.mode,
+        target: this.redactedTarget,
+        tlsRequired: inspection.tlsRequired,
+        maxPool: this.config.databasePoolMax,
+        statementTimeoutMs: this.config.databaseStatementTimeoutMs,
+      },
+      'PostgreSQL runtime pool initialised (no migrations auto-executed on startup)',
+    );
+  }
+
+  getPool(): Pool | null {
+    return this.pool;
+  }
+
+  async checkReadiness(): Promise<DependencyCheckResult> {
+    return probeDatabaseReadiness({
+      pool: this.pool,
+      isConfigured: this.isConfigured,
+      timeoutMs: this.config.databaseHealthTimeoutMs,
+      sanitizeErrors: this.config.isHardenedEnv,
+      onProbeFailure: (error) => {
+        this.logger.warn(
+          {
+            target: this.redactedTarget,
+            errorName: error.name,
+            errorMessage: error.message,
+          },
+          'PostgreSQL readiness probe failed',
+        );
+      },
+    });
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.pool) {
+      await this.pool.end();
+      this.logger.log('PostgreSQL runtime pool closed cleanly');
+    }
+  }
+}
