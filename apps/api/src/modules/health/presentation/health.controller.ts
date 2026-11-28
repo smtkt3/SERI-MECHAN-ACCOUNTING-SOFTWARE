@@ -2,9 +2,11 @@ import { Controller, Get, HttpStatus, Res } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { LivenessResponse } from '@erp/contracts';
 import type { FastifyReply } from 'fastify';
+import { Public } from '../../../core/authorization/decorators';
 import { HealthService } from '../application/health.service';
 
 @ApiTags('System Health')
+@Public()
 @Controller({ path: 'health', version: '1' })
 export class HealthController {
   constructor(private readonly healthService: HealthService) {}

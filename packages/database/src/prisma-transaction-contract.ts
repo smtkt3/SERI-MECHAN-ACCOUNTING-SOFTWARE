@@ -1,11 +1,41 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import type { Pool } from 'pg';
 import { Prisma, PrismaClient } from './generated/prisma/client';
-import { type DatabaseTenantScope, validateTenantScope } from './tenant-context';
+import { type DatabaseTenantScope, resolveEffectiveDatabaseScopeLevel } from './tenant-context';
 
 export { Prisma, PrismaClient };
-export type { Branch, Company, Tenant } from './generated/prisma/client';
-export { BranchStatus, CompanyStatus, TenantStatus } from './generated/prisma/enums';
+export type {
+  Branch,
+  BranchMembership,
+  Company,
+  CompanyMembership,
+  Department,
+  ExternalIdentity,
+  Permission,
+  Role,
+  RoleAssignment,
+  RolePermission,
+  SecurityEvent,
+  Tenant,
+  TenantMembership,
+  User,
+  UserInvitation,
+} from './generated/prisma/client';
+export {
+  AccessScopeLevel,
+  BranchStatus,
+  CompanyStatus,
+  DepartmentStatus,
+  ExternalIdentityStatus,
+  InvitationStatus,
+  MembershipStatus,
+  PermissionSensitivity,
+  RoleAssignmentStatus,
+  RoleStatus,
+  SecurityAuditOutcome,
+  TenantStatus,
+  UserStatus,
+} from './generated/prisma/enums';
 
 /**
  * The 12 approved logical PostgreSQL schemas within the single authoritative
@@ -46,20 +76,6 @@ export function createPrismaClient(pool: Pool): PrismaClient {
   });
 }
 
-/**
- * Minimal structural contract satisfied by a Prisma 7 interactive transaction client (`tx`)
- * inside `prisma.$transaction(async (tx) => ...)`.
- *
- * CANONICAL ATOMICITY & SQL SAFETY RULE (Phase 02 Section 19, MED-09):
- * 1. When a business or financial use case combines Prisma ORM model operations with
- *    native SQL queries (e.g., GL aggregations, row locking `SELECT ... FOR UPDATE`,
- *    RLS `set_config`), BOTH MUST execute through the SAME Prisma interactive transaction
- *    client (`tx`) on one physical PostgreSQL connection and ACID boundary.
- * 2. Context binding strictly uses parameterised Prisma tagged SQL (`Prisma.sql` via
- *    `tx.$executeRaw`) — NEVER `$executeRawUnsafe` or string interpolation.
- * 3. PROHIBITED: Borrowing a separate `pg.PoolClient` outside an active `prisma.$transaction(...)`
- *    while claiming both operations are atomic or share `SET LOCAL` tenant RLS context.
- */
 export interface PrismaSqlExecutor {
   $executeRaw(query: Prisma.Sql): Promise<number>;
 }
@@ -84,8 +100,8 @@ export interface UnifiedPrismaTransactionOptions {
 
 /**
  * Canonical Phase 02+ unified Prisma + Native SQL tenant transaction helper.
- * Binds `SET LOCAL` tenant/company/actor variables using parameterised `Prisma.sql`
- * inside the active Prisma interactive transaction so generated Prisma models,
+ * Binds `SET LOCAL` tenant/scope-level/company/branch/actor variables using parameterised
+ * `Prisma.sql` inside the active Prisma interactive transaction so generated Prisma models,
  * `tx.$queryRaw(Prisma.sql...)`, and `tx.$executeRaw(Prisma.sql...)` share one exact
  * PostgreSQL connection, one ACID boundary, and one fail-closed RLS scope.
  */
@@ -95,16 +111,26 @@ export async function executeUnifiedPrismaTenantTransaction<TTx extends PrismaSq
   callback: (tx: TTx) => Promise<TResult>,
   options?: UnifiedPrismaTransactionOptions,
 ): Promise<TResult> {
-  validateTenantScope(scope);
+  const effectiveScopeLevel = resolveEffectiveDatabaseScopeLevel(scope);
 
   return prismaClient.$transaction(
     async (tx) => {
       await tx.$executeRaw(
         Prisma.sql`SELECT set_config('app.current_tenant_id', ${scope.tenantId}, true)`,
       );
+      if (effectiveScopeLevel !== undefined) {
+        await tx.$executeRaw(
+          Prisma.sql`SELECT set_config('app.current_scope_level', ${effectiveScopeLevel}, true)`,
+        );
+      }
       if (scope.companyId !== undefined) {
         await tx.$executeRaw(
           Prisma.sql`SELECT set_config('app.current_company_id', ${scope.companyId}, true)`,
+        );
+      }
+      if (scope.branchId !== undefined) {
+        await tx.$executeRaw(
+          Prisma.sql`SELECT set_config('app.current_branch_id', ${scope.branchId}, true)`,
         );
       }
       if (scope.actorId !== undefined) {

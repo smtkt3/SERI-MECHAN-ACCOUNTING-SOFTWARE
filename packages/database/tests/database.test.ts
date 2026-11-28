@@ -161,10 +161,11 @@ describe('@erp/database infrastructure, pooling & transaction hardening', () => 
     expect(result).toBe('ok');
     expect(harness.executedSql[0]).toBe('BEGIN');
     expect(harness.executedSql[1]).toContain('app.current_tenant_id');
-    expect(harness.executedSql[2]).toContain('app.current_company_id');
-    expect(harness.executedSql[3]).toContain('app.current_actor_id');
-    expect(harness.executedSql[4]).toBe('SELECT 1');
-    expect(harness.executedSql[5]).toBe('COMMIT');
+    expect(harness.executedSql[2]).toContain('app.current_scope_level');
+    expect(harness.executedSql[3]).toContain('app.current_company_id');
+    expect(harness.executedSql[4]).toContain('app.current_actor_id');
+    expect(harness.executedSql[5]).toBe('SELECT 1');
+    expect(harness.executedSql[6]).toBe('COMMIT');
     expect(harness.releaseCalls).toEqual([false]);
   });
 
@@ -377,11 +378,30 @@ describe('@erp/database infrastructure, pooling & transaction hardening', () => 
 
     expect(output).toBe('same-interactive-tx');
     expect(txCallCount).toBe(1);
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
     expect(calls[0]?.sql).toContain('app.current_tenant_id');
     expect(calls[0]?.values).toEqual([TENANT_ID]);
-    expect(calls[1]?.sql).toContain('app.current_company_id');
-    expect(calls[2]?.sql).toContain('app.current_actor_id');
+    expect(calls[1]?.sql).toContain('app.current_scope_level');
+    expect(calls[1]?.values).toEqual(['company']);
+    expect(calls[2]?.sql).toContain('app.current_company_id');
+    expect(calls[3]?.sql).toContain('app.current_actor_id');
+
+    // Reject inconsistent scope declarations before starting transaction (Phase 03 Section 13)
+    await expect(
+      executeUnifiedPrismaTenantTransaction(
+        fakePrisma,
+        { tenantId: TENANT_ID, scopeLevel: 'company' },
+        async () => 'nope',
+      ),
+    ).rejects.toThrow(/companyId is required/);
+
+    await expect(
+      executeUnifiedPrismaTenantTransaction(
+        fakePrisma,
+        { tenantId: TENANT_ID, companyId: COMPANY_ID, scopeLevel: 'branch' },
+        async () => 'nope',
+      ),
+    ).rejects.toThrow(/Both companyId and branchId are required/);
 
     await expect(
       executeUnifiedPrismaTenantTransaction(fakePrisma, { tenantId: 'bad-id' }, async () => 'nope'),

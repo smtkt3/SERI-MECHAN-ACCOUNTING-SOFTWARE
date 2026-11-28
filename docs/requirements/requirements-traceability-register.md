@@ -8,24 +8,24 @@
 
 ## Approved Phased Delivery Reference (Section 15)
 
-| Phase         | Scope                                                                                                  |
-| ------------- | ------------------------------------------------------------------------------------------------------ |
-| **Phase 01**  | Enterprise architecture & backend foundation (Completed)                                               |
-| **Phase 01A** | Independent architecture verification & quality gate (Completed)                                       |
-| **Phase 01B** | Remediation & final foundation verification (Completed)                                                |
-| **Phase 01C** | Final infrastructure verification & foundation approval — Docker, PostgreSQL 17, RLS, Redis (Active)   |
-| **Phase 02**  | Supabase PostgreSQL database architecture (12 logical schemas, RLS, core constraints, roles)           |
-| **Phase 03**  | Authentication, tenants, companies, branches, departments, RBAC, SoD & core approvals                  |
-| **Phase 04**  | Financial configuration & chart of accounts (fiscal years, periods, currencies, FX, sequences, rules)  |
-| **Phase 05**  | Central double-entry accounting engine (atomic posting, reversals, period locks, outbox)               |
-| **Phase 06**  | General ledger & journal management (manual/recurring journals, accruals, prepayments, FX reval, TB)   |
-| **Phase 07**  | Enterprise frontend design system (Next.js App Router + Feature-Sliced Architecture)                   |
-| **Phase 08**  | Travel sales operations (B2B agents/wallets/credit, B2C Flyseri OTA, walk-in, tickets, refunds, tours) |
-| **Phase 09**  | IATA BSP, direct airlines, deposits, ADM/ACM & airline commissions/overrides                           |
-| **Phase 10**  | Treasury, AR, AP, multi-currency banking, gateway clearing, cash/petty cash & reconciliations          |
-| **Phase 11**  | Operations, procurement, expenses, payroll & HR, inventory/allotments, fixed assets, leases, financing |
-| **Phase 12**  | Malaysian tax & compliance (MyInvois, SST, corporate tax, WHT) & Audit / Financial Closing Centre      |
-| **Phase 13**  | Budgets, full 100-report catalogue, financial intelligence, AI analytics, consolidation & SaaS billing |
+| Phase         | Scope                                                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **Phase 01**  | Enterprise architecture & backend foundation (Completed)                                                                    |
+| **Phase 01A** | Independent architecture verification & quality gate (Completed)                                                            |
+| **Phase 01B** | Remediation & final foundation verification (Completed)                                                                     |
+| **Phase 01C** | Final infrastructure verification & foundation approval — Docker, PostgreSQL 17, RLS, Redis (Completed)                     |
+| **Phase 02**  | Supabase PostgreSQL database architecture (12 logical schemas, RLS, core constraints, roles — Completed)                    |
+| **Phase 03**  | Authentication (JWKS), tenants, companies, branches, departments, RBAC, SoD, MFA & security audit (Active — Local Verified) |
+| **Phase 04**  | Financial configuration & chart of accounts (fiscal years, periods, currencies, FX, sequences, rules)                       |
+| **Phase 05**  | Central double-entry accounting engine (atomic posting, reversals, period locks, outbox)                                    |
+| **Phase 06**  | General ledger & journal management (manual/recurring journals, accruals, prepayments, FX reval, TB)                        |
+| **Phase 07**  | Enterprise frontend design system (Next.js App Router + Feature-Sliced Architecture)                                        |
+| **Phase 08**  | Travel sales operations (B2B agents/wallets/credit, B2C Flyseri OTA, walk-in, tickets, refunds, tours)                      |
+| **Phase 09**  | IATA BSP, direct airlines, deposits, ADM/ACM & airline commissions/overrides                                                |
+| **Phase 10**  | Treasury, AR, AP, multi-currency banking, gateway clearing, cash/petty cash & reconciliations                               |
+| **Phase 11**  | Operations, procurement, expenses, payroll & HR, inventory/allotments, fixed assets, leases, financing                      |
+| **Phase 12**  | Malaysian tax & compliance (MyInvois, SST, corporate tax, WHT) & Audit / Financial Closing Centre                           |
+| **Phase 13**  | Budgets, full 100-report catalogue, financial intelligence, AI analytics, consolidation & SaaS billing                      |
 
 > **Granular 30-Prompt Alignment Note (Phase 01C Section 10):** The 13 macro architecture phases above map deterministically to the 30-prompt granular implementation cadence (Phases `01–01C` = Prompt `01`; `02` = `02`; `03` = `03–04`; `04` = `05–06`; `05` = `07`; `06` = `08–09`; `07` = `10–11`; `08` = `12–15`; `09` = `16–18`; `10` = `19–21`; `11` = `22–25`; `12` = `26–28`; `13` = `29–30`). Full crosswalk maintained in [phase-01-implementation-plan.md](../architecture/phase-01-implementation-plan.md).
 

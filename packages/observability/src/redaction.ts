@@ -7,8 +7,13 @@
 const SENSITIVE_FIELD_NAMES: readonly string[] = [
   'password',
   'token',
+  'rawToken',
+  'invitationToken',
+  'inviteToken',
   'accessToken',
   'refreshToken',
+  'idToken',
+  'authorization',
   'secret',
   'apiKey',
   'serviceRoleKey',

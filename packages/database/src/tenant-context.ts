@@ -1,8 +1,21 @@
 import type { Pool, PoolClient } from 'pg';
 
+export type DatabaseScopeLevel = 'tenant' | 'company' | 'branch';
+
 export interface DatabaseTenantScope {
   readonly tenantId: string;
+  /**
+   * Explicit database RLS scope level (Phase 03 Section 13):
+   * - `'tenant'`: explicitly authorised tenant-wide access across all companies in `tenantId`.
+   * - `'company'`: strictly restricted to `companyId` (requires `companyId`).
+   * - `'branch'`: strictly restricted to `(companyId, branchId)` (requires both).
+   *
+   * SECURITY INVARIANT: Omitting `companyId` WITHOUT setting `scopeLevel: 'tenant'`
+   * NEVER silently widens access to every company — PostgreSQL RLS fails closed!
+   */
+  readonly scopeLevel?: DatabaseScopeLevel;
   readonly companyId?: string;
+  readonly branchId?: string;
   readonly actorId?: string;
 }
 
@@ -38,28 +51,67 @@ export function assertValidScopeUuid(value: string, fieldName: string): void {
   }
 }
 
-export function validateTenantScope(scope: DatabaseTenantScope): void {
+/**
+ * Validates and resolves the effective PostgreSQL RLS scope level without ever
+ * silently widening an absent `companyId` to tenant-wide scope.
+ */
+export function resolveEffectiveDatabaseScopeLevel(
+  scope: DatabaseTenantScope,
+): DatabaseScopeLevel | undefined {
   assertValidScopeUuid(scope.tenantId, 'tenantId');
   if (scope.companyId !== undefined) {
     assertValidScopeUuid(scope.companyId, 'companyId');
   }
+  if (scope.branchId !== undefined) {
+    assertValidScopeUuid(scope.branchId, 'branchId');
+  }
   if (scope.actorId !== undefined) {
     assertValidScopeUuid(scope.actorId, 'actorId');
   }
+
+  if (scope.branchId !== undefined && scope.companyId === undefined) {
+    throw new Error('companyId is required whenever branchId is specified.');
+  }
+
+  if (scope.scopeLevel === 'company' && scope.companyId === undefined) {
+    throw new Error('companyId is required when scopeLevel is "company".');
+  }
+
+  if (
+    scope.scopeLevel === 'branch' &&
+    (scope.companyId === undefined || scope.branchId === undefined)
+  ) {
+    throw new Error('Both companyId and branchId are required when scopeLevel is "branch".');
+  }
+
+  if (scope.scopeLevel === 'tenant' && scope.branchId !== undefined) {
+    throw new Error('branchId cannot be combined with scopeLevel "tenant".');
+  }
+
+  if (scope.scopeLevel !== undefined) {
+    return scope.scopeLevel;
+  }
+
+  if (scope.branchId !== undefined) {
+    return 'branch';
+  }
+  if (scope.companyId !== undefined) {
+    return 'company';
+  }
+
+  // Intentionally returns undefined when neither companyId nor explicit scopeLevel='tenant'
+  // is supplied, causing company/branch-scoped PostgreSQL RLS policies to fail closed.
+  return undefined;
+}
+
+export function validateTenantScope(scope: DatabaseTenantScope): void {
+  resolveEffectiveDatabaseScopeLevel(scope);
 }
 
 /**
- * Executes a PostgreSQL transaction with transaction-scoped tenant context
+ * Executes a PostgreSQL transaction with transaction-scoped tenant/company/branch context
  * (`set_config(..., true)` == `SET LOCAL`) inside the exact same DB connection
- * and transaction boundary (ADR-009, ADR-013, HIGH-03).
- *
- * Hardened failure semantics:
- * 1. Validates scope UUIDs before borrowing a pool connection.
- * 2. Destroys unusable connections (`client.release(true)`) if BEGIN, ROLLBACK, or COMMIT fails,
- *    preventing aborted/poisoned sockets or leaked context from returning to pg.Pool.
- * 3. Preserves the original business/database exception even if ROLLBACK also fails.
- * 4. Wraps COMMIT failures in `UncertainTransactionCommitError` so callers reconcile idempotently.
- * 5. Guarantees `client.release(...)` executes exactly once.
+ * and transaction boundary (ADR-009, ADR-013, HIGH-03, Phase 03 Section 13).
  */
 export async function withTenantTransaction<TResult>(
   pool: Pool,
@@ -67,7 +119,7 @@ export async function withTenantTransaction<TResult>(
   callback: (client: PoolClient) => Promise<TResult>,
   options?: TenantTransactionOptions,
 ): Promise<TResult> {
-  validateTenantScope(scope);
+  const effectiveScopeLevel = resolveEffectiveDatabaseScopeLevel(scope);
 
   const client = await pool.connect();
   let destroyClient = false;
@@ -83,9 +135,19 @@ export async function withTenantTransaction<TResult>(
     let result: TResult;
     try {
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [scope.tenantId]);
+      if (effectiveScopeLevel !== undefined) {
+        await client.query(`SELECT set_config('app.current_scope_level', $1, true)`, [
+          effectiveScopeLevel,
+        ]);
+      }
       if (scope.companyId !== undefined) {
         await client.query(`SELECT set_config('app.current_company_id', $1, true)`, [
           scope.companyId,
+        ]);
+      }
+      if (scope.branchId !== undefined) {
+        await client.query(`SELECT set_config('app.current_branch_id', $1, true)`, [
+          scope.branchId,
         ]);
       }
       if (scope.actorId !== undefined) {

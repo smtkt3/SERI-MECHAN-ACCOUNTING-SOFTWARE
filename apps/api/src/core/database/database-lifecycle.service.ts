@@ -3,8 +3,14 @@ import { redactConnectionUrl } from '@erp/config';
 import type { DependencyCheckResult } from '@erp/contracts';
 import {
   createManagedPgPool,
+  createPrismaClient,
+  executeUnifiedPrismaTenantTransaction,
   inspectPostgresConnectionUrl,
   probeDatabaseReadiness,
+  type DatabaseTenantScope,
+  type Prisma,
+  type PrismaClient,
+  type UnifiedPrismaTransactionOptions,
 } from '@erp/database';
 import type { Pool } from 'pg';
 import { ApiConfigService } from '../../config/api-config.service';
@@ -13,6 +19,7 @@ import { ApiConfigService } from '../../config/api-config.service';
 export class DatabaseLifecycleService implements OnModuleDestroy {
   private readonly logger = new Logger(DatabaseLifecycleService.name);
   private readonly pool: Pool | null;
+  private readonly prismaClient: PrismaClient | null;
   private readonly isConfigured: boolean;
   private readonly redactedTarget: string;
 
@@ -22,6 +29,7 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
 
     if (!dbUrl) {
       this.pool = null;
+      this.prismaClient = null;
       this.isConfigured = false;
       this.logger.warn(
         'DATABASE_URL is not configured. API liveness remains available, while readiness will report database=unconfigured.',
@@ -56,6 +64,7 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
         );
       },
     });
+    this.prismaClient = createPrismaClient(this.pool);
     this.isConfigured = true;
 
     this.logger.log(
@@ -66,12 +75,43 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
         maxPool: this.config.databasePoolMax,
         statementTimeoutMs: this.config.databaseStatementTimeoutMs,
       },
-      'PostgreSQL runtime pool initialised (no migrations auto-executed on startup)',
+      'PostgreSQL runtime pool and Prisma client initialised (no migrations auto-executed on startup)',
     );
   }
 
   getPool(): Pool | null {
     return this.pool;
+  }
+
+  getPrismaClient(): PrismaClient | null {
+    return this.prismaClient;
+  }
+
+  requirePool(): Pool {
+    if (!this.pool) {
+      throw new Error('PostgreSQL runtime pool is not configured.');
+    }
+    return this.pool;
+  }
+
+  requirePrismaClient(): PrismaClient {
+    if (!this.prismaClient) {
+      throw new Error('Prisma runtime client is not configured.');
+    }
+    return this.prismaClient;
+  }
+
+  async runInTenantTransaction<TResult>(
+    scope: DatabaseTenantScope,
+    callback: (tx: Prisma.TransactionClient) => Promise<TResult>,
+    options?: UnifiedPrismaTransactionOptions,
+  ): Promise<TResult> {
+    return executeUnifiedPrismaTenantTransaction(
+      this.requirePrismaClient(),
+      scope,
+      callback,
+      options,
+    );
   }
 
   async checkReadiness(): Promise<DependencyCheckResult> {
@@ -94,6 +134,9 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (this.prismaClient) {
+      await this.prismaClient.$disconnect();
+    }
     if (this.pool) {
       await this.pool.end();
       this.logger.log('PostgreSQL runtime pool closed cleanly');

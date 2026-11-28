@@ -1,12 +1,11 @@
 // =============================================================================
-// Platform Schema — Phase 02 Initial Multi-Tenant Hierarchy Models
+// Platform Schema — Multi-Tenant Organisation Hierarchy Models (Phase 02 + 03)
 // =============================================================================
-// Ownership: Module 02 (Tenants), Module 03 (Companies), Module 04 (Branches)
-// Scope: Minimal persistence foundation required to verify multi-tenant
-//        composite ownership foreign keys, fail-closed RLS, and unified
-//        Prisma 7 + native SQL transaction atomicity.
-// Deferred to Phase 03: User profiles, Supabase identity links, memberships,
-//        departments, RBAC roles/permissions, approvals, and document metadata.
+// Ownership:
+//   * Module 02 (Tenants):     platform.tenants
+//   * Module 03 (Companies):   platform.companies
+//   * Module 04 (Branches):    platform.branches
+//   * Module 05 (Departments): platform.departments (added in Phase 03)
 // =============================================================================
 
 enum TenantStatus {
@@ -35,6 +34,14 @@ enum BranchStatus {
   @@schema("platform")
 }
 
+enum DepartmentStatus {
+  active
+  inactive
+
+  @@map("department_status")
+  @@schema("platform")
+}
+
 model Tenant {
   id              String       @id @default(uuid(7)) @db.Uuid
   code            String       @unique(map: "uq_tenants_code") @db.VarChar(64)
@@ -45,8 +52,12 @@ model Tenant {
   updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
   version         Int          @default(1)
 
-  companies Company[]
-  branches  Branch[]
+  companies         Company[]
+  branches          Branch[]
+  departments       Department[]
+  tenantMemberships TenantMembership[]
+  roles             Role[]
+  invitations       UserInvitation[]
 
   @@index([status], map: "idx_tenants_status")
   @@map("tenants")
@@ -66,8 +77,12 @@ model Company {
   updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
   version            Int           @default(1)
 
-  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_companies_tenant")
-  branches Branch[]
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_companies_tenant")
+  branches           Branch[]
+  departments        Department[]
+  companyMemberships CompanyMembership[]
+  roleAssignments    RoleAssignment[]
+  invitations        UserInvitation[]
 
   // Composite ownership uniqueness target for all company-scoped child FKs
   @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
@@ -88,13 +103,41 @@ model Branch {
   updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
   version   Int          @default(1)
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branches_tenant")
-  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branches_tenant_company")
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branches_tenant")
+  company           Company            @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branches_tenant_company")
+  departments       Department[]
+  branchMemberships BranchMembership[]
+  roleAssignments   RoleAssignment[]
+  invitations       UserInvitation[]
 
-  // Composite ownership uniqueness target for future branch-scoped child FKs
+  // Composite ownership uniqueness target for all branch-scoped child FKs
   @@unique([tenantId, companyId, id], map: "uq_branches_tenant_company_id")
   @@unique([tenantId, companyId, code], map: "uq_branches_tenant_company_code")
   @@index([tenantId, companyId, status], map: "idx_branches_tenant_company_status")
   @@map("branches")
+  @@schema("platform")
+}
+
+model Department {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  tenantId  String           @map("tenant_id") @db.Uuid
+  companyId String           @map("company_id") @db.Uuid
+  branchId  String?          @map("branch_id") @db.Uuid
+  code      String           @db.VarChar(64)
+  name      String           @db.VarChar(200)
+  status    DepartmentStatus @default(active)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version   Int              @default(1)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_departments_tenant")
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_departments_tenant_company")
+  branch  Branch? @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_departments_tenant_company_branch")
+
+  @@unique([tenantId, companyId, id], map: "uq_departments_tenant_company_id")
+  @@unique([tenantId, companyId, code], map: "uq_departments_tenant_company_code")
+  @@index([tenantId, companyId, status], map: "idx_departments_tenant_company_status")
+  @@index([tenantId, companyId, branchId], map: "idx_departments_tenant_company_branch")
+  @@map("departments")
   @@schema("platform")
 }

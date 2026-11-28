@@ -5,9 +5,10 @@ Applies to authentication, authorisation, database queries, logging, API control
 ## Multi-Tenant & Legal Company Isolation
 
 1. **Logical Hierarchy:** `Platform -> Tenant -> Legal Company -> Branch / Department`.
-2. **Backend-Resolved Scope:** Never trust `tenantId`, `companyId`, `branchId`, or roles supplied in request bodies, query params, or editable user metadata. Derive permitted scope strictly from verified Supabase JWT `sub` + PostgreSQL membership and RBAC tables.
-3. **Database Defence-in-Depth:** Propagate scope through `AsyncLocalStorage`, and set transaction-scoped PostgreSQL variables (`SET LOCAL app.current_tenant_id`, `SET LOCAL app.current_company_id`) within the same database transaction as all tenant-scoped Prisma and native SQL queries. Never use session-level `SET` on pooled connections.
-4. **Segregation of Duties (SoD):** Makers cannot approve their own journals, payment vouchers, credit-limit overrides, bank-detail changes, cashier variances, or payroll runs. Auditors have time-limited read-only scope and cannot post journals.
+2. **Backend-Resolved Scope & Fail-Closed RLS:** Never trust `tenantId`, `companyId`, `branchId`, roles, or `user_metadata` supplied by a client. Verify Supabase JWT (`jose`, `ES256`/`RS256` JWKS) and resolve memberships via non-recursive `platform.resolve_user_memberships`. Bind transaction-scoped `SET LOCAL` variables (`app.current_tenant_id`, explicit `app.current_scope_level`, `app.current_company_id`, `app.current_branch_id`, `app.current_actor_id`) inside the same DB transaction. An absent `companyId` or `branchId` MUST NEVER silently widen scope.
+3. **Deny-By-Default RBAC, Delegation & MFA:** Every business endpoint requires `@RequirePermission(...)` (plus application-layer `AuthorizationPolicyService`); only `/health/live` and `/health/ready` are `@Public()`. Enforce `@erp/permissions` anti-escalation rules (no self-granting, no delegating unheld permissions, no mutating protected `is_system` roles, last-admin lockout guard) and verified JWT `aal2` MFA on sensitive operations (`MFA_ENFORCEMENT_MODE=enforced` mandatory in staging/production).
+4. **Segregation of Duties (SoD):** Makers cannot approve their own journals, payment vouchers, credit-limit overrides, bank-detail changes, cashier variances, or payroll runs. Auditors are strictly read-only.
+5. **Append-Only Security Audit:** `audit.security_events` grants runtime `SELECT, INSERT` only (reinforced by DB trigger); successful admin mutations audit inside the same transaction, while auth/policy denials audit via isolated rate-bounded standalone transactions.
 
 ## Authentication & Secrets
 

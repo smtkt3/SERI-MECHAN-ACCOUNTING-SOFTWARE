@@ -5,7 +5,10 @@ import { LoggerModule } from 'nestjs-pino';
 import { ApiConfigModule } from './config/api-config.module';
 import { ApiConfigService } from './config/api-config.service';
 import { CoreModule } from './core/core.module';
+import { AuditModule } from './modules/audit/audit.module';
 import { HealthModule } from './modules/health/health.module';
+import { IdentityModule } from './modules/identity/identity.module';
+import { PlatformModule } from './modules/platform/platform.module';
 
 @Module({})
 export class AppModule {
@@ -32,6 +35,9 @@ export class AppModule {
         }),
         CoreModule,
         HealthModule,
+        PlatformModule,
+        IdentityModule,
+        AuditModule,
       ],
     };
   }

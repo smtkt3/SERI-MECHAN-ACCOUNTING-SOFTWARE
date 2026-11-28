@@ -1,0 +1,43 @@
+// =============================================================================
+// Audit Schema — Append-Only Security Audit Event Foundation (Phase 03)
+// =============================================================================
+// Ownership: Module 26 (Audit & Financial Closing — Security Audit Stream)
+// Security Invariants:
+//   * Append-only: erp_app_runtime granted SELECT & INSERT ONLY (zero UPDATE/DELETE).
+//   * PostgreSQL BEFORE UPDATE OR DELETE trigger blocks tampering as defence-in-depth.
+//   * Tenant/company RLS restricts reads strictly to authorised scope.
+//   * Financial transaction audit & year-end WORM archival belong to later phases.
+// =============================================================================
+
+enum SecurityAuditOutcome {
+  success
+  denied
+  failure
+
+  @@map("security_audit_outcome")
+  @@schema("audit")
+}
+
+model SecurityEvent {
+  id            String               @id @default(uuid(7)) @db.Uuid
+  tenantId      String?              @map("tenant_id") @db.Uuid
+  companyId     String?              @map("company_id") @db.Uuid
+  branchId      String?              @map("branch_id") @db.Uuid
+  actorUserId   String?              @map("actor_user_id") @db.Uuid
+  actorSubject  String?              @map("actor_subject") @db.VarChar(255)
+  targetType    String               @map("target_type") @db.VarChar(64)
+  targetId      String?              @map("target_id") @db.VarChar(128)
+  action        String               @db.VarChar(100)
+  outcome       SecurityAuditOutcome
+  correlationId String               @map("correlation_id") @db.VarChar(128)
+  reason        String?              @db.VarChar(500)
+  metadata      Json                 @default("{}") @db.JsonB
+  occurredAt    DateTime             @default(now()) @map("occurred_at") @db.Timestamptz(6)
+
+  @@index([tenantId, occurredAt(sort: Desc)], map: "idx_security_events_tenant_occurred")
+  @@index([tenantId, companyId, occurredAt(sort: Desc)], map: "idx_security_events_tenant_company_occurred")
+  @@index([action, occurredAt(sort: Desc)], map: "idx_security_events_action_occurred")
+  @@index([correlationId], map: "idx_security_events_correlation")
+  @@map("security_events")
+  @@schema("audit")
+}

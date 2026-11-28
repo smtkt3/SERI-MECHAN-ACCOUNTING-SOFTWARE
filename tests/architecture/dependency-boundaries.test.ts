@@ -115,10 +115,23 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
     const allowedInternalDeps: Record<string, readonly string[]> = {
       '@erp/config': [],
       '@erp/contracts': [],
+      '@erp/permissions': ['@erp/contracts'],
       '@erp/database': ['@erp/config', '@erp/contracts'],
       '@erp/observability': ['@erp/config', '@erp/contracts'],
-      '@erp/api': ['@erp/config', '@erp/contracts', '@erp/database', '@erp/observability'],
-      '@erp/worker': ['@erp/config', '@erp/contracts', '@erp/database', '@erp/observability'],
+      '@erp/api': [
+        '@erp/config',
+        '@erp/contracts',
+        '@erp/database',
+        '@erp/observability',
+        '@erp/permissions',
+      ],
+      '@erp/worker': [
+        '@erp/config',
+        '@erp/contracts',
+        '@erp/database',
+        '@erp/observability',
+        '@erp/permissions',
+      ],
     };
 
     for (const [pkgName, { manifest }] of packages) {

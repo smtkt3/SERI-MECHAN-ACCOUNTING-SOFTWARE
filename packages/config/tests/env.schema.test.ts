@@ -140,6 +140,28 @@ describe('@erp/config environment validation', () => {
     ).toThrow(/Wildcard "\*" CORS origin is prohibited/);
   });
 
+  it('rejects relaxed MFA enforcement or non-HTTPS JWKS URL in staging and production (Phase 03)', () => {
+    const baseProdEnv = {
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://user:pass@db.example.com:6543/postgres?sslmode=verify-full',
+      SUPABASE_URL: 'https://project.supabase.co',
+      SUPABASE_AUTH_ISSUER: 'https://project.supabase.co/auth/v1',
+      CORS_ALLOWED_ORIGINS: 'https://erp.serimechan.com',
+    };
+
+    expect(() => parseEnv({ ...baseProdEnv, MFA_ENFORCEMENT_MODE: 'advisory' })).toThrow(
+      /MFA_ENFORCEMENT_MODE must remain "enforced"/,
+    );
+
+    expect(() =>
+      parseEnv({ ...baseProdEnv, SUPABASE_AUTH_JWKS_URL: 'http://127.0.0.1:9999/jwks.json' }),
+    ).toThrow(/SUPABASE_AUTH_JWKS_URL must use HTTPS/);
+
+    const validProd = parseEnv(baseProdEnv);
+    expect(validProd.MFA_ENFORCEMENT_MODE).toBe('enforced');
+    expect(validProd.SUPABASE_AUTH_JWKS_TIMEOUT_MS).toBe(5_000);
+  });
+
   it('validates WORKER_MODE strictly', () => {
     expect(parseEnv({ NODE_ENV: 'test', WORKER_MODE: 'standby' }).WORKER_MODE).toBe('standby');
     expect(parseEnv({ NODE_ENV: 'test', WORKER_MODE: 'active' }).WORKER_MODE).toBe('active');

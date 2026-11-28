@@ -7,7 +7,13 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { loadEnvConfig, parseEnv, type AppEnvConfig } from '@erp/config';
-import { CORRELATION_ID_HEADER } from '@erp/contracts';
+import {
+  BRANCH_ID_HEADER,
+  COMPANY_ID_HEADER,
+  CORRELATION_ID_HEADER,
+  IDEMPOTENCY_KEY_HEADER,
+  TENANT_ID_HEADER,
+} from '@erp/contracts';
 import { runWithCorrelationContext, sanitizeOrGenerateCorrelationId } from '@erp/observability';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
@@ -123,9 +129,10 @@ export async function createApiApplication(
       'authorization',
       'content-type',
       CORRELATION_ID_HEADER,
-      'idempotency-key',
-      'x-company-id',
-      'x-branch-id',
+      IDEMPOTENCY_KEY_HEADER,
+      TENANT_ID_HEADER,
+      COMPANY_ID_HEADER,
+      BRANCH_ID_HEADER,
     ],
     exposedHeaders: [CORRELATION_ID_HEADER],
     credentials: true,

@@ -1,0 +1,326 @@
+// =============================================================================
+// Platform Schema — Identity, Memberships, RBAC & Invitations (Phase 03)
+// =============================================================================
+// Ownership: Module 01 (Identity & Access Management)
+// Security Invariants:
+//   * Zero password hashes or Supabase refresh tokens stored in ERP tables.
+//   * Users are identified externally by verified (provider, subject), never email alone.
+//   * All tenant/company/branch memberships and role assignments enforce composite
+//     ownership foreign keys with ON DELETE RESTRICT.
+//   * Protected system roles (is_system = true) have tenant_id = NULL and cannot be
+//     modified by ordinary tenant/company administrators (enforced by RLS + policy).
+// =============================================================================
+
+enum UserStatus {
+  invited
+  active
+  suspended
+  deactivated
+
+  @@map("user_status")
+  @@schema("platform")
+}
+
+enum ExternalIdentityStatus {
+  active
+  revoked
+
+  @@map("external_identity_status")
+  @@schema("platform")
+}
+
+enum MembershipStatus {
+  invited
+  active
+  suspended
+  revoked
+
+  @@map("membership_status")
+  @@schema("platform")
+}
+
+enum AccessScopeLevel {
+  platform
+  tenant
+  company
+  branch
+
+  @@map("access_scope_level")
+  @@schema("platform")
+}
+
+enum RoleStatus {
+  active
+  inactive
+
+  @@map("role_status")
+  @@schema("platform")
+}
+
+enum RoleAssignmentStatus {
+  active
+  revoked
+
+  @@map("role_assignment_status")
+  @@schema("platform")
+}
+
+enum InvitationStatus {
+  pending
+  accepted
+  cancelled
+  expired
+
+  @@map("invitation_status")
+  @@schema("platform")
+}
+
+enum PermissionSensitivity {
+  low
+  medium
+  high
+  critical
+
+  @@map("permission_sensitivity")
+  @@schema("platform")
+}
+
+model User {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  displayName     String     @map("display_name") @db.VarChar(200)
+  primaryEmail    String?    @map("primary_email") @db.VarChar(320)
+  phone           String?    @db.VarChar(32)
+  locale          String     @default("en-MY") @db.VarChar(16)
+  timezone        String     @default("Asia/Kuala_Lumpur") @db.VarChar(64)
+  status          UserStatus @default(invited)
+  isPlatformAdmin Boolean    @default(false) @map("is_platform_admin")
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version         Int        @default(1)
+
+  externalIdentities      ExternalIdentity[]
+  tenantMemberships       TenantMembership[]
+  companyMemberships      CompanyMembership[]
+  branchMemberships       BranchMembership[]
+  roleAssignments         RoleAssignment[]    @relation("RoleAssignmentSubjectUser")
+  assignedRoleAssignments RoleAssignment[]    @relation("RoleAssignmentAssignedBy")
+  revokedRoleAssignments  RoleAssignment[]    @relation("RoleAssignmentRevokedBy")
+  sentInvitations         UserInvitation[]    @relation("InvitationInvitedBy")
+  acceptedInvitations     UserInvitation[]    @relation("InvitationAcceptedBy")
+  cancelledInvitations    UserInvitation[]    @relation("InvitationCancelledBy")
+
+  @@index([status], map: "idx_users_status")
+  @@map("users")
+  @@schema("platform")
+}
+
+model ExternalIdentity {
+  id          String                 @id @default(uuid(7)) @db.Uuid
+  userId      String                 @map("user_id") @db.Uuid
+  provider    String                 @default("supabase") @db.VarChar(32)
+  subject     String                 @db.VarChar(255)
+  emailAtLink String?                @map("email_at_link") @db.VarChar(320)
+  status      ExternalIdentityStatus @default(active)
+  createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_external_identities_user")
+
+  @@unique([provider, subject], map: "uq_external_identities_provider_subject")
+  @@index([userId], map: "idx_external_identities_user")
+  @@map("external_identities")
+  @@schema("platform")
+}
+
+model TenantMembership {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  tenantId  String           @map("tenant_id") @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  status    MembershipStatus @default(active)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version   Int              @default(1)
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_tenant_memberships_tenant")
+  user               User                @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_tenant_memberships_user")
+  companyMemberships CompanyMembership[]
+  roleAssignments    RoleAssignment[]
+
+  @@unique([tenantId, userId], map: "uq_tenant_memberships_tenant_user")
+  @@unique([tenantId, userId, id], map: "uq_tenant_memberships_tenant_user_id")
+  @@index([userId, status], map: "idx_tenant_memberships_user_status")
+  @@index([tenantId, status], map: "idx_tenant_memberships_tenant_status")
+  @@map("tenant_memberships")
+  @@schema("platform")
+}
+
+model CompanyMembership {
+  id                 String           @id @default(uuid(7)) @db.Uuid
+  tenantId           String           @map("tenant_id") @db.Uuid
+  companyId          String           @map("company_id") @db.Uuid
+  tenantMembershipId String           @map("tenant_membership_id") @db.Uuid
+  userId             String           @map("user_id") @db.Uuid
+  status             MembershipStatus @default(active)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version            Int              @default(1)
+
+  company           Company            @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_memberships_tenant_company")
+  tenantMembership  TenantMembership   @relation(fields: [tenantId, userId, tenantMembershipId], references: [tenantId, userId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_memberships_tenant_membership")
+  user              User               @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_memberships_user")
+  branchMemberships BranchMembership[]
+
+  @@unique([tenantId, companyId, userId], map: "uq_company_memberships_tenant_company_user")
+  @@unique([tenantId, companyId, userId, id], map: "uq_company_memberships_tenant_company_user_id")
+  @@index([userId, status], map: "idx_company_memberships_user_status")
+  @@index([tenantId, companyId, status], map: "idx_company_memberships_tenant_company_status")
+  @@map("company_memberships")
+  @@schema("platform")
+}
+
+model BranchMembership {
+  id                  String           @id @default(uuid(7)) @db.Uuid
+  tenantId            String           @map("tenant_id") @db.Uuid
+  companyId           String           @map("company_id") @db.Uuid
+  branchId            String           @map("branch_id") @db.Uuid
+  companyMembershipId String           @map("company_membership_id") @db.Uuid
+  userId              String           @map("user_id") @db.Uuid
+  status              MembershipStatus @default(active)
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version             Int              @default(1)
+
+  branch            Branch            @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branch_memberships_tenant_company_branch")
+  companyMembership CompanyMembership @relation(fields: [tenantId, companyId, userId, companyMembershipId], references: [tenantId, companyId, userId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branch_memberships_company_membership")
+  user              User              @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branch_memberships_user")
+
+  @@unique([tenantId, companyId, branchId, userId], map: "uq_branch_memberships_tenant_company_branch_user")
+  @@index([userId, status], map: "idx_branch_memberships_user_status")
+  @@index([tenantId, companyId, branchId, status], map: "idx_branch_memberships_scope_status")
+  @@map("branch_memberships")
+  @@schema("platform")
+}
+
+model Permission {
+  id            String                @id @default(uuid(7)) @db.Uuid
+  code          String                @unique(map: "uq_permissions_code") @db.VarChar(100)
+  module        String                @db.VarChar(64)
+  scopeLevel    AccessScopeLevel      @map("scope_level")
+  sensitivity   PermissionSensitivity
+  requiresMfa   Boolean               @default(false) @map("requires_mfa")
+  requiresSod   Boolean               @default(false) @map("requires_sod")
+  isImplemented Boolean               @default(false) @map("is_implemented")
+  description   String                @db.VarChar(400)
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  rolePermissions RolePermission[]
+
+  @@index([module], map: "idx_permissions_module")
+  @@map("permissions")
+  @@schema("platform")
+}
+
+model Role {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  tenantId    String?          @map("tenant_id") @db.Uuid
+  code        String           @db.VarChar(64)
+  name        String           @db.VarChar(150)
+  description String?          @db.VarChar(400)
+  scopeLevel  AccessScopeLevel @map("scope_level")
+  isSystem    Boolean          @default(false) @map("is_system")
+  status      RoleStatus       @default(active)
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version     Int              @default(1)
+
+  tenant          Tenant?          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_roles_tenant")
+  rolePermissions RolePermission[]
+  roleAssignments RoleAssignment[]
+  invitations     UserInvitation[]
+
+  @@unique([tenantId, code], map: "uq_roles_tenant_code")
+  @@index([tenantId, status], map: "idx_roles_tenant_status")
+  @@index([isSystem, scopeLevel], map: "idx_roles_system_scope")
+  @@map("roles")
+  @@schema("platform")
+}
+
+model RolePermission {
+  roleId       String   @map("role_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_role_permissions_role")
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_role_permissions_permission")
+
+  @@id([roleId, permissionId], map: "role_permissions_pkey")
+  @@index([permissionId], map: "idx_role_permissions_permission")
+  @@map("role_permissions")
+  @@schema("platform")
+}
+
+model RoleAssignment {
+  id               String               @id @default(uuid(7)) @db.Uuid
+  tenantId         String               @map("tenant_id") @db.Uuid
+  userId           String               @map("user_id") @db.Uuid
+  roleId           String               @map("role_id") @db.Uuid
+  scopeLevel       AccessScopeLevel     @map("scope_level")
+  companyId        String?              @map("company_id") @db.Uuid
+  branchId         String?              @map("branch_id") @db.Uuid
+  status           RoleAssignmentStatus @default(active)
+  assignedByUserId String?              @map("assigned_by_user_id") @db.Uuid
+  revokedByUserId  String?              @map("revoked_by_user_id") @db.Uuid
+  revokedAt        DateTime?            @map("revoked_at") @db.Timestamptz(6)
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenantMembership TenantMembership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict, map: "fk_role_assignments_tenant_membership")
+  user             User             @relation("RoleAssignmentSubjectUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_role_assignments_user")
+  role             Role             @relation(fields: [roleId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_role_assignments_role")
+  company          Company?         @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_role_assignments_tenant_company")
+  branch           Branch?          @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_role_assignments_tenant_company_branch")
+  assignedBy       User?            @relation("RoleAssignmentAssignedBy", fields: [assignedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_role_assignments_assigned_by")
+  revokedBy        User?            @relation("RoleAssignmentRevokedBy", fields: [revokedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_role_assignments_revoked_by")
+
+  @@index([tenantId, userId, status], map: "idx_role_assignments_tenant_user_status")
+  @@index([tenantId, companyId, status], map: "idx_role_assignments_tenant_company_status")
+  @@index([tenantId, companyId, branchId, status], map: "idx_role_assignments_tenant_branch_status")
+  @@index([roleId], map: "idx_role_assignments_role")
+  @@map("role_assignments")
+  @@schema("platform")
+}
+
+model UserInvitation {
+  id                 String           @id @default(uuid(7)) @db.Uuid
+  tenantId           String           @map("tenant_id") @db.Uuid
+  companyId          String?          @map("company_id") @db.Uuid
+  branchId           String?          @map("branch_id") @db.Uuid
+  roleId             String           @map("role_id") @db.Uuid
+  scopeLevel         AccessScopeLevel @map("scope_level")
+  email              String           @db.VarChar(320)
+  tokenHash          String           @unique(map: "uq_user_invitations_token_hash") @map("token_hash") @db.VarChar(64)
+  status             InvitationStatus @default(pending)
+  providerSyncStatus String           @default("local_captured") @map("provider_sync_status") @db.VarChar(32)
+  expiresAt          DateTime         @map("expires_at") @db.Timestamptz(6)
+  invitedByUserId    String           @map("invited_by_user_id") @db.Uuid
+  acceptedByUserId   String?          @map("accepted_by_user_id") @db.Uuid
+  acceptedAt         DateTime?        @map("accepted_at") @db.Timestamptz(6)
+  cancelledByUserId  String?          @map("cancelled_by_user_id") @db.Uuid
+  cancelledAt        DateTime?        @map("cancelled_at") @db.Timestamptz(6)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version            Int              @default(1)
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_user_invitations_tenant")
+  company     Company? @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_user_invitations_tenant_company")
+  branch      Branch?  @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_user_invitations_tenant_company_branch")
+  role        Role     @relation(fields: [roleId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_user_invitations_role")
+  invitedBy   User     @relation("InvitationInvitedBy", fields: [invitedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_user_invitations_invited_by")
+  acceptedBy  User?    @relation("InvitationAcceptedBy", fields: [acceptedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_user_invitations_accepted_by")
+  cancelledBy User?    @relation("InvitationCancelledBy", fields: [cancelledByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_user_invitations_cancelled_by")
+
+  @@index([tenantId, status], map: "idx_user_invitations_tenant_status")
+  @@index([tenantId, email, status], map: "idx_user_invitations_tenant_email_status")
+  @@map("user_invitations")
+  @@schema("platform")
+}

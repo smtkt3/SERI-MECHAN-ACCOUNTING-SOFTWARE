@@ -191,8 +191,8 @@ describe.runIf(canRunRealPostgres)(
 
       prismaClient = createPrismaClient(runtimePool);
 
-      // 3. Seed synthetic tenants, companies, and branches strictly via restricted runtime role + RLS
-      await seedDevelopmentDatabase(runtimeUrl, 'test');
+      // 3. Seed synthetic tenants, companies, and branches strictly via controlled migrator bootstrap proc (Phase 03 Section 22)
+      await seedDevelopmentDatabase(migratorUrl, 'test');
     });
 
     afterAll(async () => {
@@ -293,7 +293,7 @@ describe.runIf(canRunRealPostgres)(
         },
       ]);
 
-      // Verify ENABLE + FORCE ROW LEVEL SECURITY on all 3 implemented platform tables
+      // Verify ENABLE + FORCE ROW LEVEL SECURITY on all 3 Phase 02 platform hierarchy tables
       const rlsFlags = await getAdminPool().query<{
         relname: string;
         relrowsecurity: boolean;
@@ -302,7 +302,9 @@ describe.runIf(canRunRealPostgres)(
         SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'platform' AND c.relkind = 'r'
+        WHERE n.nspname = 'platform'
+          AND c.relkind = 'r'
+          AND c.relname IN ('tenants', 'companies', 'branches')
         ORDER BY c.relname
       `);
       expect(rlsFlags.rows).toEqual([
@@ -312,9 +314,9 @@ describe.runIf(canRunRealPostgres)(
       ]);
     });
 
-    it('verifies idempotent synthetic local development seeding under restricted erp_app_runtime', async () => {
+    it('verifies idempotent synthetic local development seeding via controlled bootstrap procedure', async () => {
       // Running seed a second time must be 100% idempotent with zero duplicate conflicts
-      const secondRun = await seedDevelopmentDatabase(runtimeUrl, 'test');
+      const secondRun = await seedDevelopmentDatabase(migratorUrl, 'test');
       expect(secondRun).toEqual({
         tenantsUpserted: 2,
         companiesUpserted: 3,
@@ -323,7 +325,7 @@ describe.runIf(canRunRealPostgres)(
 
       const tenantACounts = await executeUnifiedPrismaTenantTransaction(
         getPrismaClient(),
-        { tenantId: TENANT_A },
+        { tenantId: TENANT_A, scopeLevel: 'tenant' },
         async (tx) => ({
           tenants: await tx.tenant.count(),
           companies: await tx.company.count(),
@@ -337,10 +339,10 @@ describe.runIf(canRunRealPostgres)(
       const prisma = getPrismaClient();
       const pool = getRuntimePool();
 
-      // 1. Tenant A sees ONLY Tenant A records; cannot read Tenant B
+      // 1. Tenant A (explicitly authorised tenant scope) sees ONLY Tenant A records; cannot read Tenant B
       const seenByA = await executeUnifiedPrismaTenantTransaction(
         prisma,
-        { tenantId: TENANT_A },
+        { tenantId: TENANT_A, scopeLevel: 'tenant' },
         async (tx) => {
           const tenants = await tx.tenant.findMany();
           const companies = await tx.company.findMany();
@@ -356,41 +358,55 @@ describe.runIf(canRunRealPostgres)(
 
       // 2. Tenant A cannot INSERT records assigned to Tenant B (RLS WITH CHECK blocks it)
       await expect(
-        executeUnifiedPrismaTenantTransaction(prisma, { tenantId: TENANT_A }, async (tx) => {
-          await tx.company.create({
-            data: {
-              tenantId: TENANT_B,
-              code: 'SPOOF-B',
-              legalName: 'Cross Tenant Spoof Sdn. Bhd.',
-            },
-          });
-        }),
+        executeUnifiedPrismaTenantTransaction(
+          prisma,
+          { tenantId: TENANT_A, scopeLevel: 'tenant' },
+          async (tx) => {
+            await tx.company.create({
+              data: {
+                tenantId: TENANT_B,
+                code: 'SPOOF-B',
+                legalName: 'Cross Tenant Spoof Sdn. Bhd.',
+              },
+            });
+          },
+        ),
       ).rejects.toThrow(/row-level security policy/i);
 
-      // 3. Tenant A cannot MODIFY or DELETE Tenant B records
+      // 3. Tenant A cannot MODIFY Tenant B records (and runtime physical DELETE is revoked by Phase 03 Section 20)
       const mutationAttempts = await executeUnifiedPrismaTenantTransaction(
         prisma,
-        { tenantId: TENANT_A },
+        { tenantId: TENANT_A, scopeLevel: 'tenant' },
         async (tx) => {
           const updCompany = await tx.company.updateMany({
             where: { id: COMPANY_B1 },
             data: { legalName: 'Tampered By Tenant A' },
           });
-          const delBranch = await tx.branch.deleteMany({
-            where: { id: BRANCH_B1_1 },
-          });
-          return { updCount: updCompany.count, delCount: delBranch.count };
+          return { updCount: updCompany.count };
         },
       );
-      expect(mutationAttempts).toEqual({ updCount: 0, delCount: 0 });
+      expect(mutationAttempts).toEqual({ updCount: 0 });
+      await expect(
+        executeUnifiedPrismaTenantTransaction(
+          prisma,
+          { tenantId: TENANT_A, scopeLevel: 'tenant' },
+          async (tx) => {
+            await tx.branch.deleteMany({ where: { id: BRANCH_B1_1 } });
+          },
+        ),
+      ).rejects.toThrow(/permission denied/i);
 
       // 4. Tenant A cannot change ownership field (tenant_id) on a Tenant A record to Tenant B
       await expect(
-        executeUnifiedPrismaTenantTransaction(prisma, { tenantId: TENANT_A }, async (tx) => {
-          await tx.$executeRaw(
-            Prisma.sql`UPDATE platform.companies SET tenant_id = ${TENANT_B}::uuid WHERE id = ${COMPANY_A2}::uuid`,
-          );
-        }),
+        executeUnifiedPrismaTenantTransaction(
+          prisma,
+          { tenantId: TENANT_A, scopeLevel: 'tenant' },
+          async (tx) => {
+            await tx.$executeRaw(
+              Prisma.sql`UPDATE platform.companies SET tenant_id = ${TENANT_B}::uuid WHERE id = ${COMPANY_A2}::uuid`,
+            );
+          },
+        ),
       ).rejects.toThrow(/row-level security policy|foreign key/i);
 
       // 5. Missing tenant context exposes ZERO protected records across all 3 tables
@@ -422,6 +438,7 @@ describe.runIf(canRunRealPostgres)(
         try {
           await client.query('BEGIN');
           await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [TENANT_A]);
+          await client.query(`SELECT set_config('app.current_scope_level', 'tenant', true)`);
           await client.query(`SELECT set_config('app.current_company_id', 'malformed-id', true)`);
           const res = await client.query('SELECT id FROM platform.companies');
           await client.query('COMMIT');
@@ -435,7 +452,7 @@ describe.runIf(canRunRealPostgres)(
       // Confirm Tenant B data remained completely intact
       const intactB = await executeUnifiedPrismaTenantTransaction(
         prisma,
-        { tenantId: TENANT_B },
+        { tenantId: TENANT_B, scopeLevel: 'tenant' },
         async (tx) => tx.company.findUnique({ where: { id: COMPANY_B1 } }),
       );
       expect(intactB?.legalName).toBe(SYNTHETIC_DEV_TENANTS.BETA.companies[0].legalName);
@@ -447,7 +464,7 @@ describe.runIf(canRunRealPostgres)(
       // 1. Company-scoped RLS: scoping to COMPANY_A1 hides COMPANY_A2 and COMPANY_A2's branches within the SAME tenant
       const scopedToA1 = await executeUnifiedPrismaTenantTransaction(
         prisma,
-        { tenantId: TENANT_A, companyId: COMPANY_A1 },
+        { tenantId: TENANT_A, companyId: COMPANY_A1, scopeLevel: 'company' },
         async (tx) => {
           const companies = await tx.company.findMany();
           const branches = await tx.branch.findMany();
@@ -455,21 +472,18 @@ describe.runIf(canRunRealPostgres)(
             where: { id: COMPANY_A2 },
             data: { legalName: 'Cross-Company Tamper' },
           });
-          const deleteA2Branch = await tx.branch.deleteMany({
-            where: { id: BRANCH_A2_1 },
-          });
           return {
             companyIds: companies.map((c) => c.id),
+            branchIds: branches.map((b) => b.id),
             branchCompanyIds: branches.map((b) => b.companyId),
             updateA2Count: updateA2.count,
-            deleteA2BranchCount: deleteA2Branch.count,
           };
         },
       );
       expect(scopedToA1.companyIds).toEqual([COMPANY_A1]);
+      expect(scopedToA1.branchIds).not.toContain(BRANCH_A2_1);
       expect(scopedToA1.branchCompanyIds.every((id) => id === COMPANY_A1)).toBe(true);
       expect(scopedToA1.updateA2Count).toBe(0);
-      expect(scopedToA1.deleteA2BranchCount).toBe(0);
 
       // 2a. FORCE ROW LEVEL SECURITY even blocks table owner `erp_migrator` when no policy grants bypass
       await expect(
@@ -490,38 +504,55 @@ describe.runIf(canRunRealPostgres)(
         ),
       ).rejects.toThrow(/fk_branches_tenant_company|foreign key constraint/i);
 
-      // 3. ON DELETE RESTRICT prevents accidental cascade deletion of companies with branches
+      // 3. ON DELETE RESTRICT prevents accidental cascade deletion of companies with branches (even at admin level)
+      //    while runtime `erp_app_runtime` is additionally blocked by revoked DELETE privilege
       await expect(
-        executeUnifiedPrismaTenantTransaction(prisma, { tenantId: TENANT_A }, async (tx) => {
-          await tx.company.delete({ where: { id: COMPANY_A1 } });
-        }),
+        getAdminPool().query('DELETE FROM platform.companies WHERE id = $1', [COMPANY_A1]),
       ).rejects.toThrow(/fk_branches_tenant_company|foreign key constraint|restrict/i);
+
+      await expect(
+        executeUnifiedPrismaTenantTransaction(
+          prisma,
+          { tenantId: TENANT_A, scopeLevel: 'tenant' },
+          async (tx) => {
+            await tx.company.delete({ where: { id: COMPANY_A1 } });
+          },
+        ),
+      ).rejects.toThrow(/permission denied/i);
 
       // 4. CHECK constraints enforce ISO-4217 currency and non-blank names directly in PostgreSQL
       await expect(
-        executeUnifiedPrismaTenantTransaction(prisma, { tenantId: TENANT_A }, async (tx) => {
-          await tx.company.create({
-            data: {
-              tenantId: TENANT_A,
-              code: 'BAD-CCY',
-              legalName: 'Bad Currency Co.',
-              baseCurrency: 'myr',
-            },
-          });
-        }),
+        executeUnifiedPrismaTenantTransaction(
+          prisma,
+          { tenantId: TENANT_A, scopeLevel: 'tenant' },
+          async (tx) => {
+            await tx.company.create({
+              data: {
+                tenantId: TENANT_A,
+                code: 'BAD-CCY',
+                legalName: 'Bad Currency Co.',
+                baseCurrency: 'myr',
+              },
+            });
+          },
+        ),
       ).rejects.toThrow(/ck_companies_base_currency_iso4217|check constraint/i);
 
       // 5. Duplicate tenant-scoped company code is rejected by `uq_companies_tenant_code`
       await expect(
-        executeUnifiedPrismaTenantTransaction(prisma, { tenantId: TENANT_A }, async (tx) => {
-          await tx.company.create({
-            data: {
-              tenantId: TENANT_A,
-              code: 'ALPHA-MY-HQ',
-              legalName: 'Duplicate Company Code Sdn. Bhd.',
-            },
-          });
-        }),
+        executeUnifiedPrismaTenantTransaction(
+          prisma,
+          { tenantId: TENANT_A, scopeLevel: 'tenant' },
+          async (tx) => {
+            await tx.company.create({
+              data: {
+                tenantId: TENANT_A,
+                code: 'ALPHA-MY-HQ',
+                legalName: 'Duplicate Company Code Sdn. Bhd.',
+              },
+            });
+          },
+        ),
       ).rejects.toThrow(/unique constraint|uq_companies_tenant_code/i);
     });
 
@@ -583,7 +614,7 @@ describe.runIf(canRunRealPostgres)(
       // 1. Unified ATOMIC COMMIT: Prisma `tx.company.create` (UUIDv7) + `tx.company.update` + parameterised `Prisma.sql` branch insert & read
       const committed = await executeUnifiedPrismaTenantTransaction(
         prisma,
-        { tenantId: TENANT_A, actorId: ACTOR_SYSTEM_TEST },
+        { tenantId: TENANT_A, scopeLevel: 'tenant', actorId: ACTOR_SYSTEM_TEST },
         async (tx) => {
           const createdCompany = await tx.company.create({
             data: {
@@ -654,24 +685,28 @@ describe.runIf(canRunRealPostgres)(
       // 2. Unified ATOMIC ROLLBACK: real Prisma `tx.company.create` + native SQL `tx.$executeRaw` MUST both roll back together!
       const rollbackCode = `RB-${uniqueSuffix}`;
       await expect(
-        executeUnifiedPrismaTenantTransaction(prisma, { tenantId: TENANT_A }, async (tx) => {
-          const tempCompany = await tx.company.create({
-            data: {
-              tenantId: TENANT_A,
-              code: rollbackCode,
-              legalName: 'Must Roll Back Travel Sdn. Bhd.',
-            },
-          });
+        executeUnifiedPrismaTenantTransaction(
+          prisma,
+          { tenantId: TENANT_A, scopeLevel: 'tenant' },
+          async (tx) => {
+            const tempCompany = await tx.company.create({
+              data: {
+                tenantId: TENANT_A,
+                code: rollbackCode,
+                legalName: 'Must Roll Back Travel Sdn. Bhd.',
+              },
+            });
 
-          await tx.$executeRaw(
-            Prisma.sql`
+            await tx.$executeRaw(
+              Prisma.sql`
               INSERT INTO platform.branches (id, tenant_id, company_id, code, name, updated_at)
               VALUES (${randomUUID()}::uuid, ${TENANT_A}::uuid, ${tempCompany.id}::uuid, 'RB-BR', 'Must Roll Back Branch', now())
             `,
-          );
+            );
 
-          throw new Error('Simulated downstream accounting posting failure');
-        }),
+            throw new Error('Simulated downstream accounting posting failure');
+          },
+        ),
       ).rejects.toThrow('Simulated downstream accounting posting failure');
 
       // Confirm ZERO partial records persisted AND reused connection is unpoisoned with empty tenant context
@@ -682,7 +717,7 @@ describe.runIf(canRunRealPostgres)(
 
       const verifyRollback = await executeUnifiedPrismaTenantTransaction(
         prisma,
-        { tenantId: TENANT_A },
+        { tenantId: TENANT_A, scopeLevel: 'tenant' },
         async (tx) => ({
           company: await tx.company.findFirst({ where: { code: rollbackCode } }),
           branch: await tx.branch.findFirst({ where: { code: 'RB-BR' } }),
@@ -696,20 +731,28 @@ describe.runIf(canRunRealPostgres)(
       const concurrentPool = getConcurrentRuntimePool();
 
       const [resA, resB] = await Promise.all([
-        withTenantTransaction(concurrentPool, { tenantId: TENANT_A }, async (client) => {
-          await client.query('SELECT pg_sleep(0.05)');
-          const r = await client.query<{ id: string }>(
-            'SELECT id FROM platform.branches ORDER BY id',
-          );
-          return r.rows.map((row) => row.id);
-        }),
-        withTenantTransaction(concurrentPool, { tenantId: TENANT_B }, async (client) => {
-          await client.query('SELECT pg_sleep(0.05)');
-          const r = await client.query<{ id: string }>(
-            'SELECT id FROM platform.branches ORDER BY id',
-          );
-          return r.rows.map((row) => row.id);
-        }),
+        withTenantTransaction(
+          concurrentPool,
+          { tenantId: TENANT_A, scopeLevel: 'tenant' },
+          async (client) => {
+            await client.query('SELECT pg_sleep(0.05)');
+            const r = await client.query<{ id: string }>(
+              'SELECT id FROM platform.branches ORDER BY id',
+            );
+            return r.rows.map((row) => row.id);
+          },
+        ),
+        withTenantTransaction(
+          concurrentPool,
+          { tenantId: TENANT_B, scopeLevel: 'tenant' },
+          async (client) => {
+            await client.query('SELECT pg_sleep(0.05)');
+            const r = await client.query<{ id: string }>(
+              'SELECT id FROM platform.branches ORDER BY id',
+            );
+            return r.rows.map((row) => row.id);
+          },
+        ),
       ]);
 
       expect(resA).toContain(BRANCH_A1_1);
@@ -719,7 +762,7 @@ describe.runIf(canRunRealPostgres)(
       // Verify EXPLAIN works cleanly on tenant-scoped company & branch lookups (Section 18)
       const explainPlan = await withTenantTransaction(
         getRuntimePool(),
-        { tenantId: TENANT_A },
+        { tenantId: TENANT_A, scopeLevel: 'tenant' },
         async (client) => {
           const plan = await client.query<{ 'QUERY PLAN': unknown }>(
             `EXPLAIN (FORMAT JSON) SELECT id, legal_name FROM platform.companies WHERE tenant_id = $1 AND code = $2`,

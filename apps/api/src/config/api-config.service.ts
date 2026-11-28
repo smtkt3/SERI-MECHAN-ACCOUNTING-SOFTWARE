@@ -71,6 +71,26 @@ export class ApiConfigService {
     return this.env.SUPABASE_AUTH_AUDIENCE;
   }
 
+  get supabaseAuthJwksUrl(): string | undefined {
+    return this.env.SUPABASE_AUTH_JWKS_URL;
+  }
+
+  get supabaseAuthJwksTimeoutMs(): number {
+    return this.env.SUPABASE_AUTH_JWKS_TIMEOUT_MS;
+  }
+
+  get supabaseAuthClockToleranceSec(): number {
+    return this.env.SUPABASE_AUTH_CLOCK_TOLERANCE_SEC;
+  }
+
+  get mfaEnforcementMode(): 'enforced' | 'advisory' {
+    return this.env.MFA_ENFORCEMENT_MODE;
+  }
+
+  get invitationExpiryHours(): number {
+    return this.env.INVITATION_EXPIRY_HOURS;
+  }
+
   get supabaseStorageBucket(): string {
     return this.env.SUPABASE_STORAGE_BUCKET;
   }

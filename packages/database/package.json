@@ -24,6 +24,7 @@
     "prisma:migrate:deploy": "prisma migrate deploy --config ./prisma.config.ts",
     "prisma:migrate:status": "prisma migrate status --config ./prisma.config.ts",
     "db:seed:dev": "node dist/seed/dev-seed.js",
+    "db:bootstrap:dev-iam": "node dist/seed/dev-bootstrap-iam.js",
     "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\""
   },
   "dependencies": {

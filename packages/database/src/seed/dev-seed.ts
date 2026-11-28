@@ -1,21 +1,15 @@
 import { assertSafeLocalDatabaseUrl, createManagedPgPool } from '../connection';
-import {
-  BranchStatus,
-  CompanyStatus,
-  createPrismaClient,
-  executeUnifiedPrismaTenantTransaction,
-  TenantStatus,
-} from '../prisma-transaction-contract';
 
 /**
- * Deterministic synthetic development fixtures (Phase 02 Section 22).
+ * Deterministic synthetic development fixtures (Phase 02 Section 22 + Phase 03 Section 22).
  *
  * GOVERNANCE GUARANTEES:
  * - Strictly synthetic demo records ONLY (zero real Seri Mechan financial data,
  *   zero real customer/airline/employee records, zero Chart of Accounts before Phase 04).
  * - Environment-gated: refuses to run in staging/production or against any non-local host.
- * - Executes strictly under restricted `erp_app_runtime` through `executeUnifiedPrismaTenantTransaction`,
- *   exercising real RLS policies rather than bypassing them as superuser.
+ * - Executes strictly via the controlled `platform.bootstrap_upsert_tenant_hierarchy` stored
+ *   procedure as `erp_migrator` (`DIRECT_DATABASE_URL`), keeping `erp_app_runtime` strictly
+ *   deprived of raw `INSERT` / `DELETE` privileges on `platform.tenants`.
  * - Fully idempotent: safe to run repeatedly against a local development database.
  */
 export const SYNTHETIC_DEV_TENANTS = {
@@ -99,19 +93,18 @@ export interface DevSeedSummary {
 }
 
 export async function seedDevelopmentDatabase(
-  connectionString: string,
+  directMigratorConnectionString: string,
   environment: string = process.env.NODE_ENV ?? 'development',
 ): Promise<DevSeedSummary> {
-  assertSafeLocalDatabaseUrl(connectionString, environment, 'db:seed:dev');
+  assertSafeLocalDatabaseUrl(directMigratorConnectionString, environment, 'db:seed:dev');
 
   const pool = createManagedPgPool({
-    connectionString,
+    connectionString: directMigratorConnectionString,
     environment: environment === 'test' ? 'test' : 'development',
     maxConnections: 2,
     connectTimeoutMs: 5_000,
     applicationName: 'travel-erp-dev-seed',
   });
-  const prisma = createPrismaClient(pool);
 
   let tenantsUpserted = 0;
   let companiesUpserted = 0;
@@ -119,71 +112,21 @@ export async function seedDevelopmentDatabase(
 
   try {
     for (const tenantSpec of [SYNTHETIC_DEV_TENANTS.ALPHA, SYNTHETIC_DEV_TENANTS.BETA]) {
-      await executeUnifiedPrismaTenantTransaction(
-        prisma,
-        { tenantId: tenantSpec.id },
-        async (tx) => {
-          await tx.tenant.upsert({
-            where: { id: tenantSpec.id },
-            update: {
-              name: tenantSpec.name,
-              defaultTimezone: tenantSpec.defaultTimezone,
-              status: TenantStatus.active,
-            },
-            create: {
-              id: tenantSpec.id,
-              code: tenantSpec.code,
-              name: tenantSpec.name,
-              defaultTimezone: tenantSpec.defaultTimezone,
-              status: TenantStatus.active,
-            },
-          });
-          tenantsUpserted += 1;
-
-          for (const companySpec of tenantSpec.companies) {
-            await tx.company.upsert({
-              where: { id: companySpec.id },
-              update: {
-                legalName: companySpec.legalName,
-                registrationNumber: companySpec.registrationNumber,
-                baseCurrency: companySpec.baseCurrency,
-                timezone: companySpec.timezone,
-                status: CompanyStatus.active,
-              },
-              create: {
-                id: companySpec.id,
-                tenantId: tenantSpec.id,
-                code: companySpec.code,
-                legalName: companySpec.legalName,
-                registrationNumber: companySpec.registrationNumber,
-                baseCurrency: companySpec.baseCurrency,
-                timezone: companySpec.timezone,
-                status: CompanyStatus.active,
-              },
-            });
-            companiesUpserted += 1;
-
-            for (const branchSpec of companySpec.branches) {
-              await tx.branch.upsert({
-                where: { id: branchSpec.id },
-                update: {
-                  name: branchSpec.name,
-                  status: BranchStatus.active,
-                },
-                create: {
-                  id: branchSpec.id,
-                  tenantId: tenantSpec.id,
-                  companyId: companySpec.id,
-                  code: branchSpec.code,
-                  name: branchSpec.name,
-                  status: BranchStatus.active,
-                },
-              });
-              branchesUpserted += 1;
-            }
-          }
-        },
+      const res = await pool.query<{
+        result: { companiesUpserted: number; branchesUpserted: number };
+      }>(
+        `SELECT platform.bootstrap_upsert_tenant_hierarchy($1::uuid, $2, $3, $4, $5::jsonb) AS result`,
+        [
+          tenantSpec.id,
+          tenantSpec.code,
+          tenantSpec.name,
+          tenantSpec.defaultTimezone,
+          JSON.stringify(tenantSpec.companies),
+        ],
       );
+      tenantsUpserted += 1;
+      companiesUpserted += res.rows[0]?.result.companiesUpserted ?? 0;
+      branchesUpserted += res.rows[0]?.result.branchesUpserted ?? 0;
     }
 
     return {
@@ -192,16 +135,15 @@ export async function seedDevelopmentDatabase(
       branchesUpserted,
     };
   } finally {
-    await prisma.$disconnect();
     await pool.end();
   }
 }
 
 async function runCli(): Promise<void> {
-  const connectionString = process.env.DATABASE_URL;
+  const connectionString = process.env.DIRECT_DATABASE_URL;
   if (!connectionString) {
     process.stderr.write(
-      'ERROR: DATABASE_URL is required for local development seeding (must target local PostgreSQL as erp_app_runtime).\n',
+      'ERROR: DIRECT_DATABASE_URL (local erp_migrator) is required for local development tenant seeding.\n',
     );
     process.exit(1);
   }

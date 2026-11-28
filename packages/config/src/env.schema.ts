@@ -184,6 +184,11 @@ export const rawEnvSchema = z
     SUPABASE_PUBLISHABLE_KEY: optionalString,
     SUPABASE_AUTH_ISSUER: optionalUrl,
     SUPABASE_AUTH_AUDIENCE: z.string().min(1).default('authenticated'),
+    SUPABASE_AUTH_JWKS_URL: optionalUrl,
+    SUPABASE_AUTH_JWKS_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(15_000).default(5_000),
+    SUPABASE_AUTH_CLOCK_TOLERANCE_SEC: z.coerce.number().int().min(0).max(60).default(5),
+    MFA_ENFORCEMENT_MODE: z.enum(['enforced', 'advisory']).default('enforced'),
+    INVITATION_EXPIRY_HOURS: z.coerce.number().int().min(1).max(168).default(72),
     SUPABASE_STORAGE_BUCKET: z.string().min(1).default('erp-financial-evidence-private'),
 
     REDIS_URL: redisUrlSchema,
@@ -239,6 +244,31 @@ export const rawEnvSchema = z
           path: ['SUPABASE_AUTH_ISSUER'],
           message: 'SUPABASE_AUTH_ISSUER is mandatory in staging and production environments.',
         });
+      }
+
+      if (env.MFA_ENFORCEMENT_MODE !== 'enforced') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['MFA_ENFORCEMENT_MODE'],
+          message:
+            'MFA_ENFORCEMENT_MODE must remain "enforced" in staging and production environments.',
+        });
+      }
+
+      if (env.SUPABASE_AUTH_JWKS_URL) {
+        try {
+          const parsedJwks = new URL(env.SUPABASE_AUTH_JWKS_URL);
+          if (parsedJwks.protocol !== 'https:') {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['SUPABASE_AUTH_JWKS_URL'],
+              message:
+                'SUPABASE_AUTH_JWKS_URL must use HTTPS in staging and production environments.',
+            });
+          }
+        } catch {
+          // Handled by URL schema validation
+        }
       }
 
       if (env.CORS_ALLOWED_ORIGINS.includes('*')) {

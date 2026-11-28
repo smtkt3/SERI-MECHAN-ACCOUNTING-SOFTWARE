@@ -101,3 +101,50 @@ Every `4xx` and `5xx` error returns `Content-Type: application/problem+json` mat
 | -------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `GET /api/v1/health/live`  | Process liveness probe (container restart check) | Always returns `200 OK` if Node.js/Fastify event loop is alive; requires **zero** external database/Redis configuration. Reports active HTTP adapter (`fastify`), service name, and uptime.                                                                                                                                                                                                |
 | `GET /api/v1/health/ready` | Traffic readiness probe (load balancer check)    | Actively probes mandatory dependencies (`database` via `SELECT 1`) and reports optional dependency status (`redis`, `supabaseAuth`, `supabaseStorage`, `telemetry`). Returns **`503 Service Unavailable`** with `status: "not_ready"` whenever PostgreSQL is unconfigured (`unconfigured`) or unreachable (`down`). Returns `200 OK` ONLY after a verified live PostgreSQL query succeeds. |
+
+---
+
+## 7. Phase 03 Identity, Organisation, RBAC & Security Audit API Contract Matrix
+
+All endpoints below are **deny-by-default authenticated** via Bearer JWT (`ES256`/`RS256` JWKS). Only `/api/v1/health/live` and `/api/v1/health/ready` are `@Public()`. Scope headers (`x-tenant-id`, `x-company-id`, `x-branch-id`) are strictly validated against PostgreSQL memberships.
+
+| Method & Path                              | Permission Required           | Min Scope          | MFA (`aal2`) | Pagination / Concurrency | Audit Action                                    |
+| ------------------------------------------ | ----------------------------- | ------------------ | ------------ | ------------------------ | ----------------------------------------------- |
+| `GET /api/v1/me`                           | `@AllowUnscopedAuth()`        | Authenticated User | No           | —                        | —                                               |
+| `GET /api/v1/me/tenants`                   | `@AllowUnscopedAuth()`        | Authenticated User | No           | Bounded list             | —                                               |
+| `GET /api/v1/me/companies`                 | `@AllowUnscopedAuth()`        | Authenticated User | No           | Bounded list             | —                                               |
+| `GET /api/v1/me/branches`                  | `@AllowUnscopedAuth()`        | Authenticated User | No           | Bounded list             | —                                               |
+| `GET /api/v1/me/permissions`               | `@AllowUnscopedAuth()`        | Authenticated User | No           | —                        | —                                               |
+| `GET /api/v1/tenants`                      | `platform.tenant.read`        | Active tenant      | No           | Bounded list             | —                                               |
+| `GET /api/v1/tenants/current`              | `platform.tenant.read`        | Active tenant      | No           | —                        | —                                               |
+| `GET /api/v1/companies`                    | `platform.company.read`       | `company`          | No           | Offset (`page`/`limit`)  | —                                               |
+| `POST /api/v1/companies`                   | `platform.company.create`     | `tenant`           | **Yes**      | Unique `(tenant, code)`  | `company.created` (atomic)                      |
+| `GET /api/v1/companies/:id`                | `platform.company.read`       | `company`          | No           | `404` cross-tenant safe  | —                                               |
+| `PATCH /api/v1/companies/:id`              | `platform.company.update`     | `company`          | No           | Optimistic `version`     | `company.updated` (atomic)                      |
+| `POST /api/v1/companies/:id/deactivate`    | `platform.company.deactivate` | `tenant`           | **Yes**      | Optimistic `version`     | `company.deactivated` (atomic, reason required) |
+| `GET /api/v1/branches`                     | `platform.branch.read`        | `branch`           | No           | Offset (`page`/`limit`)  | —                                               |
+| `POST /api/v1/branches`                    | `platform.branch.create`      | `company`          | No           | Unique `(company, code)` | `branch.created` (atomic)                       |
+| `GET /api/v1/branches/:id`                 | `platform.branch.read`        | `branch`           | No           | `404` cross-scope safe   | —                                               |
+| `PATCH /api/v1/branches/:id`               | `platform.branch.update`      | `branch`           | No           | Optimistic `version`     | `branch.updated` (atomic)                       |
+| `POST /api/v1/branches/:id/deactivate`     | `platform.branch.deactivate`  | `company`          | **Yes**      | Optimistic `version`     | `branch.deactivated` (atomic, reason required)  |
+| `GET /api/v1/departments`                  | `platform.department.read`    | `branch`           | No           | Offset (`page`/`limit`)  | —                                               |
+| `POST /api/v1/departments`                 | `platform.department.manage`  | `company`          | No           | Unique `(company, code)` | `department.created` (atomic)                   |
+| `PATCH /api/v1/departments/:id`            | `platform.department.manage`  | `company`          | No           | Optimistic `version`     | `department.updated` (atomic)                   |
+| `POST /api/v1/departments/:id/deactivate`  | `platform.department.manage`  | `company`          | No           | Optimistic `version`     | `department.deactivated` (atomic)               |
+| `GET /api/v1/users`                        | `identity.user.read`          | `company`          | No           | Offset (`page`/`limit`)  | —                                               |
+| `GET /api/v1/users/:id`                    | `identity.user.read`          | `company`          | No           | `404` cross-tenant safe  | —                                               |
+| `POST /api/v1/users/:id/suspend`           | `identity.user.suspend`       | `tenant`           | **Yes**      | Self/last-admin guard    | `user.suspended` (atomic)                       |
+| `POST /api/v1/users/:id/activate`          | `identity.user.suspend`       | `tenant`           | **Yes**      | Reason required          | `user.activated` (atomic)                       |
+| `POST /api/v1/memberships`                 | `identity.membership.manage`  | `company`          | **Yes**      | Idempotent upsert        | `membership.granted` (atomic)                   |
+| `POST /api/v1/memberships/:id/revoke`      | `identity.membership.manage`  | `company`          | **Yes**      | Cascades branch revoke   | `membership.revoked` (atomic)                   |
+| `GET /api/v1/permissions`                  | `identity.permission.read`    | `company`          | No           | Read-only registry       | —                                               |
+| `GET /api/v1/roles`                        | `identity.role.read`          | `company`          | No           | System + tenant custom   | —                                               |
+| `POST /api/v1/roles`                       | `identity.role.create`        | `tenant`           | **Yes**      | Delegation policy check  | `role.created` (atomic)                         |
+| `PATCH /api/v1/roles/:id`                  | `identity.role.update`        | `tenant`           | **Yes**      | System-role immutable    | `role.updated` (atomic)                         |
+| `POST /api/v1/role-assignments`            | `identity.role.assign`        | `company`          | **Yes**      | Anti-escalation checks   | `role.assigned` (atomic)                        |
+| `POST /api/v1/role-assignments/:id/revoke` | `identity.role.assign`        | `company`          | **Yes**      | Last-admin guard         | `role.revoked` (atomic)                         |
+| `GET /api/v1/invitations`                  | `identity.invitation.read`    | `company`          | No           | Offset (`page`/`limit`)  | —                                               |
+| `POST /api/v1/invitations`                 | `identity.user.invite`        | `company`          | No           | Local capture (no email) | `invitation.created` (atomic)                   |
+| `POST /api/v1/invitations/:id/cancel`      | `identity.invitation.cancel`  | `company`          | No           | Pending-only check       | `invitation.cancelled` (atomic)                 |
+| `POST /api/v1/invitations/accept`          | `@AllowProvisioningAuth()`    | Verified JWT       | No           | `FOR UPDATE` single-use  | `invitation.accepted` (atomic)                  |
+| `GET /api/v1/security-audit-events`        | `security.audit.read`         | `company`          | No           | Offset, strictly RO      | —                                               |
