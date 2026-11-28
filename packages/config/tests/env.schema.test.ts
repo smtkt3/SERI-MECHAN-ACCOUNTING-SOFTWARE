@@ -111,6 +111,23 @@ describe('@erp/config environment validation', () => {
     ).toThrow(/DIRECT_DATABASE_URL must not target the Supabase Supavisor Transaction Pooler/);
   });
 
+  it('restricts SHADOW_DATABASE_URL strictly to disposable local hosts (Phase 02 Section 24)', () => {
+    expect(() =>
+      parseEnv({
+        NODE_ENV: 'development',
+        SHADOW_DATABASE_URL:
+          'postgresql://erp_migrator:pw@db.exampleproj.supabase.co:5432/postgres',
+      }),
+    ).toThrow(/SHADOW_DATABASE_URL must target a disposable local PostgreSQL host only/);
+
+    expect(
+      parseEnv({
+        NODE_ENV: 'development',
+        SHADOW_DATABASE_URL: 'postgresql://erp_migrator:pw@127.0.0.1:15432/travel_erp_shadow',
+      }).SHADOW_DATABASE_URL,
+    ).toContain('travel_erp_shadow');
+  });
+
   it('rejects wildcard CORS origin in production', () => {
     expect(() =>
       parseEnv({

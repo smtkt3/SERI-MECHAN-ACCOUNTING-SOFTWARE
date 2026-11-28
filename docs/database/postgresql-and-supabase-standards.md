@@ -28,7 +28,7 @@ All application data lives inside **one physical PostgreSQL database** partition
 
 - **Supabase-Managed Schemas Untouched:** NEVER modify Supabase-managed `auth`, `storage`, `realtime`, or `extensions` schemas.
 - **Zero PostgREST Exposure:** Remove all 12 ERP schemas from Supabase PostgREST exposed schemas and grant **zero** privileges (`USAGE`, `SELECT`, `INSERT`, `UPDATE`, `DELETE`) to `anon` or `authenticated` roles across all 12 schemas. All client access flows exclusively through NestJS.
-- **Single Migration Ownership:** `erp_migrator` (via Prisma Migrate) owns creating the 12 schemas, tables, constraints, triggers, RLS policies, and per-table least-privilege grants in Phase 02+. Local Docker bootstrap (`infrastructure/docker/postgres/init-roles.sql`) ONLY creates `erp_app_runtime` (`NOSUPERUSER NOBYPASSRLS`) and revokes unsafe `PUBLIC` grants—never competing with Prisma Migrate.
+- **Single Migration Ownership & 3-Role Local Bootstrap (Updated Phase 02):** `erp_migrator` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) via Prisma Migrate owns creating the 12 schemas, tables, constraints, triggers, RLS helpers/policies, and per-table least-privilege grants. Local Docker bootstrap (`infrastructure/docker/postgres/init-roles.sql`, run by `postgres` admin) provisions both non-superuser `erp_migrator` and restricted `erp_app_runtime` (`NOBYPASSRLS`) and revokes unsafe `PUBLIC` grants—never competing with Prisma Migrate. See the complete Phase 02 specification suite in `docs/database/` (`enterprise-database-architecture.md`, `tenant-isolation-and-rls.md`, `database-roles-and-privileges.md`, `migration-runbook.md`, `supabase-provisioning-runbook.md`, and `entity-relationship-diagrams.md`).
 
 ---
 

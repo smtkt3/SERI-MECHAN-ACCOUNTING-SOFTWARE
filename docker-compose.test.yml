@@ -1,6 +1,8 @@
 name: travel-accounting-erp-test
 
 # Disposable, tmpfs-backed PostgreSQL instance for isolated automated integration tests.
+# Uses `postgres` strictly as local container bootstrap admin; `01-init-roles.sql`
+# provisions non-superuser `erp_migrator` and restricted `erp_app_runtime`.
 # Never shares state with development or remote Supabase environments.
 services:
   postgres-test:
@@ -8,8 +10,8 @@ services:
     container_name: erp-test-postgres
     environment:
       POSTGRES_DB: travel_erp_test
-      POSTGRES_USER: erp_migrator
-      POSTGRES_PASSWORD: local_test_migrator_only
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local_test_admin_only
       TZ: UTC
     ports:
       - '127.0.0.1:${ERP_TEST_PG_PORT:-15433}:5432'
@@ -18,7 +20,7 @@ services:
     volumes:
       - ./infrastructure/docker/postgres/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U erp_migrator -d travel_erp_test']
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d travel_erp_test']
       interval: 3s
       timeout: 3s
       retries: 10

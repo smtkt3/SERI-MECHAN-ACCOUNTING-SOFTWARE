@@ -83,16 +83,37 @@ describe.runIf(canRunRealPostgres)(
     };
 
     beforeAll(async () => {
-      let migratorUrl = explicitTestDbUrl;
-      if (!migratorUrl) {
+      let adminUrl = explicitTestDbUrl;
+      if (!adminUrl) {
         container = await new PostgreSqlContainer('postgres:17-alpine')
           .withDatabase('travel_erp_test')
-          .withUsername('erp_migrator')
-          .withPassword('local_test_migrator_only')
+          .withUsername('postgres')
+          .withPassword('local_test_admin_only')
           .start();
-        migratorUrl = container.getConnectionUri();
+        adminUrl = container.getConnectionUri();
       }
 
+      const adminPool = createManagedPgPool({
+        connectionString: adminUrl,
+        environment: 'test',
+        maxConnections: 1,
+        connectTimeoutMs: 5_000,
+        applicationName: 'travel-erp-integration-bootstrap-admin',
+      });
+
+      try {
+        // Execute authoritative 3-role bootstrap SQL strictly as local admin (`postgres`)
+        const initRolesSql = readFileSync(INIT_ROLES_SQL_PATH, 'utf8');
+        await adminPool.query(initRolesSql);
+      } finally {
+        await adminPool.end();
+      }
+
+      const migratorUrl = buildRoleConnectionUrl(
+        adminUrl,
+        'erp_migrator',
+        'local_dev_migrator_only',
+      );
       migratorPool = createManagedPgPool({
         connectionString: migratorUrl,
         environment: 'test',
@@ -100,10 +121,6 @@ describe.runIf(canRunRealPostgres)(
         connectTimeoutMs: 5_000,
         applicationName: 'travel-erp-integration-migrator',
       });
-
-      // Execute authoritative local role bootstrap SQL (HIGH-01 verification)
-      const initRolesSql = readFileSync(INIT_ROLES_SQL_PATH, 'utf8');
-      await migratorPool.query(initRolesSql);
 
       // Provision a temporary test-only fixture table strictly for Phase 01C RLS verification
       // (NOT a Phase 02 business table; dropped in afterAll)
@@ -133,7 +150,7 @@ describe.runIf(canRunRealPostgres)(
 
       // Connect restricted runtime pools strictly as non-superuser NOBYPASSRLS erp_app_runtime
       const runtimeUrl = buildRoleConnectionUrl(
-        migratorUrl,
+        adminUrl,
         'erp_app_runtime',
         'local_dev_runtime_only',
       );

@@ -123,6 +123,30 @@ export function assertSafeMigrationConnectionUrl(connectionString: string): void
   }
 }
 
+/**
+ * Environment safety guard preventing local test fixtures, development seeds, or
+ * destructive reset operations from ever targeting a remote database or staging/production
+ * environment (Phase 02 Sections 22 & 24).
+ */
+export function assertSafeLocalDatabaseUrl(
+  connectionString: string,
+  environment: string,
+  operationName: string,
+): void {
+  if (environment === 'production' || environment === 'staging') {
+    throw new Error(
+      `Refusing to execute "${operationName}" in "${environment}" environment. Allowed only in development or test.`,
+    );
+  }
+
+  const inspection = inspectPostgresConnectionUrl(connectionString);
+  if (!inspection.isLocal) {
+    throw new Error(
+      `Refusing to execute "${operationName}" against non-local database host "${inspection.host}". Local disposable PostgreSQL only.`,
+    );
+  }
+}
+
 export interface CreatePoolOptions {
   readonly connectionString: string;
   readonly environment: AppEnvironment;

@@ -1,27 +1,42 @@
 -- =============================================================================
--- Local Development & Disposable Test PostgreSQL Bootstrap (Docker ONLY)
+-- Local Development & Disposable Test PostgreSQL Bootstrap (Docker / Testcontainers ONLY)
 -- =============================================================================
--- SECURITY & OWNERSHIP BOUNDARY (ADR-009, ADR-013, ADR-015):
+-- THREE-ROLE SEPARATION MODEL (Phase 02 Section 13, ADR-009, ADR-013, ADR-015):
+--   1. `postgres` (Bootstrap Administrator):
+--        Container POSTGRES_USER superuser used ONLY to run this bootstrap script.
+--        NEVER used by application runtime or Prisma Migrate.
+--   2. `erp_migrator` (Restricted Non-Superuser Migration Role):
+--        LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS.
+--        Sole owner of creating and migrating the 12 approved logical ERP schemas
+--        and managing public._prisma_migrations via Prisma Migrate (DIRECT_DATABASE_URL).
+--   3. `erp_app_runtime` (Restricted Application Runtime Role):
+--        LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS.
+--        Zero schema ownership, zero DDL privileges, zero access to _prisma_migrations,
+--        subject to FORCE ROW LEVEL SECURITY on all protected tenant tables.
+--
+-- SECURITY NOTE:
 --   * NEVER reuse these local development passwords in staging or production.
---   * This bootstrap script ONLY provisions the non-superuser runtime role
---     (`erp_app_runtime`) and locks down the `public` schema.
---   * Prisma Migrate (running as `erp_migrator` via DIRECT_DATABASE_URL) is the
---     SOLE owner of creating the 12 logical schemas (`platform`, `accounting`,
---     `travel`, `airlines`, `finance`, `business`, `assets`, `compliance`,
---     `audit`, `integration`, `reporting`, `config`), tables, RLS policies, and
---     per-schema least-privilege table grants in Phase 02+ migrations.
---   * Avoids competing schema-creation mechanisms between local Docker bootstrap
---     and Prisma Migrate.
---   * Does NOT grant blanket INSERT/UPDATE/DELETE privileges across schemas:
---     ledger (`accounting`) and append-only `audit` tables receive strictly
---     scoped grants inside Phase 02 migrations.
+--   * This script does NOT create the 12 ERP schemas or business tables; Prisma
+--     Migrate (running as `erp_migrator`) owns all ERP schema/table/RLS DDL.
 -- =============================================================================
 
 DO $$
 DECLARE
   v_db_name text := current_database();
 BEGIN
-  -- 1. Create non-superuser, NOBYPASSRLS runtime role if not already present.
+  -- 1. Provision restricted non-superuser migration role (`erp_migrator`)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'erp_migrator') THEN
+    CREATE ROLE erp_migrator
+      LOGIN
+      NOSUPERUSER
+      NOCREATEDB
+      NOCREATEROLE
+      NOINHERIT
+      NOBYPASSRLS
+      PASSWORD 'local_dev_migrator_only';
+  END IF;
+
+  -- 2. Provision restricted non-superuser, NOBYPASSRLS runtime role (`erp_app_runtime`)
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'erp_app_runtime') THEN
     CREATE ROLE erp_app_runtime
       LOGIN
@@ -33,14 +48,20 @@ BEGIN
       PASSWORD 'local_dev_runtime_only';
   END IF;
 
-  -- 2. Revoke implicit PUBLIC database/schema creation privileges (least privilege).
-  EXECUTE format('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+  -- 3. Lock down implicit PUBLIC privileges on database and `public` schema
   EXECUTE format('REVOKE ALL ON DATABASE %I FROM PUBLIC', v_db_name);
+  REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
-  -- 3. Grant CONNECT to the runtime role using safely quoted identifier formatting.
-  EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', v_db_name, 'erp_app_runtime');
+  -- 4. Grant migration privileges strictly to `erp_migrator` (database CREATE + public for _prisma_migrations)
+  EXECUTE format('GRANT CONNECT, CREATE, TEMP ON DATABASE %I TO %I', v_db_name, 'erp_migrator');
+  GRANT USAGE, CREATE ON SCHEMA public TO erp_migrator;
 
-  -- 4. Grant TEMP only if needed for complex reporting sorts; no DDL or blanket DML here.
-  EXECUTE format('GRANT TEMP ON DATABASE %I TO %I', v_db_name, 'erp_app_runtime');
+  -- 5. Grant minimal runtime database privileges to `erp_app_runtime` (zero DDL, zero public schema access)
+  EXECUTE format('GRANT CONNECT, TEMP ON DATABASE %I TO %I', v_db_name, 'erp_app_runtime');
+
+  -- 6. Prevent implicit PUBLIC grants on future objects created by `erp_migrator`
+  ALTER DEFAULT PRIVILEGES FOR ROLE erp_migrator REVOKE ALL ON TABLES FROM PUBLIC;
+  ALTER DEFAULT PRIVILEGES FOR ROLE erp_migrator REVOKE ALL ON SEQUENCES FROM PUBLIC;
+  ALTER DEFAULT PRIVILEGES FOR ROLE erp_migrator REVOKE ALL ON FUNCTIONS FROM PUBLIC;
 END
 $$;

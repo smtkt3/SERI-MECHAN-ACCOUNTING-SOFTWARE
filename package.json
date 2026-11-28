@@ -24,6 +24,10 @@
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "test:all": "pnpm test && pnpm test:integration",
     "prisma:validate": "pnpm --filter @erp/database prisma:validate",
+    "prisma:generate": "pnpm --filter @erp/database prisma:generate",
+    "prisma:migrate:deploy": "pnpm --filter @erp/database prisma:migrate:deploy",
+    "prisma:migrate:status": "pnpm --filter @erp/database prisma:migrate:status",
+    "db:seed:dev": "pnpm --filter @erp/database db:seed:dev",
     "clean": "turbo run clean"
   },
   "devDependencies": {

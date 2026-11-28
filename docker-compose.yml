@@ -7,21 +7,21 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: travel_erp_dev
-      POSTGRES_USER: erp_migrator
-      POSTGRES_PASSWORD: local_dev_migrator_only
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local_dev_admin_only
       TZ: UTC
     ports:
-      - '127.0.0.1:${ERP_LOCAL_PG_PORT:-5432}:5432'
+      - '127.0.0.1:${ERP_LOCAL_PG_PORT:-15432}:5432'
     volumes:
       - erp_pg_data:/var/lib/postgresql/data
       - ./infrastructure/docker/postgres/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U erp_migrator -d travel_erp_dev']
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d travel_erp_dev']
       interval: 5s
       timeout: 5s
       retries: 10
 
-  # Optional local Redis for BullMQ worker development (no paid Redis required in Phase 01)
+  # Optional local Redis for BullMQ worker development (no paid Redis required in Phases 01–02)
   # Start with: docker compose --profile redis up -d
   redis:
     image: redis:7-alpine

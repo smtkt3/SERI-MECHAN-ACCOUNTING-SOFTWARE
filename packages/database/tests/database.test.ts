@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import {
   APPROVED_POSTGRES_SCHEMAS,
+  assertSafeLocalDatabaseUrl,
   assertSafeMigrationConnectionUrl,
   createManagedPgPool,
   DATABASE_TIMEOUT_POLICIES,
@@ -10,6 +11,7 @@ import {
   probeDatabaseReadiness,
   UncertainTransactionCommitError,
   withTenantTransaction,
+  type Prisma,
 } from '../src/index';
 
 const TENANT_ID = '550e8400-e29b-41d4-a716-446655440000';
@@ -310,13 +312,47 @@ describe('@erp/database infrastructure, pooling & transaction hardening', () => 
     expect(detailed.detail).toContain('10.20.30.40:6543');
   });
 
-  it('executes Prisma ORM and native SQL on the exact same interactive Prisma transaction with SET LOCAL (MED-09)', async () => {
+  it('blocks local-only seed/reset operations on remote hosts or staging/production environments (Phase 02 Section 24)', () => {
+    expect(() => {
+      assertSafeLocalDatabaseUrl(
+        'postgresql://erp_app_runtime:pw@db.exampleproj.supabase.co:5432/postgres',
+        'development',
+        'db:seed:dev',
+      );
+    }).toThrow(/non-local database host/);
+
+    expect(() => {
+      assertSafeLocalDatabaseUrl(
+        'postgresql://erp_app_runtime:pw@127.0.0.1:15432/travel_erp_dev',
+        'production',
+        'db:seed:dev',
+      );
+    }).toThrow(/production/);
+
+    expect(() => {
+      assertSafeLocalDatabaseUrl(
+        'postgresql://erp_app_runtime:pw@127.0.0.1:15432/travel_erp_dev',
+        'staging',
+        'db:seed:dev',
+      );
+    }).toThrow(/staging/);
+
+    expect(() => {
+      assertSafeLocalDatabaseUrl(
+        'postgresql://erp_app_runtime:pw@127.0.0.1:15432/travel_erp_dev',
+        'development',
+        'db:seed:dev',
+      );
+    }).not.toThrow();
+  });
+
+  it('executes Prisma ORM and native SQL on the exact same interactive Prisma transaction using tagged Prisma.sql (Phase 02 Section 19)', async () => {
     expect(APPROVED_POSTGRES_SCHEMAS).toHaveLength(12);
 
-    const calls: { sql: string; values: unknown[] }[] = [];
+    const calls: { sql: string; values: readonly unknown[] }[] = [];
     const fakeTx = {
-      $executeRawUnsafe: vi.fn(async (sql: string, ...values: unknown[]) => {
-        calls.push({ sql, values });
+      $executeRaw: vi.fn(async (query: Prisma.Sql) => {
+        calls.push({ sql: query.sql, values: query.values });
         return 1;
       }),
       marker: 'same-interactive-tx',

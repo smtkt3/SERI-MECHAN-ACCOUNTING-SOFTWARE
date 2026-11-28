@@ -68,12 +68,12 @@ jobs:
         image: postgres:17-alpine
         env:
           POSTGRES_DB: travel_erp_test
-          POSTGRES_USER: erp_migrator
-          POSTGRES_PASSWORD: ci_disposable_password
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_disposable_admin_password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U erp_migrator -d travel_erp_test"
+          --health-cmd "pg_isready -U postgres -d travel_erp_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -98,15 +98,20 @@ jobs:
       - name: Build workspace
         run: pnpm build
 
-      - name: Verify local PostgreSQL role bootstrap SQL (init-roles.sql)
+      - name: Verify local PostgreSQL 3-role bootstrap SQL (init-roles.sql)
         env:
-          PGPASSWORD: ci_disposable_password
-        run: psql -h localhost -U erp_migrator -d travel_erp_test -v ON_ERROR_STOP=1 -f infrastructure/docker/postgres/init-roles.sql
+          PGPASSWORD: ci_disposable_admin_password
+        run: psql -h localhost -U postgres -d travel_erp_test -v ON_ERROR_STOP=1 -f infrastructure/docker/postgres/init-roles.sql
 
-      - name: Run real PostgreSQL integration tests
+      - name: Apply Prisma migrations strictly as non-superuser erp_migrator
+        env:
+          DIRECT_DATABASE_URL: postgresql://erp_migrator:local_dev_migrator_only@localhost:5432/travel_erp_test
+        run: pnpm --filter @erp/database prisma:migrate:deploy
+
+      - name: Run real PostgreSQL integration, RLS & migration tests
         env:
           NODE_ENV: test
-          TEST_DATABASE_URL: postgresql://erp_migrator:ci_disposable_password@localhost:5432/travel_erp_test
+          TEST_DATABASE_URL: postgresql://postgres:ci_disposable_admin_password@localhost:5432/travel_erp_test
         run: pnpm test:integration
 
   docker-build-verify:

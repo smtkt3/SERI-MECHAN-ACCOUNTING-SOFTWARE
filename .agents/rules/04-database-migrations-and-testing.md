@@ -7,17 +7,18 @@ Applies to Prisma schemas, SQL queries, migrations, CI pipelines, and test suite
 All tables live inside **one physical Supabase PostgreSQL database** organised into 12 logical schemas declared via Prisma 7 GA `multiSchema`:
 `platform`, `accounting`, `travel`, `airlines`, `finance`, `business`, `assets`, `compliance`, `audit`, `integration`, `reporting`, `config`.
 
-1. **Single Authoritative Schema & Ownership:** `packages/database/prisma/` owns all 12 schemas and migrations (run as `erp_migrator`). Local Docker bootstrap (`init-roles.sql`) provisions only `erp_app_runtime` (`NOBYPASSRLS`) and never creates competing schemas.
-2. **Least-Privilege Schema Access:** Never grant unrestricted `INSERT, UPDATE, DELETE` across all schemas. `audit` tables grant runtime `SELECT, INSERT` only; posted `accounting` ledger tables prohibit `DELETE` and block `UPDATE` via immutability triggers. Never modify Supabase `auth` or `storage` schemas; never expose the 12 schemas to Supabase PostgREST `anon` or `authenticated` roles.
-3. **Credential, Pooling & Timeout Separation:** Runtime uses `DATABASE_URL` (Supavisor Transaction Pooler `:6543`, `erp_app_runtime`, bounded statement/query timeouts, mandatory `pool.on('error')`). Migrations use `DIRECT_DATABASE_URL` (`:5432` Direct/Session, strictly rejecting `:6543`, configured in `prisma.config.ts`).
-4. **Unified Transaction Boundary & Uncertain Commits:** Combined Prisma ORM + native SQL operations MUST execute inside the same Prisma interactive transaction (`executeUnifiedPrismaTenantTransaction`) with `SET LOCAL` tenant context. Never acquire a separate `pg.PoolClient` outside an active Prisma transaction while claiming atomicity. Never blindly auto-retry an `UncertainTransactionCommitError` without idempotency reconciliation.
-5. **Forbidden Commands:**
+1. **Single Authoritative Multi-File Schema & 3-Role Ownership:** `packages/database/prisma/` (`schema.prisma` + `models/*.prisma`) owns all 12 schemas and migrations, executed strictly by restricted non-superuser `erp_migrator` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`). Bootstrap admin (`postgres`) runs `init-roles.sql` only; never create empty future `.prisma` files.
+2. **UUIDv7 Keys, Composite FKs & Fail-Closed RLS:** Use `UUID` primary keys (`@default(uuid(7))`, zero PG extensions, never business document numbers), composite ownership FKs (`(tenant_id, company_id) -> platform.companies(tenant_id, id)` with `ON DELETE RESTRICT`), and `ENABLE + FORCE ROW LEVEL SECURITY` via `SECURITY INVOKER` helpers (`platform.current_tenant_id()`, `platform.matches_optional_company_scope(uuid)`) that fail closed on missing/empty/malformed context.
+3. **Least-Privilege Schema Access:** Never grant unrestricted `INSERT, UPDATE, DELETE` across all schemas. `erp_app_runtime` has zero DDL and zero `public._prisma_migrations` access; `audit` tables grant runtime `SELECT, INSERT` only; posted `accounting` ledger tables prohibit `DELETE` and block `UPDATE` via immutability triggers. Never modify Supabase `auth`/`storage` schemas or expose the 12 schemas to `anon`/`authenticated`.
+4. **Credential, Pooling, Shadow & Timeout Separation:** Runtime uses `DATABASE_URL` (`erp_app_runtime`, Supavisor `:6543`, bounded timeouts, mandatory `pool.on('error')`). Migrations use `DIRECT_DATABASE_URL` (`erp_migrator`, `:5432`, strictly rejecting `:6543`). Optional `SHADOW_DATABASE_URL` is strictly local-only (never Supabase).
+5. **Unified Transaction Boundary, Parameterised SQL & Uncertain Commits:** Combined Prisma ORM + native SQL operations MUST execute inside one interactive Prisma transaction via `executeUnifiedPrismaTenantTransaction` using parameterised `Prisma.sql` (`$executeRawUnsafe` prohibited for untrusted inputs). Never acquire a separate `pg.PoolClient` outside an active Prisma transaction while claiming atomicity. Never blindly auto-retry an `UncertainTransactionCommitError` without idempotency reconciliation.
+6. **Forbidden Commands:**
    - Never run `prisma db push` against staging or production.
    - Never run `prisma migrate reset` against any shared or remote database.
+   - Never run `db:seed:dev` against staging/production or any non-local database host.
    - Never auto-run migrations inside API/worker startup (`main.ts`).
    - Never disable TLS certificate verification (`sslmode=no-verify`, `sslmode=disable`, `rejectUnauthorized: false`) for any non-local database.
    - Never connect to remote/production Supabase projects without explicit user authorisation.
-6. **Parameterised SQL Only:** Native PostgreSQL SQL MUST use positional parameters (`$1`, `$2`) or Prisma tagged `Prisma.sql`.
 
 ## Testing & Verification Discipline
 

@@ -173,6 +173,7 @@ export const rawEnvSchema = z
 
     DATABASE_URL: postgresUrlSchema,
     DIRECT_DATABASE_URL: postgresUrlSchema,
+    SHADOW_DATABASE_URL: postgresUrlSchema,
     DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
     DATABASE_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(5_000),
     DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(15_000),
@@ -259,6 +260,27 @@ export const rawEnvSchema = z
           code: 'custom',
           path: [key],
           message: `${key} must not disable TLS certificate verification for non-local databases.`,
+        });
+      }
+    }
+
+    if (env.SHADOW_DATABASE_URL) {
+      if (!isLocalPostgresHost(env.SHADOW_DATABASE_URL)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SHADOW_DATABASE_URL'],
+          message:
+            'SHADOW_DATABASE_URL must target a disposable local PostgreSQL host only. Never point Prisma shadow database at remote Supabase environments.',
+        });
+      }
+      if (
+        /sslmode=(disable|no-verify)/i.test(env.SHADOW_DATABASE_URL) &&
+        !isLocalPostgresHost(env.SHADOW_DATABASE_URL)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SHADOW_DATABASE_URL'],
+          message: 'SHADOW_DATABASE_URL must not disable TLS for non-local databases.',
         });
       }
     }

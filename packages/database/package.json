@@ -21,6 +21,9 @@
     "test": "vitest run",
     "prisma:validate": "prisma validate --config ./prisma.config.ts",
     "prisma:generate": "prisma generate --config ./prisma.config.ts",
+    "prisma:migrate:deploy": "prisma migrate deploy --config ./prisma.config.ts",
+    "prisma:migrate:status": "prisma migrate status --config ./prisma.config.ts",
+    "db:seed:dev": "node dist/seed/dev-seed.js",
     "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\""
   },
   "dependencies": {

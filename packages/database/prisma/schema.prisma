@@ -1,19 +1,21 @@
 // =============================================================================
-// Enterprise Travel Accounting ERP — Authoritative Prisma Schema (Phase 01B Baseline)
+// Enterprise Travel Accounting ERP — Authoritative Prisma Schema (Phase 02)
 // =============================================================================
-// GOVERNANCE RULES (ADR-003, ADR-005, ADR-009, ADR-015):
-// 1. Single authoritative schema & migration history for the entire monorepo.
+// GOVERNANCE RULES (ADR-003, ADR-005, ADR-009, ADR-015, Phase 02):
+// 1. Single authoritative multi-file Prisma schema folder (`prisma/`) and one
+//    controlled migration history (`prisma/migrations/`) for the entire monorepo.
 // 2. Uses Prisma 7 GA multi-schema support (`schemas = [...]`) across the 12
-//    approved logical PostgreSQL schemas within one physical PostgreSQL database.
-// 3. All 12 schemas live outside Supabase's default `public` PostgREST schema
+//    approved logical PostgreSQL schemas within ONE physical PostgreSQL database.
+// 3. Domain models live in `prisma/models/<domain>.prisma` ONLY when implemented:
+//    - Phase 02: `models/platform.prisma` (Tenant, Company, Branch)
+//    - Phase 03+: IAM, Approvals, Documents, Financial Config, Accounting Engine, etc.
+// 4. All 12 schemas live outside Supabase's default `public` PostgREST schema
 //    and MUST NOT be exposed to `anon` or `authenticated` Data API roles.
-// 4. Supabase-managed `auth` and `storage` schemas are NEVER modified here.
-// 5. Phase 01B establishes schema namespace configuration ONLY — business, IAM,
-//    and double-entry ledger models are intentionally deferred to Phase 02+.
+// 5. Supabase-managed `auth`, `storage`, and `realtime` schemas are NEVER modified.
 // 6. Connection URLs are configured outside this file:
-//    - Migrations: `prisma.config.ts` -> DIRECT_DATABASE_URL (port 5432)
-//    - Runtime:    `@prisma/adapter-pg` + `pg.Pool` -> DATABASE_URL (Supavisor :6543)
-// 7. NEVER apply migrations to remote/production Supabase instances without explicit approval.
+//    - Migrations: `prisma.config.ts` -> DIRECT_DATABASE_URL (port 5432, erp_migrator)
+//    - Runtime:    `@prisma/adapter-pg` + `pg.Pool` -> DATABASE_URL (erp_app_runtime)
+// 7. NEVER apply migrations to remote/production Supabase instances without approval.
 // =============================================================================
 
 generator client {

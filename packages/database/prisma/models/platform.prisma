@@ -1,0 +1,100 @@
+// =============================================================================
+// Platform Schema — Phase 02 Initial Multi-Tenant Hierarchy Models
+// =============================================================================
+// Ownership: Module 02 (Tenants), Module 03 (Companies), Module 04 (Branches)
+// Scope: Minimal persistence foundation required to verify multi-tenant
+//        composite ownership foreign keys, fail-closed RLS, and unified
+//        Prisma 7 + native SQL transaction atomicity.
+// Deferred to Phase 03: User profiles, Supabase identity links, memberships,
+//        departments, RBAC roles/permissions, approvals, and document metadata.
+// =============================================================================
+
+enum TenantStatus {
+  active
+  suspended
+  inactive
+
+  @@map("tenant_status")
+  @@schema("platform")
+}
+
+enum CompanyStatus {
+  active
+  suspended
+  inactive
+
+  @@map("company_status")
+  @@schema("platform")
+}
+
+enum BranchStatus {
+  active
+  inactive
+
+  @@map("branch_status")
+  @@schema("platform")
+}
+
+model Tenant {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  code            String       @unique(map: "uq_tenants_code") @db.VarChar(64)
+  name            String       @db.VarChar(200)
+  status          TenantStatus @default(active)
+  defaultTimezone String       @default("Asia/Kuala_Lumpur") @map("default_timezone") @db.VarChar(64)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version         Int          @default(1)
+
+  companies Company[]
+  branches  Branch[]
+
+  @@index([status], map: "idx_tenants_status")
+  @@map("tenants")
+  @@schema("platform")
+}
+
+model Company {
+  id                 String        @id @default(uuid(7)) @db.Uuid
+  tenantId           String        @map("tenant_id") @db.Uuid
+  code               String        @db.VarChar(64)
+  legalName          String        @map("legal_name") @db.VarChar(250)
+  registrationNumber String?       @map("registration_number") @db.VarChar(64)
+  baseCurrency       String        @default("MYR") @map("base_currency") @db.Char(3)
+  timezone           String        @default("Asia/Kuala_Lumpur") @db.VarChar(64)
+  status             CompanyStatus @default(active)
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version            Int           @default(1)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_companies_tenant")
+  branches Branch[]
+
+  // Composite ownership uniqueness target for all company-scoped child FKs
+  @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
+  @@unique([tenantId, code], map: "uq_companies_tenant_code")
+  @@index([tenantId, status], map: "idx_companies_tenant_status")
+  @@map("companies")
+  @@schema("platform")
+}
+
+model Branch {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  tenantId  String       @map("tenant_id") @db.Uuid
+  companyId String       @map("company_id") @db.Uuid
+  code      String       @db.VarChar(64)
+  name      String       @db.VarChar(200)
+  status    BranchStatus @default(active)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version   Int          @default(1)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branches_tenant")
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branches_tenant_company")
+
+  // Composite ownership uniqueness target for future branch-scoped child FKs
+  @@unique([tenantId, companyId, id], map: "uq_branches_tenant_company_id")
+  @@unique([tenantId, companyId, code], map: "uq_branches_tenant_company_code")
+  @@index([tenantId, companyId, status], map: "idx_branches_tenant_company_status")
+  @@map("branches")
+  @@schema("platform")
+}
