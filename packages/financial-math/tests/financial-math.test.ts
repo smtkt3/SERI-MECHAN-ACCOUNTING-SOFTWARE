@@ -1,20 +1,26 @@
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import {
+  addFinancialDecimals,
   assertFitsCurrencyMinorUnits,
+  calculateChainedLineAmount,
   calculateReciprocalRate,
   compareDecimals,
   convertAmountWithExchangeRate,
   decimalsEqual,
+  divideFinancialDecimals,
   FINANCIAL_PRECISION_SPECS,
+  FINANCIAL_WORKING_PRECISION,
   FinancialMathError,
   isDecimalPositive,
   isDecimalZero,
+  multiplyFinancialDecimals,
   parseFinancialDecimal,
   parsePositiveExchangeRate,
   roundDecimal,
   roundToCurrencyMinorUnits,
   SAME_CURRENCY_EXCHANGE_RATE,
+  subtractFinancialDecimals,
 } from '../src/index';
 
 describe('@erp/financial-math — Exact Decimal & Financial Mathematics Foundation (Section 13)', () => {
@@ -154,5 +160,56 @@ describe('@erp/financial-math — Exact Decimal & Financial Mathematics Foundati
     expect(FINANCIAL_PRECISION_SPECS.EXCHANGE_RATE).toMatchObject({ precision: 20, scale: 10 });
     expect(FINANCIAL_PRECISION_SPECS.QUANTITY).toMatchObject({ precision: 18, scale: 6 });
     expect(FINANCIAL_PRECISION_SPECS.RATE_FRACTION).toMatchObject({ precision: 10, scale: 6 });
+    expect(FINANCIAL_WORKING_PRECISION).toBe(80);
+  });
+
+  it('preserves 80-digit exact intermediate precision for maximum operands, chained calculations, and repeating decimals (Phase 04A Section 4)', () => {
+    // 1. Max MONEY (20 digits) * Max EXCHANGE_RATE (20 digits) = exact 40 significant digits (34 digits would have truncated!)
+    const maxProduct = multiplyFinancialDecimals(
+      '9999999999999999.9999',
+      '9999999999.9999999999',
+      'MONEY',
+      'EXCHANGE_RATE',
+    );
+    expect(maxProduct.toFixed()).toBe('99999999999999999998000000.00000000000001');
+
+    // 2. Chained 4-operand exact product: QUANTITY * UNIT_PRICE * (1 + RATE_FRACTION) * EXCHANGE_RATE
+    //    No premature intermediate rounding before final currency minor-unit boundary
+    const chained = calculateChainedLineAmount({
+      quantity: '123.456789',
+      unitPrice: '9876.543211',
+      rateFraction: '0.080000',
+      exchangeRate: '4.4725123456',
+      targetMinorUnitScale: 2,
+      roundingMode: 'half_up',
+    });
+    expect(chained.unroundedAmount).toBe('5889728.138810055545313436257792');
+    expect(chained.roundedAmount).toBe('5889728.14');
+
+    // 3. Repeating decimal division (100 / 3 * 3) stays accurate across 80 working digits
+    const oneThird = divideFinancialDecimals('100.00', '3', 'MONEY', 'EXCHANGE_RATE');
+    const restored = multiplyFinancialDecimals(oneThird, '3', 'MONEY', 'EXCHANGE_RATE');
+    expect(roundDecimal(restored, 2, 'half_up')).toBe('100.00');
+    expect(roundDecimal(restored, 4, 'half_even')).toBe('100.0000');
+
+    // 4. Addition & subtraction remain exact with zero float drift (0.1 + 0.2 === 0.3)
+    const sum = addFinancialDecimals('0.10', '0.20', 'MONEY');
+    expect(sum.toFixed(2)).toBe('0.30');
+    const diff = subtractFinancialDecimals('1000000000000.0001', '0.0001', 'MONEY');
+    expect(diff.toFixed(4)).toBe('1000000000000.0000');
+
+    // 5. Division by zero and PostgreSQL MONEY overflow on final output are explicitly rejected
+    expect(() => divideFinancialDecimals('100.00', '0', 'MONEY', 'MONEY')).toThrow(
+      /DIVISION_BY_ZERO|prohibited/i,
+    );
+    expect(() =>
+      convertAmountWithExchangeRate({
+        amount: '9999999999999999.9999',
+        sourceCurrency: 'USD',
+        targetCurrency: 'MYR',
+        exchangeRate: '10.0000000000',
+        targetMinorUnitScale: 2,
+      }),
+    ).toThrow(/DECIMAL_PRECISION_OVERFLOW|integer digits/i);
   });
 });

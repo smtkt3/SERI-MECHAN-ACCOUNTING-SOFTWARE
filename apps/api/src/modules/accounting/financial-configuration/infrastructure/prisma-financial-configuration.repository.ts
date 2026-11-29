@@ -177,6 +177,7 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
         professionalApprovalStatus: 'unapproved',
         professionalApprovalRef: null,
         effectiveFrom: null,
+        policyPayload: {},
         currentPolicyVersion: 1,
         approvedByUserId: null,
         approvedAt: null,
@@ -207,6 +208,12 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
       professionalApprovalStatus: profile.professionalApprovalStatus,
       professionalApprovalRef: profile.professionalApprovalRef,
       effectiveFrom: profile.effectiveFrom ? toIsoDateString(profile.effectiveFrom) : null,
+      policyPayload:
+        profile.policyPayload &&
+        typeof profile.policyPayload === 'object' &&
+        !Array.isArray(profile.policyPayload)
+          ? profile.policyPayload
+          : {},
       currentPolicyVersion: profile.currentPolicyVersion,
       approvedByUserId: profile.approvedByUserId,
       approvedAt: profile.approvedAt ? profile.approvedAt.toISOString() : null,
@@ -281,6 +288,7 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
               effectiveFrom: input.effectiveFrom
                 ? new Date(`${input.effectiveFrom}T00:00:00Z`)
                 : null,
+              policyPayload: (input.policyPayload ?? {}) as Prisma.InputJsonValue,
               configurationStatus: 'draft',
               professionalApprovalStatus: 'unapproved',
               createdByUserId: ctx.actorUserId,
@@ -402,6 +410,10 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
                   ? new Date(`${input.effectiveFrom}T00:00:00Z`)
                   : null
                 : existing.effectiveFrom,
+            policyPayload:
+              input.policyPayload !== undefined
+                ? (input.policyPayload as Prisma.InputJsonValue)
+                : ((existing.policyPayload ?? {}) as Prisma.InputJsonValue),
             // Any material edit resets approval status back to draft until re-approved
             configurationStatus: 'draft',
             professionalApprovalStatus: 'unapproved',
@@ -454,6 +466,11 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
   ): Promise<CompanyFinancialProfileDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        // Lock financial profile row (`FOR UPDATE`) to serialize concurrent policy submissions
+        await tx.$executeRaw(
+          Prisma.sql`SELECT id FROM config.company_financial_profiles WHERE tenant_id = ${ctx.tenantId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`,
+        );
+
         const company = await tx.company.findFirst({
           where: { tenantId: ctx.tenantId, id: ctx.companyId },
           select: { baseCurrency: true },
@@ -507,6 +524,7 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
             monetaryRoundingMode: profile.monetaryRoundingMode,
             fxRatePolicy: profile.fxRatePolicy,
             principalVsAgentPolicy: profile.principalVsAgentPolicy,
+            policyPayload: profile.policyPayload ?? {},
             changeReason: input.changeReason,
             createdByUserId: ctx.actorUserId,
           },
@@ -555,6 +573,11 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
   ): Promise<CompanyFinancialProfileDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        // Lock profile row (`FOR UPDATE`) to serialize concurrent approvals & prevent dual-approved versions
+        await tx.$executeRaw(
+          Prisma.sql`SELECT id FROM config.company_financial_profiles WHERE tenant_id = ${ctx.tenantId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`,
+        );
+
         const profile = await tx.companyFinancialProfile.findFirst({
           where: { tenantId: ctx.tenantId, companyId: ctx.companyId },
         });
@@ -613,7 +636,7 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
           });
         }
 
-        // Supersede any previously approved policy version cleanly
+        // Supersede any previously approved policy version with strictly non-overlapping effective dates
         const priorApproved = await tx.accountingPolicyVersion.findMany({
           where: {
             tenantId: ctx.tenantId,
@@ -622,11 +645,22 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
           },
         });
         for (const prev of priorApproved) {
+          const prevStartIso = toIsoDateString(prev.effectiveFrom);
+          const nextStartIso = toIsoDateString(pendingVersion.effectiveFrom);
+          if (nextStartIso <= prevStartIso) {
+            throw new DomainRuleViolationError({
+              statusCode: 422,
+              slug: 'policy-effective-date-overlap',
+              code: 'POLICY_EFFECTIVE_DATE_MUST_ADVANCE',
+              message: `Superseding policy version effectiveFrom (${nextStartIso}) must be strictly later than currently approved version effectiveFrom (${prevStartIso}).`,
+            });
+          }
+          const supersededEndDate = new Date(pendingVersion.effectiveFrom.getTime() - 86_400_000);
           await tx.accountingPolicyVersion.update({
             where: { id: prev.id },
             data: {
               status: 'superseded',
-              effectiveTo: pendingVersion.effectiveFrom,
+              effectiveTo: supersededEndDate,
             },
           });
         }

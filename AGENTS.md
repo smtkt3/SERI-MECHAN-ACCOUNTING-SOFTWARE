@@ -8,6 +8,13 @@
 
 ## 1. Mandatory Pre-Work Protocol
 
+For every session, start with the [current development status](docs/architecture/current-development-status.md) and the [approved roadmap and 30-prompt crosswalk](docs/architecture/phase-01-implementation-plan.md#4-approved-multi-phase-roadmap-authoritative-sequence). Read the applicable Antigravity workspace rules even when the agent does not discover them automatically:
+
+- [Architecture and stack](.agents/rules/01-architecture-and-stack.md)
+- [Financial integrity and accounting](.agents/rules/02-financial-integrity-and-accounting.md)
+- [Security and multi-tenancy](.agents/rules/03-security-and-multi-tenancy.md)
+- [Database, migrations and testing](.agents/rules/04-database-migrations-and-testing.md)
+
 Before proposing or modifying any code, schema, dependency, or infrastructure file, every AI session MUST:
 
 1. Read this `AGENTS.md` and relevant modular rules in `.agents/rules/`.
@@ -68,7 +75,7 @@ Before proposing or modifying any code, schema, dependency, or infrastructure fi
 
 ## 4. Non-Negotiable Financial & Accounting Rules
 
-1. **Monetary Precision:** Never use JS `number` arithmetic (`+`, `-`, `*`, `/`, `parseFloat`, `Number()`) for authoritative money, unit prices, FX rates, tax rates, percentages, or quantities. Use `@erp/financial-math` (isolated `Decimal.clone({ precision: 34 })` from exact strings), PostgreSQL `NUMERIC(p,s)`, and canonical decimal-string API fields (rejecting negative zero and scientific notation).
+1. **Monetary Precision:** Never use JS `number` arithmetic (`+`, `-`, `*`, `/`, `parseFloat`, `Number()`) for authoritative money, unit prices, FX rates, tax rates, percentages, or quantities. Use `@erp/financial-math` (isolated `Decimal.clone` configured by `FINANCIAL_WORKING_PRECISION` at 80 significant digits for calculations from exact strings), PostgreSQL `NUMERIC(p,s)`, and canonical decimal-string API fields (rejecting negative zero and scientific notation).
 2. **Double-Entry Invariant:** Every posted journal MUST balance (`SUM(base_debit) === SUM(base_credit)`) in the legal company's base currency, enforced atomically inside PostgreSQL transactions and database constraints.
 3. **Immutability of Posted Transactions:** Posted journals MUST NEVER be silently edited or deleted. Corrections use linked reversals, adjustment journals, credit notes, or debit notes with full history preserved.
 4. **Period Locking:** Enforced inside the same database transaction as journal posting to prevent close-vs-post race conditions. Backdating requires explicit privilege and audit reason.

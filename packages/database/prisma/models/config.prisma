@@ -197,6 +197,7 @@ model CompanyFinancialProfile {
   professionalApprovalStatus ProfessionalApprovalStatus @default(unapproved) @map("professional_approval_status")
   professionalApprovalRef    String?                    @map("professional_approval_ref") @db.VarChar(150)
   effectiveFrom              DateTime?                  @map("effective_from") @db.Date
+  policyPayload              Json                       @default("{}") @map("policy_payload") @db.JsonB
   currentPolicyVersion       Int                        @default(1) @map("current_policy_version")
   approvedByUserId           String?                    @map("approved_by_user_id") @db.Uuid
   approvedAt                 DateTime?                  @map("approved_at") @db.Timestamptz(6)

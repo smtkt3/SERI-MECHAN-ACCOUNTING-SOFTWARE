@@ -1525,13 +1525,13 @@ describe.runIf(canRun)(
       expect(techReady.professionallyApproved).toBe(false);
       expect(techReady.readyForFuturePosting).toBe(false);
 
-      // Submit v2 & record explicit Chartered Accountant approval -> readyForFuturePosting === true!
+      // Submit v2 (advancing effectiveFrom) & record explicit Chartered Accountant approval -> readyForFuturePosting === true!
       const subV2 = await api.inject({
         method: 'POST',
         url: '/api/v1/accounting/configuration/submit',
         headers: authHeaders(ctrlA1, TENANT_A, COMPANY_A1),
         payload: {
-          effectiveFrom: '2026-07-01',
+          effectiveFrom: '2026-07-02',
           changeReason: 'Submit complete COA & control configuration for CA sign-off',
         },
       });

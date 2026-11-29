@@ -1,15 +1,26 @@
 import Decimal from 'decimal.js';
 
 /**
- * Isolated Decimal constructor (34 significant digits — IEEE 754 decimal128 equivalent).
- * Using `Decimal.clone(...)` prevents ANY third-party or unrelated module calling
- * global `Decimal.set(...)` from silently changing financial precision or rounding.
+ * Isolated Decimal working precision (80 significant digits).
+ *
+ * Mathematical Justification (Phase 04A Section 4 Audit):
+ * - Maximum supported operand precisions:
+ *   QUANTITY (18,6) * UNIT_PRICE (20,6) * EXCHANGE_RATE (20,10) * RATE_FRACTION (10,6)
+ *   can produce exact intermediate products up to 18 + 20 + 20 + 10 = 68 significant digits.
+ * - 34 significant digits (IEEE decimal128) silently truncated max-scale MONEY (20) * FX (20) = 40-digit
+ *   intermediate products before the explicit rounding boundary.
+ * - 80 significant digits preserves 100% exact intermediate multiplication across all 4 operand classes
+ *   plus 12 guard digits for repeating decimal division (e.g., 1/3, 1/7) with zero premature rounding.
+ * - Using `Decimal.clone(...)` prevents ANY third-party module calling global `Decimal.set(...)`
+ *   from mutating financial precision or rounding behaviour.
  */
+export const FINANCIAL_WORKING_PRECISION = 80;
+
 const FinancialDecimalBase = Decimal.clone({
-  precision: 34,
+  precision: FINANCIAL_WORKING_PRECISION,
   rounding: Decimal.ROUND_HALF_UP,
-  toExpNeg: -30,
-  toExpPos: 30,
+  toExpNeg: -60,
+  toExpPos: 60,
   minE: -9e15,
   maxE: 9e15,
 });
@@ -117,7 +128,7 @@ function getSpec(
 /**
  * Strictly parses an exact decimal string against a PostgreSQL-aligned `NUMERIC(p, s)` spec.
  * - Rejects non-string inputs (blocks JS numbers at runtime as well as compile time).
- * - Rejects scientific notation, NaN, Infinity, whitespace-only, leading/trailing spaces, plus signs.
+ * - Rejects scientific notation, NaN, Infinity, whitespace, leading/trailing spaces, plus signs.
  * - Rejects negative zero ("-0", "-0.00").
  * - Rejects integer overflow (> p - s integer digits) and excessive fractional scale (> s fractional digits)
  *   so inputs are NEVER silently rounded by PostgreSQL.
@@ -146,7 +157,6 @@ export function parseFinancialDecimal(
   const rawIntPart = match[2] ?? '';
   const rawFracPart = match[3] ?? '';
 
-  // Reject uncanonical leading zeros such as "0012.34"
   if (rawIntPart.length > 1 && rawIntPart.startsWith('0')) {
     throw new FinancialMathError(
       'NON_CANONICAL_LEADING_ZEROS',
@@ -215,6 +225,7 @@ export function formatFixedDecimal(value: FinancialDecimalValue, scale: number):
 
 /**
  * Rounds a parsed decimal string or FinancialDecimalValue at an explicit accounting boundary.
+ * Supports unrounded intermediate strings up to 80 total digits (40 integer + 40 fractional).
  */
 export function roundDecimal(
   input: string | FinancialDecimalValue,
@@ -231,9 +242,9 @@ export function roundDecimal(
     typeof input === 'string'
       ? parseFinancialDecimal(input, {
           name: 'ROUNDING_INPUT',
-          precision: 34,
-          scale: 16,
-          maxIntegerDigits: 18,
+          precision: FINANCIAL_WORKING_PRECISION,
+          scale: 40,
+          maxIntegerDigits: 40,
           allowNegative: true,
           allowZero: true,
         })
@@ -241,6 +252,116 @@ export function roundDecimal(
 
   const rounded = dec.toDecimalPlaces(scale, toDecimalRoundingMode(roundingMode));
   return formatFixedDecimal(rounded, scale);
+}
+
+/**
+ * Exact intermediate arithmetic helpers operating at full 80-digit working precision
+ * without silent premature rounding. Callers apply `roundDecimal` / `roundToCurrencyMinorUnits`
+ * strictly at approved accounting boundaries.
+ */
+export function addFinancialDecimals(
+  left: string | FinancialDecimalValue,
+  right: string | FinancialDecimalValue,
+  profile: FinancialPrecisionProfile = 'MONEY',
+): FinancialDecimalValue {
+  const a = typeof left === 'string' ? parseFinancialDecimal(left, profile) : left;
+  const b = typeof right === 'string' ? parseFinancialDecimal(right, profile) : right;
+  return a.plus(b);
+}
+
+export function subtractFinancialDecimals(
+  left: string | FinancialDecimalValue,
+  right: string | FinancialDecimalValue,
+  profile: FinancialPrecisionProfile = 'MONEY',
+): FinancialDecimalValue {
+  const a = typeof left === 'string' ? parseFinancialDecimal(left, profile) : left;
+  const b = typeof right === 'string' ? parseFinancialDecimal(right, profile) : right;
+  return a.minus(b);
+}
+
+export function multiplyFinancialDecimals(
+  left: string | FinancialDecimalValue,
+  right: string | FinancialDecimalValue,
+  leftProfile: FinancialPrecisionProfile = 'MONEY',
+  rightProfile: FinancialPrecisionProfile = 'EXCHANGE_RATE',
+): FinancialDecimalValue {
+  const a = typeof left === 'string' ? parseFinancialDecimal(left, leftProfile) : left;
+  const b = typeof right === 'string' ? parseFinancialDecimal(right, rightProfile) : right;
+  return a.times(b);
+}
+
+export function divideFinancialDecimals(
+  numerator: string | FinancialDecimalValue,
+  denominator: string | FinancialDecimalValue,
+  numeratorProfile: FinancialPrecisionProfile = 'MONEY',
+  denominatorProfile: FinancialPrecisionProfile = 'EXCHANGE_RATE',
+): FinancialDecimalValue {
+  const a =
+    typeof numerator === 'string' ? parseFinancialDecimal(numerator, numeratorProfile) : numerator;
+  const b =
+    typeof denominator === 'string'
+      ? parseFinancialDecimal(denominator, denominatorProfile)
+      : denominator;
+
+  if (b.isZero()) {
+    throw new FinancialMathError(
+      'DIVISION_BY_ZERO',
+      'Financial decimal division by zero is prohibited.',
+    );
+  }
+  return a.dividedBy(b);
+}
+
+/**
+ * Evaluates a chained financial line calculation (`quantity * unitPrice * (1 + rateFraction) * exchangeRate`)
+ * at full 80-digit working precision, rounding ONLY ONCE at the target currency minor-unit boundary
+ * and validating final PostgreSQL `NUMERIC(20,4)` storage safety.
+ */
+export function calculateChainedLineAmount(params: {
+  readonly quantity: string;
+  readonly unitPrice: string;
+  readonly rateFraction?: string;
+  readonly exchangeRate?: string;
+  readonly targetMinorUnitScale: number;
+  readonly roundingMode: MonetaryRoundingMode;
+}): {
+  readonly roundedAmount: string;
+  readonly unroundedAmount: string;
+} {
+  if (
+    !Number.isInteger(params.targetMinorUnitScale) ||
+    params.targetMinorUnitScale < 0 ||
+    params.targetMinorUnitScale > 4
+  ) {
+    throw new FinancialMathError(
+      'INVALID_CURRENCY_MINOR_UNIT',
+      `Currency minor unit scale must be between 0 and 4; received ${String(params.targetMinorUnitScale)}.`,
+    );
+  }
+
+  let acc = parseFinancialDecimal(params.quantity, 'QUANTITY').times(
+    parseFinancialDecimal(params.unitPrice, 'UNIT_PRICE'),
+  );
+
+  if (params.rateFraction !== undefined) {
+    const factor = new FinancialDecimalBase('1').plus(
+      parseFinancialDecimal(params.rateFraction, 'RATE_FRACTION'),
+    );
+    acc = acc.times(factor);
+  }
+
+  if (params.exchangeRate !== undefined) {
+    acc = acc.times(parseFinancialDecimal(params.exchangeRate, 'EXCHANGE_RATE'));
+  }
+
+  const rounded = roundDecimal(acc, params.targetMinorUnitScale, params.roundingMode);
+  // Guarantee final storage fit for PostgreSQL NUMERIC(20,4)
+  parseFinancialDecimal(rounded, 'MONEY');
+
+  return {
+    roundedAmount: rounded,
+    unroundedAmount: acc.toFixed(),
+  };
 }
 
 /**
@@ -333,7 +454,7 @@ export function parsePositiveExchangeRate(rate: string): string {
 
 /**
  * Computes the controlled reciprocal of a strictly positive exchange rate (`1 / rate`)
- * using 34-digit intermediate precision and rounds explicitly to `scale` (default 10, `NUMERIC(20,10)`).
+ * using 80-digit intermediate precision and rounds explicitly to `scale` (default 10, `NUMERIC(20,10)`).
  * Explicitly guards against underflow to zero or integer overflow (> 10 integer digits).
  */
 export function calculateReciprocalRate(
@@ -360,7 +481,6 @@ export function calculateReciprocalRate(
   }
 
   const formatted = formatFixedDecimal(reciprocal, scale);
-  // Re-validate against EXCHANGE_RATE bounds to guarantee PostgreSQL NUMERIC(20,10) safety
   parseFinancialDecimal(formatted, 'EXCHANGE_RATE');
   return formatted;
 }

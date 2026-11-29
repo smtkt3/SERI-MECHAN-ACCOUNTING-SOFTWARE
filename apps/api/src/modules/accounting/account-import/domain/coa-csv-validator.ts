@@ -58,6 +58,7 @@ export interface NormalizedCoaImportRow {
 
 export interface CoaCsvValidationReport {
   readonly valid: boolean;
+  readonly validationDigest?: string;
   readonly totalRows: number;
   readonly validRowCount: number;
   readonly invalidRowCount: number;

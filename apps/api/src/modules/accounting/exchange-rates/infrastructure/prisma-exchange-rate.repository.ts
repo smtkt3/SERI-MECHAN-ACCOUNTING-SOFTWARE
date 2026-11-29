@@ -332,7 +332,11 @@ export class PrismaExchangeRateRepository implements ExchangeRateRepositoryPort 
       const [profile, targetCurrency] = await Promise.all([
         tx.companyFinancialProfile.findFirst({
           where: { tenantId: ctx.tenantId, companyId: ctx.companyId },
-          select: { monetaryRoundingMode: true },
+          select: {
+            monetaryRoundingMode: true,
+            configurationStatus: true,
+            currentPolicyVersion: true,
+          },
         }),
         tx.currency.findFirst({
           where: { code: query.targetCurrencyCode, status: 'active' },
@@ -350,6 +354,8 @@ export class PrismaExchangeRateRepository implements ExchangeRateRepositoryPort 
       }
 
       const roundingMode = profile?.monetaryRoundingMode ?? 'half_up';
+      const approvedPolicyVersion =
+        profile?.configurationStatus === 'approved' ? profile.currentPolicyVersion : null;
 
       // Explicit same-currency rate-of-one policy (Section 12)
       if (query.sourceCurrencyCode === query.targetCurrencyCode) {
@@ -367,6 +373,8 @@ export class PrismaExchangeRateRepository implements ExchangeRateRepositoryPort 
           targetCurrencyCode: query.targetCurrencyCode,
           effectiveDate: query.effectiveDate,
           rateType: query.rateType,
+          exchangeRateId: null,
+          policyVersion: approvedPolicyVersion,
           appliedRate: SAME_CURRENCY_EXCHANGE_RATE,
           usedInverse: false,
           targetMinorUnitScale: targetCurrency.minorUnitScale,
@@ -393,6 +401,7 @@ export class PrismaExchangeRateRepository implements ExchangeRateRepositoryPort 
       let appliedRate: string | null = directRate
         ? parsePositiveExchangeRate(directRate.rate.toFixed(10))
         : null;
+      let resolvedRateId: string | null = directRate ? directRate.id : null;
       let usedInverse = false;
 
       if (!appliedRate && query.allowInverse) {
@@ -414,6 +423,7 @@ export class PrismaExchangeRateRepository implements ExchangeRateRepositoryPort 
             roundingMode,
             10,
           );
+          resolvedRateId = inverseRate.id;
           usedInverse = true;
         }
       }
@@ -442,6 +452,8 @@ export class PrismaExchangeRateRepository implements ExchangeRateRepositoryPort 
         targetCurrencyCode: query.targetCurrencyCode,
         effectiveDate: query.effectiveDate,
         rateType: query.rateType,
+        exchangeRateId: resolvedRateId,
+        policyVersion: approvedPolicyVersion,
         appliedRate: conv.effectiveRate,
         usedInverse,
         targetMinorUnitScale: targetCurrency.minorUnitScale,

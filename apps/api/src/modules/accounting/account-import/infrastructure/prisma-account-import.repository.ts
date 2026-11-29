@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { ImportAccountsCsvRequest } from '@erp/contracts';
+import { Prisma } from '@erp/database';
 import { DomainRuleViolationError } from '../../../../common/errors/domain.exception';
 import { DatabaseLifecycleService } from '../../../../core/database/database-lifecycle.service';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
@@ -60,11 +61,16 @@ export class PrismaAccountImportRepository implements AccountImportRepositoryPor
       );
       const validCurrencies = new Set(currencies.map((c) => c.code.trim()));
 
-      return validateCoaImportCsv({
+      const validationDigest = createHash('sha256').update(input.csvContent, 'utf8').digest('hex');
+      const report = validateCoaImportCsv({
         csvContent: input.csvContent,
         existingAccounts: existingMap,
         validCurrencies,
       });
+      return {
+        ...report,
+        validationDigest,
+      };
     });
   }
 
@@ -72,8 +78,24 @@ export class PrismaAccountImportRepository implements AccountImportRepositoryPor
     ctx: ResolvedCompanyAccountingContext,
     input: ImportAccountsCsvRequest,
   ): Promise<AccountImportConfirmResultDto> {
+    const contentDigest = createHash('sha256').update(input.csvContent, 'utf8').digest('hex');
+    if (input.expectedValidationDigest && input.expectedValidationDigest !== contentDigest) {
+      throw new DomainRuleViolationError({
+        statusCode: 409,
+        slug: 'import-payload-digest-mismatch',
+        code: 'IMPORT_PAYLOAD_DIGEST_MISMATCH',
+        message:
+          'Confirmed CSV content does not match the dry-run validated SHA-256 digest. Re-run validation before confirming.',
+      });
+    }
+
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        // Acquire company COA advisory lock BEFORE re-validating so concurrent imports/edits serialize cleanly
+        await tx.$executeRaw(
+          Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`accounting_coa:${ctx.tenantId}:${ctx.companyId}`}, 0))`,
+        );
+
         const [existing, currencies] = await Promise.all([
           tx.account.findMany({
             where: { tenantId: ctx.tenantId, companyId: ctx.companyId },

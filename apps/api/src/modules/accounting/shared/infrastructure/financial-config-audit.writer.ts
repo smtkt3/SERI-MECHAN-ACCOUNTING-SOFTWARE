@@ -93,18 +93,22 @@ export function rethrowAccountingDbError(error: unknown, fallbackMessage: string
   const rawMsg = error instanceof Error ? error.message : String(error);
   const pgCode = extractPgErrorCode(error);
 
-  if (pgCode === '23P01' || /overlaps an existing/i.test(rawMsg)) {
+  if (pgCode === '23P01' || /POLICY_EFFECTIVE_DATE_OVERLAP|overlaps an existing/i.test(rawMsg)) {
     throw new DomainRuleViolationError({
       statusCode: 409,
       slug: 'date-range-overlap',
-      code: 'DATE_RANGE_OVERLAP',
-      message: 'The supplied date range overlaps an existing financial year or ordinary period.',
+      code: /POLICY_EFFECTIVE_DATE_OVERLAP/i.test(rawMsg)
+        ? 'POLICY_EFFECTIVE_DATE_OVERLAP'
+        : 'DATE_RANGE_OVERLAP',
+      message: /POLICY_EFFECTIVE_DATE_OVERLAP/i.test(rawMsg)
+        ? 'Approved or superseded accounting policy version effective dates cannot overlap.'
+        : 'The supplied date range overlaps an existing financial year or ordinary period.',
     });
   }
 
   if (
     pgCode === '23505' ||
-    /Unique constraint failed|duplicate key|Duplicate active/i.test(rawMsg)
+    /Unique constraint failed|duplicate key|Duplicate active|Only one active approved/i.test(rawMsg)
   ) {
     throw new DomainRuleViolationError({
       statusCode: 409,

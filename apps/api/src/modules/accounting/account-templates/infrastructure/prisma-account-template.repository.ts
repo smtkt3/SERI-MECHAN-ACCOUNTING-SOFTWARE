@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { ApplyAccountTemplateRequest } from '@erp/contracts';
+import { Prisma } from '@erp/database';
 import { DomainRuleViolationError } from '../../../../common/errors/domain.exception';
 import { DatabaseLifecycleService } from '../../../../core/database/database-lifecycle.service';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
@@ -131,6 +133,53 @@ export class PrismaAccountTemplateRepository implements AccountTemplateRepositor
   ): Promise<AccountTemplateApplyResultDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        // Serialize concurrent template applications and COA writes per legal company
+        await tx.$executeRaw(
+          Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`accounting_coa:${ctx.tenantId}:${ctx.companyId}`}, 0))`,
+        );
+
+        const requestHash = createHash('sha256')
+          .update(
+            JSON.stringify({
+              templateId,
+              conflictStrategy: input.conflictStrategy,
+            }),
+          )
+          .digest('hex');
+
+        // Idempotency check BEFORE template lookup so reusing a key with a DIFFERENT template/payload ALWAYS fails 409!
+        const priorApp = await tx.accountTemplateApplication.findFirst({
+          where: { tenantId: ctx.tenantId, companyId: ctx.companyId, idempotencyKey },
+          include: { template: { select: { code: true, templateVersion: true } } },
+        });
+        if (priorApp) {
+          const payloadMatches =
+            priorApp.templateId === templateId &&
+            priorApp.conflictStrategy === input.conflictStrategy &&
+            (priorApp.requestHash === null || priorApp.requestHash === requestHash);
+
+          if (!payloadMatches) {
+            throw new DomainRuleViolationError({
+              statusCode: 409,
+              slug: 'idempotency-key-payload-mismatch',
+              code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH',
+              message:
+                'This Idempotency-Key was already used with a different template or conflictStrategy payload.',
+            });
+          }
+
+          return {
+            applicationId: priorApp.id,
+            templateId: priorApp.templateId,
+            templateCode: priorApp.template.code,
+            templateVersion: priorApp.template.templateVersion,
+            idempotencyKey,
+            replayed: true,
+            createdCount: priorApp.createdCount,
+            skippedCount: priorApp.skippedCount,
+          };
+        }
+
         const template = await tx.accountTemplate.findFirst({
           where: { id: templateId, status: 'active' },
           include: { items: { orderBy: { sortOrder: 'asc' } } },
@@ -142,23 +191,6 @@ export class PrismaAccountTemplateRepository implements AccountTemplateRepositor
             code: 'ACCOUNT_TEMPLATE_NOT_FOUND',
             message: 'Active account template not found.',
           });
-        }
-
-        // Idempotency check: return exact prior application if key already committed for this company
-        const priorApp = await tx.accountTemplateApplication.findFirst({
-          where: { tenantId: ctx.tenantId, companyId: ctx.companyId, idempotencyKey },
-        });
-        if (priorApp) {
-          return {
-            applicationId: priorApp.id,
-            templateId: template.id,
-            templateCode: template.code,
-            templateVersion: template.templateVersion,
-            idempotencyKey,
-            replayed: true,
-            createdCount: priorApp.createdCount,
-            skippedCount: priorApp.skippedCount,
-          };
         }
 
         const existingAccounts = await tx.account.findMany({
@@ -226,6 +258,7 @@ export class PrismaAccountTemplateRepository implements AccountTemplateRepositor
             companyId: ctx.companyId,
             templateId: template.id,
             idempotencyKey,
+            requestHash,
             conflictStrategy: input.conflictStrategy,
             createdCount,
             skippedCount,

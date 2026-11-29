@@ -248,6 +248,26 @@ export class PrismaPlatformRepository implements PlatformRepositoryPort {
         });
       }
 
+      if (input.timezone !== undefined && input.timezone !== existing.timezone) {
+        const financialProfile = await tx.companyFinancialProfile.findFirst({
+          where: { tenantId: scope.tenantId, companyId: existing.id },
+          select: { configurationStatus: true, firstPostingLockedAt: true },
+        });
+        if (
+          financialProfile &&
+          (financialProfile.configurationStatus === 'approved' ||
+            financialProfile.firstPostingLockedAt !== null)
+        ) {
+          throw new DomainRuleViolationError({
+            statusCode: 409,
+            slug: 'company-timezone-locked',
+            code: 'COMPANY_TIMEZONE_LOCKED_BY_FINANCIAL_PROFILE',
+            message:
+              'Company timezone cannot be changed while an approved or posting-locked financial profile is active; re-open financial configuration governance first.',
+          });
+        }
+      }
+
       const updated = await tx.company.update({
         where: { id: existing.id },
         data: {

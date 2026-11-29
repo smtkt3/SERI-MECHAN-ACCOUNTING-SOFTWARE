@@ -37,6 +37,8 @@ export interface ExchangeRateConversionResultDto {
   readonly targetCurrencyCode: string;
   readonly effectiveDate: string;
   readonly rateType: string;
+  readonly exchangeRateId: string | null;
+  readonly policyVersion: number | null;
   readonly appliedRate: string;
   readonly usedInverse: boolean;
   readonly targetMinorUnitScale: number;

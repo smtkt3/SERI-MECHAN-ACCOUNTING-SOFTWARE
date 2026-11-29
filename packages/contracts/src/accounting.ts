@@ -260,12 +260,25 @@ export type SubmitFinancialConfigurationRequest = z.infer<
   typeof SubmitFinancialConfigurationRequestSchema
 >;
 
-export const ApproveFinancialConfigurationRequestSchema = z.object({
-  policyVersionId: z.uuid().optional(),
-  professionalApprovalStatus: ProfessionalApprovalStatusSchema.default('pending_accountant_review'),
-  professionalApprovalRef: z.string().trim().min(3).max(150).nullable().optional(),
-  reason: z.string().trim().min(5).max(500),
-});
+export const ApproveFinancialConfigurationRequestSchema = z
+  .object({
+    policyVersionId: z.uuid().optional(),
+    professionalApprovalStatus: ProfessionalApprovalStatusSchema.default(
+      'pending_accountant_review',
+    ),
+    professionalApprovalRef: z.string().trim().min(3).max(150).nullable().optional(),
+    reason: z.string().trim().min(5).max(500),
+  })
+  .refine(
+    (v) =>
+      v.professionalApprovalStatus !== 'approved' ||
+      (typeof v.professionalApprovalRef === 'string' &&
+        v.professionalApprovalRef.trim().length >= 3),
+    {
+      error:
+        'Recording professionalApprovalStatus="approved" requires a qualified accountant sign-off reference (professionalApprovalRef). Internal approval alone does not constitute professional accounting approval.',
+    },
+  );
 export type ApproveFinancialConfigurationRequest = z.infer<
   typeof ApproveFinancialConfigurationRequestSchema
 >;
@@ -308,6 +321,7 @@ export interface CompanyFinancialProfileDto {
   readonly professionalApprovalStatus: ProfessionalApprovalStatus;
   readonly professionalApprovalRef: string | null;
   readonly effectiveFrom: string | null;
+  readonly policyPayload: Record<string, unknown>;
   readonly currentPolicyVersion: number;
   readonly approvedByUserId: string | null;
   readonly approvedAt: string | null;
@@ -662,6 +676,13 @@ export const ImportAccountsCsvRequestSchema = z.object({
       error: `CSV payload exceeds maximum allowed size (${String(MAX_COA_IMPORT_CSV_BYTES)} bytes).`,
     }),
   conflictStrategy: z.enum(['reject_on_conflict']).default('reject_on_conflict'),
+  expectedValidationDigest: z
+    .string()
+    .regex(
+      /^[a-f0-9]{64}$/,
+      'expectedValidationDigest must be a lowercase 64-char SHA-256 hex digest.',
+    )
+    .optional(),
   reason: z.string().trim().min(5).max(500).default('Chart of Accounts CSV migration import'),
 });
 export type ImportAccountsCsvRequest = z.infer<typeof ImportAccountsCsvRequestSchema>;
