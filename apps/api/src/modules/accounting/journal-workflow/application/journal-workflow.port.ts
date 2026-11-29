@@ -1,5 +1,10 @@
 import type { JournalPostingReceipt, PostingCommandInput } from '@erp/accounting-engine';
-import type { JournalReviewSnapshot, JournalWorkflowSummary, LedgerPage } from '@erp/contracts';
+import type {
+  JournalApprovalContext,
+  JournalReviewSnapshot,
+  JournalWorkflowSummary,
+  LedgerPage,
+} from '@erp/contracts';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 
 export const JOURNAL_WORKFLOW_REPOSITORY = Symbol('JOURNAL_WORKFLOW_REPOSITORY');
@@ -19,6 +24,7 @@ export type WorkflowAction =
 export interface WorkflowPageQuery {
   readonly limit?: number;
   readonly cursor?: string;
+  readonly status?: 'submitted';
 }
 
 export interface WorkflowTransition {
@@ -49,6 +55,10 @@ export interface WorkflowHistoryEvent {
 }
 
 export interface JournalWorkflowRepository {
+  approvalContext(
+    scope: ResolvedCompanyAccountingContext,
+    id: string,
+  ): Promise<JournalApprovalContext | null>;
   mutate(
     scope: ResolvedCompanyAccountingContext,
     action: WorkflowAction,

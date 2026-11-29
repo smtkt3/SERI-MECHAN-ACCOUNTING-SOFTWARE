@@ -234,6 +234,18 @@ export class JournalWorkflowController {
     return this.service.history(ctx, id, query);
   }
 
+  @Get(':id/approval-context')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({
+    summary: 'Read workflow provenance and eligible executor choices for the independent checker',
+  })
+  approvalContext(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(new ZodValidationPipe(journalPathSchema)) { id }: { id: string },
+  ) {
+    return this.service.approvalContext(ctx, id);
+  }
+
   @Get(':id/revisions/:revision')
   @RequirePermission('accounting.ledger.read')
   @ApiOperation({ summary: 'Read an exact historical revision of a manual or reversal draft' })

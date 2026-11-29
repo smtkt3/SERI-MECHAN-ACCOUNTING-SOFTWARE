@@ -110,6 +110,11 @@ export class JournalWorkflowService {
     return this.repository.list(requireJournalCompany(ctx, 'accounting.ledger.read'), page);
   }
 
+  async approvalContext(ctx: AuthenticatedRequestContext, id: string) {
+    const scope = requireJournalCompany(ctx, 'accounting.ledger.read');
+    return requireResource(await this.repository.approvalContext(scope, id));
+  }
+
   async detail(ctx: AuthenticatedRequestContext, id: string) {
     const scope = requireJournalCompany(ctx, 'accounting.ledger.read');
     const workflow = requireResource(await this.repository.find(scope, id));

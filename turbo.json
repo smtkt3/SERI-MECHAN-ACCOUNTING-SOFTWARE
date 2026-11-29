@@ -20,6 +20,18 @@
       ],
       "outputs": []
     },
+    "@erp/web#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "src/**",
+        "scripts/build.mjs",
+        "next.config.mjs",
+        "postcss.config.mjs",
+        "tsconfig.json",
+        "package.json"
+      ],
+      "outputs": [".next/**", "!.next/cache/**"]
+    },
     "@erp/database#typecheck": {
       "dependsOn": ["build"],
       "inputs": [

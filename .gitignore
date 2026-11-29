@@ -5,6 +5,10 @@ build/
 .turbo/
 coverage/
 *.tsbuildinfo
+.next/
+next-env.d.ts
+playwright-report/
+test-results/
 
 # Environment & Secrets (NEVER commit real secrets)
 .env

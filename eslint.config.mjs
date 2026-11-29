@@ -9,6 +9,9 @@ export default tseslint.config(
       '**/dist/**',
       '**/node_modules/**',
       '**/.turbo/**',
+      '**/.next/**',
+      '**/test-results/**',
+      '**/playwright-report/**',
       '**/coverage/**',
       '**/generated/**',
       '**/*.js',
@@ -20,7 +23,7 @@ export default tseslint.config(
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,
   {
-    files: ['**/*.ts', '**/*.mts'],
+    files: ['**/*.ts', '**/*.tsx', '**/*.mts'],
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: 'module',
@@ -52,6 +55,12 @@ export default tseslint.config(
       'no-console': 'error',
       eqeqeq: ['error', 'always'],
       curly: ['error', 'all'],
+    },
+  },
+  {
+    files: ['apps/web/src/**/*.ts', 'apps/web/src/**/*.tsx', 'apps/web/e2e/**/*.ts'],
+    languageOptions: {
+      globals: { ...globals.browser },
     },
   },
   {

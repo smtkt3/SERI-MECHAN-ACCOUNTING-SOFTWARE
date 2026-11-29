@@ -1,0 +1,32 @@
+import type { CurrentUserProfileDto } from '@erp/contracts';
+import type { CompanyScope } from '@/shared/api';
+export type Profile = CurrentUserProfileDto;
+export interface Company {
+  id: string;
+  tenantId: string;
+  legalName: string;
+  code: string;
+  baseCurrency: string;
+  status: string;
+}
+export interface Capabilities {
+  activeScope: Profile['activeScope'];
+  mfaLevel: Profile['mfaLevel'];
+  roles: string[];
+  permissions: string[];
+}
+export interface WorkspaceScope {
+  generation: string;
+  profile: Profile;
+  company: Company;
+  scope: CompanyScope;
+  caps: Capabilities;
+  timezone: string;
+}
+export interface Readiness {
+  checks: readonly { code: string; severity: string; passed: boolean }[];
+}
+export const workflowPath = 'accounting/journal-workflows';
+export const ledgerPath = 'accounting/ledger';
+export const companyPath = (company: Company) =>
+  '/workspace/' + company.tenantId + '/' + company.id;

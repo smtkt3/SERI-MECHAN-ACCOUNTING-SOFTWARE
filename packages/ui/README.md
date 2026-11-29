@@ -1,4 +1,3 @@
-# Reserved: Enterprise Financial UI Component Library (`packages/ui`)
+# Enterprise Financial UI (`@erp/ui`)
 
-Intentionally **not initialised** during Phase 01.
-Scheduled for Phase 03+ adhering strictly to `docs/design-system/enterprise-frontend-design-system.md`.
+Shared shadcn-style components for the Next.js accounting workspace. Buttons use Radix Slot for link composition and preserve native button semantics. The workspace stylesheet supplies the approved accounting palette, typography and interactive states. [Enterprise frontend design system](../../docs/design-system/enterprise-frontend-design-system.md)

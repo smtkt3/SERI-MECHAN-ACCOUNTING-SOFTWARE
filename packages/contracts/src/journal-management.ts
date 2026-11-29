@@ -71,6 +71,7 @@ const page = { limit: limit.optional(), cursor: z.string().min(12).max(4096).opt
 export const journalWorkflowListSchema = z.strictObject({
   limit: limit.optional(),
   cursor: id.optional(),
+  status: z.literal('submitted').optional(),
 });
 export const journalPathSchema = z.strictObject({ id });
 export const journalRevisionPathSchema = z.strictObject({
@@ -110,6 +111,8 @@ export interface JournalWorkflowSummary {
   readonly status: JournalWorkflowStatus;
   readonly version: number;
   readonly revision: number;
+  readonly description?: string | null;
+  readonly accountingDate?: string | null;
 }
 
 export interface JournalReviewSnapshot {
@@ -122,6 +125,19 @@ export interface JournalReviewSnapshot {
   readonly effectHash: string | null;
   readonly issues: readonly string[];
   readonly effect: Readonly<Record<string, unknown>> | null;
+}
+
+export interface JournalApprovalContext {
+  readonly preparer: { readonly id: string; readonly name: string };
+  readonly approver: { readonly id: string; readonly name: string } | null;
+  readonly executor: { readonly id: string; readonly name: string } | null;
+  readonly expiresAt: string | null;
+  readonly expired: boolean;
+  readonly eligibleExecutors: readonly {
+    readonly value: 'preparer' | 'approver';
+    readonly actorId: string;
+    readonly name: string;
+  }[];
 }
 
 export interface LedgerPage<T> {

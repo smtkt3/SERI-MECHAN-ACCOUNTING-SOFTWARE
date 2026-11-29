@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { postingCommandSchema, verifyJournalEffects } from '@erp/accounting-engine';
-import type { JournalReviewSnapshot, JournalWorkflowSummary } from '@erp/contracts';
+import type {
+  JournalApprovalContext,
+  JournalReviewSnapshot,
+  JournalWorkflowSummary,
+} from '@erp/contracts';
 import { Prisma } from '@erp/database';
 import { DatabaseLifecycleService } from '../../../../core/database/database-lifecycle.service';
 import { translatePostingFailure } from '../../journal-posting/infrastructure/prisma-journal-posting.repository';
@@ -20,6 +24,19 @@ const summaryFields = Prisma.sql`id, kind, status, version, revision,
 @Injectable()
 export class PrismaJournalWorkflowRepository implements JournalWorkflowRepository {
   constructor(private readonly db: DatabaseLifecycleService) {}
+
+  async approvalContext(scope: ResolvedCompanyAccountingContext, id: string) {
+    try {
+      const [row] = await this.scoped(scope, (tx) =>
+        tx.$queryRaw<{ result: JournalApprovalContext | null }[]>(
+          Prisma.sql`SELECT accounting.journal_approval_context(${scope.actorSubject},${id}::uuid) AS result`,
+        ),
+      );
+      return row?.result ?? null;
+    } catch (error) {
+      throw translatePostingFailure(error);
+    }
+  }
 
   async mutate(
     scope: ResolvedCompanyAccountingContext,
@@ -49,10 +66,16 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
     const limit = page.limit ?? 30;
     const rows = await this.scoped(scope, (tx) =>
       tx.$queryRaw<JournalWorkflowSummary[]>(
-        Prisma.sql`SELECT ${summaryFields} FROM accounting.journal_workflows
-        WHERE tenant_id=${scope.tenantId}::uuid AND company_id=${scope.companyId}::uuid
-        ${page.cursor ? Prisma.sql`AND id < ${page.cursor}::uuid` : Prisma.empty}
-        ORDER BY id DESC LIMIT ${limit + 1}`,
+        Prisma.sql`SELECT w.id,w.kind,w.status,w.version,w.revision,
+          w.original_journal_id AS "originalJournalId",w.posted_journal_id AS "postedJournalId",
+          coalesce(r.draft->>'description',r.draft->>'reason') AS description,
+          r.draft->>'accountingDate' AS "accountingDate"
+        FROM accounting.journal_workflows w JOIN accounting.journal_workflow_revisions r
+        ON (r.tenant_id,r.company_id,r.workflow_id,r.revision)=(w.tenant_id,w.company_id,w.id,w.revision)
+        WHERE w.tenant_id=${scope.tenantId}::uuid AND w.company_id=${scope.companyId}::uuid
+        ${page.cursor ? Prisma.sql`AND w.id < ${page.cursor}::uuid` : Prisma.empty}
+        ${page.status ? Prisma.sql`AND w.status = ${page.status}` : Prisma.empty}
+        ORDER BY w.id DESC LIMIT ${limit + 1}`,
       ),
     );
     return {

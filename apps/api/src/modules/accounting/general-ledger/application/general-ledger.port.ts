@@ -19,7 +19,11 @@ export interface GeneralLedgerRepository {
   journal(
     scope: ResolvedCompanyAccountingContext,
     id: string,
-  ): Promise<{ journal: PostedJournal; lines: PostedJournalLine[] } | null>;
+  ): Promise<{
+    journal: PostedJournal;
+    lines: PostedJournalLine[];
+    reversedById: string | null;
+  } | null>;
   accountLedger(
     scope: ResolvedCompanyAccountingContext,
     query: AccountLedgerQuery,

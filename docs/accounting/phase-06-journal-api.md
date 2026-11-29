@@ -25,6 +25,8 @@ Workflow errors include `WORKFLOW_VERSION_CONFLICT` for a changed workflow, `JOU
 
 ## General Ledger
 
+The Phase 07 local read contract adds `status=submitted` on the workflow list and includes the selected revision narrative and accounting date in list rows. `GET /journal-workflows/:id/approval-context` requires company ledger read and returns display names for the preparer, approver and nominated executor, plus the expiry and scoped eligible nomination choices. Only an authorised independent checker receives choices for a submitted workflow. The projection uses local Migration 14 and exposes no receipt identifier or digest. Posted journal detail includes the linked reversal ID when one exists. [Web transport and session ADR](../architecture/decisions/ADR-025-web-session-and-api-transport.md)
+
 | Method and path             | Query                                                    | Returns                                                                            |
 | --------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `GET /ledger/journals`      | `from`, `to`, optional `limit` and `cursor`              | Committed headers in the inclusive accounting-date range                           |

@@ -1,0 +1,32 @@
+import 'server-only';
+
+function origin(name: string) {
+  const value = process.env[name];
+  if (!value) throw new Error(name + ' is required.');
+  const url = new URL(value);
+  if (
+    url.origin !== value ||
+    !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1'))
+  ) {
+    throw new Error(name + ' must be a fixed HTTPS or IPv4 loopback origin.');
+  }
+  return value;
+}
+
+export function webSettings() {
+  const app = origin('ERP_WEB_ORIGIN');
+  const auth = origin('ERP_WEB_AUTH_ORIGIN');
+  const api = origin('ERP_WEB_API_ORIGIN');
+  const key = process.env.ERP_WEB_AUTH_PUBLISHABLE_KEY;
+  const synthetic = process.env.ERP_WEB_SYNTHETIC === '1';
+  if (!key || (!synthetic && !key.startsWith('sb_publishable_'))) {
+    throw new Error('A publishable Auth key is required.');
+  }
+  if (synthetic && ![app, auth, api].every((value) => new URL(value).hostname === '127.0.0.1')) {
+    throw new Error('Synthetic workspace requires loopback origins.');
+  }
+  if (!synthetic && [app, auth].some((value) => new URL(value).protocol !== 'https:')) {
+    throw new Error('The workspace and Auth origins must use HTTPS.');
+  }
+  return { app, auth, api, key, synthetic, secure: new URL(app).protocol === 'https:' };
+}

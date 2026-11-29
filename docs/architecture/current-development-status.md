@@ -41,11 +41,15 @@ On 29 November 2026 at 19:44 in Asia/Kuala_Lumpur, the restricted migrator appli
 
 The local production image verified hosted database readiness and real Supabase ES256 sign-ins. Both existing synthetic identities returned AAL1. Permission and scope denials limited Phase 06A smoke to access enforcement. Successful hosted draft, company report, approval and posting flows were unexecuted. The hosted ledger is empty, and only 18 denied security audit events were retained by the successful smoke run.
 
+## Phase 07 local accounting workspace
+
+The Next.js workspace covers legal company selection, readiness, journal drafting, independent review and approval, nominated posting and recovery, original and reversal enquiry, General Ledger and trial balance. Browser acceptance uses the production frontend, real NestJS accounting APIs and isolated PostgreSQL with a loopback Auth fixture. The additional read-only Migration 14 supplies scoped executor choices and approval provenance on the local database. [Phase 07 local frontend report](./phase-07-local-frontend-report.md)
+
 ## Financial controls and next milestone
 
 Use exact decimal strings and the isolated 80-digit `@erp/financial-math` working precision. Preserve the approved PostgreSQL `NUMERIC` scales and round explicitly at approved boundaries. Journals balance in base currency, retain historical policy and FX references, respect period locks and commit audit and outbox effects in one transaction. Posted records are immutable and corrected via linked entries. Keep travel lifecycle and settlement states independent, preserve advance and wallet liabilities, treat airline deposits as assets, and separate BSP from direct-airline payables.
 
-All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and authorised use of the controlled issuer. The verified release covers the manual workflow and ledger scope. Recurring journals, legacy opening balances, automatic accruals, FX revaluation and relay activation remain deferred. Starting Phase 07 frontend work requires separate approval.
+All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and authorised use of the controlled issuer. The verified release covers the manual workflow and ledger scope. Recurring journals, legacy opening balances, automatic accruals, FX revaluation and relay activation remain deferred. Hosted verification and deployment of Phase 07 require separate approval.
 
 ## Authoritative references
 

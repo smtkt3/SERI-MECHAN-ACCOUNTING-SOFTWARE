@@ -1982,7 +1982,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       const history = await owner.query<{ migration_name: string; checksum: string }>(
         'SELECT migration_name,checksum FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name',
       );
-      expect(history.rowCount).toBe(13);
+      expect(history.rowCount).toBe(14);
       for (const row of history.rows)
         expect(row.checksum).toBe(
           createHash('sha256')
@@ -2036,6 +2036,24 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
 
     it('requires separate real verified maker and checker context and binds the exact reviewed effect', async () => {
       const submitted = await submit(await createDraft());
+      const approvalContextPath = workflowUrl + '/' + submitted.id + '/approval-context';
+      const makerProjection = await api('GET', approvalContextPath, makerToken);
+      expect(makerProjection.statusCode, makerProjection.body).toBe(200);
+      expect(makerProjection.json()).toMatchObject({
+        preparer: { id: maker },
+        eligibleExecutors: [],
+        approver: null,
+        executor: null,
+        expiresAt: null,
+      });
+      const checkerProjection = await api('GET', approvalContextPath, checkerToken);
+      expect(checkerProjection.statusCode, checkerProjection.body).toBe(200);
+      expect(checkerProjection.json()).toMatchObject({
+        eligibleExecutors: [{ value: 'preparer', actorId: maker }],
+      });
+      expect(
+        (await api('GET', approvalContextPath, makerToken, undefined, second.id)).statusCode,
+      ).toBe(404);
       const snapshot = (await review(submitted)).review;
       expect(snapshot.effect).toMatchObject({
         accountingDate: '2024-04-15',
@@ -2061,6 +2079,17 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         ),
       ).toBe('JOURNAL_REVIEW_STALE');
       const approved = await approve(submitted);
+      const issuedProjection = await api('GET', approvalContextPath, makerToken);
+      expect(issuedProjection.statusCode, issuedProjection.body).toBe(200);
+      expect(issuedProjection.json()).toMatchObject({
+        preparer: { id: maker },
+        approver: { id: checker },
+        executor: { id: maker },
+        expiresAt: expect.any(String),
+        expired: false,
+        eligibleExecutors: [],
+      });
+      expect(issuedProjection.json()).not.toHaveProperty('authorizationId');
       expect(code(await action(approved.id, 'post', approved.version, makerAal1))).toBe(
         'MFA_ASSURANCE_REQUIRED',
       );

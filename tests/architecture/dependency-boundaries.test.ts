@@ -116,6 +116,8 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
       '@erp/config': [],
       '@erp/contracts': [],
       '@erp/financial-math': [],
+      '@erp/ui': [],
+      '@erp/web': ['@erp/contracts', '@erp/financial-math', '@erp/ui'],
       '@erp/accounting-engine': ['@erp/financial-math'],
       '@erp/permissions': ['@erp/contracts'],
       '@erp/database': ['@erp/config', '@erp/contracts'],
@@ -348,6 +350,20 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
 
   it('declares explicit "files" allowlists on every workspace package for clean production deployments (HIGH-02)', () => {
     for (const [pkgName, { manifest }] of loadWorkspacePackages()) {
+      if (pkgName === '@erp/web') {
+        expect(manifest.files).toEqual(['.next/standalone', '.next/static']);
+        const dockerfile = readFileSync(
+          join(REPO_ROOT, 'infrastructure/docker/web.Dockerfile'),
+          'utf8',
+        );
+        const runtime = dockerfile.split(/\bAS runtime\r?\n/)[1] ?? '';
+        expect(runtime.split(/\r?\n/).filter((line) => line.startsWith('COPY '))).toEqual([
+          'COPY --from=build --chown=erp:erp /repo/apps/web/.next/standalone ./',
+          'COPY --from=build --chown=erp:erp /repo/apps/web/.next/static ./apps/web/.next/static',
+        ]);
+        expect(runtime).toContain('USER erp');
+        continue;
+      }
       expect(
         Array.isArray(manifest.files) && manifest.files.includes('dist'),
         `Workspace package ${pkgName} must declare "files": ["dist", ...] so pnpm deploy excludes src/ and tests/`,

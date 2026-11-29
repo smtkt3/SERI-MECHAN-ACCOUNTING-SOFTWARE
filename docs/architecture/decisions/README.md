@@ -28,3 +28,4 @@
 | [ADR-022](./ADR-022-observability-and-telemetry.md)          | Structured Pino Logging, Redaction & OpenTelemetry Foundation         | Accepted | Strict PII/secret redaction + honest health probes               |
 | [ADR-023](./ADR-023-infrastructure-scalability.md)           | Pragmatic Container Hosting & Evidence-Driven Scaling Path            | Accepted | Railway + Cloudflare first; no premature Kubernetes              |
 | [ADR-024](./ADR-024-dependency-upgrade-strategy.md)          | Stable Dependency Pinning & Controlled Upgrade Governance             | Accepted | Rejects RC/alpha/beta; documents TS 6 -> 7 & Node 24 -> 26 paths |
+| [ADR-025](./ADR-025-web-session-and-api-transport.md)        | Web session and API transport                                         | Accepted | Same-origin Next.js BFF with an opaque server session            |

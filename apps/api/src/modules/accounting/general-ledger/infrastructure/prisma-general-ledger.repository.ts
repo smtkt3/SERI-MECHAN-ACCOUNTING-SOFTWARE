@@ -135,7 +135,11 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
         FROM accounting.journal_lines l
         WHERE (l.tenant_id,l.company_id,l.journal_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid)
         ORDER BY l.line_number`);
-      return { journal, lines };
+      const [reversal] = await tx.$queryRaw<
+        { id: string }[]
+      >(Prisma.sql`SELECT id FROM accounting.journal_entries
+        WHERE (tenant_id,company_id,reverses_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid)`);
+      return { journal, lines, reversedById: reversal?.id ?? null };
     });
   }
 

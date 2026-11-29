@@ -12,6 +12,13 @@ dist
 **/dist
 .turbo
 **/.turbo
+.next
+**/.next
+.certs
+**/.env
+**/.env.*
+**/test-results
+**/playwright-report
 coverage
 **/coverage
 docs
