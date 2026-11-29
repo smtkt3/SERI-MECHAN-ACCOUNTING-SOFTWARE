@@ -13,7 +13,7 @@ The system is a modular monolith with vertical use cases, Clean Architecture bou
 - **Completed local phases:** Foundation 01–01C, database 02, IAM/security 03/03A, financial configuration 04 and local Phase 04A remediation.
 - **Git preservation checkpoint:** `768d85a4c0766c57e7956681fe33eda691d05b4a` preserves the original Phase 04A implementation and handover with the finding open. The [final remediation report](./codex-phase-04a-final-remediation-report.md) identifies the release candidate and verification.
 - **Implemented:** API/worker, health, organisation and identity, permissions/MFA/SoD, security audit, company financial profiles and approvals, fiscal calendar, currencies and FX, COA/template/CSV import, control and posting mappings, numbering policies, dimensions and financial configuration audit.
-- **Migration state:** Migrations 01–09 are applied in hosted development. On 29 November 2026, the encrypted pre-deployment backup was restored and verified in isolated PostgreSQL 17. The restricted migrator then applied approved Migrations 06–09. All nine hosted checksums match the repository and Prisma reports no schema drift. [Hosted deployment report](./codex-phase-04a-hosted-deployment-report.md)
+- **Phase 04A hosted baseline:** The restricted migrator took hosted development to nine migrations after verification of an isolated encrypted-backup restore. This was the starting state for Phase 05B. [Phase 04A hosted deployment report](./codex-phase-04a-hosted-deployment-report.md)
 - **Financial integrity:** Active mappings retain eligible accounts, using a per-company transaction lock before row writes. Calendar mutations take the separate company calendar lock before row access. Verified against direct restricted PostgreSQL and the NestJS API.
 - **Hosted verification:** Both existing security smoke tests and the Phase 04A financial smoke passed. Hosted checks covered real MFA, tenant and company isolation, branch restrictions, account eligibility, audited mapping changes, failed transaction rollback and Data API denial.
 
@@ -23,13 +23,17 @@ The system is a modular monolith with vertical use cases, Clean Architecture bou
 
 The central accounting engine implements immutable journals and full reversals, exact multi-currency effects, independent approval evidence, transaction-safe numbering, durable idempotency, and atomic financial audit and outbox persistence. The Phase 05A review verified that new receipts bind the resolved financial effects and that finalisation validates the journal's exact audit and outbox evidence. The local checkpoint passed 187 tests with zero failures and zero skips. The populated PostgreSQL 17 rehearsal verified all 12 migrations, rollback and recovery after a controlled Migration 11 failure, and zero Prisma schema drift. The refreshed production API image passed local liveness and database readiness checks. [Phase 05 completion report](./phase-05-completion-report.md) · [Phase 05A release review](./phase-05a-release-review.md)
 
-Migrations 10–12 await separately authorised hosted deployment. The hosted plan requires a fresh encrypted backup of the current Phase 04A database and successful verification of its isolated restore before hosted DDL. Genuine approval issuance and outbox delivery remain deferred. [Hosted deployment plan](../database/phase-05-hosted-migration-plan.md)
+## Phase 05B hosted development deployment
+
+On 29 November 2026, the restricted migrator applied Migrations 10–12 to `travel-accounting-erp-dev` after the fresh encrypted hosted Phase 04A backup restored and reconciled in isolated PostgreSQL 17. Hosted development now has 12 finished migration checksums, zero Prisma drift and 37 application tables. The PostgreSQL catalog matched the reviewed release and all six new tables have forced RLS. [Phase 05B hosted deployment report](./phase-05b-hosted-deployment-report.md) · [Hosted deployment plan](../database/phase-05-hosted-migration-plan.md)
+
+The reviewed image connected to hosted PostgreSQL and authenticated the existing synthetic users. Hosting remained local to the smoke runner. Tests verified configuration-readiness blockers, application denials and direct runtime denial. All six ledger and evidence tables remained empty. Positive journal posting, reversal and concurrency were verified locally. The hosted receipt and profile gateway paths require an authorised AAL2 posting identity and genuine approval workflow. Receipt issuance, automated service principals and outbox delivery remain deferred.
 
 ## Financial controls and next milestone
 
 Use exact decimal strings and the isolated 80-digit `@erp/financial-math` working precision. Preserve the approved PostgreSQL `NUMERIC` scales and round explicitly at approved boundaries. Journals balance in base currency, retain historical policy and FX references, respect period locks and commit audit and outbox effects in one transaction. Posted records are immutable and corrected via linked entries. Keep travel lifecycle and settlement states independent, preserve advance and wallet liabilities, treat airline deposits as assets, and separate BSP from direct-airline payables.
 
-All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration and recorded professional and internal sign-off. The approved Phase 04A hosted migration and recovery gates passed. Phase 06 requires separate approval.
+All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and genuine receipt issuance. The Phase 05B verification supports local Phase 06 work under separate approval.
 
 ## Authoritative references
 

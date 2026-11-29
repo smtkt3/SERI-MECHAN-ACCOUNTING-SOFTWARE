@@ -1,6 +1,6 @@
-# Proposed Phase 05A hosted development deployment
+# Phase 05B hosted development deployment plan
 
-The reviewed target is Singapore Supabase project `travel-accounting-erp-dev` (`pnipvspmywinnbnwzhkf`). The unrelated school project `pkfvrkrfwrmtxeeaxzsg` is outside the deployment. The Phase 05A review was local. A separate deployment instruction is required.
+The authorised target was Singapore Supabase project `travel-accounting-erp-dev` (`pnipvspmywinnbnwzhkf`). The unrelated school project `pkfvrkrfwrmtxeeaxzsg` was outside the deployment. On 29 November 2026, Phase 05B verified the fresh live backup restore, deployed Migrations 10–12, and reconciled all 12 hosted checksums. An environment already at the reviewed release follows the verification steps. [Execution report](../architecture/phase-05b-hosted-deployment-report.md)
 
 ## Starting state and exact order
 
@@ -31,4 +31,4 @@ In the disposable rehearsal, a fault on Migration 11's final permission update l
 
 Expect 12 finished checksums, 12 ERP schemas, 37 application tables and 33 forced-RLS tables. Verify Prisma status and zero diff. Compare SQL catalog ownership, the deferred journal check, immutable triggers, the exact execution and table grants, lack of runtime approval issuance, and the empty ledger and outbox. Recheck Phase 04A controls, membership scope and Data API denial for all ERP profiles with the approved development identities. Application health and readiness must succeed with the proposed packaged image.
 
-The positive journal, multi-currency, full-reversal, lost-commit and concurrent posting scenarios remain local. Hosted genuine approval issuance is unavailable. Hosted smoke may verify scoped reads, denied privileges and empty state under separate approved execution. No hosted synthetic approval receipt is needed.
+The positive journal, multi-currency, full-reversal, lost-commit and concurrent posting scenarios remain locally verified. The hosted smoke used real synthetic sign-ins to check scoped reads, application denials and financial configuration readiness. All six ledger and evidence tables stayed empty. An unissued approval ID stopped at the application permission guard. Gateway receipt and profile enforcement coverage remains local until there is an authorised AAL2 posting identity and genuine receipt issuance.
