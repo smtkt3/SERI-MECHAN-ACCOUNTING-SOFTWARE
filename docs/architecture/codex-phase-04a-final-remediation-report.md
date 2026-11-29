@@ -6,7 +6,7 @@
 
 The release-blocking account-mapping defect is resolved locally. PostgreSQL and NestJS reject changes that would invalidate active mappings. The chart of accounts and fiscal calendar now take their company advisory locks before row locks. Migration 09 replays cleanly under the restricted migrator, and a disposable restore verified all ERP schemas and the migration history from one snapshot.
 
-The original 122 tests were preserved. The final baseline is **145 passing tests**, with zero failures and zero skips. Hosted development remains at the previously recorded five migrations pending a fresh, separately approved preflight and deployment.
+The original 122 tests were preserved. The final baseline is **145 passing tests**, with zero failures and zero skips. This local checkpoint preceded the separately approved deployment of Migrations 06–09. [Hosted deployment report](./codex-phase-04a-hosted-deployment-report.md)
 
 ## 2. Preservation checkpoint
 
@@ -47,7 +47,7 @@ SHA-256 `59e49b0d3876edba66551e17e63bb31cb29d49acc93937b28de5c51b1b63dc27`.
 
 This is a forward-only, PostgreSQL 17-compatible migration with explicit `BEGIN`/`COMMIT`, bounded lock and statement timeouts, dependency-free catalog checks and no new extension, table, role or persistent privilege. Existing-data checks run under the restricted migrator with transaction-local owner read policies on the locked tables. Forced RLS stays enabled, and the policies are removed before commit. A separate dirty Phase 04A database proved the migration fails atomically on an invalid mapping, leaves the record for review, and installs no triggers or validation policies. Migrations 01–08 retain their original bytes.
 
-## 8. Pending hosted migration checksums
+## 8. Approved hosted migration checksums
 
 All filenames below are `migration.sql` inside their named directory under `packages/database/prisma/migrations/`.
 
@@ -66,7 +66,7 @@ All seven PostgreSQL-backed integration files create fresh local Testcontainers.
 
 Disposable PostgreSQL 17 imported one exported read-only snapshot into two custom-format dumps. The first contained the 12 ERP schemas, and the second contained only `public._prisma_migrations`. Both inventories were checked and restored with `--exit-on-error` after applying the database bootstrap to an empty disposable destination.
 
-The local rehearsal compared counts and digests for all application tables, plus schema/table/function ownership, constraints, indexes, policies, functions, triggers, effective grants and forced-RLS configuration. It compared all nine restored migration checksums to the source files. The restored runtime role saw only the selected company's records, saw zero rows without scope and was denied access to migration history. Test archives were deleted inside the disposable container. The separate backup and restoration of actual hosted data remain release gates. [Backup and recovery runbook](../database/backup-and-recovery.md)
+The local rehearsal compared counts and digests for all application tables, plus schema/table/function ownership, constraints, indexes, policies, functions, triggers, effective grants and forced-RLS configuration. It compared all nine restored migration checksums to the source files. The restored runtime role saw only the selected company's records, saw zero rows without scope and was denied access to migration history. Test archives were deleted inside the disposable container. The later hosted deployment verified a separate backup and restoration of actual hosted data. [Backup and recovery runbook](../database/backup-and-recovery.md)
 
 ## 11. Phase 05 integration contract
 
@@ -111,15 +111,11 @@ The API and worker production image recipes rebuilt with exit 0. The local API i
 
 ## 16. Final local remediation checkpoint
 
-The verified checkpoint uses the subject `fix(accounting): enforce mapped account eligibility and financial locking integrity`. The report's own commit identifier is resolved from Git history to avoid embedding a hash in the content that determines that same hash:
-
-```text
-git log -1 --format=%H -- docs/architecture/codex-phase-04a-final-remediation-report.md
-```
-
-The exact hash is recorded in the handover response. The migration files 01–08 and the staged file review were rechecked before committing.
+The verified checkpoint is `d273c62bf337240ec057cdf523c6e82e78b6a4bf`, with subject `fix(accounting): enforce mapped account eligibility and financial locking integrity`. The migration files 01–08 and the staged file review were rechecked before committing.
 
 ## 17. Hosted migration plan
+
+This report records the local remediation checkpoint. The later [hosted deployment report](./codex-phase-04a-hosted-deployment-report.md) records the live preflight, verified archive restore, deployment and post-deployment checks.
 
 The revised runbook covers the Singapore development project `travel-accounting-erp-dev` (`pnipvspmywinnbnwzhkf`): fresh read-only project and Migrations 01–05 reconciliation, quiesced writes, strict TLS and restricted roles, same-snapshot encrypted archives, isolated pre-deployment restore, ordered execution of 06–09, catalog/privilege checks and synthetic financial smoke testing. The regression smoke includes blocked eligibility changes and subsequent audited mapping deactivation/replacement. Migrations 06–08 lack explicit transaction wrappers. The runbook requires catalog and history reconciliation if a migration partially applies or its outcome is uncertain.
 
@@ -127,7 +123,7 @@ Expected incremental provider cost is USD 0 within the existing Free plan limits
 
 ## 18. Remaining risks and blockers
 
-- The hosted migration set, actual hosted archive/restore, hosted catalogs and Phase 04 smoke cases require separate deployment approval and execution.
+- The hosted deployment report records the subsequent recovery and hosted verification evidence.
 - Existing inconsistent data will stop Migration 09. If the hosted preflight finds it, review the affected records and authorise audited remediation before attempting release. An uncertain migration outcome requires operator reconciliation.
 - The Phase 05 posting acceptance tests remain future work. PostgreSQL may detect deadlocks outside the verified current lock order, so execution paths must preserve the documented retry boundary.
 
@@ -137,4 +133,4 @@ All eleven professional decisions `ACC-01`–`ACC-11` remain open: reporting fra
 
 ## 20. Final readiness verdict
 
-**PASS — Local financial integrity verified; ready for approval of hosted Migrations 06–09.** This verdict applies to local development. Hosted Supabase was not contacted or changed. Phase 05 awaits separate authorisation.
+**PASS — Local financial integrity verified.** The separate hosted deployment report records the later Supabase development execution. Phase 05 awaits separate authorisation.
