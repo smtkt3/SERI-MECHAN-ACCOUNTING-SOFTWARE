@@ -2174,6 +2174,15 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       return input;
     }
 
+    async function ledgerVersion() {
+      return scoped(runtime, async (c) => {
+        const result = await c.query<{ version: string }>(
+          'SELECT version::text FROM accounting.company_ledger_versions',
+        );
+        return BigInt(result.rows[0]?.version ?? '0');
+      });
+    }
+
     it('serialises approval against withdrawal and denies the revoked receipt at the engine gateway', async () => {
       const sent = await submit(await createDraft());
       const snapshot = (await review(sent)).review;
@@ -2237,6 +2246,68 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       expect(count.rowCount).toBe(after.status === 'posted' ? 1 : 0);
     });
 
+    it('enforces workflow receipts at the restricted gateway during an overlapping withdrawal', async () => {
+      const approved = await approve(await submit(await createDraft()));
+      const input = await readApprovedCommand(approved);
+      const otherActor = randomUUID();
+      const otherSubject = 'disposable-phase06-unauthorised-executor';
+      await bindUser(otherActor, otherSubject, 'finance_controller', primary.id);
+      const direct = (commandInput: PostingCommandInput, actorId = maker, user = subject) =>
+        withTenantTransaction(
+          runtime,
+          { tenantId: alpha.id, companyId: primary.id, scopeLevel: 'company', actorId },
+          async (c) => {
+            await c.query("SELECT set_config('app.verified_aal','aal2',true)");
+            return c.query('SELECT accounting.post_journal($1,$2,$3::jsonb)', [
+              user,
+              randomUUID(),
+              JSON.stringify(commandInput),
+            ]);
+          },
+        );
+      const approvedAt = await admin.query(
+        "SELECT executor_id, expires_at-approved_at=interval '24 hours' AS timed FROM accounting.posting_authorizations WHERE id=$1",
+        [input.approvalId],
+      );
+      expect(approvedAt.rows).toEqual([{ executor_id: maker, timed: true }]);
+      await expect(direct(input, otherActor, otherSubject)).rejects.toMatchObject({
+        message: 'POSTING_APPROVAL_REQUIRED',
+      });
+      await expect(direct({ ...input, sourceModule: 'synthetic_phase05' })).rejects.toMatchObject({
+        message: 'POSTING_APPROVAL_REQUIRED',
+      });
+      await expect(
+        direct({ ...input, sourceEventVersion: input.sourceEventVersion + 1 }),
+      ).rejects.toMatchObject({
+        message: 'POSTING_APPROVAL_REQUIRED',
+      });
+      await expect(direct(input)).rejects.toMatchObject({
+        message: 'WORKFLOW_APPROVAL_INELIGIBLE',
+      });
+
+      const baseline = await ledgerVersion();
+      const raced = await holdCompanyMutation(
+        (c) =>
+          c.query(
+            "SELECT accounting.manage_journal_workflow($1,'aal2',$2,'withdraw',$3,$4::jsonb)",
+            [
+              subject,
+              randomUUID(),
+              approved.id,
+              JSON.stringify({
+                operationId: randomUUID(),
+                expectedVersion: approved.version,
+                reason: 'Withdraw the disposable receipt while the engine waits',
+              }),
+            ],
+          ),
+        () => direct(input),
+      );
+      expect(raced).toMatchObject({ error: { message: 'WORKFLOW_APPROVAL_INELIGIBLE' } });
+      expect((await checkCurrent(approved.id)).status).toBe('draft');
+      expect(await ledgerVersion()).toBe(baseline);
+    });
+
     it('rejects unsupported control-account adjustments and records rejection without financial effects', async () => {
       const draft = validDraft();
       const controlled = {
@@ -2282,6 +2353,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
     it('rolls back linkage, numbering and downstream evidence on a workflow fault and permits a reconciled retry', async () => {
       const approved = await approve(await submit(await createDraft()));
       const baseline = await oldEvidence();
+      const versionBeforeFault = await ledgerVersion();
       await admin.query(`CREATE FUNCTION audit.phase06_disposable_workflow_fault() RETURNS trigger LANGUAGE plpgsql
         AS $$ BEGIN IF NEW.action='post' THEN RAISE EXCEPTION 'disposable workflow link fault'; END IF; RETURN NEW; END $$;
         CREATE TRIGGER phase06_disposable_workflow_fault BEFORE INSERT ON audit.journal_workflow_events
@@ -2300,6 +2372,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         );
         expect(code(withdrawn)).toBe('WORKFLOW_TRANSITION_INVALID');
         expect(await oldEvidence()).toEqual(baseline);
+        expect(await ledgerVersion()).toBe(versionBeforeFault);
       } finally {
         await admin.query(
           'DROP TRIGGER phase06_disposable_workflow_fault ON audit.journal_workflow_events; DROP FUNCTION audit.phase06_disposable_workflow_fault()',
@@ -2449,10 +2522,12 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
           })),
         };
       };
+      const initialVersion = await ledgerVersion();
       const original = await post(
         await approve(await submit(await createDraft(draft('2024-04-15', '10', 'USD')))),
       );
       const originalId = original.receipt.journalId;
+      expect(await ledgerVersion()).toBe(initialVersion + 1n);
       expect(original.receipt.lines[0]).toMatchObject({
         baseDebit: '70.0000',
         appliedRate: '7.0000000000',
@@ -2477,6 +2552,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         action(secondCandidate.id, 'post', secondCandidate.version),
       ]);
       expect(reversals.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+      expect(await ledgerVersion()).toBe(initialVersion + 2n);
       const reversal = reversals
         .find((r) => r.statusCode === 200)
         ?.json<{ receipt: JournalPostingReceipt }>();
@@ -2490,6 +2566,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       const firstPage = await api('GET', accountQuery, makerToken);
       expect(firstPage.statusCode, firstPage.body).toBe(200);
       const firstBody = firstPage.json<AccountLedgerReport>();
+      expect(firstBody.ledgerVersion).toBe((initialVersion + 3n).toString());
       expect(firstBody.totals).toEqual({
         opening: '70.0000',
         periodDebit: '30.0000',
@@ -2507,6 +2584,31 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         accountingDate: '2024-07-03',
         runningBalance: '30.0000',
       });
+      expect((await api('GET', nextUrl.replace(expense, asset), makerToken)).statusCode).toBe(409);
+      expect(
+        (await api('GET', nextUrl.replace('2024-07-31', '2024-07-30'), makerToken)).statusCode,
+      ).toBe(409);
+      const reader = randomUUID();
+      const readerSubject = 'disposable-phase06-report-reader';
+      await bindUser(reader, readerSubject, 'external_auditor', primary.id);
+      await bindUser(reader, readerSubject, 'company_admin', primary.id);
+      const readerToken = await sign(readerSubject, 'aal1');
+      const readerFirst = await api('GET', accountQuery, readerToken);
+      expect(readerFirst.statusCode, readerFirst.body).toBe(200);
+      const readerCursor = readerFirst.json<AccountLedgerReport>().nextCursor ?? '';
+      expect(readerCursor).toBeTruthy();
+      const readerNextUrl = accountQuery + '&cursor=' + encodeURIComponent(readerCursor);
+      const beforeRevocation = await ledgerVersion();
+      expect(
+        (
+          await admin.query(
+            "UPDATE platform.role_assignments SET status='revoked',revoked_at=now(),revoked_by_user_id=$2 WHERE user_id=$1 AND company_id=$3 AND role_id IN (SELECT id FROM platform.roles WHERE code='external_auditor')",
+            [reader, maker, primary.id],
+          )
+        ).rowCount,
+      ).toBe(1);
+      expect(code(await api('GET', readerNextUrl, readerToken))).toBe('INSUFFICIENT_PERMISSIONS');
+      expect(await ledgerVersion()).toBe(beforeRevocation);
       const historical = await api(
         'GET',
         ledgerUrl + '/journals?from=2024-04-15&to=2024-04-15&limit=100',
@@ -2521,8 +2623,35 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         detail.json<{ lines: { appliedRate: string; baseDebit: string }[] }>().lines[0],
       ).toMatchObject({ appliedRate: '7.0000000000', baseDebit: '70.0000' });
       expect((await api('GET', nextUrl, makerToken, undefined, second.id)).statusCode).toBe(409);
-      await post(await approve(await submit(await createDraft(draft('2024-07-01', '10')))));
+      const legacy = await authorize(command());
+      await service.execute(await context(), legacy);
+      expect(await ledgerVersion()).toBe(initialVersion + 4n);
       expect(code(await api('GET', nextUrl, makerToken))).toBe('STALE_LEDGER_CURSOR');
+      const fresh = await api('GET', accountQuery, makerToken);
+      expect(fresh.statusCode, fresh.body).toBe(200);
+      const freshCursor = fresh.json<AccountLedgerReport>().nextCursor ?? '';
+      expect(freshCursor).toBeTruthy();
+      await post(await approve(await submit(await createDraft(draft('2024-07-01', '10')))));
+      expect(
+        code(
+          await api('GET', accountQuery + '&cursor=' + encodeURIComponent(freshCursor), makerToken),
+        ),
+      ).toBe('STALE_LEDGER_CURSOR');
+      const openingOnly = await api(
+        'GET',
+        accountQuery.replace('2024-07-01', '2024-07-10'),
+        makerToken,
+      );
+      expect(openingOnly.statusCode, openingOnly.body).toBe(200);
+      expect(openingOnly.json<AccountLedgerReport>()).toMatchObject({
+        items: [],
+        totals: {
+          opening: '40.0000',
+          periodDebit: '0.0000',
+          periodCredit: '0.0000',
+          closing: '40.0000',
+        },
+      });
 
       const own = await api(
         'GET',

@@ -25,7 +25,7 @@ The central accounting engine implements immutable journals and full reversals, 
 
 ## Phase 05B hosted development deployment
 
-On 29 November 2026, the restricted migrator applied Migrations 10–12 to `travel-accounting-erp-dev` after the fresh encrypted hosted Phase 04A backup restored and reconciled in isolated PostgreSQL 17. Hosted development now has 12 finished migration checksums, zero Prisma drift and 37 application tables. The PostgreSQL catalog matched the reviewed release and all six new tables have forced RLS. [Phase 05B hosted deployment report](./phase-05b-hosted-deployment-report.md) · [Hosted deployment plan](../database/phase-05-hosted-migration-plan.md)
+On 29 November 2026, the restricted migrator applied Migrations 10–12 to `travel-accounting-erp-dev` after the fresh encrypted hosted Phase 04A backup restored and reconciled in isolated PostgreSQL 17. That deployment established the 12-migration baseline with zero Prisma drift and 37 application tables. The PostgreSQL catalog matched the reviewed release and all six tables added in Phase 05B had forced RLS. [Phase 05B hosted deployment report](./phase-05b-hosted-deployment-report.md) · [Hosted deployment plan](../database/phase-05-hosted-migration-plan.md)
 
 The reviewed image connected to hosted PostgreSQL and authenticated the existing synthetic users. Hosting remained local to the smoke runner. Tests verified configuration-readiness blockers, application denials and direct runtime denial. All six ledger and evidence tables remained empty. Positive journal posting, reversal and concurrency were verified locally. The hosted receipt and profile gateway paths require an authorised AAL2 posting identity and genuine approval workflow. The hosted Phase 05B release has no issuer, automated service principal or outbox relay.
 
@@ -33,13 +33,19 @@ The reviewed image connected to hosted PostgreSQL and authenticated the existing
 
 Phase 06 adds manual journal preparation, immutable revisions, submitted review evidence, independent approval issuance, posting and reconciliation, and full-reversal requests. The engine remains the only ledger writer. Posted enquiry, account ledger and the company trial balance use committed effects, exact decimal strings and a transactional ledger version for consistent continuation.
 
-Migration 13 passed a populated upgrade and fresh replay. The local release passed 199 tests and both production container smoke checks. The last verified hosted development state is Phase 05B at 12 migrations. Any future Phase 06 hosted deployment requires separate authority and a fresh encrypted backup and verified isolated restore. [Phase 06 verification](./phase-06-implementation-report.md) · [Workflow architecture](./phase-06-journal-workflow-and-ledger.md) · [Hosted deployment plan](../database/phase-06-hosted-migration-plan.md)
+Migration 13 passed a populated upgrade and fresh replay. The implementation checkpoint passed 199 tests and both production container smoke checks. A focused Phase 06A run passed 42 PostgreSQL integration tests, including the overlapping withdrawal race and reader access revocation between pages. [Phase 06 verification](./phase-06-implementation-report.md) · [Workflow architecture](./phase-06-journal-workflow-and-ledger.md)
+
+## Phase 06A hosted development deployment
+
+On 29 November 2026 at 19:44 in Asia/Kuala_Lumpur, the restricted migrator applied Migration 13 after the fresh encrypted 12-migration backup was restored and upgraded in isolated PostgreSQL 17. Hosted development has 13 finished checksums, zero Prisma drift, 42 application tables and 38 forced-RLS tables. The live catalog matched the upgraded restore and existing financial and approval evidence reconciled. [Phase 06A deployment report](./phase-06a-hosted-deployment-report.md) · [Hosted migration plan](../database/phase-06-hosted-migration-plan.md)
+
+The local production image verified hosted database readiness and real Supabase ES256 sign-ins. Both existing synthetic identities returned AAL1. Permission and scope denials limited Phase 06A smoke to access enforcement. Successful hosted draft, company report, approval and posting flows were unexecuted. The hosted ledger is empty, and only 18 denied security audit events were retained by the successful smoke run.
 
 ## Financial controls and next milestone
 
 Use exact decimal strings and the isolated 80-digit `@erp/financial-math` working precision. Preserve the approved PostgreSQL `NUMERIC` scales and round explicitly at approved boundaries. Journals balance in base currency, retain historical policy and FX references, respect period locks and commit audit and outbox effects in one transaction. Posted records are immutable and corrected via linked entries. Keep travel lifecycle and settlement states independent, preserve advance and wallet liabilities, treat airline deposits as assets, and separate BSP from direct-airline payables.
 
-All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and authorised use of the controlled issuer. The Phase 06 release is limited to the local manual workflow and ledger scope. Recurring journals, legacy opening balances, automatic accruals, FX revaluation, frontend and relay activation remain deferred.
+All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and authorised use of the controlled issuer. The verified release covers the manual workflow and ledger scope. Recurring journals, legacy opening balances, automatic accruals, FX revaluation and relay activation remain deferred. Starting Phase 07 frontend work requires separate approval.
 
 ## Authoritative references
 

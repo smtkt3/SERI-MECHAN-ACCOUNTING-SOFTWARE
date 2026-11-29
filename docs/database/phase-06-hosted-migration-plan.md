@@ -1,6 +1,6 @@
 # Phase 06 hosted development migration plan
 
-The next hosted deployment targets `travel-accounting-erp-dev` (`pnipvspmywinnbnwzhkf`) and requires separate authorisation. Phase 06 work is local. The Phase 05B hosted checkpoint recorded 12 complete migrations, 37 application tables and 33 forced-RLS tables. Its retained backup is the **pre-deployment nine-migration Phase 04A snapshot**. Phase 06 requires a fresh encrypted backup of the then-current database and verification of an isolated restoration from those exact archives. [Phase 05B hosted report](../architecture/phase-05b-hosted-deployment-report.md)
+Phase 06A completed the authorised deployment to `travel-accounting-erp-dev` (`pnipvspmywinnbnwzhkf`) on 29 November 2026. The Phase 05B hosted checkpoint recorded 12 complete migrations, 37 application tables and 33 forced-RLS tables. Phase 06A captured and restored a fresh encrypted dual-archive snapshot of that 12-migration state before deploying. The nine-migration Phase 04A snapshot remains the earlier Phase 05B recovery point. [Phase 06A hosted report](../architecture/phase-06a-hosted-deployment-report.md) · [Phase 05B hosted report](../architecture/phase-05b-hosted-deployment-report.md)
 
 ## Exact migration manifest
 
@@ -8,7 +8,7 @@ The next hosted deployment targets `travel-accounting-erp-dev` (`pnipvspmywinnbn
 | ----- | ----------------------------------------------- | ------------------------------------------------------------------ |
 | 13    | `20261129060000_phase06_manual_workflow_ledger` | `54c2ebda40dc6cc5df403dfc2a001b4587ab28ab1e3d41913836f60e36f30f80` |
 
-Pin the reviewed Phase 06 local checkpoint before execution and verify the application image and its embedded 13 migration hashes. Use the current Phase 05B source to verify all predecessor checksums. An environment that already has the reviewed migration follows the verification steps.
+The reviewed Phase 06 implementation checkpoint was `66e4bacf64fae2d6fd30808c48a7a0c0f02a906a`. Both the checkout and the production API image matched the 13 migration hashes. The Phase 05 source verified all predecessor bytes. For an environment with the reviewed migration already applied, reconcile its checksum and catalog and run the verification steps.
 
 ## Preflight and recovery gate
 
@@ -19,6 +19,6 @@ Pin the reviewed Phase 06 local checkpoint before execution and verify the appli
 
 ## Verification and activation boundaries
 
-Expect 13 finished migration checksums, 12 ERP schemas, 42 application tables, 38 forced-RLS tables, and zero Prisma schema diff. Check the five new company-scoped tables, immutability and transition triggers, version increment and scoped read privileges. Check the issuer, engine, fixed search paths, execution grants, backdate and ledger-read roles, and the selected executor at finalisation. Verify old journals, approvals, lines, reversals and evidence against the backup. Previously issued receipts retain the original preparer binding. Existing financial amounts and document numbers stay authoritative across the upgrade. Verify Data API denial, no direct runtime posting or receipt-table writes, and no unintended hosted Auth changes.
+Phase 06A confirmed 13 finished migration checksums, 12 ERP schemas, 42 application tables, 38 forced-RLS tables and zero Prisma schema diff. The upgraded restore supplied the reference for the five new company-scoped tables, immutability and transition triggers, ledger-version increment and scoped read privileges. It also covered issuer and engine ownership, fixed search paths, execution grants, backdate and ledger-read roles, and the selected executor at finalisation. Legacy authorisations retain the original preparer binding. All pre-existing hosted data reconciled against the backup and the expected permission-catalog changes.
 
 Check application liveness and readiness using the reviewed image locally against the approved development database. Exercise authenticated scope and denial cases with established test identities only when separately authorised. Positive issuance and posting remain local until genuine professional configuration, authorised roles and verified AAL2 are available. Keep service principals, relay execution and actual company posting unavailable. All `ACC-01`–`ACC-11` decisions remain open.

@@ -12,7 +12,7 @@ Posting persists the journal, numbering, lines, financial audit, outbox, first-u
 
 ## Verification
 
-The controlled populated upgrade retained legacy journals, reversal links, lines, receipts, numbering, financial configuration and audit/outbox digests. Legacy committed replay continued to return the same journal, and a new Phase 05-format command posted through the upgraded engine. The Phase 05 failure rehearsal still checks the 12-migration boundary, exact intermediate state and verified rollback. The repository Prisma schema now includes Phase 06. Parity is checked after applying Migration 13 to the populated baseline and during fresh replay. The five new tables enforce company RLS. Restricted runtime cannot directly mutate them or issue a receipt.
+The controlled populated upgrade retained legacy journals, reversal links, lines, receipts, numbering, financial configuration and audit/outbox digests. Legacy committed replay continued to return the same journal, and a new Phase 05-format command posted through the upgraded engine. The Phase 05 failure rehearsal still checks the 12-migration boundary, exact intermediate state and verified rollback. The repository Prisma schema now includes Phase 06. Parity is checked after applying Migration 13 to the populated baseline and during fresh replay. The five new tables enforce company RLS and deny direct runtime writes. The restricted runtime can request receipt issuance only through the controlled approval workflow. Its PostgreSQL gateway validates the checker, nominated executor and frozen review before issuing the receipt.
 
 Local API tests signed synthetic ES256 JWTs against a loopback JWKS server and used real restricted PostgreSQL roles. They exercised AAL1 and AAL2, self-approval denial across multiple role assignments, cross-scope denials, stale version and effect races, and posting before and after approval withdrawal. A workflow-link fault rolled back the journal, numbering and downstream evidence. A simulated lost commit response recovered the original result and an interrupted rollback remained unresolved until locked reconciliation. Independent expected results verified historical FX inversion, running balances across pages, totals across financial years, inactive and closed-period history, and exact sums larger than a stored line.
 
@@ -34,7 +34,7 @@ Production API image `travel-erp-phase06-api:local` (`sha256:5be4807baeb783bfa29
 | ----- | ----------------------------------------------- | ------------------------------------------------------------------ |
 | 13    | `20261129060000_phase06_manual_workflow_ledger` | `54c2ebda40dc6cc5df403dfc2a001b4587ab28ab1e3d41913836f60e36f30f80` |
 
-Migrations 01–12 match the reviewed release byte-for-byte. Migration 13 adds the company workflow and evidence tables, the transactional ledger version, and the nominated executor field. The Phase 05B backup is the earlier nine-migration snapshot. A future hosted deployment requires a fresh encrypted backup of the then-current database and verification of its isolated restore. The local Git checkpoint is the commit containing this report. [Hosted migration plan](../database/phase-06-hosted-migration-plan.md)
+Migrations 01–12 match the reviewed release byte-for-byte. Migration 13 adds the company workflow and evidence tables, the transactional ledger version, and the nominated executor field. Phase 06A subsequently verified a fresh 12-migration restore and deployed the same Migration 13. The original local verification checkpoint is `66e4bacf64fae2d6fd30808c48a7a0c0f02a906a`. [Hosted migration plan](../database/phase-06-hosted-migration-plan.md) · [Phase 06A deployment report](./phase-06a-hosted-deployment-report.md)
 
 ## Readiness verdicts
 
@@ -47,7 +47,7 @@ Migrations 01–12 match the reviewed release byte-for-byte. Migration 13 adds t
 | Ledger and trial balance          | Locally verified for exact amounts, earlier opening balances and stale pagination.                          |
 | Scope, permissions and MFA        | Locally verified through signed synthetic JWTs, scoped workflows and restricted PostgreSQL roles.           |
 | Migration and artifacts           | Fresh and populated replay, SQL checks, Prisma parity and refreshed container verification passed locally.  |
-| Hosted deployment                 | Phase 06 remains local. Separate authorisation and a fresh verified restore are required before hosted DDL. |
+| Hosted deployment                 | Verified later in [Phase 06A](./phase-06a-hosted-deployment-report.md).                                     |
 | Actual company accounting         | Pending genuine configuration and professional approval. All ACC-01–ACC-11 decisions remain open.           |
 
 Recurring journals, legacy opening-balance imports, automated close, accruals and FX revaluation, service principals, travel subledgers, statutory presentation, frontend and outbox delivery are deferred.
