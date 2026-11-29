@@ -1,0 +1,201 @@
+model PostingAuthorization {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  companyId    String    @map("company_id") @db.Uuid
+  preparedById String    @map("prepared_by_id") @db.Uuid
+  approvedById String    @map("approved_by_id") @db.Uuid
+  evidenceRef  String    @map("evidence_ref") @db.VarChar(150)
+  requestHash  String    @map("request_hash") @db.VarChar(64)
+  effectHash   String?   @map("effect_hash") @db.VarChar(64)
+  approvedAt   DateTime  @map("approved_at") @db.Timestamptz(6)
+  expiresAt    DateTime? @map("expires_at") @db.Timestamptz(6)
+
+  company                            Company                 @relation("PostingAuthorization_company", fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_company")
+  maker                              User                    @relation("PostingAuthorization_maker", fields: [preparedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_maker")
+  checker                            User                    @relation("PostingAuthorization_checker", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_checker")
+  journalEntryAuthorization          JournalEntry?           @relation("JournalEntry_authorization")
+  financialPostingEventAuthorization FinancialPostingEvent[] @relation("FinancialPostingEvent_authorization")
+
+  @@unique([tenantId, companyId, id], map: "uq_posting_authorizations_scope_id")
+  @@map("posting_authorizations")
+  @@schema("accounting")
+}
+
+model JournalEntry {
+  id                  String               @id @default(uuid(7)) @db.Uuid
+  tenantId            String               @map("tenant_id") @db.Uuid
+  companyId           String               @map("company_id") @db.Uuid
+  journalNumber       String               @map("journal_number") @db.VarChar(192)
+  numberPolicyVersion Int                  @map("number_policy_version")
+  numberPolicyId      String               @map("number_policy_id") @db.Uuid
+  financialYearId     String               @map("financial_year_id") @db.Uuid
+  periodId            String               @map("period_id") @db.Uuid
+  policyVersionId     String               @map("policy_version_id") @db.Uuid
+  authorizationId     String               @map("authorization_id") @db.Uuid
+  postedById          String               @map("posted_by_id") @db.Uuid
+  branchId            String?              @map("branch_id") @db.Uuid
+  reversesId          String?              @map("reverses_id") @db.Uuid
+  businessDate        DateTime             @map("business_date") @db.Date
+  accountingDate      DateTime             @map("accounting_date") @db.Date
+  postedAt            DateTime             @default(now()) @map("posted_at") @db.Timestamptz(6)
+  sourceModule        String               @map("source_module") @db.VarChar(48)
+  sourceDocumentType  String               @map("source_document_type") @db.VarChar(64)
+  sourceDocumentId    String               @map("source_document_id") @db.VarChar(128)
+  sourceEventId       String               @map("source_event_id") @db.VarChar(128)
+  sourceEventVersion  Int                  @map("source_event_version")
+  idempotencyKey      String               @map("idempotency_key") @db.VarChar(128)
+  requestHash         String               @map("request_hash") @db.VarChar(64)
+  description         String               @map("description") @db.VarChar(500)
+  baseCurrency        String               @map("base_currency") @db.Char(3)
+  baseMinorUnits      Int                  @map("base_minor_units") @db.SmallInt
+  roundingMode        MonetaryRoundingMode @map("rounding_mode")
+  correlationId       String               @map("correlation_id") @db.VarChar(128)
+  causationId         String?              @map("causation_id") @db.VarChar(128)
+  reversalReason      String?              @map("reversal_reason") @db.VarChar(500)
+
+  company                      Company                 @relation("JournalEntry_company", fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_entry_company")
+  year                         FinancialYear           @relation("JournalEntry_year", fields: [tenantId, companyId, financialYearId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_entry_year")
+  period                       AccountingPeriod        @relation("JournalEntry_period", fields: [tenantId, companyId, financialYearId, periodId], references: [tenantId, companyId, financialYearId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_entry_period")
+  policy                       AccountingPolicyVersion @relation("JournalEntry_policy", fields: [tenantId, companyId, policyVersionId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_entry_policy")
+  numberPolicy                 DocumentNumberingPolicy @relation("JournalEntry_numberPolicy", fields: [tenantId, companyId, numberPolicyId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_entry_number_policy")
+  authorization                PostingAuthorization    @relation("JournalEntry_authorization", fields: [tenantId, companyId, authorizationId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_entry_authorization")
+  postedBy                     User                    @relation("JournalEntry_postedBy", fields: [postedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_entry_posted_by")
+  branch                       Branch?                 @relation("JournalEntry_branch", fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_entry_branch")
+  reverses                     JournalEntry?           @relation("JournalEntry_reverses", fields: [tenantId, companyId, reversesId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_entry_reverses")
+  baseCurrencyRef              Currency                @relation("JournalEntry_baseCurrencyRef", fields: [baseCurrency], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_entry_base_currency_ref")
+  journalEntryReverses         JournalEntry?           @relation("JournalEntry_reverses")
+  journalLineJournal           JournalLine[]           @relation("JournalLine_journal")
+  financialPostingEventJournal FinancialPostingEvent?  @relation("FinancialPostingEvent_journal")
+  outboxEventJournal           OutboxEvent?            @relation("OutboxEvent_journal")
+
+  @@unique([tenantId, companyId, id], map: "uq_journal_entries_scope_id")
+  @@unique([tenantId, companyId, journalNumber], map: "uq_journal_entries_number")
+  @@unique([tenantId, companyId, sourceModule, sourceEventId], map: "uq_journal_entries_source_event")
+  @@unique([tenantId, companyId, idempotencyKey], map: "uq_journal_entries_idempotency")
+  @@unique([tenantId, companyId, authorizationId], map: "uq_journal_entries_authorization")
+  @@unique([tenantId, companyId, reversesId], map: "uq_journal_entries_full_reversal")
+  @@index([tenantId, companyId, accountingDate, id], map: "idx_journal_entries_company_date")
+  @@index([tenantId, companyId, financialYearId, periodId], map: "idx_journal_entries_period")
+  @@map("journal_entries")
+  @@schema("accounting")
+}
+
+model JournalLine {
+  id                    String                 @id @default(uuid(7)) @db.Uuid
+  tenantId              String                 @map("tenant_id") @db.Uuid
+  companyId             String                 @map("company_id") @db.Uuid
+  journalId             String                 @map("journal_id") @db.Uuid
+  accountId             String                 @map("account_id") @db.Uuid
+  originalLineId        String?                @map("original_line_id") @db.Uuid
+  exchangeRateId        String?                @map("exchange_rate_id") @db.Uuid
+  controlMappingId      String?                @map("control_mapping_id") @db.Uuid
+  postingMappingId      String?                @map("posting_mapping_id") @db.Uuid
+  controlMappingVersion Int?                   @map("control_mapping_version")
+  postingMappingVersion Int?                   @map("posting_mapping_version")
+  branchId              String?                @map("branch_id") @db.Uuid
+  departmentId          String?                @map("department_id") @db.Uuid
+  costCentreId          String?                @map("cost_centre_id") @db.Uuid
+  profitCentreId        String?                @map("profit_centre_id") @db.Uuid
+  salesChannelId        String?                @map("sales_channel_id") @db.Uuid
+  productLineId         String?                @map("product_line_id") @db.Uuid
+  projectId             String?                @map("project_id") @db.Uuid
+  lineNumber            Int                    @map("line_number")
+  accountClassification AccountClassification  @map("account_classification")
+  direction             NormalBalanceDirection @map("direction")
+  transactionCurrency   String                 @map("transaction_currency") @db.Char(3)
+  transactionAmount     Decimal                @map("transaction_amount") @db.Decimal(20, 4)
+  baseDebit             Decimal                @map("base_debit") @db.Decimal(20, 4)
+  baseCredit            Decimal                @map("base_credit") @db.Decimal(20, 4)
+  appliedRate           Decimal                @map("applied_rate") @db.Decimal(20, 10)
+  rateDate              DateTime?              @map("rate_date") @db.Date
+  rateQuotation         FxQuotationConvention  @default(direct) @map("rate_quotation")
+  rateSource            String                 @map("rate_source") @db.VarChar(80)
+  subledgerType         String?                @map("subledger_type") @db.VarChar(48)
+  subledgerId           String?                @map("subledger_id") @db.VarChar(128)
+  sourceLineId          String?                @map("source_line_id") @db.VarChar(128)
+  description           String?                @map("description") @db.VarChar(500)
+
+  journal                 JournalEntry           @relation("JournalLine_journal", fields: [tenantId, companyId, journalId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_journal")
+  account                 Account                @relation("JournalLine_account", fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_account")
+  originalLine            JournalLine?           @relation("JournalLine_originalLine", fields: [tenantId, companyId, originalLineId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_original_line")
+  rate                    ExchangeRate?          @relation("JournalLine_rate", fields: [tenantId, companyId, exchangeRateId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_rate")
+  controlMapping          ControlAccountMapping? @relation("JournalLine_controlMapping", fields: [tenantId, companyId, controlMappingId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_control_mapping")
+  postingMapping          PostingAccountMapping? @relation("JournalLine_postingMapping", fields: [tenantId, companyId, postingMappingId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_posting_mapping")
+  branch                  Branch?                @relation("JournalLine_branch", fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_branch")
+  department              Department?            @relation("JournalLine_department", fields: [tenantId, companyId, departmentId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_department")
+  costCentre              FinancialDimension?    @relation("JournalLine_costCentre", fields: [tenantId, companyId, costCentreId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_cost_centre")
+  profitCentre            FinancialDimension?    @relation("JournalLine_profitCentre", fields: [tenantId, companyId, profitCentreId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_profit_centre")
+  salesChannel            FinancialDimension?    @relation("JournalLine_salesChannel", fields: [tenantId, companyId, salesChannelId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_sales_channel")
+  productLine             FinancialDimension?    @relation("JournalLine_productLine", fields: [tenantId, companyId, productLineId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_product_line")
+  project                 FinancialDimension?    @relation("JournalLine_project", fields: [tenantId, companyId, projectId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_project")
+  currency                Currency               @relation("JournalLine_currency", fields: [transactionCurrency], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_currency")
+  journalLineOriginalLine JournalLine[]          @relation("JournalLine_originalLine")
+
+  @@unique([tenantId, companyId, id], map: "uq_journal_lines_scope_id")
+  @@unique([tenantId, companyId, journalId, lineNumber], map: "uq_journal_lines_sequence")
+  @@unique([tenantId, companyId, journalId, originalLineId], map: "uq_journal_lines_reversal_link")
+  @@index([tenantId, companyId, accountId, journalId], map: "idx_journal_lines_account")
+  @@map("journal_lines")
+  @@schema("accounting")
+}
+
+model DocumentNumberCounter {
+  tenantId  String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  namespace String @map("namespace") @db.VarChar(176)
+  lastValue BigInt @map("last_value")
+
+  company Company @relation("DocumentNumberCounter_company", fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_document_number_counter_company")
+
+  @@id([tenantId, companyId, namespace])
+  @@map("document_number_counters")
+  @@schema("accounting")
+}
+
+model FinancialPostingEvent {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  journalId       String   @map("journal_id") @db.Uuid
+  eventType       String   @map("event_type") @db.VarChar(64)
+  occurredAt      DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  correlationId   String   @map("correlation_id") @db.VarChar(128)
+  causationId     String?  @map("causation_id") @db.VarChar(128)
+  actorId         String   @map("actor_id") @db.Uuid
+  requestHash     String   @map("request_hash") @db.VarChar(64)
+  authorizationId String   @map("authorization_id") @db.Uuid
+  reason          String?  @map("reason") @db.VarChar(500)
+
+  journal       JournalEntry         @relation("FinancialPostingEvent_journal", fields: [tenantId, companyId, journalId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_financial_posting_event_journal")
+  actor         User                 @relation("FinancialPostingEvent_actor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_financial_posting_event_actor")
+  authorization PostingAuthorization @relation("FinancialPostingEvent_authorization", fields: [tenantId, companyId, authorizationId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_financial_posting_event_authorization")
+
+  @@unique([tenantId, companyId, journalId], map: "uq_financial_posting_events_journal")
+  @@index([tenantId, companyId, occurredAt], map: "idx_financial_posting_events_scope_date")
+  @@map("financial_posting_events")
+  @@schema("audit")
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  companyId     String    @map("company_id") @db.Uuid
+  journalId     String    @map("journal_id") @db.Uuid
+  eventType     String    @map("event_type") @db.VarChar(64)
+  occurredAt    DateTime  @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  correlationId String    @map("correlation_id") @db.VarChar(128)
+  causationId   String?   @map("causation_id") @db.VarChar(128)
+  schemaVersion Int       @default(1) @map("schema_version")
+  payload       Json      @map("payload") @db.JsonB
+  payloadHash   String    @map("payload_hash") @db.VarChar(64)
+  attempts      Int       @default(0) @map("attempts")
+  availableAt   DateTime  @default(now()) @map("available_at") @db.Timestamptz(6)
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz(6)
+
+  journal JournalEntry @relation("OutboxEvent_journal", fields: [tenantId, companyId, journalId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_outbox_event_journal")
+
+  @@unique([tenantId, companyId, journalId], map: "uq_outbox_events_journal")
+  @@index([publishedAt, availableAt, id], map: "idx_outbox_events_delivery")
+  @@map("outbox_events")
+  @@schema("integration")
+}

@@ -95,6 +95,10 @@ model Company {
   postingMappings      PostingAccountMapping[]
 
   // Composite ownership uniqueness target for all company-scoped child FKs
+  postingAuthorizationCompany  PostingAuthorization[]  @relation("PostingAuthorization_company")
+  journalEntryCompany          JournalEntry[]          @relation("JournalEntry_company")
+  documentNumberCounterCompany DocumentNumberCounter[] @relation("DocumentNumberCounter_company")
+
   @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
   @@unique([tenantId, code], map: "uq_companies_tenant_code")
   @@index([tenantId, status], map: "idx_companies_tenant_status")
@@ -122,6 +126,9 @@ model Branch {
   numberingPolicies DocumentNumberingPolicy[]
 
   // Composite ownership uniqueness target for all branch-scoped child FKs
+  journalEntryBranch JournalEntry[] @relation("JournalEntry_branch")
+  journalLineBranch  JournalLine[]  @relation("JournalLine_branch")
+
   @@unique([tenantId, companyId, id], map: "uq_branches_tenant_company_id")
   @@unique([tenantId, companyId, code], map: "uq_branches_tenant_company_code")
   @@index([tenantId, companyId, status], map: "idx_branches_tenant_company_status")
@@ -141,9 +148,10 @@ model Department {
   updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
   version   Int              @default(1)
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_departments_tenant")
-  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_departments_tenant_company")
-  branch  Branch? @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_departments_tenant_company_branch")
+  tenant                Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_departments_tenant")
+  company               Company       @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_departments_tenant_company")
+  branch                Branch?       @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_departments_tenant_company_branch")
+  journalLineDepartment JournalLine[] @relation("JournalLine_department")
 
   @@unique([tenantId, companyId, id], map: "uq_departments_tenant_company_id")
   @@unique([tenantId, companyId, code], map: "uq_departments_tenant_company_code")

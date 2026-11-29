@@ -178,6 +178,9 @@ importers:
 
   .:
     devDependencies:
+      '@erp/accounting-engine':
+        specifier: workspace:*
+        version: link:packages/accounting-engine
       '@erp/api':
         specifier: workspace:*
         version: link:apps/api
@@ -259,6 +262,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@erp/accounting-engine':
+        specifier: workspace:*
+        version: link:../../packages/accounting-engine
       '@erp/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -362,6 +368,15 @@ importers:
       rxjs:
         specifier: 7.8.2
         version: 7.8.2
+
+  packages/accounting-engine:
+    dependencies:
+      '@erp/financial-math':
+        specifier: workspace:*
+        version: link:../financial-math
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   packages/config:
     dependencies:

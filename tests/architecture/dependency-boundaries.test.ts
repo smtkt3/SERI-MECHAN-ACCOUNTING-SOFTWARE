@@ -116,10 +116,12 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
       '@erp/config': [],
       '@erp/contracts': [],
       '@erp/financial-math': [],
+      '@erp/accounting-engine': ['@erp/financial-math'],
       '@erp/permissions': ['@erp/contracts'],
       '@erp/database': ['@erp/config', '@erp/contracts'],
       '@erp/observability': ['@erp/config', '@erp/contracts'],
       '@erp/api': [
+        '@erp/accounting-engine',
         '@erp/config',
         '@erp/contracts',
         '@erp/database',
@@ -434,6 +436,49 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
           `Unauthorised caller of platform.set_global_user_status: ${rel}`,
         ).toBe(true);
       }
+    }
+  });
+
+  it('keeps the posted ledger write path inside the accounting gateway', () => {
+    const adapter =
+      'apps/api/src/modules/accounting/journal-posting/infrastructure/prisma-journal-posting.repository.ts';
+    const sensitiveSql = /\b(?:post_journal|reconcile_journal)\s*\(/i;
+    const rawLedgerMutation =
+      /\b(?:insert\s+into|update|delete\s+from|truncate(?:\s+table)?)\s+"?(?:accounting|audit|integration)"?\s*\.\s+"?(?:journal_entries|journal_lines|posting_authorizations|document_number_counters|financial_posting_events|outbox_events)\b/i;
+    const delegates = new Set([
+      'journalEntry',
+      'journalLine',
+      'postingAuthorization',
+      'documentNumberCounter',
+      'financialPostingEvent',
+      'outboxEvent',
+    ]);
+    const mutations =
+      /^(?:create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)$/;
+    for (const file of collectFilesRecursive(join(REPO_ROOT, 'apps'), '.ts').filter(
+      (path) => /[/\\]src[/\\]/.test(path) && !/[/\\]node_modules[/\\]/.test(path),
+    )) {
+      const rel = relative(REPO_ROOT, file).replace(/\\/g, '/');
+      const source = ts.createSourceFile(
+        file,
+        readFileSync(file, 'utf8'),
+        ts.ScriptTarget.Latest,
+        true,
+      );
+      const visit = (node: ts.Node): void => {
+        if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
+          expect(rawLedgerMutation.test(node.getText(source)), rel).toBe(false);
+          if (sensitiveSql.test(node.getText(source))) expect(rel).toBe(adapter);
+        }
+        if (ts.isPropertyAccessExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+          expect(
+            delegates.has(node.expression.name.text) && mutations.test(node.name.text),
+            rel,
+          ).toBe(false);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
     }
   });
 });

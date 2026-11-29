@@ -399,7 +399,7 @@ export const PERMISSION_REGISTRY: readonly PermissionDefinition[] = [
     requiresMfa: false,
     requiresSod: true,
     status: 'reserved',
-    description: 'Reserved (Phase 05): Draft manual or operational journals',
+    description: 'Prepare financial journal commands under an approved workflow',
   },
   {
     id: '01937000-0000-7100-8000-000000000028',
@@ -410,7 +410,7 @@ export const PERMISSION_REGISTRY: readonly PermissionDefinition[] = [
     requiresMfa: false,
     requiresSod: true,
     status: 'reserved',
-    description: 'Reserved (Phase 05): Approve journals prepared by another user (SoD)',
+    description: 'Independently approve financial journal commands prepared by another actor',
   },
   {
     id: '01937000-0000-7100-8000-000000000029',
@@ -421,7 +421,7 @@ export const PERMISSION_REGISTRY: readonly PermissionDefinition[] = [
     requiresMfa: false,
     requiresSod: true,
     status: 'reserved',
-    description: 'Reserved (Phase 05): Post approved journals to General Ledger',
+    description: 'Post independently approved journal commands through the accounting engine',
   },
   {
     id: '01937000-0000-7100-8000-000000000030',
@@ -432,7 +432,7 @@ export const PERMISSION_REGISTRY: readonly PermissionDefinition[] = [
     requiresMfa: true,
     requiresSod: true,
     status: 'reserved',
-    description: 'Reserved (Phase 06): Create linked reversal for posted journals',
+    description: 'Execute independently approved full reversals of posted journals',
   },
   {
     id: '01937000-0000-7100-8000-000000000031',

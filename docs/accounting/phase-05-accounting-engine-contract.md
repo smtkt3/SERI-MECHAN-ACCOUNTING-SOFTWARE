@@ -5,6 +5,14 @@
 
 ---
 
+## Implementation alignment
+
+The Phase 05 implementation refines the integration contract below. The company and accounting date are mandatory at the trusted backend boundary. Phase 05 rejects soft-locked, adjustment and closing-pending periods. It does not synthesise rounding residuals. An approved financial command can carry an explicit, balanced adjustment against its designated account. An unavailable historic FX rate rejects the command with an actionable financial validation error.
+
+The implemented gateway uses the exclusive COA lock and profile update lock from the outset. The immutable posted header itself is the durable idempotency receipt. A posting approval comes from a separately issued, exact-command receipt. Phase 05 does not implement an approval-issuance workflow. The numbering counter is scoped by legal company and rendered sequence stem across policy replacements, and the full rendered number has an independent unique constraint. Yearly and monthly journal resets have visible namespace tokens. Existing preview samples remain non-consuming.
+
+See [posting command](./phase-05-posting-command-contract.md), [locking](./phase-05-financial-invariants-and-locking.md), and [recovery](./phase-05-idempotency-and-recovery.md) for the implementation decisions.
+
 ## 1. Authoritative Financial Policy & Company Anchor Resolution
 
 Inside the **single PostgreSQL ACID posting transaction** (`executeUnifiedPrismaTenantTransaction` scoped strictly to `{ tenantId, companyId, scopeLevel: 'company', actorId }`):
@@ -44,7 +52,7 @@ Migration 09 takes exclusive company locks in statement triggers before runtime 
 
 - Derive the default accounting date from the company's timezone and retain a distinct business date. Explicit accounting dates use canonical `YYYY-MM-DD`.
 - Ordinary posting requires an open financial year and an open ordinary accounting period containing the accounting date. A year in `closing_pending` permits only the adjustments authorised by the future closing workflow.
-- A `soft_locked` period permits only authorised adjustment postings with independent approval where required and an audited reason. A `hard_locked` or `closed` period rejects posting. Evaluate these checks after acquiring the same locks used by close and reopen.
+- A `soft_locked` period requires a future adjustment workflow with independent approval and an audited reason. A `hard_locked` or `closed` period rejects posting. Evaluate these checks after acquiring the same locks used by close and reopen.
 - Ordinary periods cannot overlap within their financial year. Adjustment periods use the last day of the year, and a year-boundary update that would strand an existing adjustment period is rejected.
 
 ## 3. Active Posting-Account, Control-Account & Posting Mapping Resolution
@@ -72,7 +80,7 @@ Migration 09 takes exclusive company locks in statement triggers before runtime 
    - Foreign currency: resolve latest **`status = 'approved'`** rate matching `(tenant_id, company_id, source = txn_currency, target = base_currency, rate_type = configured_policy_rate_type, effective_date <= accounting_date)`.
    - Never use `draft` rates; never silently fall back to `1.0` when missing (`404 EXCHANGE_RATE_NOT_FOUND`).
    - Persist `exchange_rate_id`, exact `exchange_rate NUMERIC(20,10)`, `exchange_rate_date`, `exchange_rate_source`, `txn_debit/credit`, and `base_debit/credit` on every foreign-currency journal line.
-   - Multi-line FX rounding residual (typically `±0.01` MYR) MUST be explicitly allocated to the company's approved FX rounding difference account (or rejected if exceeding configured tolerance) so `SUM(base_debit) === SUM(base_credit)` holds strictly inside PostgreSQL!
+   - Any FX rounding residual must be represented as an explicit, approved accounting effect or the command is rejected so `SUM(base_debit) === SUM(base_credit)` holds strictly inside PostgreSQL!
 
 ---
 
@@ -85,9 +93,9 @@ Migration 09 takes exclusive company locks in statement triggers before runtime 
 3. **Idempotency & Uncertain Commits:**
    - Enforce unique `(tenant_id, company_id, source_module, source_event_id)` and `(tenant_id, company_id, idempotency_key)` with SHA-256 request payload fingerprinting (`409 IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` on divergent reuse).
    - Write downstream integration events into transactional `outbox_events` inside the **same** PostgreSQL transaction. Never blindly retry `UncertainTransactionCommitError` without reconciling via idempotency key.
-4. **Document Number Allocation Protocol (Planned for Phase 05):**
+4. **Document Number Allocation Protocol (Phase 05):**
    - Read active policy from `config.document_numbering_policies` (`effective_from <= accounting_date`, optional branch override falling back to company-wide `branch_id IS NULL`).
-   - Allocate next integer strictly via row-locked counter table (`SELECT ... FOR UPDATE` on `(tenant_id, company_id, policy_id, reset_bucket)`) at Step 6 (immediately pre-commit), validating against `10^sequence_length - 1` (explicit `409 SEQUENCE_EXHAUSTED` guard — never silently overflowing prefix format). Rollback cleanly releases the counter increment; retries replay the already-allocated document number from the idempotency record!
+   - Allocate the next integer using a row-locked upsert on the legal company and rendered sequence stem at Step 6 (immediately pre-commit), validating against `10^sequence_length - 1` (explicit `409 SEQUENCE_EXHAUSTED` guard — never silently overflowing prefix format). Rollback cleanly releases the counter increment; retries replay the already-allocated document number from the idempotency record!
 5. **Phase 04 Components Phase 05 MUST Reuse Directly:**
    - `@erp/financial-math` (`parseFinancialDecimal`, `calculateChainedLineAmount`, `convertAmountWithExchangeRate`, `calculateReciprocalRate`, `roundToCurrencyMinorUnits`, `addFinancialDecimals`, `subtractFinancialDecimals`, `multiplyFinancialDecimals`, `divideFinancialDecimals`).
    - `@erp/database` (`executeUnifiedPrismaTenantTransaction`).

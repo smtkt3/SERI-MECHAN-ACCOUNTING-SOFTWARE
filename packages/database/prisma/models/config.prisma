@@ -169,13 +169,15 @@ model Currency {
   createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  companyCurrencies          CompanyCurrency[]
-  reportingProfiles          CompanyFinancialProfile[] @relation("ProfileReportingCurrency")
-  policyBaseCurrencies       AccountingPolicyVersion[] @relation("PolicyBaseCurrency")
-  policyReportingCurrencies  AccountingPolicyVersion[] @relation("PolicyReportingCurrency")
-  sourceExchangeRates        ExchangeRate[]            @relation("FxSourceCurrency")
-  targetExchangeRates        ExchangeRate[]            @relation("FxTargetCurrency")
-  accounts                   Account[]
+  companyCurrencies           CompanyCurrency[]
+  reportingProfiles           CompanyFinancialProfile[] @relation("ProfileReportingCurrency")
+  policyBaseCurrencies        AccountingPolicyVersion[] @relation("PolicyBaseCurrency")
+  policyReportingCurrencies   AccountingPolicyVersion[] @relation("PolicyReportingCurrency")
+  sourceExchangeRates         ExchangeRate[]            @relation("FxSourceCurrency")
+  targetExchangeRates         ExchangeRate[]            @relation("FxTargetCurrency")
+  accounts                    Account[]
+  journalEntryBaseCurrencyRef JournalEntry[]            @relation("JournalEntry_baseCurrencyRef")
+  journalLineCurrency         JournalLine[]             @relation("JournalLine_currency")
 
   @@index([status], map: "idx_currencies_status")
   @@map("currencies")
@@ -243,10 +245,12 @@ model AccountingPolicyVersion {
   createdAt               DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  profile           CompanyFinancialProfile @relation(fields: [tenantId, companyId, profileId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_profile")
-  baseCurrency      Currency                @relation("PolicyBaseCurrency", fields: [baseCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_base_currency")
-  reportingCurrency Currency?               @relation("PolicyReportingCurrency", fields: [reportingCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_reporting_currency")
+  profile            CompanyFinancialProfile @relation(fields: [tenantId, companyId, profileId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_profile")
+  baseCurrency       Currency                @relation("PolicyBaseCurrency", fields: [baseCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_base_currency")
+  reportingCurrency  Currency?               @relation("PolicyReportingCurrency", fields: [reportingCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_reporting_currency")
+  journalEntryPolicy JournalEntry[]          @relation("JournalEntry_policy")
 
+  @@unique([tenantId, companyId, id], map: "uq_accounting_policy_versions_scope_id")
   @@unique([tenantId, companyId, policyVersion], map: "uq_accounting_policy_versions_company_ver")
   @@index([tenantId, companyId, status], map: "idx_accounting_policy_versions_company_status")
   @@map("accounting_policy_versions")
@@ -277,30 +281,32 @@ model CompanyCurrency {
 }
 
 model ExchangeRate {
-  id                   String                @id @default(uuid(7)) @db.Uuid
-  tenantId             String                @map("tenant_id") @db.Uuid
-  companyId            String                @map("company_id") @db.Uuid
-  sourceCurrencyCode   String                @map("source_currency_code") @db.Char(3)
-  targetCurrencyCode   String                @map("target_currency_code") @db.Char(3)
-  rate                 Decimal               @db.Decimal(20, 10)
-  quotationConvention  FxQuotationConvention @default(direct) @map("quotation_convention")
-  effectiveDate        DateTime              @map("effective_date") @db.Date
-  rateType             FxRateType            @default(spot) @map("rate_type")
-  source               String                @default("manual") @db.VarChar(80)
-  status               FxRateStatus          @default(draft)
-  isImmutable          Boolean               @default(false) @map("is_immutable")
-  createdByUserId      String                @map("created_by_user_id") @db.Uuid
-  approvedByUserId     String?               @map("approved_by_user_id") @db.Uuid
-  approvedAt           DateTime?             @map("approved_at") @db.Timestamptz(6)
-  notes                String?               @db.VarChar(500)
-  version              Int                   @default(1)
-  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                  String                @id @default(uuid(7)) @db.Uuid
+  tenantId            String                @map("tenant_id") @db.Uuid
+  companyId           String                @map("company_id") @db.Uuid
+  sourceCurrencyCode  String                @map("source_currency_code") @db.Char(3)
+  targetCurrencyCode  String                @map("target_currency_code") @db.Char(3)
+  rate                Decimal               @db.Decimal(20, 10)
+  quotationConvention FxQuotationConvention @default(direct) @map("quotation_convention")
+  effectiveDate       DateTime              @map("effective_date") @db.Date
+  rateType            FxRateType            @default(spot) @map("rate_type")
+  source              String                @default("manual") @db.VarChar(80)
+  status              FxRateStatus          @default(draft)
+  isImmutable         Boolean               @default(false) @map("is_immutable")
+  createdByUserId     String                @map("created_by_user_id") @db.Uuid
+  approvedByUserId    String?               @map("approved_by_user_id") @db.Uuid
+  approvedAt          DateTime?             @map("approved_at") @db.Timestamptz(6)
+  notes               String?               @db.VarChar(500)
+  version             Int                   @default(1)
+  createdAt           DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  company        Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_exchange_rates_company")
-  sourceCurrency Currency @relation("FxSourceCurrency", fields: [sourceCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_exchange_rates_source_currency")
-  targetCurrency Currency @relation("FxTargetCurrency", fields: [targetCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_exchange_rates_target_currency")
+  company         Company       @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_exchange_rates_company")
+  sourceCurrency  Currency      @relation("FxSourceCurrency", fields: [sourceCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_exchange_rates_source_currency")
+  targetCurrency  Currency      @relation("FxTargetCurrency", fields: [targetCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_exchange_rates_target_currency")
+  journalLineRate JournalLine[] @relation("JournalLine_rate")
 
+  @@unique([tenantId, companyId, id], map: "uq_exchange_rates_scope_id")
   @@index([tenantId, companyId, sourceCurrencyCode, targetCurrencyCode, effectiveDate(sort: Desc)], map: "idx_exchange_rates_pair_date")
   @@index([tenantId, companyId, status, effectiveDate(sort: Desc)], map: "idx_exchange_rates_status_date")
   @@map("exchange_rates")
@@ -326,9 +332,11 @@ model DocumentNumberingPolicy {
   createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_doc_numbering_policies_company")
-  branch  Branch? @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_doc_numbering_policies_branch")
+  company                  Company        @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_doc_numbering_policies_company")
+  branch                   Branch?        @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_doc_numbering_policies_branch")
+  journalEntryNumberPolicy JournalEntry[] @relation("JournalEntry_numberPolicy")
 
+  @@unique([tenantId, companyId, id], map: "uq_document_numbering_policies_scope_id")
   @@index([tenantId, companyId, documentType, status], map: "idx_doc_numbering_policies_company_type")
   @@map("document_numbering_policies")
   @@schema("config")
@@ -348,7 +356,12 @@ model FinancialDimension {
   createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_financial_dimensions_company")
+  company                 Company       @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_financial_dimensions_company")
+  journalLineCostCentre   JournalLine[] @relation("JournalLine_costCentre")
+  journalLineProfitCentre JournalLine[] @relation("JournalLine_profitCentre")
+  journalLineSalesChannel JournalLine[] @relation("JournalLine_salesChannel")
+  journalLineProductLine  JournalLine[] @relation("JournalLine_productLine")
+  journalLineProject      JournalLine[] @relation("JournalLine_project")
 
   @@unique([tenantId, companyId, id], map: "uq_financial_dimensions_tenant_company_id")
   @@unique([tenantId, companyId, dimensionType, code], map: "uq_financial_dimensions_company_type_code")

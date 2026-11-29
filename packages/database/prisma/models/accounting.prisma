@@ -165,8 +165,9 @@ model FinancialYear {
   createdAt               DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  company Company            @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_financial_years_company")
-  periods AccountingPeriod[]
+  company          Company            @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_financial_years_company")
+  periods          AccountingPeriod[]
+  journalEntryYear JournalEntry[]     @relation("JournalEntry_year")
 
   @@unique([tenantId, companyId, id], map: "uq_financial_years_tenant_company_id")
   @@unique([tenantId, companyId, code], map: "uq_financial_years_company_code")
@@ -193,8 +194,10 @@ model AccountingPeriod {
   createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  financialYear FinancialYear @relation(fields: [tenantId, companyId, financialYearId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_periods_fy")
+  financialYear      FinancialYear  @relation(fields: [tenantId, companyId, financialYearId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_periods_fy")
+  journalEntryPeriod JournalEntry[] @relation("JournalEntry_period")
 
+  @@unique([tenantId, companyId, financialYearId, id], map: "uq_accounting_periods_scope_year_id")
   @@unique([tenantId, companyId, financialYearId, periodNumber], map: "uq_accounting_periods_fy_number")
   @@unique([tenantId, companyId, code], map: "uq_accounting_periods_company_code")
   @@index([tenantId, companyId, financialYearId, startDate], map: "idx_accounting_periods_fy_dates")
@@ -229,12 +232,13 @@ model Account {
   createdAt            DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  company         Company                 @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_company")
-  parent          Account?                @relation("AccountHierarchy", fields: [tenantId, companyId, parentAccountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_parent")
-  children        Account[]               @relation("AccountHierarchy")
-  currency        Currency?               @relation(fields: [currencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_currency")
-  controlMappings ControlAccountMapping[]
-  postingMappings PostingAccountMapping[]
+  company            Company                 @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_company")
+  parent             Account?                @relation("AccountHierarchy", fields: [tenantId, companyId, parentAccountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_parent")
+  children           Account[]               @relation("AccountHierarchy")
+  currency           Currency?               @relation(fields: [currencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_currency")
+  controlMappings    ControlAccountMapping[]
+  postingMappings    PostingAccountMapping[]
+  journalLineAccount JournalLine[]           @relation("JournalLine_account")
 
   @@unique([tenantId, companyId, id], map: "uq_accounts_tenant_company_id")
   @@unique([tenantId, companyId, code], map: "uq_accounts_company_code")
@@ -326,9 +330,11 @@ model ControlAccountMapping {
   createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_control_account_mappings_company")
-  account Account @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_control_account_mappings_account")
+  company                   Company       @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_control_account_mappings_company")
+  account                   Account       @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_control_account_mappings_account")
+  journalLineControlMapping JournalLine[] @relation("JournalLine_controlMapping")
 
+  @@unique([tenantId, companyId, id], map: "uq_control_account_mappings_scope_id")
   @@unique([tenantId, companyId, purpose, scopeQualifier], map: "uq_control_account_mappings_company_purpose_scope")
   @@index([tenantId, companyId, accountId], map: "idx_control_account_mappings_account")
   @@map("control_account_mappings")
@@ -350,9 +356,11 @@ model PostingAccountMapping {
   createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_account_mappings_company")
-  account Account @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_account_mappings_account")
+  company                   Company       @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_account_mappings_company")
+  account                   Account       @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_account_mappings_account")
+  journalLinePostingMapping JournalLine[] @relation("JournalLine_postingMapping")
 
+  @@unique([tenantId, companyId, id], map: "uq_posting_account_mappings_scope_id")
   @@unique([tenantId, companyId, eventCode, mappingRole], map: "uq_posting_account_mappings_company_event_role")
   @@index([tenantId, companyId, accountId], map: "idx_posting_account_mappings_account")
   @@map("posting_account_mappings")

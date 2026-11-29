@@ -1559,7 +1559,10 @@ describe(
           .filter((item) => item.isDirectory())
           .map((item) => item.name)
           .sort();
-        const prior = migrations.slice(0, -1);
+        const newMigration = '20261129040300_phase04a_mapped_account_and_calendar_integrity';
+        const index = migrations.indexOf(newMigration);
+        expect(index).toBe(8);
+        const prior = migrations.slice(0, index);
         expect(prior).toHaveLength(8);
         for (const directory of prior) {
           await migrate.query(
@@ -1590,8 +1593,6 @@ describe(
           config.release();
         }
 
-        const newMigration = migrations.at(-1);
-        if (!newMigration) throw new Error('Migration 09 was not found');
         const deploy = await migrate.connect();
         try {
           await expect(

@@ -1,4 +1,5 @@
-# Reserved: Central Double-Entry Accounting Engine (`packages/accounting-engine`)
+# Accounting engine
 
-Intentionally **not initialised** during Phase 01.
-Scheduled for Phase 05 as the sole authoritative general ledger posting gateway (ADR-011).
+Framework-independent posting command validation and independent exact-decimal verification for the Enterprise Travel Accounting ERP. The package uses `@erp/financial-math` and keeps persistence in the NestJS accounting module and PostgreSQL gateway.
+
+See the [internal posting command](../../docs/accounting/phase-05-posting-command-contract.md) and the [financial invariants](../../docs/accounting/phase-05-financial-invariants-and-locking.md).

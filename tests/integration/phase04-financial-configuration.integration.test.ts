@@ -1650,23 +1650,43 @@ describe(
       const migrator = getMigratorPool();
       const runtime = getRuntimePool();
 
+      const phase04Tables = [
+        'config.currencies',
+        'config.company_financial_profiles',
+        'config.accounting_policy_versions',
+        'config.company_currencies',
+        'config.exchange_rates',
+        'config.document_numbering_policies',
+        'config.financial_dimensions',
+        'accounting.financial_years',
+        'accounting.accounting_periods',
+        'accounting.accounts',
+        'accounting.account_templates',
+        'accounting.account_template_items',
+        'accounting.account_template_applications',
+        'accounting.control_account_mappings',
+        'accounting.posting_account_mappings',
+        'audit.financial_configuration_events',
+      ];
       const rlsMatrix = await migrator.query<{
         schema_name: string;
         table_name: string;
         rls_enabled: boolean;
         rls_forced: boolean;
-      }>(`
+      }>(
+        `
         SELECT n.nspname AS schema_name, c.relname AS table_name, c.relrowsecurity AS rls_enabled, c.relforcerowsecurity AS rls_forced
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind = 'r'
-          AND (
-            n.nspname IN ('config', 'accounting')
-            OR (n.nspname = 'audit' AND c.relname = 'financial_configuration_events')
-          )
+          AND (n.nspname || '.' || c.relname) = ANY($1::text[])
         ORDER BY n.nspname, c.relname
-      `);
-      expect(rlsMatrix.rows).toHaveLength(16);
+      `,
+        [phase04Tables],
+      );
+      expect(rlsMatrix.rows.map((row) => row.schema_name + '.' + row.table_name)).toEqual(
+        [...phase04Tables].sort(),
+      );
 
       const globalReadOnly = new Set([
         'config.currencies',
@@ -1688,15 +1708,15 @@ describe(
       const privRes = await migrator.query<{
         fqn: string;
         privilege_type: string;
-      }>(`
+      }>(
+        `
         SELECT table_schema || '.' || table_name AS fqn, privilege_type
         FROM information_schema.table_privileges
         WHERE grantee = 'erp_app_runtime'
-          AND (
-            table_schema IN ('config', 'accounting')
-            OR (table_schema = 'audit' AND table_name = 'financial_configuration_events')
-          )
-      `);
+          AND (table_schema || '.' || table_name) = ANY($1::text[])
+      `,
+        [phase04Tables],
+      );
       const privMap = new Map<string, Set<string>>();
       for (const p of privRes.rows) {
         const s = privMap.get(p.fqn) ?? new Set<string>();
@@ -1704,6 +1724,7 @@ describe(
         privMap.set(p.fqn, s);
       }
 
+      expect([...privMap.keys()].sort()).toEqual([...phase04Tables].sort());
       for (const [fqn, privs] of privMap.entries()) {
         expect(privs.has('DELETE'), `${fqn} MUST NOT grant DELETE to erp_app_runtime`).toBe(false);
         if (globalReadOnly.has(fqn)) {

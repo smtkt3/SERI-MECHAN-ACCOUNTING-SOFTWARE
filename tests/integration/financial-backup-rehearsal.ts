@@ -11,7 +11,7 @@ const ERP_ARCHIVE = '/tmp/erp-schemas.dump';
 const HISTORY_ARCHIVE = '/tmp/prisma-history.dump';
 const schemas = [...APPROVED_POSTGRES_SCHEMAS];
 
-const catalogSql = `
+export const catalogSql = `
   WITH base_tables AS (
     SELECT c.oid, n.nspname AS schema_name, c.relname AS object_name, c.relowner,
       c.relrowsecurity, c.relforcerowsecurity
@@ -62,7 +62,7 @@ const catalogSql = `
   )
   SELECT * FROM manifest ORDER BY kind,schema_name,object_name,definition`;
 
-async function dataManifest(client: PoolClient) {
+export async function dataManifest(client: PoolClient) {
   const tables = await client.query<{ sql_name: string }>(
     `SELECT format('%I.%I', schemaname, tablename) AS sql_name
       FROM pg_tables WHERE schemaname=ANY($1::text[])
@@ -188,7 +188,7 @@ export async function rehearseErpBackupRestore(
       .filter((item) => item.isDirectory())
       .map((item) => item.name)
       .sort();
-    expect(directories).toHaveLength(9);
+    expect(directories).toHaveLength(12);
     expect(history.rows).toEqual(
       directories.map((migration_name) => ({
         migration_name,

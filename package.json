@@ -33,6 +33,7 @@
     "clean": "turbo run clean"
   },
   "devDependencies": {
+    "@erp/accounting-engine": "workspace:*",
     "@erp/api": "workspace:*",
     "@erp/contracts": "workspace:*",
     "@erp/database": "workspace:*",

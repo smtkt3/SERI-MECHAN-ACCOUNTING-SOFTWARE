@@ -45,6 +45,9 @@ import { POSTING_CONFIGURATION_REPOSITORY } from './posting-configuration/applic
 import { PostingConfigurationService } from './posting-configuration/application/posting-configuration.service';
 import { PrismaPostingConfigurationRepository } from './posting-configuration/infrastructure/prisma-posting-configuration.repository';
 import { PostingConfigurationController } from './posting-configuration/presentation/posting-configuration.controller';
+import { JOURNAL_POSTING_REPOSITORY } from './journal-posting/application/journal-posting.port';
+import { JournalPostingService } from './journal-posting/application/journal-posting.service';
+import { PrismaJournalPostingRepository } from './journal-posting/infrastructure/prisma-journal-posting.repository';
 import { FinancialConfigAuditWriter } from './shared/infrastructure/financial-config-audit.writer';
 
 @Module({
@@ -64,6 +67,8 @@ import { FinancialConfigAuditWriter } from './shared/infrastructure/financial-co
   ],
   providers: [
     FinancialConfigAuditWriter,
+    JournalPostingService,
+    { provide: JOURNAL_POSTING_REPOSITORY, useClass: PrismaJournalPostingRepository },
     FinancialConfigurationService,
     FinancialYearsService,
     AccountingPeriodsService,
@@ -121,6 +126,11 @@ import { FinancialConfigAuditWriter } from './shared/infrastructure/financial-co
       useClass: PrismaFinancialDimensionsRepository,
     },
   ],
-  exports: [FinancialConfigurationService, ChartOfAccountsService, ExchangeRatesService],
+  exports: [
+    FinancialConfigurationService,
+    ChartOfAccountsService,
+    ExchangeRatesService,
+    JournalPostingService,
+  ],
 })
 export class AccountingModule {}

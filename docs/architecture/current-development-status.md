@@ -17,13 +17,19 @@ The system is a modular monolith with vertical use cases, Clean Architecture bou
 - **Financial integrity:** Active mappings retain eligible accounts, using a per-company transaction lock before row writes. Calendar mutations take the separate company calendar lock before row access. Verified against direct restricted PostgreSQL and the NestJS API.
 - **Hosted verification:** Both existing security smoke tests and the Phase 04A financial smoke passed. Hosted checks covered real MFA, tenant and company isolation, branch restrictions, account eligibility, audited mapping changes, failed transaction rollback and Data API denial.
 
-- **Verification:** 145 local tests passed with zero failures and zero skips. This includes 54 PostgreSQL/API cases and 11 test-target safety cases. A same-snapshot two-archive restore verified all nine migration hashes and restored tenant isolation. Integration tests create fresh local PostgreSQL containers and reject external overrides.
+- **Phase 04A verification:** 145 local tests passed with zero failures and zero skips. This includes 54 PostgreSQL/API cases and 11 test-target safety cases. A same-snapshot two-archive restore verified all nine migration hashes and restored tenant isolation. Integration tests create fresh local PostgreSQL containers and reject external overrides.
+
+## Phase 05 and Phase 05A local checkpoint
+
+The central accounting engine implements immutable journals and full reversals, exact multi-currency effects, independent approval evidence, transaction-safe numbering, durable idempotency, and atomic financial audit and outbox persistence. The Phase 05A review verified that new receipts bind the resolved financial effects and that finalisation validates the journal's exact audit and outbox evidence. The local checkpoint passed 187 tests with zero failures and zero skips. The populated PostgreSQL 17 rehearsal verified all 12 migrations, rollback and recovery after a controlled Migration 11 failure, and zero Prisma schema drift. The refreshed production API image passed local liveness and database readiness checks. [Phase 05 completion report](./phase-05-completion-report.md) · [Phase 05A release review](./phase-05a-release-review.md)
+
+Migrations 10–12 await separately authorised hosted deployment. The hosted plan requires a fresh encrypted backup of the current Phase 04A database and successful verification of its isolated restore before hosted DDL. Genuine approval issuance and outbox delivery remain deferred. [Hosted deployment plan](../database/phase-05-hosted-migration-plan.md)
 
 ## Financial controls and next milestone
 
-Use exact decimal strings and the isolated 80-digit `@erp/financial-math` working precision. Preserve the approved PostgreSQL `NUMERIC` scales and round explicitly at approved boundaries. Future journals must balance in base currency, record historical policy and FX references, apply period locks and write audit/outbox effects within one transaction. Posted records are immutable and corrected via linked entries. Keep travel lifecycle and settlement states independent, preserve advance and wallet liabilities, treat airline deposits as assets, and separate BSP from direct-airline payables.
+Use exact decimal strings and the isolated 80-digit `@erp/financial-math` working precision. Preserve the approved PostgreSQL `NUMERIC` scales and round explicitly at approved boundaries. Journals balance in base currency, retain historical policy and FX references, respect period locks and commit audit and outbox effects in one transaction. Posted records are immutable and corrected via linked entries. Keep travel lifecycle and settlement states independent, preserve advance and wallet liabilities, treat airline deposits as assets, and separate BSP from direct-airline payables.
 
-All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration and recorded professional and internal sign-off. The approved Phase 04A hosted migration and recovery gates passed. Phase 05 is Prompt 07 and requires separate approval.
+All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration and recorded professional and internal sign-off. The approved Phase 04A hosted migration and recovery gates passed. Phase 06 requires separate approval.
 
 ## Authoritative references
 
