@@ -98,6 +98,8 @@ model Company {
   postingAuthorizationCompany  PostingAuthorization[]  @relation("PostingAuthorization_company")
   journalEntryCompany          JournalEntry[]          @relation("JournalEntry_company")
   documentNumberCounterCompany DocumentNumberCounter[] @relation("DocumentNumberCounter_company")
+  journalWorkflows             JournalWorkflow[]
+  ledgerVersion                CompanyLedgerVersion?
 
   @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
   @@unique([tenantId, code], map: "uq_companies_tenant_code")

@@ -1,0 +1,31 @@
+import type {
+  AccountLedgerQuery,
+  LedgerDateRange,
+  JournalRegister,
+  AccountLedgerReport,
+  TrialBalanceReport,
+  PostedJournal,
+  PostedJournalLine,
+} from '@erp/contracts';
+import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
+
+export const GENERAL_LEDGER_REPOSITORY = Symbol('GENERAL_LEDGER_REPOSITORY');
+
+export interface GeneralLedgerRepository {
+  journals(
+    scope: ResolvedCompanyAccountingContext,
+    query: LedgerDateRange,
+  ): Promise<JournalRegister>;
+  journal(
+    scope: ResolvedCompanyAccountingContext,
+    id: string,
+  ): Promise<{ journal: PostedJournal; lines: PostedJournalLine[] } | null>;
+  accountLedger(
+    scope: ResolvedCompanyAccountingContext,
+    query: AccountLedgerQuery,
+  ): Promise<AccountLedgerReport | null>;
+  trialBalance(
+    scope: ResolvedCompanyAccountingContext,
+    query: LedgerDateRange,
+  ): Promise<TrialBalanceReport>;
+}

@@ -1,0 +1,56 @@
+import { Inject, Injectable } from '@nestjs/common';
+import type { AccountLedgerQuery, LedgerDateRange } from '@erp/contracts';
+import { DomainRuleViolationError } from '../../../../common/errors/domain.exception';
+import type { AuthenticatedRequestContext } from '../../../../core/tenancy/authenticated-context';
+import { requireJournalCompany } from '../../shared/application/company-scope.guard';
+import { GENERAL_LEDGER_REPOSITORY, type GeneralLedgerRepository } from './general-ledger.port';
+
+@Injectable()
+export class GeneralLedgerService {
+  constructor(
+    @Inject(GENERAL_LEDGER_REPOSITORY) private readonly repository: GeneralLedgerRepository,
+  ) {}
+
+  journals(ctx: AuthenticatedRequestContext, query: LedgerDateRange) {
+    return this.repository.journals(requireJournalCompany(ctx, 'accounting.ledger.read'), query);
+  }
+
+  async journal(ctx: AuthenticatedRequestContext, id: string) {
+    const result = await this.repository.journal(
+      requireJournalCompany(ctx, 'accounting.ledger.read'),
+      id,
+    );
+    if (!result) {
+      throw new DomainRuleViolationError({
+        code: 'POSTED_JOURNAL_NOT_FOUND',
+        slug: 'posted-journal-not-found',
+        statusCode: 404,
+        message: 'No committed journal with that ID was found in this company.',
+      });
+    }
+    return result;
+  }
+
+  async accountLedger(ctx: AuthenticatedRequestContext, query: AccountLedgerQuery) {
+    const result = await this.repository.accountLedger(
+      requireJournalCompany(ctx, 'accounting.ledger.read'),
+      query,
+    );
+    if (!result) {
+      throw new DomainRuleViolationError({
+        code: 'ACCOUNT_NOT_FOUND',
+        slug: 'account-not-found',
+        statusCode: 404,
+        message: 'The ledger account was not found in this company.',
+      });
+    }
+    return result;
+  }
+
+  trialBalance(ctx: AuthenticatedRequestContext, query: LedgerDateRange) {
+    return this.repository.trialBalance(
+      requireJournalCompany(ctx, 'accounting.ledger.read'),
+      query,
+    );
+  }
+}

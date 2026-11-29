@@ -48,6 +48,14 @@ import { PostingConfigurationController } from './posting-configuration/presenta
 import { JOURNAL_POSTING_REPOSITORY } from './journal-posting/application/journal-posting.port';
 import { JournalPostingService } from './journal-posting/application/journal-posting.service';
 import { PrismaJournalPostingRepository } from './journal-posting/infrastructure/prisma-journal-posting.repository';
+import { GENERAL_LEDGER_REPOSITORY } from './general-ledger/application/general-ledger.port';
+import { GeneralLedgerService } from './general-ledger/application/general-ledger.service';
+import { PrismaGeneralLedgerRepository } from './general-ledger/infrastructure/prisma-general-ledger.repository';
+import { GeneralLedgerController } from './general-ledger/presentation/general-ledger.controller';
+import { JOURNAL_WORKFLOW_REPOSITORY } from './journal-workflow/application/journal-workflow.port';
+import { JournalWorkflowService } from './journal-workflow/application/journal-workflow.service';
+import { PrismaJournalWorkflowRepository } from './journal-workflow/infrastructure/prisma-journal-workflow.repository';
+import { JournalWorkflowController } from './journal-workflow/presentation/journal-workflow.controller';
 import { FinancialConfigAuditWriter } from './shared/infrastructure/financial-config-audit.writer';
 
 @Module({
@@ -64,11 +72,17 @@ import { FinancialConfigAuditWriter } from './shared/infrastructure/financial-co
     PostingConfigurationController,
     DocumentNumberingController,
     FinancialDimensionsController,
+    JournalWorkflowController,
+    GeneralLedgerController,
   ],
   providers: [
     FinancialConfigAuditWriter,
     JournalPostingService,
     { provide: JOURNAL_POSTING_REPOSITORY, useClass: PrismaJournalPostingRepository },
+    JournalWorkflowService,
+    { provide: JOURNAL_WORKFLOW_REPOSITORY, useClass: PrismaJournalWorkflowRepository },
+    GeneralLedgerService,
+    { provide: GENERAL_LEDGER_REPOSITORY, useClass: PrismaGeneralLedgerRepository },
     FinancialConfigurationService,
     FinancialYearsService,
     AccountingPeriodsService,

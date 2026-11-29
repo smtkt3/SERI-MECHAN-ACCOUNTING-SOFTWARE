@@ -32,9 +32,9 @@ const USER_THIRD = '01937000-0000-7300-8000-000000000003';
 
 describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties', () => {
   it('maintains a unique, version-controlled registry distinguishing implemented vs reserved permissions', () => {
-    expect(PERMISSION_REGISTRY).toHaveLength(65);
-    expect(getImplementedPermissions()).toHaveLength(49);
-    expect(getReservedPermissions()).toHaveLength(16);
+    expect(PERMISSION_REGISTRY).toHaveLength(67);
+    expect(getImplementedPermissions()).toHaveLength(55);
+    expect(getReservedPermissions()).toHaveLength(12);
 
     const uniqueCodes = new Set(PERMISSION_REGISTRY.map((p) => p.code));
     expect(uniqueCodes.size).toBe(PERMISSION_REGISTRY.length);
@@ -47,6 +47,22 @@ describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties',
     expect(permissionRequiresMfa('platform.company.read')).toBe(false);
     expect(getPermissionDefinition('finance.payment.release')?.requiresSod).toBe(true);
     expect(getPermissionDefinition('accounting.configuration.approve')?.requiresSod).toBe(true);
+    for (const code of [
+      'accounting.journal.approve',
+      'accounting.journal.post',
+      'accounting.journal.reverse',
+      'accounting.journal.backdate',
+    ] as const) {
+      expect(getPermissionDefinition(code)).toMatchObject({
+        status: 'implemented',
+        requiresMfa: true,
+        requiresSod: true,
+      });
+    }
+    expect(getPermissionDefinition('accounting.ledger.read')).toMatchObject({
+      scopeLevel: 'company',
+      requiresMfa: false,
+    });
 
     // Phase 04 Section 26 SoD check: Tenant Admin, Accountant & Finance Controller do NOT hold self-approval
     expect(getSystemRoleTemplate('tenant_admin')?.permissions).not.toContain(

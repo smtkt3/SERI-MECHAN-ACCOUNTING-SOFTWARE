@@ -1,0 +1,106 @@
+model JournalWorkflow {
+  id                String  @id @default(uuid(7)) @db.Uuid
+  tenantId          String  @map("tenant_id") @db.Uuid
+  companyId         String  @map("company_id") @db.Uuid
+  kind              String
+  status            String
+  version           Int
+  revision          Int
+  originalJournalId String? @map("original_journal_id") @db.Uuid
+  authorizationId   String? @map("authorization_id") @db.Uuid
+  postedJournalId   String? @map("posted_journal_id") @db.Uuid
+
+  company       Company                   @relation(fields: [tenantId, companyId], references: [tenantId, id], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_workflow_company")
+  original      JournalEntry?             @relation("JournalWorkflow_original", fields: [tenantId, companyId, originalJournalId], references: [tenantId, companyId, id], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_workflow_original")
+  authorization PostingAuthorization?     @relation(fields: [tenantId, companyId, authorizationId], references: [tenantId, companyId, id], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_workflow_authorization")
+  postedJournal JournalEntry?             @relation("JournalWorkflow_posted", fields: [tenantId, companyId, postedJournalId], references: [tenantId, companyId, id], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_workflow_posted")
+  revisions     JournalWorkflowRevision[]
+
+  @@unique([tenantId, companyId, id], map: "uq_journal_workflows_scope")
+  @@map("journal_workflows")
+  @@schema("accounting")
+}
+
+model JournalWorkflowRevision {
+  tenantId        String   @map("tenant_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  workflowId      String   @map("workflow_id") @db.Uuid
+  revision        Int
+  preparedById    String   @map("prepared_by_id") @db.Uuid
+  preparedSubject String   @map("prepared_subject")
+  draft           Json
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  workflow JournalWorkflow         @relation(fields: [tenantId, companyId, workflowId], references: [tenantId, companyId, id], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_revision_workflow")
+  preparer User                    @relation(fields: [preparedById], references: [id], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_revision_preparer")
+  reviews  JournalWorkflowReview[]
+  events   JournalWorkflowEvent[]
+
+  @@id([tenantId, companyId, workflowId, revision])
+  @@map("journal_workflow_revisions")
+  @@schema("accounting")
+}
+
+model JournalWorkflowReview {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  workflowId      String   @map("workflow_id") @db.Uuid
+  revision        Int
+  workflowVersion Int      @map("workflow_version")
+  digest          String   @db.VarChar(64)
+  requestHash     String   @map("request_hash") @db.VarChar(64)
+  effectHash      String?  @map("effect_hash") @db.VarChar(64)
+  effect          Json?
+  issues          Json
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  submittedRevision JournalWorkflowRevision @relation(fields: [tenantId, companyId, workflowId, revision], references: [tenantId, companyId, workflowId, revision], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_review_revision")
+  events            JournalWorkflowEvent[]
+
+  @@index([tenantId, companyId, workflowId, revision], map: "idx_journal_reviews_revision")
+  @@map("journal_workflow_reviews")
+  @@schema("accounting")
+}
+
+model JournalWorkflowEvent {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  workflowId      String   @map("workflow_id") @db.Uuid
+  revision        Int
+  version         Int
+  actorId         String   @map("actor_id") @db.Uuid
+  actorSubject    String   @map("actor_subject")
+  action          String
+  correlationId   String   @map("correlation_id") @db.VarChar(128)
+  reason          String?  @db.VarChar(500)
+  operationId     String?  @map("operation_id") @db.Uuid
+  requestDigest   String?  @map("request_digest") @db.VarChar(64)
+  authorizationId String?  @map("authorization_id") @db.Uuid
+  reviewId        String?  @map("review_id") @db.Uuid
+  occurredAt      DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
+
+  workflowRevision JournalWorkflowRevision @relation(fields: [tenantId, companyId, workflowId, revision], references: [tenantId, companyId, workflowId, revision], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_workflow_event_revision")
+  actor            User                    @relation(fields: [actorId], references: [id], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_workflow_event_actor")
+  authorization    PostingAuthorization?   @relation(fields: [tenantId, companyId, authorizationId], references: [tenantId, companyId, id], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_workflow_event_authorization")
+  review           JournalWorkflowReview?  @relation(fields: [reviewId], references: [id], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_workflow_event_review")
+
+  @@unique([tenantId, companyId, actorId, operationId], map: "uq_journal_workflow_operation")
+  @@index([tenantId, companyId, workflowId, version, id], map: "idx_journal_workflow_event_history")
+  @@index([tenantId, companyId, authorizationId], map: "idx_journal_workflow_event_approval")
+  @@map("journal_workflow_events")
+  @@schema("audit")
+}
+
+model CompanyLedgerVersion {
+  tenantId  String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  version   BigInt
+
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onUpdate: Restrict, onDelete: Restrict, map: "fk_company_ledger_version_company")
+
+  @@id([tenantId, companyId])
+  @@map("company_ledger_versions")
+  @@schema("accounting")
+}

@@ -15,6 +15,23 @@ import type { JournalPostingRepository } from '../application/journal-posting.po
 const failures = {
   POSTING_SCOPE_REQUIRED: 403,
   POSTING_PERMISSION_REQUIRED: 403,
+  MFA_ASSURANCE_REQUIRED: 403,
+  INSUFFICIENT_SCOPE: 403,
+  INSUFFICIENT_PERMISSIONS: 403,
+  JOURNAL_SELF_APPROVAL: 403,
+  WORKFLOW_APPROVAL_INELIGIBLE: 409,
+  JOURNAL_EXECUTOR_INELIGIBLE: 403,
+  WORKFLOW_VERSION_CONFLICT: 409,
+  WORKFLOW_TRANSITION_INVALID: 409,
+  WORKFLOW_IDEMPOTENCY_MISMATCH: 409,
+  WORKFLOW_POSTING_UNRESOLVED: 409,
+  JOURNAL_REVIEW_STALE: 409,
+  JOURNAL_WORKFLOW_NOT_FOUND: 404,
+  INVALID_WORKFLOW_DRAFT: 422,
+  WORKFLOW_REASON_REQUIRED: 422,
+  INCOMPLETE_JOURNAL_DRAFT: 422,
+  JOURNAL_BACKDATE_REASON_REQUIRED: 422,
+  JOURNAL_BACKDATE_PERMISSION_REQUIRED: 403,
   POSTING_APPROVAL_REQUIRED: 403,
   POSTING_APPROVAL_EFFECT_MISMATCH: 409,
   JOURNAL_EVIDENCE_MISMATCH: 422,
@@ -60,7 +77,7 @@ function postgresFailure(error: unknown) {
 const abortedStates = ['55P03', '40P01', '40001', '57014', 'P2034'];
 const rejectedStates = ['23503', '23505', '23514', '42501', 'P2002', 'P2003'];
 
-function translateFailure(error: unknown): Error {
+export function translatePostingFailure(error: unknown): Error {
   const { code: sqlState, message } = postgresFailure(error);
   for (const [code, status] of Object.entries(failures)) {
     if (message.includes(code)) {
@@ -98,6 +115,11 @@ export class PrismaJournalPostingRepository implements JournalPostingRepository 
       return await this.db.runInTenantTransaction(
         this.databaseScope(scope),
         async (tx) => {
+          if (command.sourceModule === 'manual_journal') {
+            await tx.$queryRaw(
+              Prisma.sql`SELECT set_config('app.verified_aal', ${scope.mfaLevel}, true)`,
+            );
+          }
           const rows = await tx.$queryRaw<
             { receipt: JournalPostingReceipt }[]
           >(Prisma.sql`SELECT accounting.post_journal(
@@ -120,7 +142,7 @@ export class PrismaJournalPostingRepository implements JournalPostingRepository 
         !state.awaitingCommit ||
         (code && (abortedStates.includes(code) || rejectedStates.includes(code)))
       ) {
-        throw translateFailure(error);
+        throw translatePostingFailure(error);
       }
       // Never repeat a write after a connection or commit error. The read waits
       // on the same company gate before consulting authoritative journal state.
@@ -138,6 +160,11 @@ export class PrismaJournalPostingRepository implements JournalPostingRepository 
       return await this.db.runInTenantTransaction(
         this.databaseScope(scope),
         async (tx) => {
+          if (command.sourceModule === 'manual_journal') {
+            await tx.$queryRaw(
+              Prisma.sql`SELECT set_config('app.verified_aal', ${scope.mfaLevel}, true)`,
+            );
+          }
           const rows = await tx.$queryRaw<
             { receipt: JournalPostingReceipt | null }[]
           >(Prisma.sql`SELECT accounting.reconcile_journal(
@@ -150,7 +177,7 @@ export class PrismaJournalPostingRepository implements JournalPostingRepository 
         { isolationLevel: 'ReadCommitted' },
       );
     } catch (error) {
-      throw translateFailure(error);
+      throw translatePostingFailure(error);
     }
   }
 

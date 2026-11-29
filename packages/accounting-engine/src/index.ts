@@ -62,6 +62,7 @@ const common = {
   businessDate: date,
   accountingDate: date,
   description: label,
+  backdateReason: z.string().trim().min(10).max(500).optional(),
   branchId: uuid.optional(),
   causationId: reference.optional(),
 };

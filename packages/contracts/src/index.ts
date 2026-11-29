@@ -4,6 +4,8 @@ export * from './headers';
 export * from './health';
 export * from './iam';
 export * from './jobs';
+export * from './journal-ledger';
+export * from './journal-management';
 export * from './money';
 export * from './organisation';
 export * from './pagination';

@@ -1,0 +1,315 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import type {
+  AccountLedgerQuery,
+  LedgerAccount,
+  LedgerDateRange,
+  LedgerMovement,
+  LedgerTotals,
+  PostedJournal,
+  PostedJournalLine,
+  ReportContext,
+  TrialBalanceAmounts,
+  TrialBalanceRow,
+} from '@erp/contracts';
+import { Prisma } from '@erp/database';
+import { z } from 'zod';
+import { DomainRuleViolationError } from '../../../../common/errors/domain.exception';
+import { DatabaseLifecycleService } from '../../../../core/database/database-lifecycle.service';
+import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
+import type { GeneralLedgerRepository } from '../application/general-ledger.port';
+
+const header = Prisma.sql`j.id, j.journal_number AS "journalNumber",
+  to_char(j.accounting_date,'YYYY-MM-DD') AS "accountingDate", to_char(j.business_date,'YYYY-MM-DD') AS "businessDate",
+  j.description, j.base_currency AS "baseCurrency", j.branch_id AS "branchId", j.reverses_id AS "reversesId",
+  j.reversal_reason AS "reversalReason", j.policy_version_id AS "policyVersionId", j.period_id AS "periodId",
+  j.financial_year_id AS "financialYearId", j.posted_by_id AS "postedById",
+  j.source_module AS "sourceModule", j.source_document_id AS "sourceDocumentId"`;
+
+const detail = Prisma.sql`l.id, l.line_number AS "lineNumber", l.account_id AS "accountId",
+  l.account_classification::text AS "accountClassification", l.direction::text AS direction,
+  l.transaction_currency AS "transactionCurrency", l.transaction_amount::text AS "transactionAmount",
+  l.base_debit::text AS "baseDebit", l.base_credit::text AS "baseCredit", l.applied_rate::text AS "appliedRate",
+  l.exchange_rate_id AS "exchangeRateId", to_char(l.rate_date,'YYYY-MM-DD') AS "rateDate",
+  l.rate_source AS "rateSource", l.rate_quotation::text AS "rateQuotation", l.original_line_id AS "originalLineId",
+  l.branch_id AS "branchId", l.department_id AS "departmentId", l.cost_centre_id AS "costCentreId",
+  l.profit_centre_id AS "profitCentreId", l.sales_channel_id AS "salesChannelId", l.product_line_id AS "productLineId",
+  l.project_id AS "projectId", l.control_mapping_id AS "controlMappingId", l.control_mapping_version AS "controlMappingVersion",
+  l.posting_mapping_id AS "postingMappingId", l.posting_mapping_version AS "postingMappingVersion",
+  l.subledger_type AS "subledgerType", l.subledger_id AS "subledgerId", l.source_line_id AS "sourceLineId", l.description`;
+
+const entryPosition = z.tuple([z.iso.date(), z.uuid()]);
+const linePosition = z.tuple([z.iso.date(), z.uuid(), z.number().int().positive()]);
+const accountPosition = z.tuple([z.uuid()]);
+const positionSchema = z.object({ version: z.string().regex(/^\d+$/), key: z.unknown() });
+
+function staleCursor() {
+  return new DomainRuleViolationError({
+    code: 'STALE_LEDGER_CURSOR',
+    slug: 'stale-ledger-cursor',
+    statusCode: 409,
+    message: 'Restart the report from the first page to get a consistent ledger view.',
+  });
+}
+
+function pageSize(query: LedgerDateRange) {
+  return (query.limit ?? 30) + 1;
+}
+
+class LedgerCursor {
+  private readonly key = randomBytes(32);
+
+  private sign(context: string, payload: string) {
+    return createHmac('sha256', this.key).update(context).update('\0').update(payload).digest();
+  }
+
+  unpack<T>(cursor: string | undefined, context: string, version: string, schema: z.ZodType<T>) {
+    if (!cursor) return null;
+    try {
+      const [payload, signature, unexpected] = cursor.split('.');
+      if (!payload || !signature || unexpected !== undefined) throw staleCursor();
+      const provided = Buffer.from(signature, 'base64url');
+      const expected = this.sign(context, payload);
+      if (provided.length !== expected.length || !timingSafeEqual(provided, expected))
+        throw staleCursor();
+      const decoded = positionSchema.parse(
+        JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')),
+      );
+      if (decoded.version !== version) throw staleCursor();
+      return schema.parse(decoded.key);
+    } catch {
+      throw staleCursor();
+    }
+  }
+
+  pack(context: string, version: string, key: readonly unknown[]) {
+    const payload = Buffer.from(JSON.stringify({ version, key })).toString('base64url');
+    return payload + '.' + this.sign(context, payload).toString('base64url');
+  }
+}
+
+function page<T>(rows: T[], limit: number, cursor: (item: T) => string) {
+  const items = rows.slice(0, limit - 1);
+  const last = items.at(-1);
+  return { items, nextCursor: rows.length === limit && last ? cursor(last) : null };
+}
+
+@Injectable()
+export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
+  private readonly cursor = new LedgerCursor();
+
+  constructor(private readonly database: DatabaseLifecycleService) {}
+
+  async journals(scope: ResolvedCompanyAccountingContext, query: LedgerDateRange) {
+    return this.snapshot(scope, async (tx) => {
+      const metadata = await this.reportContext(tx, scope, query);
+      const context = this.cursorContext(scope, query, 'journals');
+      const position = this.cursor.unpack(
+        query.cursor,
+        context,
+        metadata.ledgerVersion,
+        entryPosition,
+      );
+      const rows = await tx.$queryRaw<PostedJournal[]>(Prisma.sql`SELECT ${header}
+        FROM accounting.journal_entries j
+        WHERE (j.tenant_id,j.company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
+          AND j.accounting_date BETWEEN ${query.from}::date AND ${query.to}::date
+          ${position ? Prisma.sql`AND (j.accounting_date,j.id)>(${position[0]}::date,${position[1]}::uuid)` : Prisma.empty}
+        ORDER BY j.accounting_date,j.id LIMIT ${pageSize(query)}`);
+      return {
+        ...metadata,
+        ...page(rows, pageSize(query), (v) =>
+          this.cursor.pack(context, metadata.ledgerVersion, [v.accountingDate, v.id]),
+        ),
+      };
+    });
+  }
+
+  async journal(scope: ResolvedCompanyAccountingContext, id: string) {
+    return this.snapshot(scope, async (tx) => {
+      const [journal] = await tx.$queryRaw<PostedJournal[]>(Prisma.sql`SELECT ${header}
+        FROM accounting.journal_entries j
+        WHERE (j.tenant_id,j.company_id,j.id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid)`);
+      if (!journal) return null;
+      const lines = await tx.$queryRaw<PostedJournalLine[]>(Prisma.sql`SELECT ${detail}
+        FROM accounting.journal_lines l
+        WHERE (l.tenant_id,l.company_id,l.journal_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid)
+        ORDER BY l.line_number`);
+      return { journal, lines };
+    });
+  }
+
+  async accountLedger(scope: ResolvedCompanyAccountingContext, query: AccountLedgerQuery) {
+    return this.snapshot(scope, async (tx) => {
+      const metadata = await this.reportContext(tx, scope, query);
+      const context = this.cursorContext(scope, query, 'account', query.accountId);
+      const position = this.cursor.unpack(
+        query.cursor,
+        context,
+        metadata.ledgerVersion,
+        linePosition,
+      );
+      const [account] = await tx.$queryRaw<
+        LedgerAccount[]
+      >(Prisma.sql`SELECT id,code,name,status::text FROM accounting.accounts
+        WHERE (tenant_id,company_id,id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${query.accountId}::uuid)`);
+      if (!account) return null;
+      const scopedEntries = Prisma.sql`FROM accounting.journal_lines l
+        JOIN accounting.journal_entries j ON (j.tenant_id,j.company_id,j.id)=(l.tenant_id,l.company_id,l.journal_id)
+        WHERE (l.tenant_id,l.company_id,l.account_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${account.id}::uuid)`;
+      const [balances] = await tx.$queryRaw<LedgerTotals[]>(Prisma.sql`WITH amounts AS (
+        SELECT coalesce(sum(l.base_debit-l.base_credit) FILTER (WHERE j.accounting_date<${query.from}::date),0.0000) AS opening,
+          coalesce(sum(l.base_debit) FILTER (WHERE j.accounting_date>=${query.from}::date),0.0000) AS debit,
+          coalesce(sum(l.base_credit) FILTER (WHERE j.accounting_date>=${query.from}::date),0.0000) AS credit
+        ${scopedEntries} AND j.accounting_date<=${query.to}::date
+      ) SELECT opening::text, debit::text AS "periodDebit",credit::text AS "periodCredit",
+        (opening+debit-credit)::text AS closing FROM amounts`);
+      if (!balances) throw new Error('Account ledger totals are unavailable.');
+      const rows = await tx.$queryRaw<LedgerMovement[]>(Prisma.sql`WITH movements AS (
+        SELECT ${detail}, j.id AS "journalId", j.journal_number AS "journalNumber",
+          to_char(j.accounting_date,'YYYY-MM-DD') AS "accountingDate",
+          (${balances.opening}::numeric + sum(l.base_debit-l.base_credit) OVER (
+            ORDER BY j.accounting_date,j.id,l.line_number ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW))::text AS "runningBalance"
+        ${scopedEntries} AND j.accounting_date BETWEEN ${query.from}::date AND ${query.to}::date
+      ) SELECT * FROM movements
+        ${position ? Prisma.sql`WHERE ("accountingDate","journalId","lineNumber")>(${position[0]}::text,${position[1]}::uuid,${position[2]})` : Prisma.empty}
+        ORDER BY "accountingDate","journalId","lineNumber" LIMIT ${pageSize(query)}`);
+      return {
+        ...metadata,
+        account,
+        totals: balances,
+        ...page(rows, pageSize(query), (v) =>
+          this.cursor.pack(context, metadata.ledgerVersion, [
+            v.accountingDate,
+            v.journalId,
+            v.lineNumber,
+          ]),
+        ),
+      };
+    });
+  }
+
+  async trialBalance(scope: ResolvedCompanyAccountingContext, query: LedgerDateRange) {
+    return this.snapshot(scope, async (tx) => {
+      const metadata = await this.reportContext(tx, scope, query);
+      const context = this.cursorContext(scope, query, 'trial_balance');
+      const position = this.cursor.unpack(
+        query.cursor,
+        context,
+        metadata.ledgerVersion,
+        accountPosition,
+      );
+      // Resolve each scoped input once before joining. This keeps RLS evaluation
+      // out of nested-loop rescans over the same historical entries or lines.
+      const [result] = await tx.$queryRaw<
+        { totals: TrialBalanceAmounts; rows: TrialBalanceRow[] }[]
+      >(
+        Prisma.sql`WITH eligible_entries AS MATERIALIZED (
+          SELECT id, accounting_date
+          FROM accounting.journal_entries
+          WHERE (tenant_id,company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
+            AND accounting_date<=${query.to}::date
+        ), scoped_lines AS MATERIALIZED (
+          SELECT journal_id,account_id,base_debit,base_credit
+          FROM accounting.journal_lines
+          WHERE (tenant_id,company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
+        ), grouped AS (
+          SELECT l.account_id,
+            coalesce(sum(l.base_debit-l.base_credit) FILTER (WHERE j.accounting_date<${query.from}::date),0.0000) AS opening,
+            coalesce(sum(l.base_debit) FILTER (WHERE j.accounting_date>=${query.from}::date),0.0000) AS debit,
+            coalesce(sum(l.base_credit) FILTER (WHERE j.accounting_date>=${query.from}::date),0.0000) AS credit
+          FROM eligible_entries j JOIN scoped_lines l ON l.journal_id=j.id
+          GROUP BY l.account_id
+        ), balance AS MATERIALIZED (
+          SELECT a.id,a.code,a.name,a.status::text,g.opening,g.debit,g.credit,
+            (g.opening+g.debit-g.credit) AS closing
+          FROM grouped g JOIN accounting.accounts a
+            ON (a.tenant_id,a.company_id,a.id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,g.account_id)
+          WHERE g.opening<>0 OR g.debit<>0 OR g.credit<>0
+        ), totals AS (
+          SELECT coalesce(sum(greatest(opening,0.0000)),0.0000)::text AS "openingDebit",
+            coalesce(sum(greatest(-opening,0.0000)),0.0000)::text AS "openingCredit",
+            coalesce(sum(debit),0.0000)::text AS "periodDebit",
+            coalesce(sum(credit),0.0000)::text AS "periodCredit",
+            coalesce(sum(greatest(closing,0.0000)),0.0000)::text AS "closingDebit",
+            coalesce(sum(greatest(-closing,0.0000)),0.0000)::text AS "closingCredit"
+          FROM balance
+        ), selected AS (
+          SELECT id,code,name,status,greatest(opening,0.0000)::text AS "openingDebit",
+            greatest(-opening,0.0000)::text AS "openingCredit",
+            debit::text AS "periodDebit",credit::text AS "periodCredit",
+            greatest(closing,0.0000)::text AS "closingDebit",
+            greatest(-closing,0.0000)::text AS "closingCredit"
+          FROM balance
+          ${position ? Prisma.sql`WHERE id>${position[0]}::uuid` : Prisma.empty}
+          ORDER BY id LIMIT ${pageSize(query)}
+        )
+        SELECT (SELECT to_jsonb(totals) FROM totals) AS totals,
+          coalesce((SELECT jsonb_agg(to_jsonb(selected) ORDER BY selected.id) FROM selected),'[]'::jsonb) AS rows`,
+      );
+      if (!result) throw new Error('Trial balance report is unavailable.');
+      return {
+        ...metadata,
+        totals: result.totals,
+        ...page(result.rows, pageSize(query), (v) =>
+          this.cursor.pack(context, metadata.ledgerVersion, [v.id]),
+        ),
+      };
+    });
+  }
+
+  private async reportContext(
+    tx: Prisma.TransactionClient,
+    scope: ResolvedCompanyAccountingContext,
+    query: LedgerDateRange,
+  ): Promise<ReportContext> {
+    const [company] = await tx.$queryRaw<
+      Pick<ReportContext, 'baseCurrency' | 'ledgerVersion'>[]
+    >(Prisma.sql`
+      SELECT c.base_currency AS "baseCurrency",coalesce(v.version,0)::text AS "ledgerVersion"
+      FROM platform.companies c LEFT JOIN accounting.company_ledger_versions v
+        ON (v.tenant_id,v.company_id)=(c.tenant_id,c.id)
+      WHERE (c.tenant_id,c.id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)`);
+    if (!company)
+      throw new DomainRuleViolationError({
+        code: 'COMPANY_NOT_FOUND',
+        slug: 'company-not-found',
+        statusCode: 404,
+        message: 'The requested legal company is unavailable in this scope.',
+      });
+    return { ...company, from: query.from, to: query.to };
+  }
+
+  private cursorContext(
+    scope: ResolvedCompanyAccountingContext,
+    query: LedgerDateRange,
+    report: string,
+    account?: string,
+  ) {
+    return JSON.stringify([
+      scope.tenantId,
+      scope.companyId,
+      scope.actorUserId,
+      report,
+      query.from,
+      query.to,
+      account ?? null,
+    ]);
+  }
+
+  private snapshot<T>(
+    scope: ResolvedCompanyAccountingContext,
+    callback: (tx: Prisma.TransactionClient) => Promise<T>,
+  ) {
+    return this.database.runInTenantTransaction(
+      {
+        tenantId: scope.tenantId,
+        companyId: scope.companyId,
+        actorId: scope.actorUserId,
+        scopeLevel: 'company',
+      },
+      callback,
+      { isolationLevel: 'RepeatableRead' },
+    );
+  }
+}

@@ -1,8 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { postingCommandSchema, type PostingCommandInput } from '@erp/accounting-engine';
+import type { JournalPostingReceipt } from '@erp/accounting-engine';
+import type { JournalReviewSnapshot, JournalWorkflowSummary } from '@erp/contracts';
+import type { AccountLedgerReport, TrialBalanceReport } from '@erp/contracts';
 import { createApiApplication, JournalPostingService } from '@erp/api';
 import {
   bootstrapDevelopmentIam,
@@ -14,8 +20,10 @@ import {
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import type { DatabaseLifecycleService } from '../../apps/api/src/core/database/database-lifecycle.service';
 import { startDisposablePostgres } from './disposable-postgres';
+import { dataManifest } from './financial-backup-rehearsal';
 import { rehearsePhase05Upgrade } from './phase05-upgrade-rehearsal';
 import { benchmarkApplicationName, runPhase05PostingBenchmark } from './phase05-posting-benchmark';
 
@@ -69,6 +77,9 @@ let admin: Pool;
 let owner: Pool;
 let runtime: Pool;
 let app: Awaited<ReturnType<typeof createApiApplication>> | undefined;
+let jwksServer: Server | undefined;
+let localKey: Awaited<ReturnType<typeof generateKeyPair>>;
+let migratorUrl: string;
 let service: JournalPostingService;
 let actualContext: Context;
 const fy = randomUUID();
@@ -391,6 +402,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
     await admin.query(readFileSync(roleSql, 'utf8'));
     await admin.query('CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;');
     const ownerUrl = roleUrl(url, 'erp_migrator', 'local_dev_migrator_only');
+    migratorUrl = ownerUrl;
     const runtimeUrl = roleUrl(url, 'erp_app_runtime', 'local_dev_runtime_only');
     owner = testPool(ownerUrl, 'phase05-migrator');
     runtime = testPool(runtimeUrl, 'phase05-runtime-test');
@@ -412,17 +424,32 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         );
       });
     });
+    localKey = await generateKeyPair('ES256');
+    const publicKey = {
+      ...(await exportJWK(localKey.publicKey)),
+      kid: 'phase06-local',
+      alg: 'ES256',
+      use: 'sig',
+    };
+    jwksServer = createServer((_request, response) => {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ keys: [publicKey] }));
+    });
+    await new Promise<void>((done) => jwksServer?.listen(0, '127.0.0.1', done));
+    const jwksPort = (jwksServer.address() as AddressInfo).port;
     app = await createApiApplication({
       envOverrides: {
         NODE_ENV: 'test',
         LOG_LEVEL: 'silent',
         OTEL_SERVICE_NAME: benchmarkApplicationName,
         DATABASE_POOL_MAX: '10',
+        RATE_LIMIT_MAX: '1000',
         SWAGGER_ENABLED: 'false',
         DATABASE_URL: runtimeUrl,
         SUPABASE_URL: 'https://phase05-test.invalid',
         SUPABASE_AUTH_ISSUER: evidence.issuer,
         SUPABASE_AUTH_AUDIENCE: evidence.audience,
+        SUPABASE_AUTH_JWKS_URL: 'http://127.0.0.1:' + String(jwksPort) + '/jwks',
         MFA_ENFORCEMENT_MODE: 'enforced',
         INVITATION_DELIVERY_MODE: 'local_capture',
       },
@@ -434,6 +461,14 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
 
   afterAll(async () => {
     await app?.close();
+    if (jwksServer) {
+      const server = jwksServer;
+      await new Promise<void>((done) => {
+        server.close(() => {
+          done();
+        });
+      });
+    }
     await Promise.all(pools.map((pool) => pool.end()));
     await container?.stop();
   });
@@ -447,7 +482,8 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
     const dirs = readdirSync(resolve(dbDir, 'prisma/migrations'), { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
-      .sort();
+      .sort()
+      .filter((name) => name <= '20261129050200_phase05a_bind_approved_effect_and_evidence');
     expect(rows).toHaveLength(12);
     expect(rows).toEqual(
       dirs.map((migration_name) => ({
@@ -1627,4 +1663,986 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       makeCompany(await context(second.id), secondRent, secondCash, 'SGD'),
     ]);
   }, 120_000);
+
+  describe('Phase 06 populated upgrade and company journal workflow', () => {
+    const workflowUrl = '/api/v1/accounting/journal-workflows';
+    const ledgerUrl = '/api/v1/accounting/ledger';
+    const newAccounts = {
+      asset: randomUUID(),
+      expense: randomUUID(),
+      control: accounts.receivable,
+    };
+    const april = randomUUID();
+    const nextYear = randomUUID();
+    const july = randomUUID();
+    let makerToken: string;
+    let checkerToken: string;
+    let checkerAal1: string;
+    let makerAal1: string;
+
+    async function sign(user: string, aal: 'aal1' | 'aal2') {
+      return new SignJWT({ aal, amr: aal === 'aal2' ? ['totp'] : ['password'] })
+        .setProtectedHeader({ alg: 'ES256', kid: 'phase06-local' })
+        .setIssuer(evidence.issuer)
+        .setAudience(evidence.audience)
+        .setSubject(user)
+        .setIssuedAt()
+        .setExpirationTime('10m')
+        .sign(localKey.privateKey);
+    }
+
+    function api(
+      method: 'GET' | 'POST' | 'PATCH',
+      url: string,
+      token: string,
+      payload?: object,
+      companyId: string = primary.id,
+      tenantId: string = alpha.id,
+    ) {
+      if (!app) throw new Error('Disposable API unavailable');
+      return app.inject({
+        method,
+        url,
+        headers: {
+          authorization: 'Bearer ' + token,
+          'x-tenant-id': tenantId,
+          'x-company-id': companyId,
+        },
+        ...(payload ? { payload } : {}),
+      });
+    }
+
+    function migration(args: string[]) {
+      const target = new URL(migratorUrl);
+      expect(['localhost', '127.0.0.1', '[::1]']).toContain(target.hostname);
+      expect(target.pathname).toBe('/travel_erp_phase05_disposable');
+      return execFileSync(
+        process.execPath,
+        [
+          resolve(dbDir, 'node_modules/prisma/build/index.js'),
+          ...args,
+          '--config',
+          './prisma.config.ts',
+        ],
+        {
+          cwd: dbDir,
+          env: { ...process.env, DIRECT_DATABASE_URL: migratorUrl },
+          encoding: 'utf8',
+          timeout: 40_000,
+        },
+      );
+    }
+
+    async function oldEvidence() {
+      const snapshot = await admin.connect();
+      try {
+        await snapshot.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const all = await dataManifest(snapshot);
+        const receipts = await snapshot.query<{ n: number; digest: string }>(`
+          SELECT count(*)::int AS n,
+            md5(string_agg((to_jsonb(a)-'executor_id')::text,chr(10) ORDER BY a.id)) AS digest
+          FROM accounting.posting_authorizations a
+        `);
+        return {
+          ...Object.fromEntries(
+            Object.entries(all).filter(([key]) =>
+              [
+                'accounting.journal_entries',
+                'accounting.journal_lines',
+                'accounting.document_number_counters',
+                'audit.financial_posting_events',
+                'integration.outbox_events',
+                'config.company_financial_profiles',
+                'config.exchange_rates',
+                'config.accounting_policy_versions',
+                'audit.financial_configuration_events',
+                'audit.security_events',
+              ].includes(key),
+            ),
+          ),
+          receipts: receipts.rows[0],
+        };
+      } finally {
+        await snapshot.query('ROLLBACK');
+        snapshot.release();
+      }
+    }
+
+    beforeAll(async () => {
+      // The complete Phase 05 suite above left populated journals and reversals under Migration 12.
+      const legacy = await authorize(command());
+      const prior = await service.execute(actualContext, legacy);
+      await service.execute(
+        actualContext,
+        await authorize({
+          kind: 'reverse',
+          approvalId: randomUUID(),
+          sourceModule: 'synthetic_phase05',
+          sourceDocumentType: 'upgrade_reversal',
+          sourceDocumentId: prior.journalId,
+          sourceEventId: randomUUID(),
+          sourceEventVersion: 1,
+          idempotencyKey: 'upgrade:' + randomUUID(),
+          businessDate: '2024-02-29',
+          accountingDate: '2024-02-29',
+          description: 'Reversal retained through Phase 06 upgrade',
+          reversesId: prior.journalId,
+          reason: 'Independent synthetic approval for upgrade evidence',
+        }),
+      );
+      const before = await oldEvidence();
+      expect(
+        (
+          await admin.query(
+            'SELECT id FROM accounting.journal_entries WHERE reverses_id IS NOT NULL',
+          )
+        ).rowCount,
+      ).toBeGreaterThan(0);
+      expect(migration(['migrate', 'deploy'])).toContain(
+        '20261129060000_phase06_manual_workflow_ledger',
+      );
+      expect(await oldEvidence()).toEqual(before);
+      expect(await service.execute(actualContext, legacy)).toMatchObject({
+        journalId: prior.journalId,
+        replayed: true,
+      });
+      expect(await service.execute(actualContext, await authorize(command()))).toMatchObject({
+        replayed: false,
+      });
+      expect(
+        migration([
+          'migrate',
+          'diff',
+          '--from-config-datasource',
+          '--to-schema',
+          './prisma',
+          '--exit-code',
+        ]),
+      ).toContain('No difference detected');
+      await bindUser(maker, subject, 'senior_accountant', primary.id);
+      await bindUser(maker, subject, 'senior_accountant', second.id);
+      await admin.query(
+        `INSERT INTO accounting.accounts(id,tenant_id,company_id,code,name,classification,reporting_subcategory,normal_balance,is_posting_account,updated_at)
+        VALUES ($1,$3,$4,'PHASE06-ASSET','Synthetic Phase 06 asset','asset','current_asset','debit',true,now()),
+          ($2,$3,$4,'PHASE06-EXPENSE','Synthetic Phase 06 expense','expense','operating_expense','debit',true,now())`,
+        [newAccounts.asset, newAccounts.expense, alpha.id, primary.id],
+      );
+      await admin.query(
+        `INSERT INTO accounting.financial_years(id,tenant_id,company_id,code,name,start_date,end_date,status,updated_at)
+        VALUES ($1,$2,$3,'F06-2025','Synthetic Phase 06 comparatives','2024-07-01','2025-06-30','open',now())`,
+        [nextYear, alpha.id, primary.id],
+      );
+      await admin.query(
+        `INSERT INTO accounting.accounting_periods(id,tenant_id,company_id,financial_year_id,period_number,code,name,start_date,end_date,status,updated_at)
+        VALUES ($1,$3,$4,$5,10,'PHASE06-APR','Synthetic April','2024-04-01','2024-04-30','open',now()),
+          ($2,$3,$4,$6,1,'PHASE06-JUL','Synthetic July','2024-07-01','2024-07-31','open',now())`,
+        [april, july, alpha.id, primary.id, fy, nextYear],
+      );
+      [makerToken, checkerToken, checkerAal1, makerAal1] = await Promise.all([
+        sign(subject, 'aal2'),
+        sign(approverSubject, 'aal2'),
+        sign(approverSubject, 'aal1'),
+        sign(subject, 'aal1'),
+      ]);
+    }, 120_000);
+
+    function validDraft(date = '2024-04-15', amount = '100', currency = 'MYR') {
+      return {
+        businessDate: date,
+        accountingDate: date,
+        description: 'Disposable Phase 06 manual journal',
+        backdateReason: 'Record the disposable historical accounting occurrence',
+        lines: [
+          {
+            accountId: newAccounts.expense,
+            direction: 'debit',
+            classification: 'expense',
+            currency,
+            amount,
+          },
+          {
+            accountId: newAccounts.asset,
+            direction: 'credit',
+            classification: 'asset',
+            currency,
+            amount,
+          },
+        ],
+      };
+    }
+
+    async function createDraft(draft: object = validDraft()) {
+      const response = await api('POST', workflowUrl, makerToken, {
+        operationId: randomUUID(),
+        draft,
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      return response.json<{ workflow: JournalWorkflowSummary }>().workflow;
+    }
+
+    async function action(
+      id: string,
+      suffix: string,
+      version: number,
+      token = makerToken,
+      more: object = {},
+    ) {
+      return api('POST', workflowUrl + '/' + id + '/' + suffix, token, {
+        operationId: randomUUID(),
+        expectedVersion: version,
+        ...more,
+      });
+    }
+
+    async function submit(w: JournalWorkflowSummary) {
+      const response = await action(w.id, 'submit', w.version);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<{ workflow: JournalWorkflowSummary }>().workflow;
+    }
+
+    async function review(w: JournalWorkflowSummary, token = checkerToken) {
+      const response = await action(w.id, 'review', w.version, token);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<{ workflow: JournalWorkflowSummary; review: JournalReviewSnapshot }>();
+    }
+
+    function approvalInput(w: JournalWorkflowSummary, snapshot: JournalReviewSnapshot) {
+      return {
+        revision: w.revision,
+        reviewId: snapshot.id,
+        expectedDigest: snapshot.digest,
+        executor: 'preparer',
+      };
+    }
+
+    async function approve(w: JournalWorkflowSummary) {
+      const snapshot = (await review(w)).review;
+      expect(snapshot.issues).toEqual([]);
+      const response = await action(
+        w.id,
+        'approve',
+        w.version,
+        checkerToken,
+        approvalInput(w, snapshot),
+      );
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<{ workflow: JournalWorkflowSummary }>().workflow;
+    }
+
+    async function post(w: JournalWorkflowSummary) {
+      const response = await action(w.id, 'post', w.version);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<{ workflow: JournalWorkflowSummary; receipt: JournalPostingReceipt }>();
+    }
+
+    async function checkCurrent(id: string) {
+      const response = await api('GET', workflowUrl + '/' + id, makerToken);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<{ workflow: JournalWorkflowSummary }>().workflow;
+    }
+
+    const code = (response: Awaited<ReturnType<typeof api>>) =>
+      response.json<{ code?: string }>().code;
+
+    it('preserves the populated Phase 05 ledger and installs only scoped workflow capabilities', async () => {
+      const sql = `SELECT n.nspname,c.relname,c.relrowsecurity AND c.relforcerowsecurity AS forced,
+        pg_get_userbyid(c.relowner) AS owner,has_table_privilege('erp_app_runtime',c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') AS write,
+        has_table_privilege('anon',c.oid,'SELECT,INSERT,UPDATE,DELETE') AS anonymous
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relname=ANY($1) AND c.relkind='r'`;
+      const rows = (
+        await admin.query<{ forced: boolean; owner: string; write: boolean; anonymous: boolean }>(
+          sql,
+          [
+            [
+              'journal_workflows',
+              'journal_workflow_revisions',
+              'journal_workflow_reviews',
+              'journal_workflow_events',
+              'company_ledger_versions',
+            ],
+          ],
+        )
+      ).rows;
+      expect(rows).toHaveLength(5);
+      for (const row of rows)
+        expect(row).toMatchObject({
+          forced: true,
+          owner: 'erp_migrator',
+          write: false,
+          anonymous: false,
+        });
+      expect((await runtime.query('SELECT id FROM accounting.journal_workflows')).rowCount).toBe(0);
+      await expect(
+        runtime.query('INSERT INTO accounting.journal_workflows DEFAULT VALUES'),
+      ).rejects.toMatchObject({ code: '42501' });
+      await expect(
+        runtime.query('SELECT prepared_subject FROM accounting.journal_workflow_revisions'),
+      ).rejects.toMatchObject({ code: '42501' });
+      const history = await owner.query<{ migration_name: string; checksum: string }>(
+        'SELECT migration_name,checksum FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name',
+      );
+      expect(history.rowCount).toBe(13);
+      for (const row of history.rows)
+        expect(row.checksum).toBe(
+          createHash('sha256')
+            .update(
+              readFileSync(
+                resolve(dbDir, 'prisma/migrations', row.migration_name, 'migration.sql'),
+              ),
+            )
+            .digest('hex'),
+        );
+    });
+
+    it('saves incomplete drafts, keeps revision history and serialises edit against submission', async () => {
+      const operationId = randomUUID();
+      const input = { operationId, draft: { lines: [] } };
+      const initial = await api('POST', workflowUrl, makerToken, input);
+      expect(initial.statusCode, initial.body).toBe(201);
+      const w = initial.json<{ workflow: JournalWorkflowSummary }>().workflow;
+      expect(
+        (await api('POST', workflowUrl, makerToken, input)).json<{
+          workflow: JournalWorkflowSummary;
+        }>().workflow.id,
+      ).toBe(w.id);
+      expect(
+        code(await api('POST', workflowUrl, makerToken, { ...input, draft: validDraft() })),
+      ).toBe('WORKFLOW_IDEMPOTENCY_MISMATCH');
+      expect((await review(w, makerToken)).review.issues).toEqual(['INCOMPLETE_JOURNAL_DRAFT']);
+      expect(code(await action(w.id, 'submit', w.version))).toBe('INCOMPLETE_JOURNAL_DRAFT');
+      const edit = (version: number, draft: object) =>
+        api('PATCH', workflowUrl + '/' + w.id + '/draft', makerToken, {
+          operationId: randomUUID(),
+          expectedVersion: version,
+          draft,
+        });
+      const updated = (await edit(w.version, validDraft())).json<{
+        workflow: JournalWorkflowSummary;
+      }>().workflow;
+      const outcomes = await Promise.all([
+        edit(updated.version, validDraft('2024-04-15', '102')),
+        action(w.id, 'submit', updated.version),
+      ]);
+      expect(outcomes.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+      const original = await api('GET', workflowUrl + '/' + w.id + '/revisions/1', makerToken);
+      expect(original.json<{ draft: { lines: unknown[] } }>().draft.lines).toEqual([]);
+      const current = await checkCurrent(w.id);
+      const cancelled = await action(w.id, 'cancel', current.version, makerToken, {
+        reason: 'Synthetic cancellation with no ledger effect',
+      });
+      expect(cancelled.statusCode, cancelled.body).toBe(200);
+    });
+
+    it('requires separate real verified maker and checker context and binds the exact reviewed effect', async () => {
+      const submitted = await submit(await createDraft());
+      const snapshot = (await review(submitted)).review;
+      expect(snapshot.effect).toMatchObject({
+        accountingDate: '2024-04-15',
+        baseCurrency: 'MYR',
+        lines: [
+          { account_id: newAccounts.expense, base_debit: '100.0000' },
+          { account_id: newAccounts.asset, base_credit: '100.0000' },
+        ],
+      });
+      const input = approvalInput(submitted, snapshot);
+      expect(
+        code(await action(submitted.id, 'approve', submitted.version, makerToken, input)),
+      ).toBe('JOURNAL_SELF_APPROVAL');
+      expect(
+        code(await action(submitted.id, 'approve', submitted.version, checkerAal1, input)),
+      ).toBe('MFA_ASSURANCE_REQUIRED');
+      expect(
+        code(
+          await action(submitted.id, 'approve', submitted.version, checkerToken, {
+            ...input,
+            expectedDigest: '0'.repeat(64),
+          }),
+        ),
+      ).toBe('JOURNAL_REVIEW_STALE');
+      const approved = await approve(submitted);
+      expect(code(await action(approved.id, 'post', approved.version, makerAal1))).toBe(
+        'MFA_ASSURANCE_REQUIRED',
+      );
+      expect((await action(approved.id, 'post', approved.version, checkerToken)).statusCode).toBe(
+        403,
+      );
+      const body = { operationId: randomUUID(), expectedVersion: approved.version };
+      const url = workflowUrl + '/' + approved.id + '/post';
+      const posted = await api('POST', url, makerToken, body);
+      expect(posted.statusCode, posted.body).toBe(200);
+      const first = posted.json<{
+        workflow: JournalWorkflowSummary;
+        receipt: JournalPostingReceipt;
+      }>();
+      expect(first.workflow).toMatchObject({
+        status: 'posted',
+        postedJournalId: first.receipt.journalId,
+      });
+      const replay = await api('POST', url, makerToken, body);
+      expect(replay.statusCode, replay.body).toBe(200);
+      expect(replay.json<{ receipt: JournalPostingReceipt }>().receipt).toMatchObject({
+        journalId: first.receipt.journalId,
+        replayed: true,
+      });
+      const detail = await api(
+        'GET',
+        ledgerUrl + '/journals/' + first.receipt.journalId,
+        makerToken,
+      );
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(detail.json<{ journal: { postedById: string } }>().journal.postedById).toBe(maker);
+      const history = await api('GET', workflowUrl + '/' + approved.id + '/history', makerToken);
+      expect(history.json<{ items: { action: string; actorId: string }[] }>().items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ action: 'approve', actorId: checker }),
+          expect.objectContaining({ action: 'post', actorId: maker }),
+        ]),
+      );
+      const otherCompany = await api(
+        'GET',
+        ledgerUrl + '/journals/' + first.receipt.journalId,
+        makerToken,
+        undefined,
+        second.id,
+      );
+      expect(otherCompany.statusCode).toBe(404);
+      const otherTenant = await api(
+        'GET',
+        workflowUrl + '/' + approved.id,
+        makerToken,
+        undefined,
+        SYNTHETIC_DEV_TENANTS.BETA.companies[0].id,
+        SYNTHETIC_DEV_TENANTS.BETA.id,
+      );
+      expect(otherTenant.statusCode).toBe(403);
+      const branchOnly = await app?.inject({
+        method: 'GET',
+        url: ledgerUrl + '/trial-balance?from=2024-04-01&to=2024-04-30',
+        headers: {
+          authorization: 'Bearer ' + makerToken,
+          'x-tenant-id': alpha.id,
+          'x-company-id': primary.id,
+          'x-branch-id': branch,
+        },
+      });
+      expect(branchOnly?.statusCode).toBe(403);
+    });
+
+    async function stage(w: JournalWorkflowSummary) {
+      return scoped(runtime, async (client) => {
+        const result = await client.query<{ value: { command: PostingCommandInput } }>(
+          "SELECT accounting.manage_journal_workflow($1,'aal2',$2,'start_post',$3,$4::jsonb) AS value",
+          [
+            subject,
+            randomUUID(),
+            w.id,
+            JSON.stringify({ operationId: randomUUID(), expectedVersion: w.version }),
+          ],
+        );
+        const input = result.rows[0]?.value.command;
+        if (!input) throw new Error('Expected the approved local command');
+        return input;
+      });
+    }
+
+    async function reconcile(id: string) {
+      const response = await api('POST', workflowUrl + '/' + id + '/reconcile', makerToken, {
+        operationId: randomUUID(),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<{
+        outcome: 'committed' | 'absent';
+        workflow: JournalWorkflowSummary;
+        receipt: JournalPostingReceipt | null;
+      }>();
+    }
+
+    async function readApprovedCommand(w: JournalWorkflowSummary) {
+      const results = await scoped(owner, (c) =>
+        c.query<{ command: PostingCommandInput }>(
+          `
+        SELECT accounting.manual_journal_command(w,r.draft) AS command
+        FROM accounting.journal_workflows w JOIN accounting.journal_workflow_revisions r
+          ON (r.tenant_id,r.company_id,r.workflow_id,r.revision)=(w.tenant_id,w.company_id,w.id,w.revision)
+        WHERE w.id=$1`,
+          [w.id],
+        ),
+      );
+      const input = results.rows[0]?.command;
+      if (!input) throw new Error('Missing disposable approved command');
+      return input;
+    }
+
+    it('serialises approval against withdrawal and denies the revoked receipt at the engine gateway', async () => {
+      const sent = await submit(await createDraft());
+      const snapshot = (await review(sent)).review;
+      const why = { reason: 'Withdraw the disposable submitted evidence for independent review' };
+      const race = await Promise.all([
+        action(sent.id, 'approve', sent.version, checkerToken, approvalInput(sent, snapshot)),
+        action(sent.id, 'withdraw', sent.version, makerToken, why),
+      ]);
+      expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+      const current = await checkCurrent(sent.id);
+      const approved =
+        current.status === 'approved' ? current : await approve(await submit(current));
+      const old = await readApprovedCommand(approved);
+      const withdrawn = await action(approved.id, 'withdraw', approved.version, makerToken, why);
+      expect(withdrawn.statusCode, withdrawn.body).toBe(200);
+      const revised = await api('PATCH', workflowUrl + '/' + approved.id + '/draft', makerToken, {
+        operationId: randomUUID(),
+        expectedVersion: await checkCurrent(approved.id).then((w) => w.version),
+        draft: validDraft('2024-04-15', '105'),
+      });
+      expect(revised.statusCode, revised.body).toBe(200);
+      const newSubmission = await submit(
+        revised.json<{ workflow: JournalWorkflowSummary }>().workflow,
+      );
+      expect(
+        code(
+          await action(
+            approved.id,
+            'approve',
+            newSubmission.version,
+            checkerToken,
+            approvalInput(sent, snapshot),
+          ),
+        ),
+      ).toBe('JOURNAL_REVIEW_STALE');
+      const refreshed = await approve(newSubmission);
+      const next = await readApprovedCommand(refreshed);
+      expect(next.sourceEventId).toBe(old.sourceEventId);
+      expect(next.idempotencyKey).toBe(old.idempotencyKey);
+      expect(next.approvalId).not.toBe(old.approvalId);
+      await expect(service.execute(await context(), old)).rejects.toMatchObject({
+        code: 'WORKFLOW_APPROVAL_INELIGIBLE',
+      });
+      const [posting, withdrawal] = await Promise.all([
+        action(refreshed.id, 'post', refreshed.version),
+        action(refreshed.id, 'withdraw', refreshed.version, makerToken, why),
+      ]);
+      const after = await checkCurrent(refreshed.id);
+      if (posting.statusCode === 200) {
+        expect(withdrawal.statusCode, withdrawal.body).toBe(409);
+        expect(after.status).toBe('posted');
+      } else {
+        expect(withdrawal.statusCode, withdrawal.body).toBe(200);
+        expect(posting.statusCode, posting.body).toBe(403);
+        expect(code(posting)).toBe('INSUFFICIENT_PERMISSIONS');
+        expect(after.status).toBe('draft');
+      }
+      const count = await scoped(runtime, (c) =>
+        c.query('SELECT id FROM accounting.journal_entries WHERE source_event_id=$1', [after.id]),
+      );
+      expect(count.rowCount).toBe(after.status === 'posted' ? 1 : 0);
+    });
+
+    it('rejects unsupported control-account adjustments and records rejection without financial effects', async () => {
+      const draft = validDraft();
+      const controlled = {
+        ...draft,
+        lines: draft.lines.map((line, index) =>
+          index === 0 ? { ...line, accountId: newAccounts.control, classification: 'asset' } : line,
+        ),
+      };
+      const pending = await createDraft(controlled);
+      expect((await review(pending, makerToken)).review.issues).toEqual([
+        'CONTROL_ACCOUNT_ORIGIN_REQUIRED',
+      ]);
+      expect(code(await action(pending.id, 'submit', pending.version))).toBe(
+        'CONTROL_ACCOUNT_ORIGIN_REQUIRED',
+      );
+      const noReason = await createDraft({ ...draft, backdateReason: undefined });
+      expect((await review(noReason, makerToken)).review.issues).toEqual([
+        'JOURNAL_BACKDATE_REASON_REQUIRED',
+      ]);
+      const unbalanced = await createDraft({
+        ...draft,
+        lines: draft.lines.map((line, index) => (index === 0 ? { ...line, amount: '101' } : line)),
+      });
+      expect(code(await action(unbalanced.id, 'submit', unbalanced.version))).toBe(
+        'JOURNAL_UNBALANCED',
+      );
+      const sent = await submit(await createDraft());
+      const rejected = await action(sent.id, 'reject', sent.version, checkerToken, {
+        reason: 'Disposable reviewer needs corrected documentation',
+      });
+      expect(rejected.statusCode, rejected.body).toBe(200);
+      expect(rejected.json<{ workflow: JournalWorkflowSummary }>().workflow.status).toBe(
+        'rejected',
+      );
+      const count = await scoped(runtime, (c) =>
+        c.query('SELECT id FROM accounting.journal_entries WHERE source_event_id=ANY($1)', [
+          [pending.id, noReason.id, sent.id],
+        ]),
+      );
+      expect(count.rowCount).toBe(0);
+    });
+
+    it('rolls back linkage, numbering and downstream evidence on a workflow fault and permits a reconciled retry', async () => {
+      const approved = await approve(await submit(await createDraft()));
+      const baseline = await oldEvidence();
+      await admin.query(`CREATE FUNCTION audit.phase06_disposable_workflow_fault() RETURNS trigger LANGUAGE plpgsql
+        AS $$ BEGIN IF NEW.action='post' THEN RAISE EXCEPTION 'disposable workflow link fault'; END IF; RETURN NEW; END $$;
+        CREATE TRIGGER phase06_disposable_workflow_fault BEFORE INSERT ON audit.journal_workflow_events
+          FOR EACH ROW EXECUTE FUNCTION audit.phase06_disposable_workflow_fault();`);
+      try {
+        const result = await action(approved.id, 'post', approved.version);
+        expect(result.statusCode).toBe(500);
+        const outstanding = await checkCurrent(approved.id);
+        expect(outstanding).toMatchObject({ status: 'posting', postedJournalId: null });
+        const withdrawn = await action(
+          outstanding.id,
+          'withdraw',
+          outstanding.version,
+          makerToken,
+          { reason: 'Cannot withdraw while the outcome is unresolved' },
+        );
+        expect(code(withdrawn)).toBe('WORKFLOW_TRANSITION_INVALID');
+        expect(await oldEvidence()).toEqual(baseline);
+      } finally {
+        await admin.query(
+          'DROP TRIGGER phase06_disposable_workflow_fault ON audit.journal_workflow_events; DROP FUNCTION audit.phase06_disposable_workflow_fault()',
+        );
+      }
+      const checked = await reconcile(approved.id);
+      expect(checked).toMatchObject({ outcome: 'absent', workflow: { status: 'approved' } });
+      expect((await post(checked.workflow)).workflow.status).toBe('posted');
+    });
+
+    it('rechecks the independent approver’s live membership before an unused receipt can post', async () => {
+      const approved = await approve(await submit(await createDraft()));
+      const change = (status: 'suspended' | 'active') =>
+        admin.query(
+          'UPDATE platform.company_memberships SET status=$1 WHERE tenant_id=$2 AND company_id=$3 AND user_id=$4',
+          [status, alpha.id, primary.id, checker],
+        );
+      expect((await change('suspended')).rowCount).toBe(1);
+      try {
+        expect(code(await action(approved.id, 'post', approved.version))).toBe(
+          'WORKFLOW_APPROVAL_INELIGIBLE',
+        );
+        expect(
+          (
+            await scoped(runtime, (c) =>
+              c.query('SELECT id FROM accounting.journal_entries WHERE source_event_id=$1', [
+                approved.id,
+              ]),
+            )
+          ).rowCount,
+        ).toBe(0);
+      } finally {
+        await change('active');
+      }
+      const evidence = await reconcile(approved.id);
+      expect(evidence.outcome).toBe('absent');
+    });
+
+    it('returns an original result after a lost commit response and retains an unresolved rollback for explicit reconciliation', async () => {
+      const ctx = await context();
+      const repository = Reflect.get(service, 'repository') as { db: DatabaseLifecycleService };
+      const run = repository.db.runInTenantTransaction.bind(repository.db);
+      const approved = await approve(await submit(await createDraft()));
+      const input = await stage(approved);
+      const afterCommit = vi
+        .spyOn(repository.db, 'runInTenantTransaction')
+        .mockImplementationOnce(async (scope, callback, options) => {
+          await run(scope, callback, options);
+          throw Object.assign(new Error('Disposed transport lost committed response'), {
+            code: 'ECONNRESET',
+          });
+        });
+      let recorded: JournalPostingReceipt;
+      try {
+        recorded = await service.execute(ctx, input);
+        expect(recorded.replayed).toBe(true);
+      } finally {
+        afterCommit.mockRestore();
+      }
+      expect(await reconcile(approved.id)).toMatchObject({
+        outcome: 'committed',
+        receipt: { journalId: recorded.journalId },
+      });
+
+      const retry = await approve(await submit(await createDraft()));
+      const next = await stage(retry);
+      const interrupted = vi
+        .spyOn(repository.db, 'runInTenantTransaction')
+        .mockImplementationOnce((scope, callback, options) =>
+          run(
+            scope,
+            async (tx) => {
+              await callback(tx);
+              throw Object.assign(new Error('Disposed transport lost rollback response'), {
+                code: 'ECONNRESET',
+              });
+            },
+            options,
+          ),
+        );
+      try {
+        await expect(service.execute(ctx, next)).rejects.toMatchObject({
+          name: 'PostingOutcomeUnknownError',
+        });
+      } finally {
+        interrupted.mockRestore();
+      }
+      expect((await checkCurrent(retry.id)).status).toBe('posting');
+      const checked = await reconcile(retry.id);
+      expect(checked).toMatchObject({
+        outcome: 'absent',
+        receipt: null,
+        workflow: { status: 'approved' },
+      });
+    });
+
+    async function addRate(day: string, amount: string) {
+      const id = randomUUID();
+      await admin.query(
+        `INSERT INTO config.exchange_rates(id,tenant_id,company_id,source_currency_code,target_currency_code,rate,
+        effective_date,source,status,is_immutable,created_by_user_id,approved_by_user_id,approved_at,updated_at)
+        VALUES ($1,$2,$3,'USD','MYR',$4,$5,'synthetic_manual','approved',true,$6,$7,now(),now())`,
+        [id, alpha.id, primary.id, amount, day, maker, checker],
+      );
+      return id;
+    }
+
+    it('rejects drifting FX before issuing or consuming an approval and requires a fresh submitted review', async () => {
+      const sent = await submit(await createDraft(validDraft('2024-04-02', '10', 'USD')));
+      const old = (await review(sent)).review;
+      await addRate('2024-04-01', '6.0000000000');
+      expect(
+        code(
+          await action(sent.id, 'approve', sent.version, checkerToken, approvalInput(sent, old)),
+        ),
+      ).toBe('JOURNAL_REVIEW_STALE');
+      const approved = await approve(sent);
+      await addRate('2024-04-02', '7.0000000000');
+      expect(code(await action(approved.id, 'post', approved.version))).toBe(
+        'POSTING_APPROVAL_EFFECT_MISMATCH',
+      );
+      expect((await checkCurrent(approved.id)).status).toBe('posting');
+      const checked = await reconcile(approved.id);
+      expect(checked.outcome).toBe('absent');
+      const withdraw = await action(approved.id, 'withdraw', checked.workflow.version, makerToken, {
+        reason: 'Post-approval FX evidence changed in the disposable test',
+      });
+      expect(withdraw.statusCode, withdraw.body).toBe(200);
+    });
+
+    it('preserves historical FX, separates original and reversal dates, and rejects a stale ledger continuation', async () => {
+      const asset = randomUUID();
+      const expense = randomUUID();
+      await admin.query(
+        `INSERT INTO accounting.accounts(id,tenant_id,company_id,code,name,classification,reporting_subcategory,normal_balance,is_posting_account,updated_at)
+        VALUES ($1,$3,$4,'PHASE06-REPORT-DR','Synthetic historical asset','asset','current_asset','debit',true,now()),
+          ($2,$3,$4,'PHASE06-REPORT-CR','Synthetic historical expense','expense','operating_expense','debit',true,now())`,
+        [asset, expense, alpha.id, primary.id],
+      );
+      const draft = (date: string, value: string, currency = 'MYR') => {
+        const prepared = validDraft(date, value, currency);
+        return {
+          ...prepared,
+          lines: prepared.lines.map((line, index) => ({
+            ...line,
+            accountId: index === 0 ? expense : asset,
+          })),
+        };
+      };
+      const original = await post(
+        await approve(await submit(await createDraft(draft('2024-04-15', '10', 'USD')))),
+      );
+      const originalId = original.receipt.journalId;
+      expect(original.receipt.lines[0]).toMatchObject({
+        baseDebit: '70.0000',
+        appliedRate: '7.0000000000',
+      });
+      await addRate('2024-04-10', '8.0000000000');
+      const reversalDraft = async () => {
+        const created = await api('POST', workflowUrl + '/reversals', makerToken, {
+          operationId: randomUUID(),
+          originalJournalId: originalId,
+          draft: {
+            accountingDate: '2024-07-03',
+            reason: 'Full reversal of the isolated historical exchange journal',
+          },
+        });
+        expect(created.statusCode, created.body).toBe(201);
+        return approve(await submit(created.json<{ workflow: JournalWorkflowSummary }>().workflow));
+      };
+      const first = await reversalDraft();
+      const secondCandidate = await reversalDraft();
+      const reversals = await Promise.all([
+        action(first.id, 'post', first.version),
+        action(secondCandidate.id, 'post', secondCandidate.version),
+      ]);
+      expect(reversals.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+      const reversal = reversals
+        .find((r) => r.statusCode === 200)
+        ?.json<{ receipt: JournalPostingReceipt }>();
+      expect(reversal?.receipt.lines[0]).toMatchObject({
+        baseCredit: '70.0000',
+        appliedRate: '7.0000000000',
+      });
+      await post(await approve(await submit(await createDraft(draft('2024-07-02', '30')))));
+      const range = 'from=2024-07-01&to=2024-07-31';
+      const accountQuery = ledgerUrl + '/account?' + range + '&accountId=' + expense + '&limit=1';
+      const firstPage = await api('GET', accountQuery, makerToken);
+      expect(firstPage.statusCode, firstPage.body).toBe(200);
+      const firstBody = firstPage.json<AccountLedgerReport>();
+      expect(firstBody.totals).toEqual({
+        opening: '70.0000',
+        periodDebit: '30.0000',
+        periodCredit: '70.0000',
+        closing: '30.0000',
+      });
+      expect(firstBody.items[0]).toMatchObject({
+        accountingDate: '2024-07-02',
+        runningBalance: '100.0000',
+      });
+      const nextUrl = accountQuery + '&cursor=' + encodeURIComponent(firstBody.nextCursor ?? '');
+      const secondPage = await api('GET', nextUrl, makerToken);
+      expect(secondPage.statusCode, secondPage.body).toBe(200);
+      expect(secondPage.json<AccountLedgerReport>().items[0]).toMatchObject({
+        accountingDate: '2024-07-03',
+        runningBalance: '30.0000',
+      });
+      const historical = await api(
+        'GET',
+        ledgerUrl + '/journals?from=2024-04-15&to=2024-04-15&limit=100',
+        makerToken,
+      );
+      expect(historical.statusCode, historical.body).toBe(200);
+      expect(
+        historical.json<{ items: { id: string; reversesId: string | null }[] }>().items,
+      ).toContainEqual(expect.objectContaining({ id: originalId, reversesId: null }));
+      const detail = await api('GET', ledgerUrl + '/journals/' + originalId, makerToken);
+      expect(
+        detail.json<{ lines: { appliedRate: string; baseDebit: string }[] }>().lines[0],
+      ).toMatchObject({ appliedRate: '7.0000000000', baseDebit: '70.0000' });
+      expect((await api('GET', nextUrl, makerToken, undefined, second.id)).statusCode).toBe(409);
+      await post(await approve(await submit(await createDraft(draft('2024-07-01', '10')))));
+      expect(code(await api('GET', nextUrl, makerToken))).toBe('STALE_LEDGER_CURSOR');
+
+      const own = await api(
+        'GET',
+        ledgerUrl + '/trial-balance?' + range + '&limit=100',
+        makerToken,
+      );
+      expect(own.statusCode, own.body).toBe(200);
+      const trial = own.json<TrialBalanceReport>();
+      expect(trial.items.find((row) => row.id === expense)).toMatchObject({
+        openingDebit: '70.0000',
+        openingCredit: '0.0000',
+        periodDebit: '40.0000',
+        periodCredit: '70.0000',
+        closingDebit: '40.0000',
+      });
+      const isolated = await api(
+        'GET',
+        ledgerUrl + '/trial-balance?' + range + '&limit=100',
+        makerToken,
+        undefined,
+        second.id,
+      );
+      expect(isolated.statusCode, isolated.body).toBe(200);
+      expect(isolated.json<TrialBalanceReport>().items.some((row) => row.id === expense)).toBe(
+        false,
+      );
+    });
+
+    it('keeps preparer, approver and executor provenance when the approver is the nominated executor', async () => {
+      const clerkId = randomUUID();
+      const clerkSubject = 'disposable-phase06-clerk';
+      await bindUser(clerkId, clerkSubject, 'accountant', primary.id);
+      const clerkToken = await sign(clerkSubject, 'aal2');
+      const created = await api('POST', workflowUrl, clerkToken, {
+        operationId: randomUUID(),
+        draft: validDraft(),
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const draft = created.json<{ workflow: JournalWorkflowSummary }>().workflow;
+      const submitted = await action(draft.id, 'submit', draft.version, clerkToken);
+      expect(submitted.statusCode, submitted.body).toBe(200);
+      const sent = submitted.json<{ workflow: JournalWorkflowSummary }>().workflow;
+      const snap = (await review(sent, makerToken)).review;
+      expect(
+        code(await action(sent.id, 'approve', sent.version, makerToken, approvalInput(sent, snap))),
+      ).toBe('JOURNAL_EXECUTOR_INELIGIBLE');
+      const approved = await action(sent.id, 'approve', sent.version, makerToken, {
+        ...approvalInput(sent, snap),
+        executor: 'approver',
+      });
+      expect(approved.statusCode, approved.body).toBe(200);
+      const result = await post(approved.json<{ workflow: JournalWorkflowSummary }>().workflow);
+      const evidenceRows = await scoped(owner, (c) =>
+        c.query<{ prepared: string; checker: string; executor: string; postedBy: string }>(
+          `
+        SELECT p.prepared_by_id AS prepared,p.approved_by_id AS checker,p.executor_id AS executor,j.posted_by_id AS "postedBy"
+        FROM accounting.journal_entries j JOIN accounting.posting_authorizations p
+          ON (j.tenant_id,j.company_id,j.authorization_id)=(p.tenant_id,p.company_id,p.id)
+        WHERE j.id=$1`,
+          [result.receipt.journalId],
+        ),
+      );
+      expect(evidenceRows.rows).toEqual([
+        { prepared: clerkId, checker: maker, executor: maker, postedBy: maker },
+      ]);
+    });
+
+    it('retains inactive and closed-period history and reports aggregate amounts wider than a stored line', async () => {
+      const asset = randomUUID();
+      const expense = randomUUID();
+      await admin.query(
+        `INSERT INTO accounting.accounts(id,tenant_id,company_id,code,name,classification,reporting_subcategory,normal_balance,is_posting_account,updated_at)
+        VALUES ($1,$3,$4,'PHASE06-WIDE-ASSET','Synthetic wide aggregate asset','asset','current_asset','debit',true,now()),
+          ($2,$3,$4,'PHASE06-WIDE-EXP','Synthetic wide aggregate expense','expense','operating_expense','debit',true,now())`,
+        [asset, expense, alpha.id, primary.id],
+      );
+      const draft = validDraft('2024-07-29', '9999999999999999');
+      for (const invert of [false, false, true, true]) {
+        const withAccounts = {
+          ...draft,
+          lines: draft.lines.map((line, index) => ({
+            ...line,
+            accountId: index === 0 ? expense : asset,
+            direction: invert ? (index === 0 ? 'credit' : 'debit') : line.direction,
+          })),
+        };
+        await post(await approve(await submit(await createDraft(withAccounts))));
+      }
+      await scoped(runtime, async (c) => {
+        await c.query("UPDATE accounting.accounts SET status='inactive' WHERE id=$1", [expense]);
+        await c.query(
+          "UPDATE accounting.accounting_periods SET status='hard_locked',locked_at=now(),locked_by_user_id=$2 WHERE id=$1",
+          [july, maker],
+        );
+      });
+      const from = 'from=2024-07-29&to=2024-07-29';
+      const response = await api(
+        'GET',
+        ledgerUrl + '/trial-balance?' + from + '&limit=100',
+        makerToken,
+      );
+      expect(response.statusCode, response.body).toBe(200);
+      const { items, totals } = response.json<TrialBalanceReport>();
+      expect(items.find((row) => row.id === expense)).toMatchObject({
+        status: 'inactive',
+        openingDebit: '0.0000',
+        closingDebit: '0.0000',
+        closingCredit: '0.0000',
+        periodDebit: '19999999999999998.0000',
+        periodCredit: '19999999999999998.0000',
+      });
+      expect(totals.periodDebit).toBe('39999999999999996.0000');
+      expect(totals.periodCredit).toBe('39999999999999996.0000');
+      const accountResult = await api(
+        'GET',
+        ledgerUrl + '/account?' + from + '&accountId=' + expense,
+        makerToken,
+      );
+      expect(accountResult.statusCode, accountResult.body).toBe(200);
+      expect(accountResult.json<AccountLedgerReport>().items).toHaveLength(4);
+    });
+  });
 });

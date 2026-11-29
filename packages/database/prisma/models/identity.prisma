@@ -98,20 +98,23 @@ model User {
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
   version         Int        @default(1)
 
-  externalIdentities          ExternalIdentity[]
-  tenantMemberships           TenantMembership[]
-  companyMemberships          CompanyMembership[]
-  branchMemberships           BranchMembership[]
-  roleAssignments             RoleAssignment[]        @relation("RoleAssignmentSubjectUser")
-  assignedRoleAssignments     RoleAssignment[]        @relation("RoleAssignmentAssignedBy")
-  revokedRoleAssignments      RoleAssignment[]        @relation("RoleAssignmentRevokedBy")
-  sentInvitations             UserInvitation[]        @relation("InvitationInvitedBy")
-  acceptedInvitations         UserInvitation[]        @relation("InvitationAcceptedBy")
-  cancelledInvitations        UserInvitation[]        @relation("InvitationCancelledBy")
-  postingAuthorizationMaker   PostingAuthorization[]  @relation("PostingAuthorization_maker")
-  postingAuthorizationChecker PostingAuthorization[]  @relation("PostingAuthorization_checker")
-  journalEntryPostedBy        JournalEntry[]          @relation("JournalEntry_postedBy")
-  financialPostingEventActor  FinancialPostingEvent[] @relation("FinancialPostingEvent_actor")
+  externalIdentities           ExternalIdentity[]
+  tenantMemberships            TenantMembership[]
+  companyMemberships           CompanyMembership[]
+  branchMemberships            BranchMembership[]
+  roleAssignments              RoleAssignment[]          @relation("RoleAssignmentSubjectUser")
+  assignedRoleAssignments      RoleAssignment[]          @relation("RoleAssignmentAssignedBy")
+  revokedRoleAssignments       RoleAssignment[]          @relation("RoleAssignmentRevokedBy")
+  sentInvitations              UserInvitation[]          @relation("InvitationInvitedBy")
+  acceptedInvitations          UserInvitation[]          @relation("InvitationAcceptedBy")
+  cancelledInvitations         UserInvitation[]          @relation("InvitationCancelledBy")
+  postingAuthorizationMaker    PostingAuthorization[]    @relation("PostingAuthorization_maker")
+  postingAuthorizationChecker  PostingAuthorization[]    @relation("PostingAuthorization_checker")
+  postingAuthorizationExecutor PostingAuthorization[]    @relation("PostingAuthorization_executor")
+  journalRevisions             JournalWorkflowRevision[]
+  journalWorkflowEvents        JournalWorkflowEvent[]
+  journalEntryPostedBy         JournalEntry[]            @relation("JournalEntry_postedBy")
+  financialPostingEventActor   FinancialPostingEvent[]   @relation("FinancialPostingEvent_actor")
 
   @@index([status], map: "idx_users_status")
   @@map("users")

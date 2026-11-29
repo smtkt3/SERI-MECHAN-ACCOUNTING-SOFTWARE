@@ -1,0 +1,68 @@
+import { Controller, Get, Param, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  accountLedgerQuerySchema,
+  journalPathSchema,
+  ledgerDateRangeSchema,
+  type AccountLedgerQuery,
+  type LedgerDateRange,
+} from '@erp/contracts';
+import { ZodValidationPipe } from '../../../../common/pipes/zod-validation.pipe';
+import { RequireMinScope, RequirePermission } from '../../../../core/authorization/decorators';
+import {
+  CurrentAuth,
+  type AuthenticatedRequestContext,
+} from '../../../../core/tenancy/authenticated-context';
+import { GeneralLedgerService } from '../application/general-ledger.service';
+
+@ApiTags('Accounting — General Ledger')
+@ApiBearerAuth('supabase-jwt')
+@RequireMinScope('company')
+@Controller({ path: 'accounting/ledger', version: '1' })
+export class GeneralLedgerController {
+  constructor(private readonly service: GeneralLedgerService) {}
+
+  @Get('journals')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({ summary: 'List committed journals in the inclusive accounting-date interval' })
+  journals(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(ledgerDateRangeSchema)) query: LedgerDateRange,
+  ) {
+    return this.service.journals(ctx, query);
+  }
+
+  @Get('journals/:id')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({
+    summary: 'Read a committed journal with original transaction and historical FX evidence',
+  })
+  journal(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(new ZodValidationPipe(journalPathSchema)) { id }: { id: string },
+  ) {
+    return this.service.journal(ctx, id);
+  }
+
+  @Get('account')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({
+    summary: 'Read an account ledger with exact opening, running and closing balances',
+  })
+  account(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(accountLedgerQuerySchema)) query: AccountLedgerQuery,
+  ) {
+    return this.service.accountLedger(ctx, query);
+  }
+
+  @Get('trial-balance')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({ summary: 'Read the complete company base-currency trial balance' })
+  trialBalance(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(ledgerDateRangeSchema)) query: LedgerDateRange,
+  ) {
+    return this.service.trialBalance(ctx, query);
+  }
+}

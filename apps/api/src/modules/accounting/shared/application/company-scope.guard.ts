@@ -13,6 +13,22 @@ export interface ResolvedCompanyAccountingContext {
   readonly roleCodes: readonly string[];
 }
 
+export function requireJournalCompany(
+  ctx: AuthenticatedRequestContext,
+  permission: PermissionCode,
+  requireMfa = false,
+) {
+  if (ctx.scopeLevel !== 'company' || ctx.branchId !== null) {
+    throw new DomainRuleViolationError({
+      code: 'INSUFFICIENT_SCOPE',
+      statusCode: 403,
+      slug: 'insufficient-scope',
+      message: 'An explicitly verified company scope is required.',
+    });
+  }
+  return assertCompanyAccountingAccess(ctx, { requiredPermission: permission, requireMfa });
+}
+
 /**
  * In-use-case defense-in-depth scope, permission & MFA enforcement (Phase 04 Section 26).
  * Guarantees:

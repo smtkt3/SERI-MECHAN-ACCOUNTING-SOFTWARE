@@ -27,13 +27,19 @@ The central accounting engine implements immutable journals and full reversals, 
 
 On 29 November 2026, the restricted migrator applied Migrations 10–12 to `travel-accounting-erp-dev` after the fresh encrypted hosted Phase 04A backup restored and reconciled in isolated PostgreSQL 17. Hosted development now has 12 finished migration checksums, zero Prisma drift and 37 application tables. The PostgreSQL catalog matched the reviewed release and all six new tables have forced RLS. [Phase 05B hosted deployment report](./phase-05b-hosted-deployment-report.md) · [Hosted deployment plan](../database/phase-05-hosted-migration-plan.md)
 
-The reviewed image connected to hosted PostgreSQL and authenticated the existing synthetic users. Hosting remained local to the smoke runner. Tests verified configuration-readiness blockers, application denials and direct runtime denial. All six ledger and evidence tables remained empty. Positive journal posting, reversal and concurrency were verified locally. The hosted receipt and profile gateway paths require an authorised AAL2 posting identity and genuine approval workflow. Receipt issuance, automated service principals and outbox delivery remain deferred.
+The reviewed image connected to hosted PostgreSQL and authenticated the existing synthetic users. Hosting remained local to the smoke runner. Tests verified configuration-readiness blockers, application denials and direct runtime denial. All six ledger and evidence tables remained empty. Positive journal posting, reversal and concurrency were verified locally. The hosted receipt and profile gateway paths require an authorised AAL2 posting identity and genuine approval workflow. The hosted Phase 05B release has no issuer, automated service principal or outbox relay.
+
+## Phase 06 local journal workflow and General Ledger
+
+Phase 06 adds manual journal preparation, immutable revisions, submitted review evidence, independent approval issuance, posting and reconciliation, and full-reversal requests. The engine remains the only ledger writer. Posted enquiry, account ledger and the company trial balance use committed effects, exact decimal strings and a transactional ledger version for consistent continuation.
+
+Migration 13 passed a populated upgrade and fresh replay. The local release passed 199 tests and both production container smoke checks. The last verified hosted development state is Phase 05B at 12 migrations. Any future Phase 06 hosted deployment requires separate authority and a fresh encrypted backup and verified isolated restore. [Phase 06 verification](./phase-06-implementation-report.md) · [Workflow architecture](./phase-06-journal-workflow-and-ledger.md) · [Hosted deployment plan](../database/phase-06-hosted-migration-plan.md)
 
 ## Financial controls and next milestone
 
 Use exact decimal strings and the isolated 80-digit `@erp/financial-math` working precision. Preserve the approved PostgreSQL `NUMERIC` scales and round explicitly at approved boundaries. Journals balance in base currency, retain historical policy and FX references, respect period locks and commit audit and outbox effects in one transaction. Posted records are immutable and corrected via linked entries. Keep travel lifecycle and settlement states independent, preserve advance and wallet liabilities, treat airline deposits as assets, and separate BSP from direct-airline payables.
 
-All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and genuine receipt issuance. The Phase 05B verification supports local Phase 06 work under separate approval.
+All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and authorised use of the controlled issuer. The Phase 06 release is limited to the local manual workflow and ledger scope. Recurring journals, legacy opening balances, automatic accruals, FX revaluation, frontend and relay activation remain deferred.
 
 ## Authoritative references
 

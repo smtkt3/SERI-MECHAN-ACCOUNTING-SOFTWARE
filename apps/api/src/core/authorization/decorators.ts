@@ -39,7 +39,7 @@ export const RequirePermission = (permission: PermissionCode): MethodDecorator =
 /**
  * Declares the minimum active organisational scope tier required for the endpoint.
  */
-export const RequireMinScope = (scope: ActiveDatabaseScopeTier): MethodDecorator =>
+export const RequireMinScope = (scope: ActiveDatabaseScopeTier): MethodDecorator & ClassDecorator =>
   SetMetadata(REQUIRED_MIN_SCOPE_KEY, scope);
 
 /**

@@ -4,6 +4,7 @@ model PostingAuthorization {
   companyId    String    @map("company_id") @db.Uuid
   preparedById String    @map("prepared_by_id") @db.Uuid
   approvedById String    @map("approved_by_id") @db.Uuid
+  executorId   String?   @map("executor_id") @db.Uuid
   evidenceRef  String    @map("evidence_ref") @db.VarChar(150)
   requestHash  String    @map("request_hash") @db.VarChar(64)
   effectHash   String?   @map("effect_hash") @db.VarChar(64)
@@ -13,6 +14,9 @@ model PostingAuthorization {
   company                            Company                 @relation("PostingAuthorization_company", fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_company")
   maker                              User                    @relation("PostingAuthorization_maker", fields: [preparedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_maker")
   checker                            User                    @relation("PostingAuthorization_checker", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_checker")
+  executor                           User?                   @relation("PostingAuthorization_executor", fields: [executorId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_executor")
+  manualWorkflows                    JournalWorkflow[]
+  workflowEvents                     JournalWorkflowEvent[]
   journalEntryAuthorization          JournalEntry?           @relation("JournalEntry_authorization")
   financialPostingEventAuthorization FinancialPostingEvent[] @relation("FinancialPostingEvent_authorization")
 
@@ -67,6 +71,8 @@ model JournalEntry {
   journalLineJournal           JournalLine[]           @relation("JournalLine_journal")
   financialPostingEventJournal FinancialPostingEvent?  @relation("FinancialPostingEvent_journal")
   outboxEventJournal           OutboxEvent?            @relation("OutboxEvent_journal")
+  workflowReversalRequests     JournalWorkflow[]       @relation("JournalWorkflow_original")
+  completedWorkflows           JournalWorkflow[]       @relation("JournalWorkflow_posted")
 
   @@unique([tenantId, companyId, id], map: "uq_journal_entries_scope_id")
   @@unique([tenantId, companyId, journalNumber], map: "uq_journal_entries_number")
