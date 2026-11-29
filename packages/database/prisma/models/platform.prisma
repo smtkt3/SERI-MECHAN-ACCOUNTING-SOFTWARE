@@ -77,12 +77,22 @@ model Company {
   updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
   version            Int           @default(1)
 
-  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_companies_tenant")
-  branches           Branch[]
-  departments        Department[]
-  companyMemberships CompanyMembership[]
-  roleAssignments    RoleAssignment[]
-  invitations        UserInvitation[]
+  tenant               Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_companies_tenant")
+  branches             Branch[]
+  departments          Department[]
+  companyMemberships   CompanyMembership[]
+  roleAssignments      RoleAssignment[]
+  invitations          UserInvitation[]
+  financialProfile     CompanyFinancialProfile?
+  companyCurrencies    CompanyCurrency[]
+  exchangeRates        ExchangeRate[]
+  numberingPolicies    DocumentNumberingPolicy[]
+  financialDimensions  FinancialDimension[]
+  financialYears       FinancialYear[]
+  accounts             Account[]
+  templateApplications AccountTemplateApplication[]
+  controlMappings      ControlAccountMapping[]
+  postingMappings      PostingAccountMapping[]
 
   // Composite ownership uniqueness target for all company-scoped child FKs
   @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
@@ -103,12 +113,13 @@ model Branch {
   updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
   version   Int          @default(1)
 
-  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branches_tenant")
-  company           Company            @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branches_tenant_company")
+  tenant            Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branches_tenant")
+  company           Company                   @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_branches_tenant_company")
   departments       Department[]
   branchMemberships BranchMembership[]
   roleAssignments   RoleAssignment[]
   invitations       UserInvitation[]
+  numberingPolicies DocumentNumberingPolicy[]
 
   // Composite ownership uniqueness target for all branch-scoped child FKs
   @@unique([tenantId, companyId, id], map: "uq_branches_tenant_company_id")

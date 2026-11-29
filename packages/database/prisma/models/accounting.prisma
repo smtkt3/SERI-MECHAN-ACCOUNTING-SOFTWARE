@@ -1,0 +1,359 @@
+// =============================================================================
+// Accounting Schema — Fiscal Calendar, Chart of Accounts, Templates, Control & Posting Mappings (Phase 04)
+// =============================================================================
+// Ownership: Module 07 (General Accounting — Master Data Foundation; Central Posting Engine is Phase 05)
+// Key Invariants:
+//   * Zero PostgreSQL extensions required: non-overlapping years/periods and cycle-free COA
+//     reparenting are enforced via advisory-locked BEFORE INSERT OR UPDATE triggers.
+//   * Composite `(tenant_id, company_id)` FKs physically prevent cross-tenant or cross-company
+//     parent accounts, control-account mappings, or posting-account mappings.
+//   * `account_templates` and `account_template_items` are global versioned reference tables
+//     (`SELECT` ONLY for `erp_app_runtime`; `is_accountant_approved = false` on illustrative seed).
+// =============================================================================
+
+enum FinancialYearStatus {
+  draft
+  open
+  closing_pending
+  closed
+
+  @@map("financial_year_status")
+  @@schema("accounting")
+}
+
+enum AccountingPeriodType {
+  ordinary
+  adjustment
+
+  @@map("accounting_period_type")
+  @@schema("accounting")
+}
+
+enum AccountingPeriodStatus {
+  draft
+  open
+  soft_locked
+  hard_locked
+  closed
+
+  @@map("accounting_period_status")
+  @@schema("accounting")
+}
+
+enum AccountClassification {
+  asset
+  liability
+  equity
+  income
+  expense
+
+  @@map("account_classification")
+  @@schema("accounting")
+}
+
+enum AccountReportingSubcategory {
+  current_asset
+  non_current_asset
+  current_liability
+  non_current_liability
+  share_capital_reserves
+  retained_earnings
+  operating_revenue
+  direct_cost
+  operating_expense
+  other_income
+  finance_cost
+  other_expense
+  tax_expense
+
+  @@map("account_reporting_subcategory")
+  @@schema("accounting")
+}
+
+enum NormalBalanceDirection {
+  debit
+  credit
+
+  @@map("normal_balance_direction")
+  @@schema("accounting")
+}
+
+enum AccountStatus {
+  draft
+  active
+  inactive
+  archived
+
+  @@map("account_status")
+  @@schema("accounting")
+}
+
+enum TemplateStatus {
+  active
+  deprecated
+
+  @@map("template_status")
+  @@schema("accounting")
+}
+
+enum ControlAccountPurpose {
+  trade_receivables
+  trade_payables
+  b2b_agent_receivables
+  agent_wallet_liabilities
+  customer_advances
+  iata_bsp_payable
+  direct_airline_payable
+  airline_deposits
+  airline_refunds_receivable
+  customer_refunds_payable
+  payment_gateway_clearing
+  bank_clearing
+  payroll_payable
+  statutory_liabilities
+  tax_payable
+  fx_gains
+  fx_losses
+  retained_earnings
+  suspense
+  opening_balance_clearing
+
+  @@map("control_account_purpose")
+  @@schema("accounting")
+}
+
+enum PostingEventCode {
+  b2b_credit_ticket_sale
+  b2b_wallet_ticket_sale
+  b2c_card_payment
+  walk_in_cash_sale
+  airline_settlement
+  iata_bsp_remittance
+  agent_deposit
+  customer_refund
+  airline_refund
+  payroll
+  office_rent
+  fixed_asset_acquisition
+  depreciation
+  investment_income
+
+  @@map("posting_event_code")
+  @@schema("accounting")
+}
+
+enum MappingStatus {
+  active
+  inactive
+
+  @@map("mapping_status")
+  @@schema("accounting")
+}
+
+model FinancialYear {
+  id                      String              @id @default(uuid(7)) @db.Uuid
+  tenantId                String              @map("tenant_id") @db.Uuid
+  companyId               String              @map("company_id") @db.Uuid
+  code                    String              @db.VarChar(32)
+  name                    String              @db.VarChar(120)
+  startDate               DateTime            @map("start_date") @db.Date
+  endDate                 DateTime            @map("end_date") @db.Date
+  status                  FinancialYearStatus @default(draft)
+  isInitialTransitionYear Boolean             @default(false) @map("is_initial_transition_year")
+  notes                   String?             @db.VarChar(500)
+  version                 Int                 @default(1)
+  createdAt               DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company Company            @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_financial_years_company")
+  periods AccountingPeriod[]
+
+  @@unique([tenantId, companyId, id], map: "uq_financial_years_tenant_company_id")
+  @@unique([tenantId, companyId, code], map: "uq_financial_years_company_code")
+  @@index([tenantId, companyId, startDate, endDate], map: "idx_financial_years_company_dates")
+  @@map("financial_years")
+  @@schema("accounting")
+}
+
+model AccountingPeriod {
+  id              String                 @id @default(uuid(7)) @db.Uuid
+  tenantId        String                 @map("tenant_id") @db.Uuid
+  companyId       String                 @map("company_id") @db.Uuid
+  financialYearId String                 @map("financial_year_id") @db.Uuid
+  periodNumber    Int                    @map("period_number") @db.SmallInt
+  code            String                 @db.VarChar(32)
+  name            String                 @db.VarChar(120)
+  periodType      AccountingPeriodType   @default(ordinary) @map("period_type")
+  startDate       DateTime               @map("start_date") @db.Date
+  endDate         DateTime               @map("end_date") @db.Date
+  status          AccountingPeriodStatus @default(draft)
+  lockedByUserId  String?                @map("locked_by_user_id") @db.Uuid
+  lockedAt        DateTime?              @map("locked_at") @db.Timestamptz(6)
+  version         Int                    @default(1)
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  financialYear FinancialYear @relation(fields: [tenantId, companyId, financialYearId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_periods_fy")
+
+  @@unique([tenantId, companyId, financialYearId, periodNumber], map: "uq_accounting_periods_fy_number")
+  @@unique([tenantId, companyId, code], map: "uq_accounting_periods_company_code")
+  @@index([tenantId, companyId, financialYearId, startDate], map: "idx_accounting_periods_fy_dates")
+  @@map("accounting_periods")
+  @@schema("accounting")
+}
+
+model Account {
+  id                   String                      @id @default(uuid(7)) @db.Uuid
+  tenantId             String                      @map("tenant_id") @db.Uuid
+  companyId            String                      @map("company_id") @db.Uuid
+  code                 String                      @db.VarChar(32)
+  name                 String                      @db.VarChar(200)
+  description          String?                     @db.VarChar(500)
+  classification       AccountClassification
+  reportingSubcategory AccountReportingSubcategory @map("reporting_subcategory")
+  accountSubtype       String?                     @map("account_subtype") @db.VarChar(64)
+  parentAccountId      String?                     @map("parent_account_id") @db.Uuid
+  hierarchyDepth       Int                         @default(1) @map("hierarchy_depth") @db.SmallInt
+  normalBalance        NormalBalanceDirection      @map("normal_balance")
+  isContra             Boolean                     @default(false) @map("is_contra")
+  isPostingAccount     Boolean                     @default(true) @map("is_posting_account")
+  isControlAccount     Boolean                     @default(false) @map("is_control_account")
+  currencyCode         String?                     @map("currency_code") @db.Char(3)
+  reportingGroupCode   String?                     @map("reporting_group_code") @db.VarChar(64)
+  externalAccountRef   String?                     @map("external_account_ref") @db.VarChar(100)
+  status               AccountStatus               @default(active)
+  effectiveFrom        DateTime?                   @map("effective_from") @db.Date
+  effectiveTo          DateTime?                   @map("effective_to") @db.Date
+  hasPostedActivity    Boolean                     @default(false) @map("has_posted_activity")
+  version              Int                         @default(1)
+  createdAt            DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company         Company                 @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_company")
+  parent          Account?                @relation("AccountHierarchy", fields: [tenantId, companyId, parentAccountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_parent")
+  children        Account[]               @relation("AccountHierarchy")
+  currency        Currency?               @relation(fields: [currencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_currency")
+  controlMappings ControlAccountMapping[]
+  postingMappings PostingAccountMapping[]
+
+  @@unique([tenantId, companyId, id], map: "uq_accounts_tenant_company_id")
+  @@unique([tenantId, companyId, code], map: "uq_accounts_company_code")
+  @@index([tenantId, companyId, classification, status], map: "idx_accounts_company_class_status")
+  @@index([tenantId, companyId, parentAccountId], map: "idx_accounts_company_parent")
+  @@map("accounts")
+  @@schema("accounting")
+}
+
+model AccountTemplate {
+  id                   String         @id @default(uuid(7)) @db.Uuid
+  code                 String         @db.VarChar(64)
+  templateVersion      String         @map("template_version") @db.VarChar(32)
+  name                 String         @db.VarChar(200)
+  description          String         @db.VarChar(1000)
+  jurisdictionCode     String         @default("MY") @map("jurisdiction_code") @db.Char(2)
+  industryCode         String         @default("travel_agency") @map("industry_code") @db.VarChar(64)
+  isAccountantApproved Boolean        @default(false) @map("is_accountant_approved")
+  status               TemplateStatus @default(active)
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  items        AccountTemplateItem[]
+  applications AccountTemplateApplication[]
+
+  @@unique([code, templateVersion], map: "uq_account_templates_code_version")
+  @@map("account_templates")
+  @@schema("accounting")
+}
+
+model AccountTemplateItem {
+  id                      String                      @id @default(uuid(7)) @db.Uuid
+  templateId              String                      @map("template_id") @db.Uuid
+  code                    String                      @db.VarChar(32)
+  parentCode              String?                     @map("parent_code") @db.VarChar(32)
+  name                    String                      @db.VarChar(200)
+  description             String?                     @db.VarChar(500)
+  classification          AccountClassification
+  reportingSubcategory    AccountReportingSubcategory @map("reporting_subcategory")
+  accountSubtype          String?                     @map("account_subtype") @db.VarChar(64)
+  normalBalance           NormalBalanceDirection      @map("normal_balance")
+  isContra                Boolean                     @default(false) @map("is_contra")
+  isPostingAccount        Boolean                     @default(true) @map("is_posting_account")
+  isControlAccount        Boolean                     @default(false) @map("is_control_account")
+  suggestedControlPurpose ControlAccountPurpose?      @map("suggested_control_purpose")
+  reportingGroupCode      String?                     @map("reporting_group_code") @db.VarChar(64)
+  sortOrder               Int                         @map("sort_order")
+
+  template AccountTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_account_template_items_template")
+
+  @@unique([templateId, code], map: "uq_account_template_items_template_code")
+  @@index([templateId, sortOrder], map: "idx_account_template_items_order")
+  @@map("account_template_items")
+  @@schema("accounting")
+}
+
+model AccountTemplateApplication {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  companyId        String   @map("company_id") @db.Uuid
+  templateId       String   @map("template_id") @db.Uuid
+  idempotencyKey   String   @map("idempotency_key") @db.VarChar(128)
+  conflictStrategy String   @map("conflict_strategy") @db.VarChar(32)
+  createdCount     Int      @map("created_count")
+  skippedCount     Int      @map("skipped_count")
+  actorUserId      String   @map("actor_user_id") @db.Uuid
+  appliedAt        DateTime @default(now()) @map("applied_at") @db.Timestamptz(6)
+
+  company  Company         @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_template_applications_company")
+  template AccountTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_template_applications_template")
+
+  @@unique([tenantId, companyId, idempotencyKey], map: "uq_template_applications_company_idempotency")
+  @@index([tenantId, companyId, appliedAt(sort: Desc)], map: "idx_template_applications_company_applied")
+  @@map("account_template_applications")
+  @@schema("accounting")
+}
+
+model ControlAccountMapping {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  tenantId       String                @map("tenant_id") @db.Uuid
+  companyId      String                @map("company_id") @db.Uuid
+  purpose        ControlAccountPurpose
+  scopeQualifier String                @default("default") @map("scope_qualifier") @db.VarChar(64)
+  accountId      String                @map("account_id") @db.Uuid
+  status         MappingStatus         @default(active)
+  notes          String?               @db.VarChar(500)
+  version        Int                   @default(1)
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_control_account_mappings_company")
+  account Account @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_control_account_mappings_account")
+
+  @@unique([tenantId, companyId, purpose, scopeQualifier], map: "uq_control_account_mappings_company_purpose_scope")
+  @@index([tenantId, companyId, accountId], map: "idx_control_account_mappings_account")
+  @@map("control_account_mappings")
+  @@schema("accounting")
+}
+
+model PostingAccountMapping {
+  id            String           @id @default(uuid(7)) @db.Uuid
+  tenantId      String           @map("tenant_id") @db.Uuid
+  companyId     String           @map("company_id") @db.Uuid
+  eventCode     PostingEventCode @map("event_code")
+  mappingRole   String           @map("mapping_role") @db.VarChar(64)
+  accountId     String           @map("account_id") @db.Uuid
+  isMandatory   Boolean          @default(true) @map("is_mandatory")
+  status        MappingStatus    @default(active)
+  effectiveFrom DateTime?        @map("effective_from") @db.Date
+  notes         String?          @db.VarChar(500)
+  version       Int              @default(1)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_account_mappings_company")
+  account Account @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_account_mappings_account")
+
+  @@unique([tenantId, companyId, eventCode, mappingRole], map: "uq_posting_account_mappings_company_event_role")
+  @@index([tenantId, companyId, accountId], map: "idx_posting_account_mappings_account")
+  @@map("posting_account_mappings")
+  @@schema("accounting")
+}

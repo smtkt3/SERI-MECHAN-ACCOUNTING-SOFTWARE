@@ -6,10 +6,10 @@ Applies to all accounting, travel, treasury, payroll, tax, and reporting modules
 
 1. **Zero Floating-Point Money:** Never represent or compute authoritative monetary values, exchange rates, tax rates, discounts, interest rates, percentages, unit prices, or quantities with JavaScript `number` arithmetic.
 2. **Authoritative Types:**
-   - Application layer: `Decimal.js` constructed exclusively from exact decimal strings (`new Decimal("100.25")`).
-   - Database layer: PostgreSQL `NUMERIC(p, s)` with explicit precision and scale per `docs/accounting/accounting-invariants-and-policies.md`.
-   - API layer: Exact decimal strings validated with Zod (`MonetaryAmountStringSchema` in `@erp/contracts`).
-3. **Rounding Boundaries:** Never blindly round intermediate calculations to 2 decimal places. Apply explicit rounding only at approved accounting/settlement boundaries using currency-specific minor units.
+   - Application layer: `@erp/financial-math` (`Decimal.clone({ precision: 34 })` isolated constructor — zero global mutation, constructed strictly from exact decimal strings).
+   - Database layer: PostgreSQL `NUMERIC(p, s)` (`20,4` money, `20,6` unit prices, `20,10` FX rates, `18,6` quantities, `10,6` rate fractions).
+   - API layer: Exact decimal strings validated with Zod (`MonetaryAmountStringSchema`, `ExchangeRateStringSchema` in `@erp/contracts`).
+3. **Rounding Boundaries & Policy Readiness:** Never blindly round intermediate calculations to 2 decimal places. Apply explicit `half_up` / `half_even` rounding only at approved boundaries using ISO 4217 currency minor units (`0`/`2`/`3` decimals). Keep technical configuration readiness strictly distinct from qualified Malaysian Chartered Accountant approval (`is_accountant_approved = false` on illustrative starter templates).
 
 ## Ledger & Posting Rules
 

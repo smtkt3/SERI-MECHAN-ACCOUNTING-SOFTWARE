@@ -319,7 +319,8 @@ describe.runIf(canRunSuite)(
       const prisma = getRuntimePrisma();
       const api = getApp();
 
-      // 1. Verify ALL 15 implemented tables: 14 with ENABLE + FORCE RLS, 1 intentional global read-only (platform.permissions)
+      // 1. Verify ALL 16 platform/audit tables (14 platform + 2 audit incl. Phase 04 financial_configuration_events):
+      //    15 with ENABLE + FORCE RLS, 1 intentional global read-only (platform.permissions)
       const rlsRows = await migrator.query<{
         schema_name: string;
         table_name: string;
@@ -332,7 +333,7 @@ describe.runIf(canRunSuite)(
         WHERE c.relkind = 'r' AND n.nspname IN ('platform', 'audit')
         ORDER BY n.nspname, c.relname
       `);
-      expect(rlsRows.rows).toHaveLength(15);
+      expect(rlsRows.rows).toHaveLength(16);
 
       for (const row of rlsRows.rows) {
         if (row.schema_name === 'platform' && row.table_name === 'permissions') {
@@ -365,6 +366,10 @@ describe.runIf(canRunSuite)(
       expect([...(privsByTable.get('users') ?? [])]).toEqual(['SELECT']);
       expect([...(privsByTable.get('permissions') ?? [])]).toEqual(['SELECT']);
       expect([...(privsByTable.get('security_events') ?? [])].sort()).toEqual(['INSERT', 'SELECT']);
+      expect([...(privsByTable.get('financial_configuration_events') ?? [])].sort()).toEqual([
+        'INSERT',
+        'SELECT',
+      ]);
 
       // 3. Verify SECURITY DEFINER function ownership & search_path (non-superuser, NOBYPASSRLS, no PUBLIC execute)
       const fnCheck = await migrator.query<{

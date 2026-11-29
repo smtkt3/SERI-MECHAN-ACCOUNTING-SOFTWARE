@@ -32,18 +32,38 @@ const USER_THIRD = '01937000-0000-7300-8000-000000000003';
 
 describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties', () => {
   it('maintains a unique, version-controlled registry distinguishing implemented vs reserved permissions', () => {
-    expect(PERMISSION_REGISTRY).toHaveLength(44);
-    expect(getImplementedPermissions()).toHaveLength(25);
-    expect(getReservedPermissions()).toHaveLength(19);
+    expect(PERMISSION_REGISTRY).toHaveLength(65);
+    expect(getImplementedPermissions()).toHaveLength(49);
+    expect(getReservedPermissions()).toHaveLength(16);
 
     const uniqueCodes = new Set(PERMISSION_REGISTRY.map((p) => p.code));
     expect(uniqueCodes.size).toBe(PERMISSION_REGISTRY.length);
     expect(isRegisteredPermissionCode('identity.role.assign')).toBe(true);
+    expect(isRegisteredPermissionCode('accounting.configuration.approve')).toBe(true);
     expect(isRegisteredPermissionCode('made.up.permission')).toBe(false);
     expect(permissionRequiresMfa('identity.role.assign')).toBe(true);
     expect(permissionRequiresMfa('accounting.period.reopen')).toBe(true);
+    expect(permissionRequiresMfa('accounting.configuration.approve')).toBe(true);
     expect(permissionRequiresMfa('platform.company.read')).toBe(false);
     expect(getPermissionDefinition('finance.payment.release')?.requiresSod).toBe(true);
+    expect(getPermissionDefinition('accounting.configuration.approve')?.requiresSod).toBe(true);
+
+    // Phase 04 Section 26 SoD check: Tenant Admin, Accountant & Finance Controller do NOT hold self-approval
+    expect(getSystemRoleTemplate('tenant_admin')?.permissions).not.toContain(
+      'accounting.configuration.approve',
+    );
+    expect(getSystemRoleTemplate('accountant')?.permissions).not.toContain(
+      'accounting.configuration.approve',
+    );
+    expect(getSystemRoleTemplate('finance_controller')?.permissions).not.toContain(
+      'accounting.configuration.approve',
+    );
+    expect(getSystemRoleTemplate('approving_officer')?.permissions).toContain(
+      'accounting.configuration.approve',
+    );
+    expect(getSystemRoleTemplate('approving_officer')?.permissions).not.toContain(
+      'accounting.configuration.manage',
+    );
   });
 
   it('defines all 15 reconciled protected system role templates with valid registered permissions and strict SoD separation', () => {

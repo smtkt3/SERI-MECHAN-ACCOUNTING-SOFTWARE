@@ -115,6 +115,7 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
     const allowedInternalDeps: Record<string, readonly string[]> = {
       '@erp/config': [],
       '@erp/contracts': [],
+      '@erp/financial-math': [],
       '@erp/permissions': ['@erp/contracts'],
       '@erp/database': ['@erp/config', '@erp/contracts'],
       '@erp/observability': ['@erp/config', '@erp/contracts'],
@@ -122,6 +123,7 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
         '@erp/config',
         '@erp/contracts',
         '@erp/database',
+        '@erp/financial-math',
         '@erp/observability',
         '@erp/permissions',
       ],
@@ -129,6 +131,7 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
         '@erp/config',
         '@erp/contracts',
         '@erp/database',
+        '@erp/financial-math',
         '@erp/observability',
         '@erp/permissions',
       ],
@@ -210,7 +213,12 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
 
       for (const file of allModuleFiles) {
         const relInsideMod = relative(modRoot, file).replace(/\\/g, '/');
-        const layer = relInsideMod.split('/')[0];
+        const relSegments = relInsideMod.split('/');
+        // Supports both flat module layout (`<module>/<layer>/...`) and vertical slices (`<module>/<slice>/<layer>/...`)
+        const layer =
+          relSegments.find((seg) =>
+            ['domain', 'application', 'infrastructure', 'presentation'].includes(seg),
+          ) ?? relSegments[0];
         const specifiers = extractAstModuleSpecifiers(file);
 
         for (const specifier of specifiers) {

@@ -1,9 +1,9 @@
 # Phase 04 Accounting Prerequisites & Decision Register
 
 > **Project:** Enterprise Travel Accounting ERP (`Seri Mechan Travel Sdn. Bhd. — Multi-Tenant SaaS Foundation`)
-> **Prepared During:** Phase 03A (Section 29 — Accounting Phase Preparation)
-> **Status:** **PLANNING REGISTER ONLY** — No Chart of Accounts, fiscal periods, or accounting engine tables have been implemented in Phase 03A.
-> **Governance Notice:** Per `AGENTS.md` Section 4.7, no Malaysian accounting policy, statutory tax rate, or professional accounting sign-off is invented here. Items marked **Qualified Malaysian Accountant Sign-Off Required** remain open until formally approved by a MIA-registered Chartered Accountant / tax adviser.
+> **Prepared During:** Phase 03A (Section 29) — **Updated at Phase 04 Completion**
+> **Status:** **TECHNICAL FOUNDATION IMPLEMENTED & LOCALLY VERIFIED (Phase 04); ALL 11 PROFESSIONAL ACCOUNTING DECISIONS (`ACC-01`–`ACC-11`) REMAIN OPEN PENDING QUALIFIED MALAYSIAN CHARTERED ACCOUNTANT SIGN-OFF.**
+> **Governance Notice:** Per `AGENTS.md` Section 4.7, no Malaysian accounting policy, statutory tax rate, or professional accounting sign-off is invented here. All technical schemas (`config.*`, `accounting.*`, `audit.financial_configuration_events`) and `@erp/financial-math` are implemented in Phase 04 with `unconfigured` / `unapproved` defaults and `is_accountant_approved = false` on the 89-account illustrative Malaysian travel agency COA template until formally approved by a MIA-registered Chartered Accountant / tax adviser.
 
 ---
 

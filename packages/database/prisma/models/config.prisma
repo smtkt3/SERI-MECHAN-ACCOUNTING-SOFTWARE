@@ -1,0 +1,357 @@
+// =============================================================================
+// Config Schema — Financial Profiles, Policy Versions, Currencies, FX, Numbering & Dimensions (Phase 04)
+// =============================================================================
+// Ownership: Module 06 (Financial Configuration)
+// Key Invariants:
+//   * `config.currencies` is global ISO 4217 reference data (`SELECT` ONLY for `erp_app_runtime`).
+//   * `platform.companies` remains the sole authoritative owner of `base_currency` and `timezone`.
+//   * All company-scoped tables carry composite `(tenant_id, company_id)` FKs with ON DELETE RESTRICT
+//     and `ENABLE + FORCE ROW LEVEL SECURITY`.
+//   * Approved policy versions and approved/immutable FX rates are protected from silent mutation
+//     by PostgreSQL triggers.
+// =============================================================================
+
+enum CurrencyStatus {
+  active
+  inactive
+
+  @@map("currency_status")
+  @@schema("config")
+}
+
+enum AccountingFrameworkType {
+  unconfigured
+  mpers
+  mfrs
+
+  @@map("accounting_framework_type")
+  @@schema("config")
+}
+
+enum MonetaryRoundingMode {
+  half_up
+  half_even
+
+  @@map("monetary_rounding_mode")
+  @@schema("config")
+}
+
+enum FxRatePolicyMode {
+  unconfigured
+  spot_daily
+  bnm_middle
+  iata_roe
+  monthly_average
+  contract_custom
+
+  @@map("fx_rate_policy_mode")
+  @@schema("config")
+}
+
+enum PrincipalAgentPolicyMode {
+  unconfigured
+  agent_net_commission
+  principal_gross
+  hybrid_by_product_line
+
+  @@map("principal_agent_policy_mode")
+  @@schema("config")
+}
+
+enum FinancialConfigStatus {
+  draft
+  pending_approval
+  approved
+  superseded
+
+  @@map("financial_config_status")
+  @@schema("config")
+}
+
+enum ProfessionalApprovalStatus {
+  unapproved
+  pending_accountant_review
+  approved
+
+  @@map("professional_approval_status")
+  @@schema("config")
+}
+
+enum FxQuotationConvention {
+  direct
+
+  @@map("fx_quotation_convention")
+  @@schema("config")
+}
+
+enum FxRateType {
+  spot
+  closing
+  average
+  iata_roe
+  bank_contract
+
+  @@map("fx_rate_type")
+  @@schema("config")
+}
+
+enum FxRateStatus {
+  draft
+  approved
+  superseded
+
+  @@map("fx_rate_status")
+  @@schema("config")
+}
+
+enum DocumentNumberingType {
+  sales_invoice
+  purchase_bill
+  official_receipt
+  payment_voucher
+  credit_note
+  debit_note
+  journal_entry
+  refund_document
+  purchase_order
+  payroll_run
+
+  @@map("document_numbering_type")
+  @@schema("config")
+}
+
+enum SequenceResetFrequency {
+  never
+  yearly
+  monthly
+
+  @@map("sequence_reset_frequency")
+  @@schema("config")
+}
+
+enum NumberingPolicyStatus {
+  draft
+  active
+  inactive
+
+  @@map("numbering_policy_status")
+  @@schema("config")
+}
+
+enum FinancialDimensionType {
+  cost_centre
+  profit_centre
+  sales_channel
+  product_line
+  project
+
+  @@map("financial_dimension_type")
+  @@schema("config")
+}
+
+enum DimensionStatus {
+  active
+  inactive
+
+  @@map("dimension_status")
+  @@schema("config")
+}
+
+model Currency {
+  code           String         @id @db.Char(3)
+  numericCode    String         @unique(map: "uq_currencies_numeric_code") @map("numeric_code") @db.Char(3)
+  name           String         @db.VarChar(120)
+  symbol         String         @db.VarChar(12)
+  minorUnitScale Int            @map("minor_unit_scale") @db.SmallInt
+  status         CurrencyStatus @default(active)
+  sourceStandard String         @default("ISO-4217") @map("source_standard") @db.VarChar(64)
+  catalogVersion String         @default("2026.1") @map("catalog_version") @db.VarChar(32)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  companyCurrencies          CompanyCurrency[]
+  reportingProfiles          CompanyFinancialProfile[] @relation("ProfileReportingCurrency")
+  policyBaseCurrencies       AccountingPolicyVersion[] @relation("PolicyBaseCurrency")
+  policyReportingCurrencies  AccountingPolicyVersion[] @relation("PolicyReportingCurrency")
+  sourceExchangeRates        ExchangeRate[]            @relation("FxSourceCurrency")
+  targetExchangeRates        ExchangeRate[]            @relation("FxTargetCurrency")
+  accounts                   Account[]
+
+  @@index([status], map: "idx_currencies_status")
+  @@map("currencies")
+  @@schema("config")
+}
+
+model CompanyFinancialProfile {
+  id                         String                     @id @default(uuid(7)) @db.Uuid
+  tenantId                   String                     @map("tenant_id") @db.Uuid
+  companyId                  String                     @map("company_id") @db.Uuid
+  accountingFramework        AccountingFrameworkType    @default(unconfigured) @map("accounting_framework")
+  reportingCurrencyCode      String?                    @map("reporting_currency_code") @db.Char(3)
+  financialYearEndMonth      Int?                       @map("financial_year_end_month") @db.SmallInt
+  financialYearEndDay        Int?                       @map("financial_year_end_day") @db.SmallInt
+  monetaryRoundingMode       MonetaryRoundingMode       @default(half_up) @map("monetary_rounding_mode")
+  fxRatePolicy               FxRatePolicyMode           @default(unconfigured) @map("fx_rate_policy")
+  principalVsAgentPolicy     PrincipalAgentPolicyMode   @default(unconfigured) @map("principal_vs_agent_policy")
+  configurationStatus        FinancialConfigStatus      @default(draft) @map("configuration_status")
+  professionalApprovalStatus ProfessionalApprovalStatus @default(unapproved) @map("professional_approval_status")
+  professionalApprovalRef    String?                    @map("professional_approval_ref") @db.VarChar(150)
+  effectiveFrom              DateTime?                  @map("effective_from") @db.Date
+  currentPolicyVersion       Int                        @default(1) @map("current_policy_version")
+  approvedByUserId           String?                    @map("approved_by_user_id") @db.Uuid
+  approvedAt                 DateTime?                  @map("approved_at") @db.Timestamptz(6)
+  firstPostingLockedAt       DateTime?                  @map("first_posting_locked_at") @db.Timestamptz(6)
+  createdByUserId            String?                    @map("created_by_user_id") @db.Uuid
+  updatedByUserId            String?                    @map("updated_by_user_id") @db.Uuid
+  version                    Int                        @default(1)
+  createdAt                  DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company           Company                   @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_financial_profiles_company")
+  reportingCurrency Currency?                 @relation("ProfileReportingCurrency", fields: [reportingCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_financial_profiles_reporting_currency")
+  policyVersions    AccountingPolicyVersion[]
+
+  @@unique([tenantId, companyId], map: "uq_company_financial_profiles_tenant_company")
+  @@unique([tenantId, companyId, id], map: "uq_company_financial_profiles_tenant_company_id")
+  @@index([tenantId, configurationStatus], map: "idx_company_financial_profiles_status")
+  @@map("company_financial_profiles")
+  @@schema("config")
+}
+
+model AccountingPolicyVersion {
+  id                      String                   @id @default(uuid(7)) @db.Uuid
+  tenantId                String                   @map("tenant_id") @db.Uuid
+  companyId               String                   @map("company_id") @db.Uuid
+  profileId               String                   @map("profile_id") @db.Uuid
+  policyVersion           Int                      @map("policy_version")
+  status                  FinancialConfigStatus    @default(draft)
+  effectiveFrom           DateTime                 @map("effective_from") @db.Date
+  effectiveTo             DateTime?                @map("effective_to") @db.Date
+  accountingFramework     AccountingFrameworkType  @map("accounting_framework")
+  baseCurrencyCode        String                   @map("base_currency_code") @db.Char(3)
+  reportingCurrencyCode   String?                  @map("reporting_currency_code") @db.Char(3)
+  monetaryRoundingMode    MonetaryRoundingMode     @map("monetary_rounding_mode")
+  fxRatePolicy            FxRatePolicyMode         @map("fx_rate_policy")
+  principalVsAgentPolicy  PrincipalAgentPolicyMode @map("principal_vs_agent_policy")
+  policyPayload           Json                     @default("{}") @map("policy_payload") @db.JsonB
+  changeReason            String?                  @map("change_reason") @db.VarChar(500)
+  createdByUserId         String                   @map("created_by_user_id") @db.Uuid
+  approvedByUserId        String?                  @map("approved_by_user_id") @db.Uuid
+  approvedAt              DateTime?                @map("approved_at") @db.Timestamptz(6)
+  professionalApprovalRef String?                  @map("professional_approval_ref") @db.VarChar(150)
+  createdAt               DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  profile           CompanyFinancialProfile @relation(fields: [tenantId, companyId, profileId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_profile")
+  baseCurrency      Currency                @relation("PolicyBaseCurrency", fields: [baseCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_base_currency")
+  reportingCurrency Currency?               @relation("PolicyReportingCurrency", fields: [reportingCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_reporting_currency")
+
+  @@unique([tenantId, companyId, policyVersion], map: "uq_accounting_policy_versions_company_ver")
+  @@index([tenantId, companyId, status], map: "idx_accounting_policy_versions_company_status")
+  @@map("accounting_policy_versions")
+  @@schema("config")
+}
+
+model CompanyCurrency {
+  id                   String         @id @default(uuid(7)) @db.Uuid
+  tenantId             String         @map("tenant_id") @db.Uuid
+  companyId            String         @map("company_id") @db.Uuid
+  currencyCode         String         @map("currency_code") @db.Char(3)
+  isBaseCurrency       Boolean        @default(false) @map("is_base_currency")
+  isTransactionEnabled Boolean        @default(true) @map("is_transaction_enabled")
+  isSettlementEnabled  Boolean        @default(true) @map("is_settlement_enabled")
+  isReportingEnabled   Boolean        @default(false) @map("is_reporting_enabled")
+  status               CurrencyStatus @default(active)
+  version              Int            @default(1)
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company  Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_currencies_company")
+  currency Currency @relation(fields: [currencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_currencies_currency")
+
+  @@unique([tenantId, companyId, currencyCode], map: "uq_company_currencies_company_code")
+  @@index([tenantId, companyId, status], map: "idx_company_currencies_company_status")
+  @@map("company_currencies")
+  @@schema("config")
+}
+
+model ExchangeRate {
+  id                   String                @id @default(uuid(7)) @db.Uuid
+  tenantId             String                @map("tenant_id") @db.Uuid
+  companyId            String                @map("company_id") @db.Uuid
+  sourceCurrencyCode   String                @map("source_currency_code") @db.Char(3)
+  targetCurrencyCode   String                @map("target_currency_code") @db.Char(3)
+  rate                 Decimal               @db.Decimal(20, 10)
+  quotationConvention  FxQuotationConvention @default(direct) @map("quotation_convention")
+  effectiveDate        DateTime              @map("effective_date") @db.Date
+  rateType             FxRateType            @default(spot) @map("rate_type")
+  source               String                @default("manual") @db.VarChar(80)
+  status               FxRateStatus          @default(draft)
+  isImmutable          Boolean               @default(false) @map("is_immutable")
+  createdByUserId      String                @map("created_by_user_id") @db.Uuid
+  approvedByUserId     String?               @map("approved_by_user_id") @db.Uuid
+  approvedAt           DateTime?             @map("approved_at") @db.Timestamptz(6)
+  notes                String?               @db.VarChar(500)
+  version              Int                   @default(1)
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company        Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_exchange_rates_company")
+  sourceCurrency Currency @relation("FxSourceCurrency", fields: [sourceCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_exchange_rates_source_currency")
+  targetCurrency Currency @relation("FxTargetCurrency", fields: [targetCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_exchange_rates_target_currency")
+
+  @@index([tenantId, companyId, sourceCurrencyCode, targetCurrencyCode, effectiveDate(sort: Desc)], map: "idx_exchange_rates_pair_date")
+  @@index([tenantId, companyId, status, effectiveDate(sort: Desc)], map: "idx_exchange_rates_status_date")
+  @@map("exchange_rates")
+  @@schema("config")
+}
+
+model DocumentNumberingPolicy {
+  id                   String                 @id @default(uuid(7)) @db.Uuid
+  tenantId             String                 @map("tenant_id") @db.Uuid
+  companyId            String                 @map("company_id") @db.Uuid
+  branchId             String?                @map("branch_id") @db.Uuid
+  documentType         DocumentNumberingType  @map("document_type")
+  prefix               String                 @db.VarChar(20)
+  separator            String                 @default("-") @db.VarChar(4)
+  sequenceLength       Int                    @default(6) @map("sequence_length") @db.SmallInt
+  startingValue        Int                    @default(1) @map("starting_value")
+  includeFinancialYear Boolean                @default(true) @map("include_financial_year")
+  includeBranchCode    Boolean                @default(false) @map("include_branch_code")
+  resetFrequency       SequenceResetFrequency @default(yearly) @map("reset_frequency")
+  effectiveFrom        DateTime               @map("effective_from") @db.Date
+  status               NumberingPolicyStatus  @default(active)
+  version              Int                    @default(1)
+  createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_doc_numbering_policies_company")
+  branch  Branch? @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_doc_numbering_policies_branch")
+
+  @@index([tenantId, companyId, documentType, status], map: "idx_doc_numbering_policies_company_type")
+  @@map("document_numbering_policies")
+  @@schema("config")
+}
+
+model FinancialDimension {
+  id            String                 @id @default(uuid(7)) @db.Uuid
+  tenantId      String                 @map("tenant_id") @db.Uuid
+  companyId     String                 @map("company_id") @db.Uuid
+  dimensionType FinancialDimensionType @map("dimension_type")
+  code          String                 @db.VarChar(64)
+  name          String                 @db.VarChar(200)
+  description   String?                @db.VarChar(500)
+  status        DimensionStatus        @default(active)
+  metadata      Json                   @default("{}") @db.JsonB
+  version       Int                    @default(1)
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_financial_dimensions_company")
+
+  @@unique([tenantId, companyId, id], map: "uq_financial_dimensions_tenant_company_id")
+  @@unique([tenantId, companyId, dimensionType, code], map: "uq_financial_dimensions_company_type_code")
+  @@index([tenantId, companyId, dimensionType, status], map: "idx_financial_dimensions_company_type_status")
+  @@map("financial_dimensions")
+  @@schema("config")
+}

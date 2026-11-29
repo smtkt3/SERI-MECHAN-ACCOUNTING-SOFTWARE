@@ -25,6 +25,7 @@
     "@erp/config": "workspace:*",
     "@erp/contracts": "workspace:*",
     "@erp/database": "workspace:*",
+    "@erp/financial-math": "workspace:*",
     "@erp/observability": "workspace:*",
     "@erp/permissions": "workspace:*",
     "@fastify/cors": "11.4.3",

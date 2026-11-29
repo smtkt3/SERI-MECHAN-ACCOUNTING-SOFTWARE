@@ -36,6 +36,7 @@
     "@erp/api": "workspace:*",
     "@erp/contracts": "workspace:*",
     "@erp/database": "workspace:*",
+    "@erp/financial-math": "workspace:*",
     "@erp/observability": "workspace:*",
     "@erp/permissions": "workspace:*",
     "@eslint/js": "10.0.1",

@@ -143,3 +143,26 @@ export function evaluateAuditorReadOnlyPolicy(input: AuditorReadOnlyInput): Poli
   }
   return ALLOW;
 }
+
+export interface FinancialConfigApprovalInput {
+  readonly makerUserId: string;
+  readonly approverUserId: string;
+  readonly mfaVerified: boolean;
+  readonly operation: 'financial_configuration_approval' | 'exchange_rate_approval';
+}
+
+/**
+ * Independent financial policy & FX rate approval Segregation of Duties contract (Phase 04 Sections 25 & 26).
+ */
+export function evaluateFinancialConfigApprovalPolicy(
+  input: FinancialConfigApprovalInput,
+): PolicyDecision {
+  if (!input.mfaVerified) {
+    return deny('MFA_REQUIRED', `Verified MFA (AAL2) is required for ${input.operation}.`);
+  }
+  return evaluateMakerCheckerPolicy({
+    makerUserId: input.makerUserId,
+    checkerUserId: input.approverUserId,
+    operation: input.operation,
+  });
+}

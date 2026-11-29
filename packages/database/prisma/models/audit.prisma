@@ -41,3 +41,26 @@ model SecurityEvent {
   @@map("security_events")
   @@schema("audit")
 }
+
+model FinancialConfigurationEvent {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  companyId      String   @map("company_id") @db.Uuid
+  actorUserId    String   @map("actor_user_id") @db.Uuid
+  actorSubject   String?  @map("actor_subject") @db.VarChar(255)
+  entityType     String   @map("entity_type") @db.VarChar(64)
+  entityId       String   @map("entity_id") @db.VarChar(128)
+  action         String   @db.VarChar(100)
+  policyVersion  Int?     @map("policy_version")
+  previousValues Json?    @map("previous_values") @db.JsonB
+  newValues      Json?    @map("new_values") @db.JsonB
+  reason         String?  @db.VarChar(500)
+  correlationId  String   @map("correlation_id") @db.VarChar(128)
+  occurredAt     DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
+
+  @@index([tenantId, companyId, occurredAt(sort: Desc)], map: "idx_fin_config_events_company_occurred")
+  @@index([tenantId, companyId, entityType, occurredAt(sort: Desc)], map: "idx_fin_config_events_entity_occurred")
+  @@index([correlationId], map: "idx_fin_config_events_correlation")
+  @@map("financial_configuration_events")
+  @@schema("audit")
+}
