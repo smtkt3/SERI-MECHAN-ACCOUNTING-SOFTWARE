@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { AppEnvironment } from '@erp/config';
 import { Pool, type PoolConfig } from 'pg';
 
@@ -147,6 +148,119 @@ export function assertSafeLocalDatabaseUrl(
   }
 }
 
+export interface HostedProjectTargetValidationInput {
+  readonly expectedProjectRef: string;
+  readonly supabaseUrl: string;
+  readonly databaseUrl?: string;
+  readonly directDatabaseUrl?: string;
+  readonly prohibitedProjectRefs?: readonly string[];
+}
+
+const SUPABASE_PROJECT_REF_PATTERN = /^[a-z]{20}$/;
+
+/**
+ * Extracts a non-secret 20-char Supabase project reference from a Supabase URL or
+ * PostgreSQL Direct/Supavisor connection string (Section 11 explicit target validation).
+ */
+export function extractSupabaseProjectRef(urlOrConnString: string): string | null {
+  try {
+    const parsed = new URL(urlOrConnString);
+    const host = parsed.hostname.toLowerCase();
+
+    if (host.endsWith('.supabase.co')) {
+      const prefix = host.slice(0, -'.supabase.co'.length);
+      const ref = prefix.startsWith('db.') ? prefix.slice(3) : prefix;
+      return SUPABASE_PROJECT_REF_PATTERN.test(ref) ? ref : null;
+    }
+
+    if (host.endsWith('.pooler.supabase.com')) {
+      const decodedUser = decodeURIComponent(parsed.username);
+      const dotIdx = decodedUser.lastIndexOf('.');
+      if (dotIdx > 0) {
+        const ref = decodedUser.slice(dotIdx + 1).toLowerCase();
+        return SUPABASE_PROJECT_REF_PATTERN.test(ref) ? ref : null;
+      }
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Enforces explicit project-reference validation BEFORE any hosted development
+ * migration, bootstrap, or smoke test connects to Supabase (Phase 03A Section 11).
+ * Never infers the remote target from whichever connection string happens to be set.
+ */
+export function assertApprovedHostedProjectTarget(input: HostedProjectTargetValidationInput): void {
+  const expected = input.expectedProjectRef.trim().toLowerCase();
+  if (!SUPABASE_PROJECT_REF_PATTERN.test(expected)) {
+    throw new Error(
+      `Invalid expected Supabase project reference "${input.expectedProjectRef}". Must be a 20-character lowercase ref.`,
+    );
+  }
+
+  const prohibited = new Set(
+    (input.prohibitedProjectRefs ?? []).map((ref) => ref.trim().toLowerCase()),
+  );
+  if (prohibited.has(expected)) {
+    throw new Error(
+      `Refusing to target prohibited unrelated Supabase project reference "${expected}".`,
+    );
+  }
+
+  const urlRef = extractSupabaseProjectRef(input.supabaseUrl);
+  if (urlRef !== expected) {
+    throw new Error(
+      `SUPABASE_URL project ref mismatch: expected "${expected}", found "${urlRef ?? 'none'}".`,
+    );
+  }
+
+  if (input.databaseUrl) {
+    const dbRef = extractSupabaseProjectRef(input.databaseUrl);
+    if (dbRef !== expected) {
+      throw new Error(
+        `DATABASE_URL project ref mismatch: expected "${expected}", found "${dbRef ?? 'none'}".`,
+      );
+    }
+    if (/sslmode=(disable|no-verify)/i.test(input.databaseUrl)) {
+      throw new Error('Hosted DATABASE_URL must never disable TLS verification.');
+    }
+  }
+
+  if (input.directDatabaseUrl) {
+    const directRef = extractSupabaseProjectRef(input.directDatabaseUrl);
+    if (directRef !== expected) {
+      throw new Error(
+        `DIRECT_DATABASE_URL project ref mismatch: expected "${expected}", found "${directRef ?? 'none'}".`,
+      );
+    }
+    assertSafeMigrationConnectionUrl(input.directDatabaseUrl);
+  }
+}
+
+/**
+ * Guard invoked by local test utilities to guarantee destructive local suites never
+ * accidentally inherit or consume hosted remote database URLs from ambient env (Section 12).
+ */
+export function assertLocalTestEnvironmentIsolated(
+  env: Record<string, string | undefined> = process.env,
+): void {
+  for (const key of ['DATABASE_URL', 'DIRECT_DATABASE_URL'] as const) {
+    const val = env[key]?.trim();
+    if (!val) {
+      continue;
+    }
+    const inspection = inspectPostgresConnectionUrl(val);
+    if (!inspection.isLocal) {
+      throw new Error(
+        `Ambient ${key} points to non-local host "${inspection.host}". Unset hosted credentials before running local test suites so local tests cannot touch hosted databases.`,
+      );
+    }
+  }
+}
+
 export interface CreatePoolOptions {
   readonly connectionString: string;
   readonly environment: AppEnvironment;
@@ -156,13 +270,15 @@ export interface CreatePoolOptions {
   readonly queryTimeoutMs?: number;
   readonly idleTimeoutMs?: number;
   readonly applicationName: string;
+  readonly sslRootCertPath?: string;
   readonly additionalLocalHosts?: readonly string[];
   readonly onPoolError?: (error: Error) => void;
 }
 
 /**
  * Creates a bounded PostgreSQL runtime pool with:
- * - Strict TLS certificate verification for ALL non-local hosts (ADR-013).
+ * - Strict TLS certificate verification for ALL non-local hosts (ADR-013, Section 13),
+ *   optionally loading an official Supabase root CA bundle (`sslRootCertPath` / `sslrootcert`).
  * - Explicit connect, statement, query, and idle timeouts (MED-02).
  * - Mandatory `pool.on('error')` handler preventing uncaught EventEmitter crashes
  *   when Supavisor or network infrastructure closes an idle socket (HIGH-03).
@@ -184,6 +300,20 @@ export function createManagedPgPool(options: CreatePoolOptions): Pool {
   const queryTimeoutMs = options.queryTimeoutMs ?? DATABASE_TIMEOUT_POLICIES.api.queryTimeoutMs;
   const idleTimeoutMs = options.idleTimeoutMs ?? DATABASE_TIMEOUT_POLICIES.api.idleTimeoutMs;
 
+  let sslConfig: PoolConfig['ssl'] = undefined;
+  if (inspection.tlsRequired) {
+    const parsed = new URL(options.connectionString);
+    const certPath = options.sslRootCertPath ?? parsed.searchParams.get('sslrootcert') ?? undefined;
+    sslConfig = certPath
+      ? {
+          rejectUnauthorized: true,
+          ca: readFileSync(certPath, 'utf8'),
+        }
+      : {
+          rejectUnauthorized: true,
+        };
+  }
+
   const config: PoolConfig = {
     connectionString: options.connectionString,
     max: options.maxConnections,
@@ -192,13 +322,7 @@ export function createManagedPgPool(options: CreatePoolOptions): Pool {
     query_timeout: queryTimeoutMs,
     idleTimeoutMillis: idleTimeoutMs,
     application_name: options.applicationName,
-    ...(inspection.tlsRequired
-      ? {
-          ssl: {
-            rejectUnauthorized: true,
-          },
-        }
-      : {}),
+    ...(sslConfig ? { ssl: sslConfig } : {}),
   };
 
   const pool = new Pool(config);

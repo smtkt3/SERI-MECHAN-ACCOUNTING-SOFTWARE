@@ -156,7 +156,19 @@ export class TenantScopeResolutionService {
     if (requestedTenantId) {
       const matchedTenant = activeTenants.find((tm) => tm.tenantId === requestedTenantId);
       if (!matchedTenant) {
+        const inactiveMatch = memberships.tenantMemberships.find(
+          (tm) => tm.tenantId === requestedTenantId,
+        );
+        const reasonCode =
+          inactiveMatch?.membershipStatus === 'suspended'
+            ? 'TENANT_MEMBERSHIP_SUSPENDED'
+            : inactiveMatch?.membershipStatus === 'revoked'
+              ? 'TENANT_MEMBERSHIP_REVOKED'
+              : inactiveMatch && inactiveMatch.tenantStatus !== 'active'
+                ? 'TENANT_INACTIVE'
+                : 'UNAUTHORISED_TENANT_SCOPE';
         await this.securityAudit.recordStandalone({
+          tenantId: inactiveMatch ? requestedTenantId : null,
           actorUserId: memberships.user.id,
           actorSubject: verifiedJwt.authUserId,
           targetType: 'tenant',
@@ -164,28 +176,48 @@ export class TenantScopeResolutionService {
           action: 'auth.scope.denied',
           outcome: 'denied',
           correlationId,
-          reason: 'UNAUTHORISED_TENANT_SCOPE',
+          reason: reasonCode,
           metadata: { path: options.requestPath },
         });
         throw new DomainRuleViolationError({
           statusCode: 403,
-          slug: 'unauthorised-tenant-scope',
-          code: 'UNAUTHORISED_TENANT_SCOPE',
-          message: 'You are not authorised to access the requested tenant.',
+          slug:
+            reasonCode === 'TENANT_MEMBERSHIP_SUSPENDED'
+              ? 'tenant-membership-suspended'
+              : 'unauthorised-tenant-scope',
+          code: reasonCode,
+          message:
+            reasonCode === 'TENANT_MEMBERSHIP_SUSPENDED'
+              ? 'Your membership in the requested tenant is suspended.'
+              : 'You are not authorised to access the requested tenant.',
         });
       }
       selectedTenantId = matchedTenant.tenantId;
     } else if (activeTenants.length === 1) {
       selectedTenantId = activeTenants[0]?.tenantId ?? null;
     } else if (!options.allowUnscoped) {
+      const hasSuspendedMembership = memberships.tenantMemberships.some(
+        (tm) => tm.membershipStatus === 'suspended',
+      );
       throw new DomainRuleViolationError({
         statusCode: activeTenants.length === 0 ? 403 : 400,
-        slug: activeTenants.length === 0 ? 'no-active-tenant' : 'tenant-selection-required',
+        slug:
+          activeTenants.length === 0
+            ? hasSuspendedMembership
+              ? 'tenant-membership-suspended'
+              : 'no-active-tenant'
+            : 'tenant-selection-required',
         code:
-          activeTenants.length === 0 ? 'NO_ACTIVE_TENANT_MEMBERSHIP' : 'TENANT_SELECTION_REQUIRED',
+          activeTenants.length === 0
+            ? hasSuspendedMembership
+              ? 'TENANT_MEMBERSHIP_SUSPENDED'
+              : 'NO_ACTIVE_TENANT_MEMBERSHIP'
+            : 'TENANT_SELECTION_REQUIRED',
         message:
           activeTenants.length === 0
-            ? 'No active tenant membership found for this user.'
+            ? hasSuspendedMembership
+              ? 'Your tenant membership is suspended and cannot access protected resources.'
+              : 'No active tenant membership found for this user.'
             : 'Multiple tenant memberships exist; specify an authorised x-tenant-id header.',
       });
     }
@@ -208,7 +240,11 @@ export class TenantScopeResolutionService {
     const tenantRoleAssignments = memberships.roleAssignments.filter(
       (ra) => ra.tenantId === selectedTenantId && ra.status === 'active',
     );
-    const hasTenantWideRole = tenantRoleAssignments.some((ra) => ra.scopeLevel === 'tenant');
+    const hasPlatformRole =
+      memberships.user.isPlatformAdmin &&
+      tenantRoleAssignments.some((ra) => ra.scopeLevel === 'platform');
+    const hasTenantWideRole =
+      hasPlatformRole || tenantRoleAssignments.some((ra) => ra.scopeLevel === 'tenant');
 
     const activeCompanyMemberships = memberships.companyMemberships.filter(
       (cm) =>
@@ -418,6 +454,7 @@ export class TenantScopeResolutionService {
       resolvedScopeLevel,
       selectedCompanyId,
       selectedBranchId,
+      memberships.user.isPlatformAdmin,
     );
 
     return this.buildContext({
@@ -438,6 +475,7 @@ export class TenantScopeResolutionService {
     scopeLevel: ActiveDatabaseScopeTier | null,
     companyId: string | null,
     branchId: string | null,
+    isPlatformAdmin: boolean,
   ): { roleCodes: string[]; permissions: Set<string> } {
     const roleSet = new Set<string>();
     const permissions = new Set<string>();
@@ -448,6 +486,7 @@ export class TenantScopeResolutionService {
 
     for (const ra of tenantRoleAssignments) {
       const applies =
+        (ra.scopeLevel === 'platform' && isPlatformAdmin) ||
         ra.scopeLevel === 'tenant' ||
         (ra.scopeLevel === 'company' &&
           (scopeLevel === 'company' || scopeLevel === 'branch') &&

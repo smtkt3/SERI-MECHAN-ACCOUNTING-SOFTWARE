@@ -174,20 +174,33 @@ export const rawEnvSchema = z
     DATABASE_URL: postgresUrlSchema,
     DIRECT_DATABASE_URL: postgresUrlSchema,
     SHADOW_DATABASE_URL: postgresUrlSchema,
+    DATABASE_SSL_ROOT_CERT_PATH: optionalString,
     DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
     DATABASE_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(5_000),
     DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(15_000),
     DATABASE_QUERY_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(310_000).default(20_000),
     DATABASE_HEALTH_TIMEOUT_MS: z.coerce.number().int().min(500).max(15_000).default(3_000),
 
+    SUPABASE_PROJECT_REF: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .regex(/^[a-z]{20}$/, 'SUPABASE_PROJECT_REF must be a 20-character lowercase project ref')
+        .optional(),
+    ),
     SUPABASE_URL: optionalUrl,
     SUPABASE_PUBLISHABLE_KEY: optionalString,
+    SUPABASE_SERVICE_ROLE_KEY: optionalString,
     SUPABASE_AUTH_ISSUER: optionalUrl,
     SUPABASE_AUTH_AUDIENCE: z.string().min(1).default('authenticated'),
     SUPABASE_AUTH_JWKS_URL: optionalUrl,
     SUPABASE_AUTH_JWKS_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(15_000).default(5_000),
     SUPABASE_AUTH_CLOCK_TOLERANCE_SEC: z.coerce.number().int().min(0).max(60).default(5),
     MFA_ENFORCEMENT_MODE: z.enum(['enforced', 'advisory']).default('enforced'),
+    INVITATION_DELIVERY_MODE: z.preprocess(
+      emptyToUndefined,
+      z.enum(['local_capture', 'supabase_admin']).optional(),
+    ),
     INVITATION_EXPIRY_HOURS: z.coerce.number().int().min(1).max(168).default(72),
     SUPABASE_STORAGE_BUCKET: z.string().min(1).default('erp-financial-evidence-private'),
 
@@ -252,6 +265,15 @@ export const rawEnvSchema = z
           path: ['MFA_ENFORCEMENT_MODE'],
           message:
             'MFA_ENFORCEMENT_MODE must remain "enforced" in staging and production environments.',
+        });
+      }
+
+      if (env.INVITATION_DELIVERY_MODE === 'local_capture') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['INVITATION_DELIVERY_MODE'],
+          message:
+            'INVITATION_DELIVERY_MODE="local_capture" test fixture is prohibited in staging and production environments.',
         });
       }
 
@@ -334,6 +356,21 @@ export const rawEnvSchema = z
       }
     }
 
+    if (env.SUPABASE_PROJECT_REF && env.SUPABASE_URL) {
+      try {
+        const parsedSupa = new URL(env.SUPABASE_URL);
+        if (parsedSupa.hostname.toLowerCase() !== `${env.SUPABASE_PROJECT_REF}.supabase.co`) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['SUPABASE_URL'],
+            message: `SUPABASE_URL host must match declared SUPABASE_PROJECT_REF (${env.SUPABASE_PROJECT_REF}.supabase.co).`,
+          });
+        }
+      } catch {
+        // Handled by URL validation
+      }
+    }
+
     for (const origin of env.CORS_ALLOWED_ORIGINS) {
       if (origin === '*') {
         continue;
@@ -362,6 +399,9 @@ export const rawEnvSchema = z
       ...env,
       // Secure environment-aware default (HIGH-04): disabled by default in staging & production
       SWAGGER_ENABLED: env.SWAGGER_ENABLED ?? !isHardenedEnv,
+      // Local in-memory capture is strictly limited to development/test (Phase 03A Section 6)
+      INVITATION_DELIVERY_MODE:
+        env.INVITATION_DELIVERY_MODE ?? (isHardenedEnv ? 'supabase_admin' : 'local_capture'),
     };
   });
 

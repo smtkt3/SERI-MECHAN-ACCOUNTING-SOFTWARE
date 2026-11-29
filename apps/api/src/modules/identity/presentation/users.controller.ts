@@ -55,7 +55,8 @@ export class UsersController {
   @RequireMinScope('tenant')
   @RequireMfa()
   @ApiOperation({
-    summary: 'Suspend an application user (blocks self-suspension & last-admin lockout)',
+    summary:
+      'Suspend a user membership strictly within the active tenant (never affects unrelated tenants; serialized with last-admin lock)',
   })
   async suspend(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
@@ -71,7 +72,9 @@ export class UsersController {
   @RequirePermission('identity.user.suspend')
   @RequireMinScope('tenant')
   @RequireMfa()
-  @ApiOperation({ summary: 'Reactivate a suspended application user' })
+  @ApiOperation({
+    summary: 'Reactivate a suspended user membership strictly within the active tenant',
+  })
   async activate(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Param('id', new ZodValidationPipe(UuidParamSchema)) id: string,

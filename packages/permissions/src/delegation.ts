@@ -148,6 +148,12 @@ export interface RoleAssignmentPolicyInput {
   readonly assignmentScopeLevel: PermissionScopeLevel;
   readonly assignmentCompanyId?: string;
   readonly assignmentBranchId?: string;
+  /**
+   * The actor permission required to execute this delegation check.
+   * Defaults to `'identity.role.assign'`; invitation workflows pass `'identity.user.invite'`
+   * WITHOUT fabricating `'identity.role.assign'` into `actorPermissions` (Phase 03A FINDING-03).
+   */
+  readonly requiredActorPermission?: 'identity.role.assign' | 'identity.user.invite';
 }
 
 /**
@@ -160,8 +166,9 @@ export interface RoleAssignmentPolicyInput {
  * - No delegating permissions the actor does not hold
  */
 export function evaluateRoleAssignmentPolicy(input: RoleAssignmentPolicyInput): PolicyDecision {
-  if (!input.actorPermissions.has('identity.role.assign')) {
-    return deny('MISSING_PERMISSION', 'Actor lacks identity.role.assign authority.');
+  const requiredPerm = input.requiredActorPermission ?? 'identity.role.assign';
+  if (!input.actorPermissions.has(requiredPerm)) {
+    return deny('MISSING_PERMISSION', `Actor lacks ${requiredPerm} authority.`);
   }
 
   if (input.actorUserId === input.targetUserId) {

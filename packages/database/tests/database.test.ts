@@ -2,11 +2,14 @@ import type { Pool, PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import {
   APPROVED_POSTGRES_SCHEMAS,
+  assertApprovedHostedProjectTarget,
+  assertLocalTestEnvironmentIsolated,
   assertSafeLocalDatabaseUrl,
   assertSafeMigrationConnectionUrl,
   createManagedPgPool,
   DATABASE_TIMEOUT_POLICIES,
   executeUnifiedPrismaTenantTransaction,
+  extractSupabaseProjectRef,
   inspectPostgresConnectionUrl,
   probeDatabaseReadiness,
   UncertainTransactionCommitError,
@@ -407,5 +410,60 @@ describe('@erp/database infrastructure, pooling & transaction hardening', () => 
       executeUnifiedPrismaTenantTransaction(fakePrisma, { tenantId: 'bad-id' }, async () => 'nope'),
     ).rejects.toThrow(/Invalid UUID provided for tenantId/);
     expect(txCallCount).toBe(1);
+  });
+
+  it('validates explicit hosted Supabase project references and blocks local test suites from consuming hosted URLs (Phase 03A Sections 11 & 12)', () => {
+    const devRef = 'abcdefghijklmnopqrst';
+    const unrelatedRef = 'pkfvrkrfwrmtxeeaxzsg';
+
+    expect(extractSupabaseProjectRef(`https://${devRef}.supabase.co`)).toBe(devRef);
+    expect(
+      extractSupabaseProjectRef(
+        `postgresql://erp_app_runtime.${devRef}:pw@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
+      ),
+    ).toBe(devRef);
+    expect(
+      extractSupabaseProjectRef(
+        `postgresql://erp_migrator:pw@db.${devRef}.supabase.co:5432/postgres`,
+      ),
+    ).toBe(devRef);
+
+    expect(() => {
+      assertApprovedHostedProjectTarget({
+        expectedProjectRef: devRef,
+        supabaseUrl: `https://${devRef}.supabase.co`,
+        databaseUrl: `postgresql://erp_app_runtime.${devRef}:pw@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=verify-full`,
+        directDatabaseUrl: `postgresql://erp_migrator.${devRef}:pw@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=verify-full`,
+        prohibitedProjectRefs: [unrelatedRef],
+      });
+    }).not.toThrow();
+
+    expect(() => {
+      assertApprovedHostedProjectTarget({
+        expectedProjectRef: unrelatedRef,
+        supabaseUrl: `https://${unrelatedRef}.supabase.co`,
+        prohibitedProjectRefs: [unrelatedRef],
+      });
+    }).toThrow(/prohibited unrelated Supabase project reference/);
+
+    expect(() => {
+      assertApprovedHostedProjectTarget({
+        expectedProjectRef: devRef,
+        supabaseUrl: `https://${devRef}.supabase.co`,
+        databaseUrl: `postgresql://erp_app_runtime.${unrelatedRef}:pw@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
+      });
+    }).toThrow(/DATABASE_URL project ref mismatch/);
+
+    expect(() => {
+      assertLocalTestEnvironmentIsolated({
+        DATABASE_URL: `postgresql://erp_app_runtime.${devRef}:pw@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
+      });
+    }).toThrow(/non-local host/);
+
+    expect(() => {
+      assertLocalTestEnvironmentIsolated({
+        DATABASE_URL: 'postgresql://erp_app_runtime:pw@127.0.0.1:15432/travel_erp_dev',
+      });
+    }).not.toThrow();
   });
 });

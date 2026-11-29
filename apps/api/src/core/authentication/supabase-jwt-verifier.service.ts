@@ -138,7 +138,9 @@ export class SupabaseJwtVerifierService implements JwtVerifierPort {
         provider: 'supabase',
         authUserId: sub,
         email,
-        emailVerified: payload.email_verified === true || Boolean(email),
+        // Strictly require explicit cryptographic `email_verified === true` claim (Phase 03A FINDING-02).
+        // NEVER infer verified email ownership merely from the presence of an `email` string or user_metadata.
+        emailVerified: payload.email_verified === true,
         sessionId,
         issuer: this.issuer,
         audience,

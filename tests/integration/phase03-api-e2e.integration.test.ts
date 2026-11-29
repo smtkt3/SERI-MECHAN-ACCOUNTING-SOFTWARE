@@ -772,15 +772,17 @@ describe.runIf(canRunE2e)(
         BRANCH_A1_KUL,
       ]);
 
-      // 6. Suspend newly onboarded user -> STILL-VALID JWT is IMMEDIATELY denied on next request (403)!
+      // 6. Suspend newly onboarded user within Tenant A -> STILL-VALID JWT is IMMEDIATELY denied on Tenant A (403)
+      //    while global platform.users.status remains active (Phase 03A FINDING-01 remediation)!
       const suspendResp = await api.inject({
         method: 'POST',
         url: `/api/v1/users/${newClerkUserId}/suspend`,
         headers: { authorization: `Bearer ${alphaAdmin}`, [TENANT_ID_HEADER]: TENANT_A },
-        payload: { reason: 'E2E immediate suspension enforcement test' },
+        payload: { reason: 'E2E immediate tenant suspension enforcement test' },
       });
       expect(suspendResp.statusCode).toBe(200);
-      expect(suspendResp.json().status).toBe('suspended');
+      expect(suspendResp.json().status).toBe('active');
+      expect(suspendResp.json().tenantMembershipStatus).toBe('suspended');
 
       const deniedAfterSuspend = await api.inject({
         method: 'GET',
@@ -793,7 +795,7 @@ describe.runIf(canRunE2e)(
         },
       });
       expect(deniedAfterSuspend.statusCode).toBe(403);
-      expect(deniedAfterSuspend.json().code).toBe('USER_ACCOUNT_INACTIVE');
+      expect(deniedAfterSuspend.json().code).toBe('TENANT_MEMBERSHIP_SUSPENDED');
 
       // 7. Tenant Admin cannot suspend themselves (409)
       const selfSuspend = await api.inject({
@@ -818,7 +820,7 @@ describe.runIf(canRunE2e)(
       expect(auditActions.has('company.created')).toBe(true);
       expect(auditActions.has('invitation.created')).toBe(true);
       expect(auditActions.has('invitation.accepted')).toBe(true);
-      expect(auditActions.has('user.suspended')).toBe(true);
+      expect(auditActions.has('tenant_member.suspended')).toBe(true);
       expect(auditActions.has('authz.mfa.denied')).toBe(true);
       expect(auditActions.has('role_assignment.denied')).toBe(true);
       expect(

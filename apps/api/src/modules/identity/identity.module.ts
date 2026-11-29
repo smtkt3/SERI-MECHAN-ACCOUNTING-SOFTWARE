@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import {
+  AUTHORITATIVE_IDENTITY_VERIFIER,
   IDENTITY_REPOSITORY,
   INVITATION_DELIVERY_PORT,
 } from './application/identity-repository.port';
@@ -9,10 +10,12 @@ import { UserManagementService } from './application/user-management.service';
 import { WorkspaceService } from './application/workspace.service';
 import { LocalInvitationEmailAdapter } from './infrastructure/local-invitation-email.adapter';
 import { PrismaIdentityRepository } from './infrastructure/prisma-identity.repository';
+import { SupabaseAuthAdminAdapter } from './infrastructure/supabase-auth-admin.adapter';
 import { InvitationsController } from './presentation/invitations.controller';
 import { MeController } from './presentation/me.controller';
 import { MembershipsController } from './presentation/memberships.controller';
 import { PermissionsController } from './presentation/permissions.controller';
+import { PlatformUsersController } from './presentation/platform-users.controller';
 import { RoleAssignmentsController } from './presentation/role-assignments.controller';
 import { RolesController } from './presentation/roles.controller';
 import { UsersController } from './presentation/users.controller';
@@ -21,6 +24,7 @@ import { UsersController } from './presentation/users.controller';
   controllers: [
     MeController,
     UsersController,
+    PlatformUsersController,
     MembershipsController,
     RolesController,
     PermissionsController,
@@ -33,13 +37,18 @@ import { UsersController } from './presentation/users.controller';
     RoleManagementService,
     InvitationService,
     LocalInvitationEmailAdapter,
+    SupabaseAuthAdminAdapter,
     {
       provide: IDENTITY_REPOSITORY,
       useClass: PrismaIdentityRepository,
     },
     {
       provide: INVITATION_DELIVERY_PORT,
-      useExisting: LocalInvitationEmailAdapter,
+      useExisting: SupabaseAuthAdminAdapter,
+    },
+    {
+      provide: AUTHORITATIVE_IDENTITY_VERIFIER,
+      useExisting: SupabaseAuthAdminAdapter,
     },
   ],
   exports: [
@@ -48,6 +57,7 @@ import { UsersController } from './presentation/users.controller';
     RoleManagementService,
     InvitationService,
     LocalInvitationEmailAdapter,
+    SupabaseAuthAdminAdapter,
   ],
 })
 export class IdentityModule {}

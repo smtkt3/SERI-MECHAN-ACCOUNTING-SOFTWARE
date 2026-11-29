@@ -53,6 +53,7 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
       statementTimeoutMs: this.config.databaseStatementTimeoutMs,
       queryTimeoutMs: this.config.databaseQueryTimeoutMs,
       applicationName: this.config.otelServiceName,
+      sslRootCertPath: this.config.databaseSslRootCertPath,
       onPoolError: (error) => {
         this.logger.error(
           {

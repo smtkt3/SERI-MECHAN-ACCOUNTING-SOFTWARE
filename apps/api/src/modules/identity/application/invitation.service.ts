@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type {
   AcceptInvitationRequest,
@@ -6,9 +7,8 @@ import type {
   OffsetPaginatedResult,
   VerifiedJwtIdentity,
 } from '@erp/contracts';
-import { evaluateRoleAssignmentPolicy } from '@erp/permissions';
 import { getCurrentCorrelationId } from '@erp/observability';
-import { randomUUID } from 'node:crypto';
+import { evaluateRoleAssignmentPolicy } from '@erp/permissions';
 import { DomainRuleViolationError } from '../../../common/errors/domain.exception';
 import { ApiConfigService } from '../../../config/api-config.service';
 import { AuthorizationPolicyService } from '../../../core/authorization/authorization-policy.service';
@@ -21,9 +21,11 @@ import {
   normalizeInvitationEmail,
 } from '../domain/invitation-token.policy';
 import {
+  AUTHORITATIVE_IDENTITY_VERIFIER,
   IDENTITY_REPOSITORY,
   INVITATION_DELIVERY_PORT,
   type AcceptedInvitationResult,
+  type AuthoritativeIdentityVerifierPort,
   type IdentityRepositoryPort,
   type InvitationDeliveryPort,
 } from './identity-repository.port';
@@ -35,6 +37,8 @@ export class InvitationService {
     private readonly repo: IdentityRepositoryPort,
     @Inject(INVITATION_DELIVERY_PORT)
     private readonly delivery: InvitationDeliveryPort,
+    @Inject(AUTHORITATIVE_IDENTITY_VERIFIER)
+    private readonly identityVerifier: AuthoritativeIdentityVerifierPort,
     private readonly authz: AuthorizationPolicyService,
     private readonly securityAudit: SecurityAuditWriterService,
     private readonly config: ApiConfigService,
@@ -50,6 +54,18 @@ export class InvitationService {
       isWrite: true,
     });
 
+    if (
+      this.config.invitationDeliveryMode === 'supabase_admin' &&
+      (!this.config.supabaseUrl || !this.config.supabaseServiceRoleKey)
+    ) {
+      throw new DomainRuleViolationError({
+        statusCode: 503,
+        slug: 'invitation-provider-unconfigured',
+        code: 'INVITATION_PROVIDER_UNCONFIGURED',
+        message: 'Hosted Supabase invitation provider credentials are not configured.',
+      });
+    }
+
     const targetRole = await this.repo.findRoleById(ctx, input.roleId);
     if (targetRole?.status !== 'active') {
       throw new DomainRuleViolationError({
@@ -60,9 +76,8 @@ export class InvitationService {
       });
     }
 
-    // Re-use delegation rules so invitations can NEVER grant privileges above the inviter's authority!
-    const effectivePermsForInvite = new Set(ctx.effectivePermissions);
-    effectivePermsForInvite.add('identity.role.assign');
+    // Evaluate delegation strictly against the inviter's ACTUAL held permissions without
+    // fabricating `identity.role.assign` (Phase 03A FINDING-03).
     const delegationCheck = evaluateRoleAssignmentPolicy({
       actorUserId: ctx.userId,
       targetUserId: '00000000-0000-0000-0000-000000000000',
@@ -72,7 +87,7 @@ export class InvitationService {
       actorScopeLevel: ctx.scopeLevel ?? 'branch',
       actorCompanyId: ctx.companyId ?? undefined,
       actorBranchId: ctx.branchId ?? undefined,
-      actorPermissions: effectivePermsForInvite,
+      actorPermissions: ctx.effectivePermissions,
       targetRoleIsSystem: targetRole.isSystem,
       targetRoleTenantId: targetRole.tenantId,
       targetRoleScopeLevel: targetRole.scopeLevel,
@@ -80,6 +95,7 @@ export class InvitationService {
       assignmentScopeLevel: input.scopeLevel,
       assignmentCompanyId: input.companyId,
       assignmentBranchId: input.branchId,
+      requiredActorPermission: 'identity.user.invite',
     });
 
     if (!delegationCheck.allowed) {
@@ -112,6 +128,12 @@ export class InvitationService {
     );
     const normalizedEmail = normalizeInvitationEmail(input.email);
 
+    const initialProviderSyncStatus =
+      this.config.invitationDeliveryMode === 'local_capture'
+        ? 'local_captured'
+        : 'provider_pending';
+
+    // Commit ERP invitation record FIRST (never claim single-tx atomicity with external HTTP provider!)
     const created = await this.repo.createInvitation(ctx, {
       email: normalizedEmail,
       roleId: input.roleId,
@@ -120,10 +142,10 @@ export class InvitationService {
       branchId: input.branchId ?? null,
       tokenHash,
       expiresAt,
+      initialProviderSyncStatus,
     });
 
-    // Local capture adapter — NEVER sends real outbound email in Phase 03
-    await this.delivery.deliverLocalInvitation({
+    const outcome = await this.delivery.deliverInvitation({
       invitationId: created.id,
       tenantId: created.tenantId,
       email: normalizedEmail,
@@ -131,6 +153,15 @@ export class InvitationService {
       expiresAt: expiresAt.toISOString(),
       capturedAt: new Date().toISOString(),
     });
+
+    if (outcome.providerSyncStatus !== created.providerSyncStatus) {
+      return this.repo.updateInvitationProviderSyncStatus(
+        ctx,
+        created.id,
+        outcome.providerSyncStatus,
+        outcome.detail,
+      );
+    }
 
     return created;
   }
@@ -163,21 +194,43 @@ export class InvitationService {
     verifiedJwt: VerifiedJwtIdentity,
     input: AcceptInvitationRequest,
   ): Promise<AcceptedInvitationResult> {
-    if (!verifiedJwt.email) {
+    const correlationId = getCurrentCorrelationId() ?? randomUUID();
+
+    // Establish authoritative verified email ownership (Phase 03A FINDING-02 / Section 8)
+    const emailOwnership = await this.identityVerifier.verifyEmailOwnership(verifiedJwt);
+    if (!emailOwnership.verified || !emailOwnership.email) {
+      const code = emailOwnership.reasonCode ?? 'EMAIL_NOT_VERIFIED';
+      await this.securityAudit.recordStandalone({
+        actorSubject: verifiedJwt.authUserId,
+        targetType: 'user_invitation',
+        action: 'invitation.accept.denied',
+        outcome: 'denied',
+        correlationId,
+        reason: code,
+        metadata: { verificationSource: emailOwnership.source },
+      });
       throw new DomainRuleViolationError({
-        statusCode: 403,
-        slug: 'verified-email-required',
-        code: 'VERIFIED_EMAIL_REQUIRED',
-        message: 'Verified identity email claim is required to accept an invitation.',
+        statusCode: code === 'PROVIDER_VERIFICATION_UNAVAILABLE' ? 503 : 403,
+        slug:
+          code === 'EMAIL_CHANGED_SINCE_TOKEN'
+            ? 'email-changed-since-token'
+            : 'verified-email-required',
+        code,
+        message:
+          code === 'EMAIL_CHANGED_SINCE_TOKEN'
+            ? 'Account email has changed since token issuance. Refresh your session and try again.'
+            : code === 'PROVIDER_USER_BANNED'
+              ? 'Identity provider account is suspended and cannot accept invitations.'
+              : 'Authoritative verified email ownership is required to accept an invitation.',
       });
     }
 
     const tokenHash = hashInvitationToken(input.token);
-    const correlationId = getCurrentCorrelationId() ?? randomUUID();
 
     return this.repo.acceptInvitationAtomically({
       tokenHash,
       verifiedJwt,
+      authoritativeEmail: emailOwnership.email,
       displayName: input.displayName,
       correlationId,
     });

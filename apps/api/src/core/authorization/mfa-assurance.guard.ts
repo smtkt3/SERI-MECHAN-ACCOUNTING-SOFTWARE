@@ -49,24 +49,22 @@ export class MfaAssuranceGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<AuthenticatedFastifyRequest>();
     const auth = request.authContext;
-    if (!auth) {
-      return true;
-    }
+    const observedAal = auth?.mfaLevel ?? request.verifiedJwt?.aal ?? 'unknown';
 
-    if (auth.mfaLevel !== 'aal2') {
+    if (observedAal !== 'aal2') {
       await this.securityAudit.recordStandalone({
-        tenantId: auth.tenantId,
-        companyId: auth.companyId,
-        branchId: auth.branchId,
-        actorUserId: auth.userId,
-        actorSubject: auth.externalSubject,
+        tenantId: auth?.tenantId ?? null,
+        companyId: auth?.companyId ?? null,
+        branchId: auth?.branchId ?? null,
+        actorUserId: auth?.userId ?? null,
+        actorSubject: auth?.externalSubject ?? request.verifiedJwt?.authUserId ?? null,
         targetType: 'mfa_policy',
         targetId: requiredPermission ?? request.url,
         action: 'authz.mfa.denied',
         outcome: 'denied',
-        correlationId: auth.correlationId,
-        reason: `INSUFFICIENT_AAL_${auth.mfaLevel.toUpperCase()}`,
-        metadata: { requiredAal: 'aal2', observedAal: auth.mfaLevel, path: request.url },
+        correlationId: auth?.correlationId,
+        reason: `INSUFFICIENT_AAL_${observedAal.toUpperCase()}`,
+        metadata: { requiredAal: 'aal2', observedAal, path: request.url },
       });
       throw new DomainRuleViolationError({
         statusCode: 403,

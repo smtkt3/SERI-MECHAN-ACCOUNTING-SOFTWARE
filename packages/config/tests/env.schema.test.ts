@@ -159,7 +159,22 @@ describe('@erp/config environment validation', () => {
 
     const validProd = parseEnv(baseProdEnv);
     expect(validProd.MFA_ENFORCEMENT_MODE).toBe('enforced');
+    expect(validProd.INVITATION_DELIVERY_MODE).toBe('supabase_admin');
     expect(validProd.SUPABASE_AUTH_JWKS_TIMEOUT_MS).toBe(5_000);
+
+    // Phase 03A Section 6: local_capture test fixture is strictly prohibited in staging/production
+    expect(() => parseEnv({ ...baseProdEnv, INVITATION_DELIVERY_MODE: 'local_capture' })).toThrow(
+      /INVITATION_DELIVERY_MODE="local_capture" test fixture is prohibited/,
+    );
+
+    // Explicit project-ref mismatch against SUPABASE_URL fails fast (Section 11)
+    expect(() =>
+      parseEnv({
+        ...baseProdEnv,
+        SUPABASE_PROJECT_REF: 'abcdefghijklmnopqrst',
+        SUPABASE_URL: 'https://zzzzzzzzzzzzzzzzzzzz.supabase.co',
+      }),
+    ).toThrow(/SUPABASE_URL host must match declared SUPABASE_PROJECT_REF/);
   });
 
   it('validates WORKER_MODE strictly', () => {

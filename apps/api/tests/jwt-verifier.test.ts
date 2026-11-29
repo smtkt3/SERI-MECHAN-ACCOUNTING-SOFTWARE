@@ -127,6 +127,26 @@ describe('SupabaseJwtVerifierService Cryptographic JWKS Verification (Section 30
     const verifiedRs = await verifier.verifyAccessToken(rsToken);
     expect(verifiedRs.authUserId).toBe('auth-sub-rs256-002');
     expect(verifiedRs.aal).toBe('aal1');
+    // Phase 03A FINDING-02: emailVerified MUST be false when `email_verified` claim is absent or false!
+    expect(verifiedEs.emailVerified).toBe(true);
+    expect(verifiedRs.emailVerified).toBe(false);
+
+    const unverifiedEmailToken = await new SignJWT({
+      email: 'unverified@alpha.invalid',
+      email_verified: false,
+      user_metadata: { email_verified: true },
+      aal: 'aal1',
+    })
+      .setProtectedHeader({ alg: 'ES256', kid: 'es256-v1', typ: 'JWT' })
+      .setIssuer(TEST_ISSUER)
+      .setAudience(TEST_AUDIENCE)
+      .setSubject('auth-sub-unverified-email')
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(es256Primary.privateKey);
+    const verifiedUnconf = await verifier.verifyAccessToken(unverifiedEmailToken);
+    expect(verifiedUnconf.email).toBe('unverified@alpha.invalid');
+    expect(verifiedUnconf.emailVerified).toBe(false);
   });
 
   it('rejects invalid signatures, tampered payloads, expired tokens, future nbf, wrong issuer/audience, and invalid subjects', async () => {

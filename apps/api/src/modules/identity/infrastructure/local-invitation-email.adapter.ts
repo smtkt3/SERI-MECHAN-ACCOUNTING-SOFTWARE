@@ -1,21 +1,22 @@
 import { Injectable } from '@nestjs/common';
 import type {
   CapturedInvitationEmail,
+  InvitationDeliveryOutcome,
   InvitationDeliveryPort,
 } from '../application/identity-repository.port';
 
 /**
- * Local in-memory invitation capture adapter (Phase 03 Section 21).
+ * Local in-memory invitation capture adapter (development/test ONLY; prohibited in staging/production).
  * Never transmits real emails and never exposes raw invitation tokens in Pino logs.
- * Hosted Supabase / transactional email delivery activates only after explicit approval (Phase 03A+).
  */
 @Injectable()
 export class LocalInvitationEmailAdapter implements InvitationDeliveryPort {
   private readonly captured: CapturedInvitationEmail[] = [];
 
-  async deliverLocalInvitation(message: CapturedInvitationEmail): Promise<void> {
+  async deliverInvitation(message: CapturedInvitationEmail): Promise<InvitationDeliveryOutcome> {
     this.captured.push(message);
     await Promise.resolve();
+    return { providerSyncStatus: 'local_captured' };
   }
 
   getCapturedInvitations(): readonly CapturedInvitationEmail[] {

@@ -35,6 +35,10 @@ export class ApiConfigService {
     return this.env.DATABASE_URL;
   }
 
+  get databaseSslRootCertPath(): string | undefined {
+    return this.env.DATABASE_SSL_ROOT_CERT_PATH;
+  }
+
   get databasePoolMax(): number {
     return this.env.DATABASE_POOL_MAX;
   }
@@ -59,8 +63,16 @@ export class ApiConfigService {
     return this.env.REDIS_URL;
   }
 
+  get supabaseProjectRef(): string | undefined {
+    return this.env.SUPABASE_PROJECT_REF;
+  }
+
   get supabaseUrl(): string | undefined {
     return this.env.SUPABASE_URL;
+  }
+
+  get supabaseServiceRoleKey(): string | undefined {
+    return this.env.SUPABASE_SERVICE_ROLE_KEY;
   }
 
   get supabaseAuthIssuer(): string | undefined {
@@ -85,6 +97,10 @@ export class ApiConfigService {
 
   get mfaEnforcementMode(): 'enforced' | 'advisory' {
     return this.env.MFA_ENFORCEMENT_MODE;
+  }
+
+  get invitationDeliveryMode(): 'local_capture' | 'supabase_admin' {
+    return this.env.INVITATION_DELIVERY_MODE;
   }
 
   get invitationExpiryHours(): number {

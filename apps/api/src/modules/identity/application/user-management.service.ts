@@ -1,11 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { GrantMembershipRequest, OffsetPaginatedResult, UserSummaryDto } from '@erp/contracts';
-import { evaluateLastAdminProtectionPolicy } from '@erp/permissions';
 import { DomainRuleViolationError } from '../../../common/errors/domain.exception';
 import { AuthorizationPolicyService } from '../../../core/authorization/authorization-policy.service';
 import { SecurityAuditWriterService } from '../../../core/security/security-audit-writer.service';
 import type { AuthenticatedRequestContext } from '../../../core/tenancy/authenticated-context';
-import { IDENTITY_REPOSITORY, type IdentityRepositoryPort } from './identity-repository.port';
+import {
+  IDENTITY_REPOSITORY,
+  type GlobalUserStatusResult,
+  type IdentityRepositoryPort,
+} from './identity-repository.port';
 
 @Injectable()
 export class UserManagementService {
@@ -39,6 +42,12 @@ export class UserManagementService {
     return user;
   }
 
+  /**
+   * Tenant-scoped user suspension (Phase 03A FINDING-01 & FINDING-04):
+   * Suspends ONLY the target user's membership in `ctx.tenantId` — NEVER mutates global
+   * `platform.users.status` or affects the user's memberships in unrelated tenants.
+   * Last-admin check and actor re-verification execute atomically under a PostgreSQL tenant row lock.
+   */
   async suspendUser(
     ctx: AuthenticatedRequestContext,
     targetUserId: string,
@@ -55,9 +64,9 @@ export class UserManagementService {
         tenantId: ctx.tenantId,
         actorUserId: ctx.userId,
         actorSubject: ctx.externalSubject,
-        targetType: 'user',
+        targetType: 'tenant_membership',
         targetId: targetUserId,
-        action: 'user.suspend.denied',
+        action: 'tenant_member.suspend.denied',
         outcome: 'denied',
         correlationId: ctx.correlationId,
         reason: 'SELF_SUSPENSION_PROHIBITED',
@@ -66,40 +75,11 @@ export class UserManagementService {
         statusCode: 409,
         slug: 'self-suspension-prohibited',
         code: 'SELF_SUSPENSION_PROHIBITED',
-        message: 'Administrators cannot suspend their own account.',
+        message: 'Administrators cannot suspend their own tenant access.',
       });
     }
 
-    const [targetIsAdmin, otherAdminsCount] = await Promise.all([
-      this.repo.isUserActiveTenantAdmin(ctx, targetUserId),
-      this.repo.countOtherActiveTenantAdmins(ctx, targetUserId),
-    ]);
-
-    const lockoutCheck = evaluateLastAdminProtectionPolicy({
-      targetIsActiveTenantAdmin: targetIsAdmin,
-      remainingActiveTenantAdminsCount: otherAdminsCount,
-    });
-    if (!lockoutCheck.allowed) {
-      await this.securityAudit.recordStandalone({
-        tenantId: ctx.tenantId,
-        actorUserId: ctx.userId,
-        actorSubject: ctx.externalSubject,
-        targetType: 'user',
-        targetId: targetUserId,
-        action: 'user.suspend.denied',
-        outcome: 'denied',
-        correlationId: ctx.correlationId,
-        reason: lockoutCheck.code ?? 'LAST_TENANT_ADMIN_LOCKOUT_PREVENTED',
-      });
-      throw new DomainRuleViolationError({
-        statusCode: 409,
-        slug: 'last-admin-lockout',
-        code: lockoutCheck.code ?? 'LAST_TENANT_ADMIN_LOCKOUT_PREVENTED',
-        message: lockoutCheck.reason ?? 'Cannot suspend the last active tenant administrator.',
-      });
-    }
-
-    return this.repo.updateUserStatus(ctx, targetUserId, 'suspended', reason);
+    return this.repo.updateTenantMembershipStatus(ctx, targetUserId, 'suspended', reason);
   }
 
   async activateUser(
@@ -112,7 +92,70 @@ export class UserManagementService {
       minScope: 'tenant',
       isWrite: true,
     });
-    return this.repo.updateUserStatus(ctx, targetUserId, 'active', reason);
+    return this.repo.updateTenantMembershipStatus(ctx, targetUserId, 'active', reason);
+  }
+
+  /**
+   * Global platform-level user suspension (Phase 03A FINDING-01):
+   * Strictly restricted to verified active `isPlatformAdmin === true` actors with
+   * `platform.tenant.manage` and MFA `aal2`. Ordinary Tenant Admins are always rejected.
+   */
+  async suspendGlobalUser(
+    ctx: AuthenticatedRequestContext,
+    targetUserId: string,
+    reason: string,
+  ): Promise<GlobalUserStatusResult> {
+    this.authz.assertAuthorized(ctx, {
+      permission: 'platform.tenant.manage',
+      isWrite: true,
+      requireMfa: true,
+    });
+
+    if (!ctx.isPlatformAdmin) {
+      await this.securityAudit.recordStandalone({
+        tenantId: ctx.tenantId,
+        actorUserId: ctx.userId,
+        actorSubject: ctx.externalSubject,
+        targetType: 'user',
+        targetId: targetUserId,
+        action: 'user.global_suspend.denied',
+        outcome: 'denied',
+        correlationId: ctx.correlationId,
+        reason: 'PLATFORM_ADMIN_REQUIRED',
+      });
+      throw new DomainRuleViolationError({
+        statusCode: 403,
+        slug: 'platform-admin-required',
+        code: 'PLATFORM_ADMIN_REQUIRED',
+        message: 'Global user suspension is restricted strictly to Platform Super Administrators.',
+      });
+    }
+
+    return this.repo.updateGlobalUserStatus(ctx, targetUserId, 'suspended', reason);
+  }
+
+  async activateGlobalUser(
+    ctx: AuthenticatedRequestContext,
+    targetUserId: string,
+    reason: string,
+  ): Promise<GlobalUserStatusResult> {
+    this.authz.assertAuthorized(ctx, {
+      permission: 'platform.tenant.manage',
+      isWrite: true,
+      requireMfa: true,
+    });
+
+    if (!ctx.isPlatformAdmin) {
+      throw new DomainRuleViolationError({
+        statusCode: 403,
+        slug: 'platform-admin-required',
+        code: 'PLATFORM_ADMIN_REQUIRED',
+        message:
+          'Global user reactivation is restricted strictly to Platform Super Administrators.',
+      });
+    }
+
+    return this.repo.updateGlobalUserStatus(ctx, targetUserId, 'active', reason);
   }
 
   async grantMembership(ctx: AuthenticatedRequestContext, input: GrantMembershipRequest) {
@@ -132,6 +175,19 @@ export class UserManagementService {
     return this.repo.grantMembership(ctx, input);
   }
 
+  async revokeTenantMembership(
+    ctx: AuthenticatedRequestContext,
+    membershipId: string,
+    reason: string,
+  ) {
+    this.authz.assertAuthorized(ctx, {
+      permission: 'identity.membership.manage',
+      minScope: 'tenant',
+      isWrite: true,
+    });
+    return this.repo.revokeTenantMembership(ctx, membershipId, reason);
+  }
+
   async revokeCompanyMembership(
     ctx: AuthenticatedRequestContext,
     membershipId: string,
@@ -143,5 +199,18 @@ export class UserManagementService {
       isWrite: true,
     });
     return this.repo.revokeCompanyMembership(ctx, membershipId, reason);
+  }
+
+  async revokeBranchMembership(
+    ctx: AuthenticatedRequestContext,
+    membershipId: string,
+    reason: string,
+  ) {
+    this.authz.assertAuthorized(ctx, {
+      permission: 'identity.membership.manage',
+      minScope: 'company',
+      isWrite: true,
+    });
+    return this.repo.revokeBranchMembership(ctx, membershipId, reason);
   }
 }

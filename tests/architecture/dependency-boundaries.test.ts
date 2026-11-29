@@ -388,4 +388,44 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
       );
     }
   });
+
+  it('restricts SECURITY DEFINER identity lookup and lifecycle SQL procs strictly to authorised core/identity infrastructure adapters (Phase 03A Section 7)', () => {
+    const apiSrcRoot = join(REPO_ROOT, 'apps', 'api', 'src');
+    const allApiFiles = collectFilesRecursive(apiSrcRoot, '.ts');
+
+    const allowedResolveCallers = new Set([
+      'apps/api/src/core/tenancy/tenant-scope-resolution.service.ts',
+      'apps/api/src/modules/identity/infrastructure/prisma-identity.repository.ts',
+    ]);
+    const allowedAcceptCallers = new Set([
+      'apps/api/src/modules/identity/infrastructure/prisma-identity.repository.ts',
+    ]);
+    const allowedGlobalStatusCallers = new Set([
+      'apps/api/src/modules/identity/infrastructure/prisma-identity.repository.ts',
+    ]);
+
+    for (const file of allApiFiles) {
+      const rel = relative(REPO_ROOT, file).replace(/\\/g, '/');
+      const content = readFileSync(file, 'utf8');
+
+      if (content.includes('resolve_user_memberships')) {
+        expect(
+          allowedResolveCallers.has(rel),
+          `Unauthorised caller of platform.resolve_user_memberships: ${rel}`,
+        ).toBe(true);
+      }
+      if (content.includes('accept_user_invitation')) {
+        expect(
+          allowedAcceptCallers.has(rel),
+          `Unauthorised caller of platform.accept_user_invitation: ${rel}`,
+        ).toBe(true);
+      }
+      if (content.includes('set_global_user_status')) {
+        expect(
+          allowedGlobalStatusCallers.has(rel),
+          `Unauthorised caller of platform.set_global_user_status: ${rel}`,
+        ).toBe(true);
+      }
+    }
+  });
 });

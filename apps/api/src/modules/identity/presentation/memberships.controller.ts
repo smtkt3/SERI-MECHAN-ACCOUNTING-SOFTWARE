@@ -38,20 +38,56 @@ export class MembershipsController {
     return this.userService.grantMembership(ctx, body);
   }
 
+  @Post('tenant/:id/revoke')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('identity.membership.manage')
+  @RequireMinScope('tenant')
+  @RequireMfa()
+  @ApiOperation({
+    summary:
+      'Revoke a tenant membership (serialized with last-admin lock; cascades within this tenant ONLY)',
+  })
+  async revokeTenant(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param('id', new ZodValidationPipe(UuidParamSchema)) id: string,
+    @Body(new ZodValidationPipe(UserStatusTransitionRequestSchema))
+    body: UserStatusTransitionRequest,
+  ) {
+    return this.userService.revokeTenantMembership(ctx, id, body.reason);
+  }
+
   @Post(':id/revoke')
   @HttpCode(HttpStatus.OK)
   @RequirePermission('identity.membership.manage')
   @RequireMinScope('company')
   @RequireMfa()
   @ApiOperation({
-    summary: 'Revoke a company membership and cascade-revoke dependent branch memberships',
+    summary:
+      'Revoke a company membership and cascade-revoke dependent branch memberships and company/branch roles',
   })
-  async revoke(
+  async revokeCompany(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Param('id', new ZodValidationPipe(UuidParamSchema)) id: string,
     @Body(new ZodValidationPipe(UserStatusTransitionRequestSchema))
     body: UserStatusTransitionRequest,
   ) {
     return this.userService.revokeCompanyMembership(ctx, id, body.reason);
+  }
+
+  @Post('branch/:id/revoke')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('identity.membership.manage')
+  @RequireMinScope('company')
+  @RequireMfa()
+  @ApiOperation({
+    summary: 'Revoke a branch membership and cascade-revoke dependent branch role assignments',
+  })
+  async revokeBranch(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param('id', new ZodValidationPipe(UuidParamSchema)) id: string,
+    @Body(new ZodValidationPipe(UserStatusTransitionRequestSchema))
+    body: UserStatusTransitionRequest,
+  ) {
+    return this.userService.revokeBranchMembership(ctx, id, body.reason);
   }
 }

@@ -15,6 +15,8 @@ import type {
 } from '@erp/contracts';
 import {
   AccessScopeLevel,
+  BranchStatus,
+  CompanyStatus,
   InvitationStatus,
   MembershipStatus,
   Prisma,
@@ -22,19 +24,33 @@ import {
   RoleStatus,
   UserStatus,
 } from '@erp/database';
-import { evaluateLastAdminProtectionPolicy } from '@erp/permissions';
+import { evaluateLastAdminProtectionPolicy, type PermissionCode } from '@erp/permissions';
 import { DomainRuleViolationError } from '../../../common/errors/domain.exception';
 import { DatabaseLifecycleService } from '../../../core/database/database-lifecycle.service';
 import { SecurityAuditWriterService } from '../../../core/security/security-audit-writer.service';
 import {
+  ResolvedUserMembershipsSchema,
   toDatabaseTenantScope,
   type AuthenticatedRequestContext,
 } from '../../../core/tenancy/authenticated-context';
 import type {
   AcceptedInvitationResult,
+  GlobalUserStatusResult,
   IdentityRepositoryPort,
+  InvitationProviderSyncStatus,
   RoleDetailRecord,
 } from '../application/identity-repository.port';
+
+const TENANT_ADMIN_CORE_PERMISSIONS = [
+  'identity.role.assign',
+  'identity.user.suspend',
+  'identity.membership.manage',
+] as const;
+
+function hasTenantAdminCorePermissions(permissions: readonly string[]): boolean {
+  const set = new Set(permissions);
+  return TENANT_ADMIN_CORE_PERMISSIONS.every((perm) => set.has(perm));
+}
 
 function mapInvitationAcceptPgError(error: unknown): never {
   const msg = error instanceof Error ? error.message : String(error);
@@ -78,6 +94,40 @@ function mapInvitationAcceptPgError(error: unknown): never {
       message: 'Authenticated identity email does not match the intended invitation recipient.',
     });
   }
+  if (msg.includes('INVITATION_ORGANISATION_INACTIVE')) {
+    throw new DomainRuleViolationError({
+      statusCode: 409,
+      slug: 'invitation-organisation-inactive',
+      code: 'INVITATION_ORGANISATION_INACTIVE',
+      message: 'Target organisation, company, or branch for this invitation is no longer active.',
+    });
+  }
+  if (msg.includes('INVITATION_ROLE_INACTIVE')) {
+    throw new DomainRuleViolationError({
+      statusCode: 409,
+      slug: 'invitation-role-inactive',
+      code: 'INVITATION_ROLE_INACTIVE',
+      message: 'Target role for this invitation is no longer active or valid.',
+    });
+  }
+  if (msg.includes('INVITATION_INVITER_UNAUTHORIZED')) {
+    throw new DomainRuleViolationError({
+      statusCode: 403,
+      slug: 'invitation-inviter-unauthorized',
+      code: 'INVITATION_INVITER_UNAUTHORIZED',
+      message:
+        'This invitation can no longer be accepted because the inviter is inactive or no longer authorised to delegate the requested role.',
+    });
+  }
+  if (msg.includes('TENANT_MEMBERSHIP_SUSPENDED')) {
+    throw new DomainRuleViolationError({
+      statusCode: 403,
+      slug: 'tenant-membership-suspended',
+      code: 'TENANT_MEMBERSHIP_SUSPENDED',
+      message:
+        'Your membership in this tenant is currently suspended and cannot be reactivated via invitation.',
+    });
+  }
   if (msg.includes('USER_ACCOUNT_INACTIVE')) {
     throw new DomainRuleViolationError({
       statusCode: 403,
@@ -89,12 +139,215 @@ function mapInvitationAcceptPgError(error: unknown): never {
   throw error;
 }
 
+function mapGlobalUserStatusPgError(error: unknown): never {
+  const msg = error instanceof Error ? error.message : String(error);
+  if (msg.includes('PLATFORM_ADMIN_REQUIRED')) {
+    throw new DomainRuleViolationError({
+      statusCode: 403,
+      slug: 'platform-admin-required',
+      code: 'PLATFORM_ADMIN_REQUIRED',
+      message: 'Global user status changes are restricted strictly to Platform Super Admins.',
+    });
+  }
+  if (msg.includes('SELF_SUSPENSION_PROHIBITED')) {
+    throw new DomainRuleViolationError({
+      statusCode: 409,
+      slug: 'self-suspension-prohibited',
+      code: 'SELF_SUSPENSION_PROHIBITED',
+      message: 'Administrators cannot suspend their own account.',
+    });
+  }
+  if (msg.includes('LAST_TENANT_ADMIN_LOCKOUT_PREVENTED')) {
+    throw new DomainRuleViolationError({
+      statusCode: 409,
+      slug: 'last-admin-lockout',
+      code: 'LAST_TENANT_ADMIN_LOCKOUT_PREVENTED',
+      message: 'Cannot globally suspend the last active administrator of an active tenant.',
+    });
+  }
+  if (msg.includes('USER_NOT_FOUND')) {
+    throw new DomainRuleViolationError({
+      statusCode: 404,
+      slug: 'user-not-found',
+      code: 'RESOURCE_NOT_FOUND',
+      message: 'Target user was not found.',
+    });
+  }
+  throw error;
+}
+
 @Injectable()
 export class PrismaIdentityRepository implements IdentityRepositoryPort {
   constructor(
     private readonly db: DatabaseLifecycleService,
     private readonly securityAudit: SecurityAuditWriterService,
   ) {}
+
+  /**
+   * Acquires an exclusive row lock on `platform.tenants` for the active transaction to serialize
+   * concurrent tenant administration mutations (FINDING-04) AND re-verifies the actor's live
+   * committed authorisation inside the locked snapshot so concurrently revoked admins cannot
+   * execute administrative mutations (Section 9).
+   */
+  private async lockTenantAndVerifyActorAuthority(
+    tx: Prisma.TransactionClient,
+    ctx: AuthenticatedRequestContext,
+    tenantId: string,
+    requiredPermission: PermissionCode,
+  ): Promise<void> {
+    await tx.$queryRaw(
+      Prisma.sql`SELECT "id" FROM "platform"."tenants" WHERE "id" = ${tenantId}::uuid FOR UPDATE`,
+    );
+
+    const rows = await tx.$queryRaw<{ payload: unknown }[]>(
+      Prisma.sql`SELECT "platform"."resolve_user_memberships"(${ctx.provider}, ${ctx.externalSubject}) AS payload`,
+    );
+    const rawPayload = rows[0]?.payload;
+    if (!rawPayload) {
+      throw new DomainRuleViolationError({
+        statusCode: 403,
+        slug: 'authorization-revoked-concurrently',
+        code: 'AUTHORIZATION_REVOKED_CONCURRENTLY',
+        message: 'Actor identity is no longer active.',
+      });
+    }
+
+    const fresh = ResolvedUserMembershipsSchema.parse(rawPayload);
+    if (fresh.user.status !== 'active' || fresh.user.identityStatus !== 'active') {
+      throw new DomainRuleViolationError({
+        statusCode: 403,
+        slug: 'authorization-revoked-concurrently',
+        code: 'AUTHORIZATION_REVOKED_CONCURRENTLY',
+        message: 'Actor account is no longer active.',
+      });
+    }
+
+    const activeTm = fresh.tenantMemberships.find(
+      (tm) =>
+        tm.tenantId === tenantId &&
+        tm.membershipStatus === 'active' &&
+        tm.tenantStatus === 'active',
+    );
+    if (!activeTm) {
+      throw new DomainRuleViolationError({
+        statusCode: 403,
+        slug: 'authorization-revoked-concurrently',
+        code: 'AUTHORIZATION_REVOKED_CONCURRENTLY',
+        message: 'Actor tenant membership was concurrently suspended or revoked.',
+      });
+    }
+
+    const stillHoldsPermission = fresh.roleAssignments.some((ra) => {
+      if (ra.tenantId !== tenantId || ra.status !== 'active') {
+        return false;
+      }
+      const coversScope =
+        ra.scopeLevel === 'tenant' ||
+        (ra.scopeLevel === 'company' &&
+          (ctx.scopeLevel === 'company' || ctx.scopeLevel === 'branch') &&
+          ctx.companyId !== null &&
+          ra.companyId === ctx.companyId) ||
+        (ra.scopeLevel === 'branch' &&
+          ctx.scopeLevel === 'branch' &&
+          ctx.companyId !== null &&
+          ctx.branchId !== null &&
+          ra.companyId === ctx.companyId &&
+          ra.branchId === ctx.branchId);
+      return coversScope && ra.permissions.includes(requiredPermission);
+    });
+
+    if (!stillHoldsPermission) {
+      throw new DomainRuleViolationError({
+        statusCode: 403,
+        slug: 'authorization-revoked-concurrently',
+        code: 'AUTHORIZATION_REVOKED_CONCURRENTLY',
+        message: `Actor permission "${requiredPermission}" was concurrently revoked.`,
+      });
+    }
+  }
+
+  /**
+   * Counts distinct active users in `tenantId` who hold active tenant-administration authority
+   * inside the already-locked transaction (requiring active `user`, active `tenant_membership`,
+   * active `role_assignment` at `tenant` scope, and active role granting either system `tenant_admin`
+   * or the core tenant-admin permission triad).
+   */
+  private async countEffectiveTenantAdminsInTx(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    exclude?: {
+      readonly userId?: string;
+      readonly roleAssignmentId?: string;
+      readonly roleId?: string;
+    },
+  ): Promise<number> {
+    const activeAssignments = await tx.roleAssignment.findMany({
+      where: {
+        tenantId,
+        status: RoleAssignmentStatus.active,
+        scopeLevel: AccessScopeLevel.tenant,
+        ...(exclude?.userId ? { userId: { not: exclude.userId } } : {}),
+        ...(exclude?.roleAssignmentId ? { id: { not: exclude.roleAssignmentId } } : {}),
+        ...(exclude?.roleId ? { roleId: { not: exclude.roleId } } : {}),
+        role: { status: RoleStatus.active },
+        user: { status: UserStatus.active },
+        tenantMembership: { status: MembershipStatus.active },
+      },
+      include: {
+        role: {
+          include: {
+            rolePermissions: {
+              include: { permission: { select: { code: true } } },
+            },
+          },
+        },
+      },
+    });
+
+    const adminUserIds = new Set<string>();
+    for (const assignment of activeAssignments) {
+      const isSystemTenantAdmin =
+        assignment.role.isSystem && assignment.role.code === 'tenant_admin';
+      const perms = assignment.role.rolePermissions.map((rp) => rp.permission.code);
+      if (isSystemTenantAdmin || hasTenantAdminCorePermissions(perms)) {
+        adminUserIds.add(assignment.userId);
+      }
+    }
+    return adminUserIds.size;
+  }
+
+  private async isUserEffectiveTenantAdminInTx(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const assignments = await tx.roleAssignment.findMany({
+      where: {
+        tenantId,
+        userId,
+        status: RoleAssignmentStatus.active,
+        scopeLevel: AccessScopeLevel.tenant,
+        role: { status: RoleStatus.active },
+        user: { status: UserStatus.active },
+        tenantMembership: { status: MembershipStatus.active },
+      },
+      include: {
+        role: {
+          include: {
+            rolePermissions: {
+              include: { permission: { select: { code: true } } },
+            },
+          },
+        },
+      },
+    });
+
+    return assignments.some(
+      (ra) =>
+        (ra.role.isSystem && ra.role.code === 'tenant_admin') ||
+        hasTenantAdminCorePermissions(ra.role.rolePermissions.map((rp) => rp.permission.code)),
+    );
+  }
 
   async listUsers(
     ctx: AuthenticatedRequestContext,
@@ -191,45 +444,7 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
     });
   }
 
-  async countOtherActiveTenantAdmins(
-    ctx: AuthenticatedRequestContext,
-    excludeUserId: string,
-  ): Promise<number> {
-    const scope = toDatabaseTenantScope(ctx);
-    return this.db.runInTenantTransaction(scope, async (tx) => {
-      return tx.roleAssignment.count({
-        where: {
-          tenantId: scope.tenantId,
-          status: RoleAssignmentStatus.active,
-          scopeLevel: AccessScopeLevel.tenant,
-          userId: { not: excludeUserId },
-          role: { code: 'tenant_admin', isSystem: true, status: RoleStatus.active },
-          user: { status: UserStatus.active },
-        },
-      });
-    });
-  }
-
-  async isUserActiveTenantAdmin(
-    ctx: AuthenticatedRequestContext,
-    userId: string,
-  ): Promise<boolean> {
-    const scope = toDatabaseTenantScope(ctx);
-    return this.db.runInTenantTransaction(scope, async (tx) => {
-      const count = await tx.roleAssignment.count({
-        where: {
-          tenantId: scope.tenantId,
-          userId,
-          status: RoleAssignmentStatus.active,
-          scopeLevel: AccessScopeLevel.tenant,
-          role: { code: 'tenant_admin', isSystem: true, status: RoleStatus.active },
-        },
-      });
-      return count > 0;
-    });
-  }
-
-  async updateUserStatus(
+  async updateTenantMembershipStatus(
     ctx: AuthenticatedRequestContext,
     targetUserId: string,
     nextStatus: 'active' | 'suspended',
@@ -237,6 +452,13 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
   ): Promise<UserSummaryDto> {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
+      await this.lockTenantAndVerifyActorAuthority(
+        tx,
+        ctx,
+        scope.tenantId,
+        'identity.user.suspend',
+      );
+
       const tm = await tx.tenantMembership.findFirst({
         where: { tenantId: scope.tenantId, userId: targetUserId },
         include: { user: true },
@@ -250,10 +472,41 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
         });
       }
 
-      const updated = await tx.user.update({
-        where: { id: targetUserId },
+      if (nextStatus === 'suspended') {
+        const targetIsAdmin = await this.isUserEffectiveTenantAdminInTx(
+          tx,
+          scope.tenantId,
+          targetUserId,
+        );
+        const remainingAdmins = await this.countEffectiveTenantAdminsInTx(tx, scope.tenantId, {
+          userId: targetUserId,
+        });
+        const lockoutCheck = evaluateLastAdminProtectionPolicy({
+          targetIsActiveTenantAdmin: targetIsAdmin,
+          remainingActiveTenantAdminsCount: remainingAdmins,
+        });
+        if (!lockoutCheck.allowed) {
+          throw new DomainRuleViolationError({
+            statusCode: 409,
+            slug: 'last-admin-lockout',
+            code: lockoutCheck.code ?? 'LAST_TENANT_ADMIN_LOCKOUT_PREVENTED',
+            message: lockoutCheck.reason ?? 'Cannot suspend the last active tenant administrator.',
+          });
+        }
+      } else if (tm.user.status !== UserStatus.active) {
+        throw new DomainRuleViolationError({
+          statusCode: 409,
+          slug: 'global-user-inactive',
+          code: 'GLOBAL_USER_INACTIVE',
+          message:
+            'Cannot reactivate tenant membership while the global user account is suspended or deactivated.',
+        });
+      }
+
+      const updatedTm = await tx.tenantMembership.update({
+        where: { id: tm.id },
         data: {
-          status: nextStatus === 'suspended' ? UserStatus.suspended : UserStatus.active,
+          status: nextStatus === 'suspended' ? MembershipStatus.suspended : MembershipStatus.active,
           version: { increment: 1 },
         },
       });
@@ -262,28 +515,65 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
         tenantId: scope.tenantId,
         actorUserId: ctx.userId,
         actorSubject: ctx.externalSubject,
-        targetType: 'user',
-        targetId: targetUserId,
-        action: nextStatus === 'suspended' ? 'user.suspended' : 'user.activated',
+        targetType: 'tenant_membership',
+        targetId: tm.id,
+        action: nextStatus === 'suspended' ? 'tenant_member.suspended' : 'tenant_member.activated',
         outcome: 'success',
         correlationId: ctx.correlationId,
         reason,
-        metadata: { previousStatus: tm.user.status, newStatus: updated.status },
+        metadata: {
+          targetUserId,
+          previousStatus: tm.status,
+          newStatus: updatedTm.status,
+          scope: 'tenant',
+        },
       });
 
       return {
-        id: updated.id,
-        displayName: updated.displayName,
-        primaryEmail: updated.primaryEmail,
-        locale: updated.locale,
-        timezone: updated.timezone,
-        status: updated.status,
-        tenantMembershipStatus: tm.status,
-        version: updated.version,
-        createdAt: updated.createdAt.toISOString(),
-        updatedAt: updated.updatedAt.toISOString(),
+        id: tm.user.id,
+        displayName: tm.user.displayName,
+        primaryEmail: tm.user.primaryEmail,
+        locale: tm.user.locale,
+        timezone: tm.user.timezone,
+        status: tm.user.status,
+        tenantMembershipStatus: updatedTm.status,
+        version: tm.user.version,
+        createdAt: tm.user.createdAt.toISOString(),
+        updatedAt: updatedTm.updatedAt.toISOString(),
       };
     });
+  }
+
+  async updateGlobalUserStatus(
+    ctx: AuthenticatedRequestContext,
+    targetUserId: string,
+    nextStatus: 'active' | 'suspended',
+    reason: string,
+  ): Promise<GlobalUserStatusResult> {
+    const pool = this.db.requirePool();
+    try {
+      const res = await pool.query<{ result: GlobalUserStatusResult }>(
+        `SELECT platform.set_global_user_status(
+          $1::uuid, $2, $3::uuid, $4::platform.user_status, $5, $6, $7::uuid
+        ) AS result`,
+        [
+          ctx.userId,
+          ctx.externalSubject,
+          targetUserId,
+          nextStatus,
+          reason,
+          ctx.correlationId,
+          randomUUID(),
+        ],
+      );
+      const row = res.rows[0]?.result;
+      if (!row) {
+        throw new Error('Unexpected empty result from platform.set_global_user_status.');
+      }
+      return row;
+    } catch (error) {
+      mapGlobalUserStatusPgError(error);
+    }
   }
 
   async grantMembership(
@@ -292,6 +582,13 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
   ): Promise<{ membershipId: string; scopeLevel: 'company' | 'branch'; status: string }> {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
+      await this.lockTenantAndVerifyActorAuthority(
+        tx,
+        ctx,
+        scope.tenantId,
+        'identity.membership.manage',
+      );
+
       const tm = await tx.tenantMembership.findFirst({
         where: {
           tenantId: scope.tenantId,
@@ -309,7 +606,7 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
       }
 
       const company = await tx.company.findFirst({
-        where: { id: input.companyId, tenantId: scope.tenantId },
+        where: { id: input.companyId, tenantId: scope.tenantId, status: CompanyStatus.active },
         select: { id: true },
       });
       if (!company) {
@@ -317,7 +614,7 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
           statusCode: 404,
           slug: 'company-not-found',
           code: 'RESOURCE_NOT_FOUND',
-          message: 'Target legal company was not found in this tenant.',
+          message: 'Target active legal company was not found in this tenant.',
         });
       }
 
@@ -344,7 +641,12 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
 
       if (input.branchId) {
         const branch = await tx.branch.findFirst({
-          where: { id: input.branchId, tenantId: scope.tenantId, companyId: input.companyId },
+          where: {
+            id: input.branchId,
+            tenantId: scope.tenantId,
+            companyId: input.companyId,
+            status: BranchStatus.active,
+          },
           select: { id: true },
         });
         if (!branch) {
@@ -352,7 +654,7 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
             statusCode: 422,
             slug: 'branch-company-mismatch',
             code: 'BRANCH_COMPANY_MISMATCH',
-            message: 'Specified branch does not belong to the specified legal company.',
+            message: 'Specified active branch does not belong to the specified legal company.',
           });
         }
 
@@ -421,13 +723,123 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
     });
   }
 
+  async revokeTenantMembership(
+    ctx: AuthenticatedRequestContext,
+    membershipId: string,
+    reason: string,
+  ): Promise<{ membershipId: string; scopeLevel: 'tenant'; status: string }> {
+    const scope = toDatabaseTenantScope(ctx);
+    return this.db.runInTenantTransaction(scope, async (tx) => {
+      await this.lockTenantAndVerifyActorAuthority(
+        tx,
+        ctx,
+        scope.tenantId,
+        'identity.membership.manage',
+      );
+
+      const existing = await tx.tenantMembership.findFirst({
+        where: { id: membershipId, tenantId: scope.tenantId },
+      });
+      if (!existing) {
+        throw new DomainRuleViolationError({
+          statusCode: 404,
+          slug: 'membership-not-found',
+          code: 'RESOURCE_NOT_FOUND',
+          message: 'Tenant membership was not found in your authorised scope.',
+        });
+      }
+
+      if (existing.userId === ctx.userId) {
+        throw new DomainRuleViolationError({
+          statusCode: 409,
+          slug: 'self-revocation-prohibited',
+          code: 'SELF_REVOCATION_PROHIBITED',
+          message: 'Administrators cannot revoke their own tenant membership.',
+        });
+      }
+
+      const targetIsAdmin = await this.isUserEffectiveTenantAdminInTx(
+        tx,
+        scope.tenantId,
+        existing.userId,
+      );
+      const remainingAdmins = await this.countEffectiveTenantAdminsInTx(tx, scope.tenantId, {
+        userId: existing.userId,
+      });
+      const guard = evaluateLastAdminProtectionPolicy({
+        targetIsActiveTenantAdmin: targetIsAdmin,
+        remainingActiveTenantAdminsCount: remainingAdmins,
+      });
+      if (!guard.allowed) {
+        throw new DomainRuleViolationError({
+          statusCode: 409,
+          slug: 'last-admin-lockout',
+          code: guard.code ?? 'LAST_TENANT_ADMIN_LOCKOUT_PREVENTED',
+          message: guard.reason ?? 'Cannot revoke membership of the last active tenant admin.',
+        });
+      }
+
+      const updated = await tx.tenantMembership.update({
+        where: { id: existing.id },
+        data: { status: MembershipStatus.revoked, version: { increment: 1 } },
+      });
+
+      await tx.companyMembership.updateMany({
+        where: { tenantMembershipId: existing.id, status: MembershipStatus.active },
+        data: { status: MembershipStatus.revoked },
+      });
+      await tx.branchMembership.updateMany({
+        where: {
+          tenantId: scope.tenantId,
+          userId: existing.userId,
+          status: MembershipStatus.active,
+        },
+        data: { status: MembershipStatus.revoked },
+      });
+      await tx.roleAssignment.updateMany({
+        where: {
+          tenantId: scope.tenantId,
+          userId: existing.userId,
+          status: RoleAssignmentStatus.active,
+        },
+        data: {
+          status: RoleAssignmentStatus.revoked,
+          revokedByUserId: ctx.userId,
+          revokedAt: new Date(),
+        },
+      });
+
+      await this.securityAudit.recordInTransaction(tx, {
+        tenantId: scope.tenantId,
+        actorUserId: ctx.userId,
+        actorSubject: ctx.externalSubject,
+        targetType: 'tenant_membership',
+        targetId: existing.id,
+        action: 'tenant_membership.revoked',
+        outcome: 'success',
+        correlationId: ctx.correlationId,
+        reason,
+        metadata: { targetUserId: existing.userId },
+      });
+
+      return { membershipId: updated.id, scopeLevel: 'tenant', status: updated.status };
+    });
+  }
+
   async revokeCompanyMembership(
     ctx: AuthenticatedRequestContext,
     membershipId: string,
     reason: string,
-  ): Promise<{ membershipId: string; status: string }> {
+  ): Promise<{ membershipId: string; scopeLevel: 'company'; status: string }> {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
+      await this.lockTenantAndVerifyActorAuthority(
+        tx,
+        ctx,
+        scope.tenantId,
+        'identity.membership.manage',
+      );
+
       const existing = await tx.companyMembership.findFirst({
         where: { id: membershipId, tenantId: scope.tenantId },
       });
@@ -453,6 +865,21 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
         data: { status: MembershipStatus.revoked },
       });
 
+      // Cascade-revoke company- and branch-scoped role assignments for this company (FINDING-05)
+      await tx.roleAssignment.updateMany({
+        where: {
+          tenantId: scope.tenantId,
+          userId: existing.userId,
+          companyId: existing.companyId,
+          status: RoleAssignmentStatus.active,
+        },
+        data: {
+          status: RoleAssignmentStatus.revoked,
+          revokedByUserId: ctx.userId,
+          revokedAt: new Date(),
+        },
+      });
+
       await this.securityAudit.recordInTransaction(tx, {
         tenantId: scope.tenantId,
         companyId: existing.companyId,
@@ -464,10 +891,80 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
         outcome: 'success',
         correlationId: ctx.correlationId,
         reason,
-        metadata: { targetUserId: existing.userId },
+        metadata: { targetUserId: existing.userId, scopeLevel: 'company' },
       });
 
-      return { membershipId: updated.id, status: updated.status };
+      return { membershipId: updated.id, scopeLevel: 'company', status: updated.status };
+    });
+  }
+
+  async revokeBranchMembership(
+    ctx: AuthenticatedRequestContext,
+    membershipId: string,
+    reason: string,
+  ): Promise<{ membershipId: string; scopeLevel: 'branch'; status: string }> {
+    const scope = toDatabaseTenantScope(ctx);
+    return this.db.runInTenantTransaction(scope, async (tx) => {
+      await this.lockTenantAndVerifyActorAuthority(
+        tx,
+        ctx,
+        scope.tenantId,
+        'identity.membership.manage',
+      );
+
+      const existing = await tx.branchMembership.findFirst({
+        where: { id: membershipId, tenantId: scope.tenantId },
+      });
+      if (!existing) {
+        throw new DomainRuleViolationError({
+          statusCode: 404,
+          slug: 'membership-not-found',
+          code: 'RESOURCE_NOT_FOUND',
+          message: 'Branch membership was not found in your authorised scope.',
+        });
+      }
+
+      const updated = await tx.branchMembership.update({
+        where: { id: existing.id },
+        data: {
+          status: MembershipStatus.revoked,
+          version: { increment: 1 },
+        },
+      });
+
+      // Cascade-revoke branch-scoped role assignments for this branch ONLY
+      await tx.roleAssignment.updateMany({
+        where: {
+          tenantId: scope.tenantId,
+          userId: existing.userId,
+          companyId: existing.companyId,
+          branchId: existing.branchId,
+          scopeLevel: AccessScopeLevel.branch,
+          status: RoleAssignmentStatus.active,
+        },
+        data: {
+          status: RoleAssignmentStatus.revoked,
+          revokedByUserId: ctx.userId,
+          revokedAt: new Date(),
+        },
+      });
+
+      await this.securityAudit.recordInTransaction(tx, {
+        tenantId: scope.tenantId,
+        companyId: existing.companyId,
+        branchId: existing.branchId,
+        actorUserId: ctx.userId,
+        actorSubject: ctx.externalSubject,
+        targetType: 'branch_membership',
+        targetId: existing.id,
+        action: 'branch_membership.revoked',
+        outcome: 'success',
+        correlationId: ctx.correlationId,
+        reason,
+        metadata: { targetUserId: existing.userId, scopeLevel: 'branch' },
+      });
+
+      return { membershipId: updated.id, scopeLevel: 'branch', status: updated.status };
     });
   }
 
@@ -552,6 +1049,13 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
     const scope = toDatabaseTenantScope(ctx);
     try {
       return await this.db.runInTenantTransaction(scope, async (tx) => {
+        await this.lockTenantAndVerifyActorAuthority(
+          tx,
+          ctx,
+          scope.tenantId,
+          'identity.role.create',
+        );
+
         const permRows = await tx.permission.findMany({
           where: { code: { in: [...input.permissionCodes] } },
           select: { id: true, code: true },
@@ -630,8 +1134,13 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
   ): Promise<RoleDto> {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
+      await this.lockTenantAndVerifyActorAuthority(tx, ctx, scope.tenantId, 'identity.role.update');
+
       const existing = await tx.role.findFirst({
         where: { id: roleId, tenantId: scope.tenantId, isSystem: false },
+        include: {
+          rolePermissions: { include: { permission: { select: { code: true } } } },
+        },
       });
       if (!existing) {
         throw new DomainRuleViolationError({
@@ -649,6 +1158,38 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
           code: 'OPTIMISTIC_LOCK_CONFLICT',
           message: `Role version conflict: expected ${String(input.version)} but found ${String(existing.version)}.`,
         });
+      }
+
+      // Guard against deactivating or stripping admin permissions from a custom tenant role
+      // that currently provides the last active Tenant Admin capacity (Section 9 / FINDING-04)
+      const currentPerms = existing.rolePermissions.map((rp) => rp.permission.code);
+      const nextStatus = input.status ?? existing.status;
+      const nextPerms = input.permissionCodes ?? currentPerms;
+      const removesAdminCapacity =
+        existing.scopeLevel === AccessScopeLevel.tenant &&
+        existing.status === RoleStatus.active &&
+        hasTenantAdminCorePermissions(currentPerms) &&
+        (nextStatus !== 'active' || !hasTenantAdminCorePermissions(nextPerms));
+
+      if (removesAdminCapacity) {
+        const remainingAdminsWithoutThisRole = await this.countEffectiveTenantAdminsInTx(
+          tx,
+          scope.tenantId,
+          { roleId: existing.id },
+        );
+        const guard = evaluateLastAdminProtectionPolicy({
+          targetIsActiveTenantAdmin: true,
+          remainingActiveTenantAdminsCount: remainingAdminsWithoutThisRole,
+        });
+        if (!guard.allowed) {
+          throw new DomainRuleViolationError({
+            statusCode: 409,
+            slug: 'last-admin-lockout',
+            code: guard.code ?? 'LAST_TENANT_ADMIN_LOCKOUT_PREVENTED',
+            message:
+              'Cannot deactivate or downgrade a custom role that provides the last active tenant administrator authority.',
+          });
+        }
       }
 
       if (input.permissionCodes !== undefined) {
@@ -718,6 +1259,57 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
     const scope = toDatabaseTenantScope(ctx);
     try {
       return await this.db.runInTenantTransaction(scope, async (tx) => {
+        await this.lockTenantAndVerifyActorAuthority(
+          tx,
+          ctx,
+          scope.tenantId,
+          'identity.role.assign',
+        );
+
+        // Enforce active matching company/branch memberships before assigning scoped roles (FINDING-05)
+        if (input.companyId) {
+          const activeCm = await tx.companyMembership.findFirst({
+            where: {
+              tenantId: scope.tenantId,
+              companyId: input.companyId,
+              userId: input.userId,
+              status: MembershipStatus.active,
+            },
+            select: { id: true },
+          });
+          if (!activeCm) {
+            throw new DomainRuleViolationError({
+              statusCode: 422,
+              slug: 'company-membership-required',
+              code: 'COMPANY_MEMBERSHIP_REQUIRED',
+              message:
+                'Target user must hold an active company membership before receiving a company- or branch-scoped role.',
+            });
+          }
+        }
+
+        if (input.branchId && input.companyId) {
+          const activeBm = await tx.branchMembership.findFirst({
+            where: {
+              tenantId: scope.tenantId,
+              companyId: input.companyId,
+              branchId: input.branchId,
+              userId: input.userId,
+              status: MembershipStatus.active,
+            },
+            select: { id: true },
+          });
+          if (!activeBm) {
+            throw new DomainRuleViolationError({
+              statusCode: 422,
+              slug: 'branch-membership-required',
+              code: 'BRANCH_MEMBERSHIP_REQUIRED',
+              message:
+                'Target user must hold an active branch membership before receiving a branch-scoped role.',
+            });
+          }
+        }
+
         const assignment = await tx.roleAssignment.create({
           data: {
             tenantId: scope.tenantId,
@@ -793,9 +1385,17 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
   ): Promise<RoleAssignmentDto> {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
+      await this.lockTenantAndVerifyActorAuthority(tx, ctx, scope.tenantId, 'identity.role.assign');
+
       const existing = await tx.roleAssignment.findFirst({
         where: { id: assignmentId, tenantId: scope.tenantId },
-        include: { role: { select: { code: true, name: true, isSystem: true } } },
+        include: {
+          role: {
+            include: {
+              rolePermissions: { include: { permission: { select: { code: true } } } },
+            },
+          },
+        },
       });
       if (!existing) {
         throw new DomainRuleViolationError({
@@ -815,21 +1415,15 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
         });
       }
 
-      const isTenantAdminRole =
-        existing.role.isSystem &&
-        existing.role.code === 'tenant_admin' &&
-        existing.scopeLevel === AccessScopeLevel.tenant;
+      const rolePerms = existing.role.rolePermissions.map((rp) => rp.permission.code);
+      const isTenantAdminAssignment =
+        existing.scopeLevel === AccessScopeLevel.tenant &&
+        ((existing.role.isSystem && existing.role.code === 'tenant_admin') ||
+          hasTenantAdminCorePermissions(rolePerms));
 
-      if (isTenantAdminRole) {
-        const remaining = await tx.roleAssignment.count({
-          where: {
-            tenantId: scope.tenantId,
-            id: { not: existing.id },
-            status: RoleAssignmentStatus.active,
-            scopeLevel: AccessScopeLevel.tenant,
-            role: { code: 'tenant_admin', isSystem: true, status: RoleStatus.active },
-            user: { status: UserStatus.active },
-          },
+      if (isTenantAdminAssignment) {
+        const remaining = await this.countEffectiveTenantAdminsInTx(tx, scope.tenantId, {
+          roleAssignmentId: existing.id,
         });
         const guard = evaluateLastAdminProtectionPolicy({
           targetIsActiveTenantAdmin: true,
@@ -896,10 +1490,48 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
       readonly branchId: string | null;
       readonly tokenHash: string;
       readonly expiresAt: Date;
+      readonly initialProviderSyncStatus: InvitationProviderSyncStatus;
     },
   ): Promise<InvitationDto> {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
+      // Validate target company and branch exist and are ACTIVE before creating invitation (Section 8)
+      if (params.companyId !== null) {
+        const company = await tx.company.findFirst({
+          where: { id: params.companyId, tenantId: scope.tenantId, status: CompanyStatus.active },
+          select: { id: true },
+        });
+        if (!company) {
+          throw new DomainRuleViolationError({
+            statusCode: 422,
+            slug: 'invalid-organisation-scope',
+            code: 'INVALID_ORGANISATION_SCOPE',
+            message: 'Target legal company does not exist or is inactive in this tenant.',
+          });
+        }
+      }
+
+      if (params.branchId !== null) {
+        const branch = await tx.branch.findFirst({
+          where: {
+            id: params.branchId,
+            tenantId: scope.tenantId,
+            companyId: params.companyId ?? '',
+            status: BranchStatus.active,
+          },
+          select: { id: true },
+        });
+        if (!branch) {
+          throw new DomainRuleViolationError({
+            statusCode: 422,
+            slug: 'invalid-organisation-scope',
+            code: 'INVALID_ORGANISATION_SCOPE',
+            message:
+              'Target operational branch does not exist, is inactive, or does not belong to the specified company.',
+          });
+        }
+      }
+
       const created = await tx.userInvitation.create({
         data: {
           tenantId: scope.tenantId,
@@ -910,7 +1542,7 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
           email: params.email,
           tokenHash: params.tokenHash,
           status: InvitationStatus.pending,
-          providerSyncStatus: 'local_captured',
+          providerSyncStatus: params.initialProviderSyncStatus,
           expiresAt: params.expiresAt,
           invitedByUserId: ctx.userId,
         },
@@ -946,6 +1578,53 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
         providerSyncStatus: created.providerSyncStatus,
         expiresAt: created.expiresAt.toISOString(),
         createdAt: created.createdAt.toISOString(),
+      };
+    });
+  }
+
+  async updateInvitationProviderSyncStatus(
+    ctx: AuthenticatedRequestContext,
+    invitationId: string,
+    providerSyncStatus: InvitationProviderSyncStatus,
+    detail?: string,
+  ): Promise<InvitationDto> {
+    const scope = toDatabaseTenantScope(ctx);
+    return this.db.runInTenantTransaction(scope, async (tx) => {
+      const updated = await tx.userInvitation.update({
+        where: { id: invitationId },
+        data: {
+          providerSyncStatus,
+          version: { increment: 1 },
+        },
+      });
+
+      await this.securityAudit.recordInTransaction(tx, {
+        tenantId: scope.tenantId,
+        companyId: updated.companyId,
+        branchId: updated.branchId,
+        actorUserId: ctx.userId,
+        actorSubject: ctx.externalSubject,
+        targetType: 'user_invitation',
+        targetId: updated.id,
+        action: 'invitation.provider_sync.updated',
+        outcome: providerSyncStatus === 'provider_failed' ? 'failure' : 'success',
+        correlationId: ctx.correlationId,
+        reason: detail ?? null,
+        metadata: { providerSyncStatus },
+      });
+
+      return {
+        id: updated.id,
+        tenantId: updated.tenantId,
+        companyId: updated.companyId,
+        branchId: updated.branchId,
+        roleId: updated.roleId,
+        scopeLevel: updated.scopeLevel,
+        email: updated.email,
+        status: updated.status,
+        providerSyncStatus: updated.providerSyncStatus,
+        expiresAt: updated.expiresAt.toISOString(),
+        createdAt: updated.createdAt.toISOString(),
       };
     });
   }
@@ -1061,6 +1740,7 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
   async acceptInvitationAtomically(params: {
     readonly tokenHash: string;
     readonly verifiedJwt: VerifiedJwtIdentity;
+    readonly authoritativeEmail: string;
     readonly displayName?: string;
     readonly correlationId: string;
   }): Promise<AcceptedInvitationResult> {
@@ -1075,7 +1755,7 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
           params.tokenHash,
           params.verifiedJwt.provider,
           params.verifiedJwt.authUserId,
-          params.verifiedJwt.email ?? '',
+          params.authoritativeEmail,
           params.displayName ?? '',
           params.correlationId,
           randomUUID(),

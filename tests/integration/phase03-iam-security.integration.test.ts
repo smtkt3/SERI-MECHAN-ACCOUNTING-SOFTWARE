@@ -9,12 +9,12 @@ import {
   createPrismaClient,
   executeUnifiedPrismaTenantTransaction,
   InvitationStatus,
+  MembershipStatus,
   RoleAssignmentStatus,
   SecurityAuditOutcome,
   seedDevelopmentDatabase,
   SYNTHETIC_DEV_TENANTS,
   SYNTHETIC_DEV_USERS,
-  UserStatus,
   type PrismaClient,
 } from '@erp/database';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
@@ -565,7 +565,7 @@ describe.runIf(canRunRealPostgres)(
       const concurrent = getConcurrentPool();
       const runtime = getRuntimePool();
 
-      // 1. Create a valid pending invitation and an expired invitation inside Tenant A
+      // 1. Create a valid delegable branch role (subset of Tenant Admin permissions), a valid pending invitation, and an expired invitation inside Tenant A
       const rawValidToken = `valid-token-${randomUUID()}-${randomUUID()}`;
       const rawExpiredToken = `expired-token-${randomUUID()}-${randomUUID()}`;
       const targetEmail = 'new.hire@alpha-demo.invalid';
@@ -574,12 +574,25 @@ describe.runIf(canRunRealPostgres)(
         prisma,
         { tenantId: TENANT_A, scopeLevel: 'tenant' },
         async (tx) => {
+          const branchReadPerm = await tx.permission.findUniqueOrThrow({
+            where: { code: 'platform.branch.read' },
+          });
+          const delegableBranchRole = await tx.role.create({
+            data: {
+              tenantId: TENANT_A,
+              code: 'alpha-delegable-branch-role',
+              name: 'Alpha Delegable Branch Role',
+              scopeLevel: AccessScopeLevel.branch,
+              isSystem: false,
+              rolePermissions: { create: [{ permissionId: branchReadPerm.id }] },
+            },
+          });
           await tx.userInvitation.create({
             data: {
               tenantId: TENANT_A,
               companyId: COMPANY_A1,
               branchId: BRANCH_A1_KUL,
-              roleId: SYSTEM_ROLE_CASHIER,
+              roleId: delegableBranchRole.id,
               scopeLevel: AccessScopeLevel.branch,
               email: targetEmail,
               tokenHash: sha256Hex(rawValidToken),
@@ -593,7 +606,7 @@ describe.runIf(canRunRealPostgres)(
               tenantId: TENANT_A,
               companyId: COMPANY_A1,
               branchId: BRANCH_A1_KUL,
-              roleId: SYSTEM_ROLE_CASHIER,
+              roleId: delegableBranchRole.id,
               scopeLevel: AccessScopeLevel.branch,
               email: 'late.hire@alpha-demo.invalid',
               tokenHash: sha256Hex(rawExpiredToken),
@@ -664,17 +677,31 @@ describe.runIf(canRunRealPostgres)(
       expect(rejected).toHaveLength(1);
       expect(String(rejected[0]?.reason)).toContain('INVITATION_ALREADY_USED');
 
-      // 5. Suspended user receives ZERO memberships or roles from `resolve_user_memberships`
+      // 5. Phase 03A FINDING-01: Direct runtime UPDATE on global platform.users is DENIED;
+      //    tenant-scoped suspension updates tenant_memberships.status and strips child orgs/roles cleanly!
       const newUserId = fulfilled[0]?.value.rows[0]?.result.userId ?? '';
       expect(newUserId).toMatch(/^[0-9a-f-]{36}$/i);
+
+      await expect(
+        executeUnifiedPrismaTenantTransaction(
+          prisma,
+          { tenantId: TENANT_A, scopeLevel: 'tenant' },
+          async (tx) => {
+            await tx.user.update({
+              where: { id: newUserId },
+              data: { displayName: 'Illegal Direct Global Mutation' },
+            });
+          },
+        ),
+      ).rejects.toThrow(/permission denied/i);
 
       await executeUnifiedPrismaTenantTransaction(
         prisma,
         { tenantId: TENANT_A, scopeLevel: 'tenant' },
         async (tx) => {
-          await tx.user.update({
-            where: { id: newUserId },
-            data: { status: UserStatus.suspended },
+          await tx.tenantMembership.updateMany({
+            where: { tenantId: TENANT_A, userId: newUserId },
+            data: { status: MembershipStatus.suspended },
           });
         },
       );
@@ -683,12 +710,18 @@ describe.runIf(canRunRealPostgres)(
       const suspendedLookup = await runtime.query<{
         payload: {
           user: { status: string };
-          tenantMemberships: unknown[];
+          tenantMemberships: { tenantId: string; membershipStatus: string }[];
+          companyMemberships: unknown[];
+          branchMemberships: unknown[];
           roleAssignments: unknown[];
         };
       }>(`SELECT platform.resolve_user_memberships('supabase', $1) AS payload`, [winnerSub]);
-      expect(suspendedLookup.rows[0]?.payload.user.status).toBe('suspended');
-      expect(suspendedLookup.rows[0]?.payload.tenantMemberships).toHaveLength(0);
+      expect(suspendedLookup.rows[0]?.payload.user.status).toBe('active');
+      expect(suspendedLookup.rows[0]?.payload.tenantMemberships[0]?.membershipStatus).toBe(
+        'suspended',
+      );
+      expect(suspendedLookup.rows[0]?.payload.companyMemberships).toHaveLength(0);
+      expect(suspendedLookup.rows[0]?.payload.branchMemberships).toHaveLength(0);
       expect(suspendedLookup.rows[0]?.payload.roleAssignments).toHaveLength(0);
 
       // 6. Atomic rollback: failed role assignment transaction leaves ZERO partial rows
