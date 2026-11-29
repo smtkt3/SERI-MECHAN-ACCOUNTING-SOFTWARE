@@ -53,6 +53,6 @@
 - **Failed Migration Recovery:**
   1. Halt application deployment immediately; do NOT run `migrate reset`.
   2. Inspect `public._prisma_migrations` (`started_at`, `finished_at`, `logs`) and PostgreSQL error logs.
-  3. Because PostgreSQL executes most DDL transactionally, a failed migration transaction typically rolls back cleanly; verify actual database state against the migration SQL.
+  3. Check for explicit transaction boundaries and verify actual database state against the SQL and Prisma history. Phase 04 Migrations 06–08 lack explicit wrappers. Migration 09 explicitly wraps its data checks and DDL in one PostgreSQL transaction. A lost connection near commit still requires reconciliation.
   4. Resolve via `prisma migrate resolve --rolled-back <migration_name>` ONLY after confirming partial DDL is absent, fix the defect in a reviewed **forward-fix migration** (or repair before re-deploy if unapplied elsewhere), and re-run `prisma migrate deploy`.
   5. If catastrophic data-shape corruption occurred on staging/production, restore from the pre-migration snapshot / PITR timestamp per [backup-and-recovery.md](./backup-and-recovery.md) rather than attempting destructive manual table drops.

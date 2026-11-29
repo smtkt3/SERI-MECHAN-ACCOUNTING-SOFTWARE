@@ -81,9 +81,18 @@ export class FinancialConfigAuditWriter {
   }
 }
 
+export function mappedAccountEligibilityConflict(): DomainRuleViolationError {
+  return new DomainRuleViolationError({
+    statusCode: 409,
+    slug: 'mapped-account-eligibility-conflict',
+    code: 'MAPPED_ACCOUNT_ELIGIBILITY_CONFLICT',
+    message:
+      'Deactivate or replace incompatible active mappings before changing account eligibility.',
+  });
+}
+
 /**
- * Translates PostgreSQL constraint & trigger errors into clean RFC 9457 domain errors
- * without leaking raw SQL, schema names, or internal host details.
+ * Translates PostgreSQL constraint and trigger errors into RFC 9457 domain errors.
  */
 export function rethrowAccountingDbError(error: unknown, fallbackMessage: string): never {
   if (error instanceof DomainRuleViolationError) {
@@ -92,6 +101,41 @@ export function rethrowAccountingDbError(error: unknown, fallbackMessage: string
 
   const rawMsg = error instanceof Error ? error.message : String(error);
   const pgCode = extractPgErrorCode(error);
+
+  if (
+    /MAPPED_ACCOUNT_ELIGIBILITY_CONFLICT|Cannot deactivate account referenced by an active/i.test(
+      rawMsg,
+    )
+  ) {
+    throw mappedAccountEligibilityConflict();
+  }
+
+  if (pgCode === '40P01' || pgCode === '40001' || pgCode === '55P03' || pgCode === 'P2034') {
+    throw new DomainRuleViolationError({
+      statusCode: 409,
+      slug: 'financial-configuration-concurrency-conflict',
+      code: 'FINANCIAL_CONFIGURATION_CONCURRENCY_CONFLICT',
+      message: 'The transaction was aborted due to a concurrent change. Refresh before retrying.',
+    });
+  }
+
+  if (/POSTING_MAPPING_OUTSIDE_ACCOUNT_DATES/i.test(rawMsg)) {
+    throw new DomainRuleViolationError({
+      statusCode: 422,
+      slug: 'posting-mapping-outside-account-dates',
+      code: 'POSTING_MAPPING_OUTSIDE_ACCOUNT_DATES',
+      message: 'Posting mapping starts after its account expires.',
+    });
+  }
+
+  if (/ADJUSTMENT_PERIOD_YEAR_END_CONFLICT/i.test(rawMsg)) {
+    throw new DomainRuleViolationError({
+      statusCode: 409,
+      slug: 'adjustment-period-year-end-conflict',
+      code: 'ADJUSTMENT_PERIOD_YEAR_END_CONFLICT',
+      message: 'The adjustment period must remain on the last day of the financial year.',
+    });
+  }
 
   if (pgCode === '23P01' || /POLICY_EFFECTIVE_DATE_OVERLAP|overlaps an existing/i.test(rawMsg)) {
     throw new DomainRuleViolationError({
@@ -164,15 +208,12 @@ export function rethrowAccountingDbError(error: unknown, fallbackMessage: string
     });
   }
 
-  if (
-    /Cannot deactivate account referenced by an active|active child accounts exist/i.test(rawMsg)
-  ) {
+  if (/active child accounts exist/i.test(rawMsg)) {
     throw new DomainRuleViolationError({
       statusCode: 409,
       slug: 'account-in-use',
       code: 'ACCOUNT_REFERENCED_OR_HAS_CHILDREN',
-      message:
-        'Account cannot be deactivated while referenced by active control/posting mappings or active child accounts.',
+      message: 'Account cannot be deactivated while it has active child accounts.',
     });
   }
 

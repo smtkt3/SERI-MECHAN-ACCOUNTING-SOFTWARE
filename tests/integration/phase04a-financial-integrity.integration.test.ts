@@ -1,6 +1,6 @@
 import { execSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
@@ -20,10 +20,12 @@ import {
   SYNTHETIC_DEV_TENANTS,
   SYNTHETIC_DEV_USERS,
 } from '@erp/database';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDisposablePostgres } from './disposable-postgres';
+import { rehearseErpBackupRestore } from './financial-backup-rehearsal';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -52,15 +54,6 @@ const USERS = {
 
 const TEST_ISSUER = 'https://local-phase04a-idp.invalid/auth/v1';
 const TEST_AUDIENCE = 'authenticated';
-
-function isDockerAvailable(): boolean {
-  try {
-    execSync('docker info', { stdio: 'ignore', timeout: 5_000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function buildRoleConnectionUrl(base: string, username: string, password: string): string {
   const parsed = new URL(base);
@@ -91,10 +84,9 @@ async function setLocalCompanyScope(
   await client.query(`SELECT set_config('app.current_actor_id', $1, true)`, [actorId]);
 }
 
-const canRun = isDockerAvailable();
-
-describe.runIf(canRun)(
+describe(
   'Phase 04A Financial Integrity, Multi-Connection Concurrency & Security Remediation Suite',
+  { concurrent: false },
   () => {
     let container: StartedPostgreSqlContainer | null = null;
     let jwksServer: Server | null = null;
@@ -161,11 +153,7 @@ describe.runIf(canRun)(
       const jwksAddr = jwksServer.address() as AddressInfo;
       const jwksUrl = `http://127.0.0.1:${String(jwksAddr.port)}/auth/v1/.well-known/jwks.json`;
 
-      container = await new PostgreSqlContainer('postgres:17-alpine')
-        .withDatabase('travel_erp_phase04a_audit')
-        .withUsername('postgres')
-        .withPassword('local_test_admin_only')
-        .start();
+      container = await startDisposablePostgres('travel_erp_phase04a_audit');
 
       const adminUrl = container.getConnectionUri();
       const adminPool = createManagedPgPool({
@@ -177,6 +165,7 @@ describe.runIf(canRun)(
       });
       try {
         await adminPool.query(readFileSync(INIT_ROLES_SQL_PATH, 'utf8'));
+        await adminPool.query('CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;');
       } finally {
         await adminPool.end();
       }
@@ -192,7 +181,7 @@ describe.runIf(canRun)(
         'local_dev_runtime_only',
       );
 
-      // Replay ALL 8 forward-only migrations (01-08) strictly as non-superuser erp_migrator
+      // Replay the full migration history as the non-superuser erp_migrator.
       runPrismaCommand('migrate deploy', migratorUrl);
       await seedDevelopmentDatabase(migratorUrl, 'test');
       await bootstrapDevelopmentIam(migratorUrl, 'test');
@@ -575,6 +564,7 @@ describe.runIf(canRun)(
         code: string,
         parentAccountId: string | null,
         isPostingAccount: boolean,
+        isControlAccount = false,
       ): Promise<AccountDto> => {
         const res = await api.inject({
           method: 'POST',
@@ -588,6 +578,7 @@ describe.runIf(canRun)(
             parentAccountId,
             normalBalance: 'debit',
             isPostingAccount,
+            isControlAccount,
           },
         });
         expect(res.statusCode).toBe(201);
@@ -650,7 +641,7 @@ describe.runIf(canRun)(
       expect(subItems.get('SUB-LEAF')).toBe(8);
 
       // DB-01 Multi-Connection Write-Skew Test: Account deactivation vs Control Account Mapping!
-      const raceAcc = await createAcc('RACE-CTRL-ACC', null, true);
+      const raceAcc = await createAcc('RACE-CTRL-ACC', null, true, true);
       const conn1 = await pool.connect();
       const conn2 = await pool.connect();
       try {
@@ -996,6 +987,657 @@ describe.runIf(canRun)(
       } finally {
         await c.query('ROLLBACK').catch(() => undefined);
         c.release();
+      }
+    });
+
+    const accountingApi = '/api/v1/accounting';
+
+    async function beginConfigurationTransaction(
+      client: PoolClient,
+      companyId: string = COMPANY_A1,
+    ): Promise<void> {
+      await client.query(
+        "BEGIN; SET LOCAL lock_timeout = '4s'; SET LOCAL statement_timeout = '5s'",
+      );
+      await setLocalCompanyScope(client, TENANT_A, companyId, USERS.CTRL_A1.userId);
+    }
+
+    async function withCompany<T>(
+      operation: (client: PoolClient) => Promise<T>,
+      companyId: string = COMPANY_A1,
+    ): Promise<T> {
+      const client = await getRuntimePool().connect();
+      try {
+        await beginConfigurationTransaction(client, companyId);
+        const result = await operation(client);
+        await client.query('COMMIT');
+        return result;
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+    }
+
+    async function seedMappedTestAccount(
+      code: string,
+      control: boolean,
+      companyId: string = COMPANY_A1,
+    ): Promise<string> {
+      const id = randomUUID();
+      await withCompany(
+        (client) =>
+          client.query(
+            `INSERT INTO accounting.accounts (
+              id, tenant_id, company_id, code, name, classification, reporting_subcategory,
+              normal_balance, is_posting_account, is_control_account, status, updated_at
+            ) VALUES ($1,$2,$3,$4,$4,'asset','current_asset','debit',true,$5,'active',now())`,
+            [id, TENANT_A, companyId, code, control],
+          ),
+        companyId,
+      );
+      return id;
+    }
+
+    function insertControlMapping(
+      client: PoolClient,
+      accountId: string,
+      scope: string,
+      status: 'active' | 'inactive' = 'active',
+    ) {
+      return client.query(
+        `INSERT INTO accounting.control_account_mappings (
+          id, tenant_id, company_id, purpose, scope_qualifier, account_id, status, updated_at
+        ) VALUES ($1,$2,$3,'trade_receivables',$4,$5,$6,now()) RETURNING id`,
+        [randomUUID(), TENANT_A, COMPANY_A1, scope, accountId, status],
+      );
+    }
+
+    function insertPostingMapping(
+      client: PoolClient,
+      accountId: string,
+      role: string,
+      effectiveFrom: string | null = null,
+    ) {
+      return client.query(
+        `INSERT INTO accounting.posting_account_mappings (
+          id, tenant_id, company_id, event_code, mapping_role, account_id, status, effective_from, updated_at
+        ) VALUES ($1,$2,$3,'walk_in_cash_sale',$4,$5,'active',$6,now()) RETURNING id`,
+        [randomUUID(), TENANT_A, COMPANY_A1, role, accountId, effectiveFrom],
+      );
+    }
+
+    async function waitForAdvisoryBlock(
+      holder: PoolClient,
+      waiterPid: number | null = null,
+    ): Promise<void> {
+      const holderPid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))
+        .rows[0]?.pid;
+      if (holderPid === undefined) throw new Error('Expected an active PostgreSQL blocker');
+      await expect
+        .poll(
+          async () => {
+            const result = await getRuntimePool().query<{ blocked: boolean }>(
+              `SELECT EXISTS(
+            SELECT 1 FROM pg_stat_activity
+            WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'
+              AND $1::int = ANY(pg_blocking_pids(pid)) AND ($2::int IS NULL OR pid = $2)
+          ) AS blocked`,
+              [holderPid, waiterPid],
+            );
+            return result.rows[0]?.blocked;
+          },
+          { timeout: 2_500, interval: 30 },
+        )
+        .toBe(true);
+    }
+
+    it('rejects restricted SQL edits that would invalidate existing control and ordinary posting mappings', async () => {
+      const control = await seedMappedTestAccount('P09-CONTROL', true);
+      const ordinary = await seedMappedTestAccount('P09-POSTING', false);
+      await withCompany(async (client) => {
+        await insertControlMapping(client, control, 'p09-guard');
+        await insertPostingMapping(client, ordinary, 'p09_ordinary', '2035-01-01');
+      });
+      const mutations = [
+        [control, 'is_posting_account=false, is_control_account=false'],
+        [ordinary, 'is_posting_account=false'],
+        [control, 'is_control_account=false'],
+        [control, "classification='liability'"],
+        [control, "status='draft'"],
+        [ordinary, "effective_to='2034-12-31'"],
+      ] as const;
+      for (const [id, mutation] of mutations) {
+        await expect(
+          withCompany((client) =>
+            client.query(`UPDATE accounting.accounts SET ${mutation} WHERE id=$1`, [id]),
+          ),
+        ).rejects.toMatchObject({
+          code: '23514',
+          message: expect.stringContaining('MAPPED_ACCOUNT_ELIGIBILITY_CONFLICT'),
+        });
+      }
+      await expect(
+        withCompany((client) =>
+          client.query("UPDATE accounting.accounts SET status='inactive' WHERE id=$1", [ordinary]),
+        ),
+      ).rejects.toMatchObject({
+        code: '23514',
+        message: expect.stringContaining('Cannot deactivate'),
+      });
+      await expect(
+        withCompany((client) => insertControlMapping(client, ordinary, 'p09-not-control')),
+      ).rejects.toMatchObject({
+        code: '23514',
+        message: expect.stringContaining('CONTROL_ACCOUNT_FLAG_REQUIRED'),
+      });
+      await withCompany(async (client) => {
+        const rows = await client.query(
+          'SELECT is_control_account, is_posting_account FROM accounting.accounts WHERE id=$1',
+          [ordinary],
+        );
+        expect(rows.rows).toEqual([{ is_control_account: false, is_posting_account: true }]);
+      });
+    });
+
+    it.each(['create', 'activate', 'replace'] as const)(
+      'serializes a competing control mapping %s with account eligibility changes',
+      async (operation) => {
+        const target = await seedMappedTestAccount(`P09-TARGET-${operation}`, true);
+        const other = await seedMappedTestAccount(`P09-ORIGINAL-${operation}`, true);
+        const unrelated = await seedMappedTestAccount(
+          `P09-UNRELATED-${operation}`,
+          false,
+          COMPANY_A2,
+        );
+        const scope = `p09-race-${operation}`;
+        if (operation !== 'create') {
+          await withCompany((client) =>
+            insertControlMapping(
+              client,
+              other,
+              scope,
+              operation === 'activate' ? 'inactive' : 'active',
+            ),
+          );
+        }
+
+        const holder = await getRuntimePool().connect();
+        const waiter = await getRuntimePool().connect();
+        try {
+          await beginConfigurationTransaction(holder);
+          await beginConfigurationTransaction(waiter);
+          const waiterPid = (await waiter.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))
+            .rows[0]?.pid;
+          if (waiterPid === undefined) throw new Error('Expected an active PostgreSQL waiter');
+          await holder.query(
+            'UPDATE accounting.accounts SET is_control_account=false WHERE id=$1',
+            [target],
+          );
+          const pending = (
+            operation === 'create'
+              ? insertControlMapping(waiter, target, scope)
+              : waiter.query(
+                  "UPDATE accounting.control_account_mappings SET account_id=$1, status='active' WHERE scope_qualifier=$2",
+                  [target, scope],
+                )
+          ).then(
+            () => null,
+            (error: unknown) => error,
+          );
+          await waitForAdvisoryBlock(holder, waiterPid);
+          await withCompany(
+            (client) =>
+              client.query('UPDATE accounting.accounts SET is_posting_account=false WHERE id=$1', [
+                unrelated,
+              ]),
+            COMPANY_A2,
+          );
+          await holder.query('COMMIT');
+          expect(await pending).toMatchObject({
+            code: '23514',
+            message: expect.stringContaining('CONTROL_ACCOUNT_FLAG_REQUIRED'),
+          });
+          await waiter.query('ROLLBACK');
+          await withCompany(async (client) => {
+            const result = await client.query(
+              'SELECT account_id, status FROM accounting.control_account_mappings WHERE scope_qualifier=$1',
+              [scope],
+            );
+            expect(result.rows).toEqual(
+              operation === 'create'
+                ? []
+                : [{ account_id: other, status: operation === 'activate' ? 'inactive' : 'active' }],
+            );
+          });
+        } finally {
+          await Promise.all([holder.query('ROLLBACK'), waiter.query('ROLLBACK')]);
+          holder.release();
+          waiter.release();
+        }
+      },
+    );
+
+    it('validates posting eligibility against a mapping committed by another connection while the API edit is waiting', async () => {
+      const target = await seedMappedTestAccount('P09-API-RACE', false);
+      const holder = await getRuntimePool().connect();
+      const headers = authHeaders(await signToken(USERS.CTRL_A1.subject));
+      try {
+        await beginConfigurationTransaction(holder);
+        await insertPostingMapping(holder, target, 'p09_api_race');
+        const edit = getApp().inject({
+          method: 'PATCH',
+          url: `${accountingApi}/accounts/${target}`,
+          headers,
+          payload: { version: 1, isPostingAccount: false, reason: 'Synthetic eligibility change' },
+        });
+        await waitForAdvisoryBlock(holder);
+        await holder.query('COMMIT');
+        const response = await edit;
+        expect(response.statusCode).toBe(409);
+        expect(response.json()).toMatchObject({ code: 'MAPPED_ACCOUNT_ELIGIBILITY_CONFLICT' });
+        await withCompany(async (client) => {
+          const result = await client.query(
+            'SELECT version, is_posting_account FROM accounting.accounts WHERE id=$1',
+            [target],
+          );
+          expect(result.rows).toEqual([{ version: 1, is_posting_account: true }]);
+          const audit = await client.query(
+            'SELECT id FROM audit.financial_configuration_events WHERE entity_id=$1',
+            [target],
+          );
+          expect(audit.rows).toHaveLength(0);
+        });
+      } finally {
+        await holder.query('ROLLBACK');
+        holder.release();
+      }
+    });
+
+    it('requires audited mapping deactivation or replacement before a NestJS account eligibility edit', async () => {
+      const api = getApp();
+      const headers = authHeaders(await signToken(USERS.CTRL_A1.subject));
+      const original = await seedMappedTestAccount('P09-API-ORIGINAL', false);
+      const replacement = await seedMappedTestAccount('P09-API-REPLACEMENT', false);
+      const control = (accountId: string, status: 'active' | 'inactive' = 'active') =>
+        api.inject({
+          method: 'PATCH',
+          url: `${accountingApi}/control-accounts`,
+          headers,
+          payload: {
+            mappings: [
+              { accountId, purpose: 'trade_receivables', scopeQualifier: 'p09-api', status },
+            ],
+            reason: 'Synthetic controlled remapping',
+          },
+        });
+      const posting = (accountId: string) =>
+        api.inject({
+          method: 'PATCH',
+          url: `${accountingApi}/posting-configuration`,
+          headers,
+          payload: {
+            mappings: [{ accountId, eventCode: 'walk_in_cash_sale', mappingRole: 'p09_replace' }],
+            reason: 'Synthetic posting replacement',
+          },
+        });
+      expect((await control(original)).statusCode).toBe(200);
+      expect((await posting(original)).statusCode).toBe(200);
+
+      const edit = (isPostingAccount: boolean) =>
+        api.inject({
+          method: 'PATCH',
+          url: `${accountingApi}/accounts/${original}`,
+          headers,
+          payload: {
+            version: 2,
+            isPostingAccount,
+            isControlAccount: false,
+            reason: 'Synthetic account flag change',
+          },
+        });
+      for (const value of [true, false]) {
+        const rejected = await edit(value);
+        expect(rejected.statusCode).toBe(409);
+        expect(rejected.json()).toMatchObject({ code: 'MAPPED_ACCOUNT_ELIGIBILITY_CONFLICT' });
+      }
+      const deactivation = await api.inject({
+        method: 'POST',
+        url: `${accountingApi}/accounts/${original}/deactivate`,
+        headers,
+        payload: { version: 2, targetStatus: 'inactive', reason: 'Synthetic account deactivation' },
+      });
+      expect(deactivation.statusCode).toBe(409);
+      expect(deactivation.json()).toMatchObject({ code: 'MAPPED_ACCOUNT_ELIGIBILITY_CONFLICT' });
+
+      expect((await control(original, 'inactive')).statusCode).toBe(200);
+      const stillMapped = await edit(false);
+      expect(stillMapped.statusCode).toBe(409);
+      expect(stillMapped.json()).toMatchObject({ code: 'MAPPED_ACCOUNT_ELIGIBILITY_CONFLICT' });
+      expect((await posting(replacement)).statusCode).toBe(200);
+      expect((await edit(false)).statusCode).toBe(200);
+
+      await withCompany(async (client) => {
+        const history = await client.query(
+          `SELECT previous_values->>'accountId' AS previous_account, new_values->>'accountId' AS account
+            FROM audit.financial_configuration_events
+            WHERE action='posting_config.updated' AND new_values->>'mappingRole'='p09_replace'`,
+        );
+        expect(history.rows).toEqual([{ previous_account: original, account: replacement }]);
+        const inactive = await client.query(
+          "SELECT account_id, status FROM accounting.control_account_mappings WHERE scope_qualifier='p09-api'",
+        );
+        expect(inactive.rows).toEqual([{ account_id: original, status: 'inactive' }]);
+        const replacementFlags = await client.query(
+          'SELECT is_control_account FROM accounting.accounts WHERE id=$1',
+          [replacement],
+        );
+        expect(replacementFlags.rows).toEqual([{ is_control_account: false }]);
+      });
+    });
+
+    it('rolls back control promotion, mapping and audit when a later mapping in the NestJS batch fails', async () => {
+      const target = await seedMappedTestAccount('P09-ROLLBACK', false);
+      const response = await getApp().inject({
+        method: 'PATCH',
+        url: `${accountingApi}/control-accounts`,
+        headers: authHeaders(await signToken(USERS.CTRL_A1.subject)),
+        payload: {
+          mappings: [
+            { accountId: target, purpose: 'trade_receivables', scopeQualifier: 'p09-failed' },
+            { accountId: target, purpose: 'trade_payables', scopeQualifier: 'p09-failed' },
+          ],
+          reason: 'Synthetic mapping batch rollback',
+        },
+      });
+      expect(response.statusCode).toBe(422);
+      expect(response.json()).toMatchObject({ code: 'INVALID_CONTROL_ACCOUNT_CLASSIFICATION' });
+      await withCompany(async (client) => {
+        const account = await client.query(
+          'SELECT is_control_account, version FROM accounting.accounts WHERE id=$1',
+          [target],
+        );
+        expect(account.rows).toEqual([{ is_control_account: false, version: 1 }]);
+        const mappings = await client.query(
+          "SELECT id FROM accounting.control_account_mappings WHERE scope_qualifier='p09-failed'",
+        );
+        expect(mappings.rows).toHaveLength(0);
+        const audit = await client.query(
+          "SELECT id FROM audit.financial_configuration_events WHERE new_values->>'scopeQualifier'='p09-failed'",
+        );
+        expect(audit.rows).toHaveLength(0);
+      });
+    });
+
+    it('takes the calendar advisory lock before generation locks the financial year and rejects year changes that strand adjustment periods', async () => {
+      const year = randomUUID();
+      await withCompany((client) =>
+        client.query(
+          `INSERT INTO accounting.financial_years
+          (id, tenant_id, company_id, code, name, start_date, end_date, status, updated_at)
+          VALUES ($1,$2,$3,'P09-FY','Synthetic Calendar','2040-01-01','2040-12-31','open', now())`,
+          [year, TENANT_A, COMPANY_A1],
+        ),
+      );
+      const writer = await getRuntimePool().connect();
+      const headers = authHeaders(await signToken(USERS.CTRL_A1.subject));
+      try {
+        await beginConfigurationTransaction(writer);
+        await writer.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `accounting_calendar:${TENANT_A}:${COMPANY_A1}`,
+        ]);
+        const generate = getApp().inject({
+          method: 'POST',
+          url: `${accountingApi}/financial-years/${year}/generate-periods`,
+          headers,
+          payload: { initialStatus: 'open', includeAdjustmentPeriod: true },
+        });
+        await waitForAdvisoryBlock(writer);
+        await writer.query(
+          "UPDATE accounting.financial_years SET end_date='2040-11-30' WHERE id=$1",
+          [year],
+        );
+        await writer.query('COMMIT');
+        const result = await generate;
+        expect(result.statusCode).toBe(201);
+        expect(result.json()).toMatchObject({
+          items: expect.arrayContaining([
+            expect.objectContaining({
+              periodType: 'adjustment',
+              startDate: '2040-11-30',
+              endDate: '2040-11-30',
+            }),
+          ]),
+        });
+        await expect(
+          withCompany((client) =>
+            client.query(
+              "UPDATE accounting.financial_years SET end_date='2040-12-31' WHERE id=$1",
+              [year],
+            ),
+          ),
+        ).rejects.toMatchObject({
+          code: '23514',
+          message: expect.stringContaining('ADJUSTMENT_PERIOD_YEAR_END_CONFLICT'),
+        });
+      } finally {
+        await writer.query('ROLLBACK');
+        writer.release();
+      }
+    });
+
+    it('serializes ordinary period inserts and rejects a committed overlap after the calendar lock clears', async () => {
+      const year = randomUUID();
+      await withCompany((client) =>
+        client.query(
+          `INSERT INTO accounting.financial_years
+          (id, tenant_id, company_id, code, name, start_date, end_date, status, updated_at)
+          VALUES ($1,$2,$3,'P09-FY2','Synthetic Calendar','2042-01-01','2042-12-31','open', now())`,
+          [year, TENANT_A, COMPANY_A1],
+        ),
+      );
+      const holder = await getRuntimePool().connect();
+      const waiter = await getRuntimePool().connect();
+      const addPeriod = (client: PoolClient, number: number) =>
+        client.query(
+          `INSERT INTO accounting.accounting_periods
+          (id,tenant_id,company_id,financial_year_id,period_number,code,name,period_type,start_date,end_date,status,updated_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$6,'ordinary','2042-01-01','2042-01-31','open',now())`,
+          [randomUUID(), TENANT_A, COMPANY_A1, year, number, `P09-PERIOD-${String(number)}`],
+        );
+      try {
+        await beginConfigurationTransaction(holder);
+        await beginConfigurationTransaction(waiter);
+        const waiterPid = (await waiter.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))
+          .rows[0]?.pid;
+        if (waiterPid === undefined) throw new Error('Expected an active PostgreSQL waiter');
+        await addPeriod(holder, 1);
+        const pending = addPeriod(waiter, 2).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        await waitForAdvisoryBlock(holder, waiterPid);
+        await holder.query('COMMIT');
+        expect(await pending).toMatchObject({
+          code: '23P01',
+          message: expect.stringContaining('overlaps'),
+        });
+      } finally {
+        await Promise.all([holder.query('ROLLBACK'), waiter.query('ROLLBACK')]);
+        holder.release();
+        waiter.release();
+      }
+    });
+    it('restores all 12 ERP schemas and the complete Prisma history from one PostgreSQL snapshot', async () => {
+      if (!container) throw new Error('PostgreSQL test container was not started');
+      await seedMappedTestAccount('P09-BACKUP-A1', false);
+      await seedMappedTestAccount('P09-BACKUP-A2', false, COMPANY_A2);
+      await rehearseErpBackupRestore(
+        container,
+        buildRoleConnectionUrl(
+          container.getConnectionUri(),
+          'erp_app_runtime',
+          'local_dev_runtime_only',
+        ),
+        TENANT_A,
+        COMPANY_A1,
+        resolve(DATABASE_PKG_DIR, 'prisma/migrations'),
+        readFileSync(INIT_ROLES_SQL_PATH, 'utf8'),
+      );
+    });
+
+    it('rejects unbound company mutations and stale-snapshot isolation in the restricted runtime', async () => {
+      const account = await seedMappedTestAccount('P09-SCOPE-AND-ISOLATION', false);
+      const client = await getRuntimePool().connect();
+      try {
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+        await setLocalCompanyScope(client, TENANT_A, COMPANY_A1, USERS.CTRL_A1.userId);
+        await expect(
+          client.query('UPDATE accounting.accounts SET is_posting_account=false WHERE id=$1', [
+            account,
+          ]),
+        ).rejects.toMatchObject({
+          code: '25000',
+          message: expect.stringContaining('READ COMMITTED'),
+        });
+        await client.query('ROLLBACK');
+
+        await client.query('BEGIN');
+        await client.query(
+          "SELECT set_config('app.current_tenant_id',$1,true), set_config('app.current_scope_level','tenant',true)",
+          [TENANT_A],
+        );
+        await expect(
+          client.query('UPDATE accounting.accounts SET is_posting_account=false WHERE id=$1', [
+            account,
+          ]),
+        ).rejects.toMatchObject({
+          code: '42501',
+          message: expect.stringContaining('explicit tenant and company scope'),
+        });
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+    });
+
+    it('aborts Migration 09 on inconsistent Phase 04A data as the restricted migrator without repairing or weakening RLS', async () => {
+      if (!container) throw new Error('PostgreSQL test container was not started');
+      const base = new URL(container.getConnectionUri());
+      const create = await container.exec([
+        'createdb',
+        '-U',
+        'postgres',
+        'travel_erp_phase04a_dirty',
+      ]);
+      expect(create.exitCode).toBe(0);
+      base.pathname = '/travel_erp_phase04a_dirty';
+      const options = {
+        environment: 'test' as const,
+        maxConnections: 1,
+        connectTimeoutMs: 5_000,
+        applicationName: 'phase04a-dirty-replay',
+      };
+      const admin = createManagedPgPool({ ...options, connectionString: base.href });
+      const migratorUrl = buildRoleConnectionUrl(
+        base.href,
+        'erp_migrator',
+        'local_dev_migrator_only',
+      );
+      const migrate = createManagedPgPool({ ...options, connectionString: migratorUrl });
+      const runtime = createManagedPgPool({
+        ...options,
+        connectionString: buildRoleConnectionUrl(
+          base.href,
+          'erp_app_runtime',
+          'local_dev_runtime_only',
+        ),
+      });
+      try {
+        await admin.query(readFileSync(INIT_ROLES_SQL_PATH, 'utf8'));
+        const migrationsPath = resolve(DATABASE_PKG_DIR, 'prisma/migrations');
+        const migrations = readdirSync(migrationsPath, { withFileTypes: true })
+          .filter((item) => item.isDirectory())
+          .map((item) => item.name)
+          .sort();
+        const prior = migrations.slice(0, -1);
+        expect(prior).toHaveLength(8);
+        for (const directory of prior) {
+          await migrate.query(
+            readFileSync(resolve(migrationsPath, directory, 'migration.sql'), 'utf8'),
+          );
+        }
+        await seedDevelopmentDatabase(migratorUrl, 'test');
+        const account = randomUUID();
+        const config = await runtime.connect();
+        try {
+          await beginConfigurationTransaction(config);
+          await config.query(
+            `INSERT INTO accounting.accounts (
+              id, tenant_id, company_id, code, name, classification, reporting_subcategory,
+              normal_balance, is_posting_account, status, updated_at
+            ) VALUES ($1,$2,$3,'P09-DIRTY','Synthetic dirty migration fixture','asset','current_asset',
+              'debit',true,'active',now())`,
+            [account, TENANT_A, COMPANY_A1],
+          );
+          await insertPostingMapping(config, account, 'p09_dirty');
+          await config.query(
+            'UPDATE accounting.accounts SET is_posting_account=false WHERE id=$1',
+            [account],
+          );
+          await config.query('COMMIT');
+        } finally {
+          await config.query('ROLLBACK');
+          config.release();
+        }
+
+        const newMigration = migrations.at(-1);
+        if (!newMigration) throw new Error('Migration 09 was not found');
+        const deploy = await migrate.connect();
+        try {
+          await expect(
+            deploy.query(
+              readFileSync(resolve(migrationsPath, newMigration, 'migration.sql'), 'utf8'),
+            ),
+          ).rejects.toMatchObject({
+            code: '23514',
+            message: expect.stringContaining('pre-existing invalid active account mappings'),
+          });
+          await deploy.query('ROLLBACK');
+          expect(
+            (
+              await deploy.query(
+                "SELECT policyname FROM pg_policies WHERE policyname='migration_09_validate'",
+              )
+            ).rows,
+          ).toHaveLength(0);
+          expect(
+            (
+              await deploy.query(
+                "SELECT tgname FROM pg_trigger WHERE tgname='trg_accounts_lock_company_coa'",
+              )
+            ).rows,
+          ).toHaveLength(0);
+        } finally {
+          await deploy.query('ROLLBACK');
+          deploy.release();
+        }
+        const invalidRow = await admin.query(
+          `SELECT a.relrowsecurity, a.relforcerowsecurity, x.is_posting_account, m.status
+            FROM pg_class a CROSS JOIN accounting.accounts x
+            JOIN accounting.posting_account_mappings m ON m.account_id=x.id
+            WHERE a.oid='accounting.accounts'::regclass AND x.id=$1`,
+          [account],
+        );
+        expect(invalidRow.rows).toEqual([
+          {
+            relrowsecurity: true,
+            relforcerowsecurity: true,
+            is_posting_account: false,
+            status: 'active',
+          },
+        ]);
+      } finally {
+        await Promise.all([admin.end(), migrate.end(), runtime.end()]);
       }
     });
   },

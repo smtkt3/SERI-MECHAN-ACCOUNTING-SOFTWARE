@@ -16,8 +16,10 @@ import {
   toIsoDateString,
   validateSubcategoryForClassification,
 } from '../../shared/domain/accounting-policies';
+import { lockCompanyAccounting } from '../../shared/infrastructure/company-accounting-lock';
 import {
   FinancialConfigAuditWriter,
+  mappedAccountEligibilityConflict,
   rethrowAccountingDbError,
 } from '../../shared/infrastructure/financial-config-audit.writer';
 import type { ChartOfAccountsRepositoryPort } from '../application/chart-of-accounts.port';
@@ -285,6 +287,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
   ): Promise<AccountDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockCompanyAccounting(tx, ctx, 'accounting_coa');
         const existing = await tx.account.findFirst({
           where: { tenantId: ctx.tenantId, companyId: ctx.companyId, id: accountId },
         });
@@ -322,6 +325,44 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
 
         const nextIsPosting = input.isPostingAccount ?? existing.isPostingAccount;
         const nextIsControl = input.isControlAccount ?? existing.isControlAccount;
+        const nextStatus = input.status ?? existing.status;
+        const nextEffectiveTo =
+          input.effectiveTo === undefined
+            ? existing.effectiveTo
+            : input.effectiveTo
+              ? new Date(`${input.effectiveTo}T00:00:00Z`)
+              : null;
+        const losesPostingEligibility = nextStatus !== 'active' || !nextIsPosting;
+        const activeMappings = {
+          tenantId: ctx.tenantId,
+          companyId: ctx.companyId,
+          accountId,
+          status: 'active' as const,
+        };
+        if (
+          (losesPostingEligibility || !nextIsControl) &&
+          (await tx.controlAccountMapping.findFirst({
+            where: activeMappings,
+            select: { id: true },
+          }))
+        ) {
+          throw mappedAccountEligibilityConflict();
+        }
+        if (
+          (losesPostingEligibility || nextEffectiveTo) &&
+          (await tx.postingAccountMapping.findFirst({
+            where: {
+              ...activeMappings,
+              ...(!losesPostingEligibility && nextEffectiveTo
+                ? { effectiveFrom: { gt: nextEffectiveTo } }
+                : {}),
+            },
+            select: { id: true },
+          }))
+        ) {
+          throw mappedAccountEligibilityConflict();
+        }
+
         if (nextIsControl && !nextIsPosting) {
           throw new DomainRuleViolationError({
             statusCode: 422,
@@ -357,19 +398,14 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
               input.externalAccountRef !== undefined
                 ? input.externalAccountRef
                 : existing.externalAccountRef,
-            status: input.status ?? existing.status,
+            status: nextStatus,
             effectiveFrom:
               input.effectiveFrom !== undefined
                 ? input.effectiveFrom
                   ? new Date(`${input.effectiveFrom}T00:00:00Z`)
                   : null
                 : existing.effectiveFrom,
-            effectiveTo:
-              input.effectiveTo !== undefined
-                ? input.effectiveTo
-                  ? new Date(`${input.effectiveTo}T00:00:00Z`)
-                  : null
-                : existing.effectiveTo,
+            effectiveTo: nextEffectiveTo,
             version: { increment: 1 },
           },
         });
@@ -417,6 +453,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
   ): Promise<AccountDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockCompanyAccounting(tx, ctx, 'accounting_coa');
         const existing = await tx.account.findFirst({
           where: { tenantId: ctx.tenantId, companyId: ctx.companyId, id: accountId },
         });

@@ -1,4 +1,3 @@
-import { execSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -11,9 +10,10 @@ import {
   withTenantTransaction,
   type PrismaClient,
 } from '@erp/database';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDisposablePostgres } from './disposable-postgres';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -24,15 +24,6 @@ const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const TENANT_B = '22222222-2222-4222-8222-222222222222';
 const COMPANY_A = '33333333-3333-4333-8333-333333333333';
 const ACTOR_A = '44444444-4444-4444-8444-444444444444';
-
-function isDockerAvailable(): boolean {
-  try {
-    execSync('docker info', { stdio: 'ignore', timeout: 5_000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function buildRoleConnectionUrl(
   baseConnectionUrl: string,
@@ -45,11 +36,9 @@ function buildRoleConnectionUrl(
   return parsed.toString();
 }
 
-const explicitTestDbUrl = process.env.TEST_DATABASE_URL;
-const canRunRealPostgres = Boolean(explicitTestDbUrl) || isDockerAvailable();
-
-describe.runIf(canRunRealPostgres)(
+describe(
   'Real PostgreSQL 17 Foundation, Role Security, RLS Isolation & Unified Prisma+SQL Integration',
+  { concurrent: false },
   () => {
     let container: StartedPostgreSqlContainer | null = null;
     let migratorPool: Pool | null = null;
@@ -83,15 +72,8 @@ describe.runIf(canRunRealPostgres)(
     };
 
     beforeAll(async () => {
-      let adminUrl = explicitTestDbUrl;
-      if (!adminUrl) {
-        container = await new PostgreSqlContainer('postgres:17-alpine')
-          .withDatabase('travel_erp_test')
-          .withUsername('postgres')
-          .withPassword('local_test_admin_only')
-          .start();
-        adminUrl = container.getConnectionUri();
-      }
+      container = await startDisposablePostgres('travel_erp_test');
+      const adminUrl = container.getConnectionUri();
 
       const adminPool = createManagedPgPool({
         connectionString: adminUrl,

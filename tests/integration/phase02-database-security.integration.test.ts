@@ -15,9 +15,10 @@ import {
   withTenantTransaction,
   type PrismaClient,
 } from '@erp/database';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDisposablePostgres } from './disposable-postgres';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -32,15 +33,6 @@ const BRANCH_A1_1 = SYNTHETIC_DEV_TENANTS.ALPHA.companies[0].branches[0].id;
 const BRANCH_A2_1 = SYNTHETIC_DEV_TENANTS.ALPHA.companies[1].branches[0].id;
 const BRANCH_B1_1 = SYNTHETIC_DEV_TENANTS.BETA.companies[0].branches[0].id;
 const ACTOR_SYSTEM_TEST = '01937000-0000-7000-8099-000000000001';
-
-function isDockerAvailable(): boolean {
-  try {
-    execSync('docker info', { stdio: 'ignore', timeout: 5_000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function buildRoleConnectionUrl(
   baseConnectionUrl: string,
@@ -65,10 +57,9 @@ function runPrismaCommand(args: string, directDatabaseUrl: string): string {
   });
 }
 
-const canRunRealPostgres = isDockerAvailable();
-
-describe.runIf(canRunRealPostgres)(
+describe(
   'Phase 02 Real PostgreSQL 17 Migrations, Restricted Roles, RLS, Constraints & Prisma Model Atomicity',
+  { concurrent: false },
   () => {
     let container: StartedPostgreSqlContainer | null = null;
     let adminPool: Pool | null = null;
@@ -118,11 +109,7 @@ describe.runIf(canRunRealPostgres)(
     };
 
     beforeAll(async () => {
-      container = await new PostgreSqlContainer('postgres:17-alpine')
-        .withDatabase('travel_erp_phase02_test')
-        .withUsername('postgres')
-        .withPassword('local_test_admin_only')
-        .start();
+      container = await startDisposablePostgres('travel_erp_phase02_test');
 
       const adminUrl = container.getConnectionUri();
       adminPool = createManagedPgPool({

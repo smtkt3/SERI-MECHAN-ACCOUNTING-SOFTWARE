@@ -18,6 +18,7 @@ import {
   validateAccountingPeriodTransition,
   validateFinancialYearTransition,
 } from '../../shared/domain/accounting-policies';
+import { lockCompanyAccounting } from '../../shared/infrastructure/company-accounting-lock';
 import {
   FinancialConfigAuditWriter,
   rethrowAccountingDbError,
@@ -128,6 +129,7 @@ export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryP
   ): Promise<FinancialYearDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockCompanyAccounting(tx, ctx, 'accounting_calendar');
         const created = await tx.financialYear.create({
           data: {
             tenantId: ctx.tenantId,
@@ -175,6 +177,7 @@ export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryP
   ): Promise<FinancialYearDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockCompanyAccounting(tx, ctx, 'accounting_calendar');
         const existing = await tx.financialYear.findFirst({
           where: { tenantId: ctx.tenantId, companyId: ctx.companyId, id: financialYearId },
         });
@@ -267,7 +270,8 @@ export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryP
   ): Promise<{ readonly generated: boolean; readonly items: readonly AccountingPeriodDto[] }> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
-        // Lock parent financial year row (`FOR UPDATE`) so concurrent period generation is 100% idempotent
+        await lockCompanyAccounting(tx, ctx, 'accounting_calendar');
+        // Lock the parent after acquiring the calendar lock.
         await tx.$executeRaw(
           Prisma.sql`SELECT id FROM accounting.financial_years WHERE tenant_id = ${ctx.tenantId}::uuid AND company_id = ${ctx.companyId}::uuid AND id = ${financialYearId}::uuid FOR UPDATE`,
         );
@@ -354,7 +358,8 @@ export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryP
   ): Promise<AccountingPeriodDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
-        // Row lock target period (`FOR UPDATE`) to match Phase 05 close-vs-post lock semantics
+        await lockCompanyAccounting(tx, ctx, 'accounting_calendar');
+        // Take the period row lock after obtaining exclusive access to the calendar.
         await tx.$executeRaw(
           Prisma.sql`SELECT id FROM accounting.accounting_periods WHERE tenant_id = ${ctx.tenantId}::uuid AND company_id = ${ctx.companyId}::uuid AND id = ${periodId}::uuid FOR UPDATE`,
         );

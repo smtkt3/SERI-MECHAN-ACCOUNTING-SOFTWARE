@@ -7,6 +7,8 @@
 
 ---
 
+> **Final Phase 04A amendment:** Migration 09 supplies active mapping eligibility checks in both directions and takes company calendar/COA locks before runtime row writes. The [locking contract](./phase-05-accounting-engine-contract.md#2-calendar-policy-and-coa-lock-order) governs the current order.
+
 ## 1. Single Source of Truth & Multi-Company Financial Governance
 
 Every legal company under a tenant (`Platform -> Tenant -> Legal Company -> Branch / Department`) owns completely isolated accounting master data:
@@ -118,7 +120,7 @@ stateDiagram-v2
 
 ## 3. Exact Financial Mathematics (`@erp/financial-math`), Currencies & Historical FX
 
-- **Isolated Decimal Engine:** `packages/financial-math` creates an isolated `Decimal.clone({ precision: 34, toExpNeg: -30, toExpPos: 30 })` constructor so global `Decimal` configuration can never be mutated by third-party dependencies.
+- **Isolated Decimal Engine:** `packages/financial-math` creates an isolated `Decimal.clone` constructor with `FINANCIAL_WORKING_PRECISION` set to 80 so global `Decimal` configuration can never be mutated by third-party dependencies.
 - **Precision Profiles Aligned with PostgreSQL `NUMERIC(p,s)`:**
   - `MONEY`: `NUMERIC(20, 4)`
   - `UNIT_PRICE`: `NUMERIC(20, 6)`

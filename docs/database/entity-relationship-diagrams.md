@@ -17,7 +17,7 @@ flowchart TD
   Outbox --> Worker["NestJS Worker + BullMQ + Redis (Async & CPU Jobs)"]
   API --> Auth["Supabase Auth JWKS (ES256/RS256)"]
   API --> Storage["Supabase Private Storage (Signed URLs + SHA-256)"]
-  API --> Pooler["Supavisor Transaction Pooler :6543 (erp_app_runtime / NOBYPASSRLS)"]
+  API --> Pooler["Supavisor Session Pooler :5432 (erp_app_runtime / NOBYPASSRLS)"]
   Worker --> Pooler
   Migrate["Prisma 7 Migrate CLI (erp_migrator / Direct or Session :5432)"] --> PG["Single Physical Supabase PostgreSQL 17 Database"]
   Pooler --> PG

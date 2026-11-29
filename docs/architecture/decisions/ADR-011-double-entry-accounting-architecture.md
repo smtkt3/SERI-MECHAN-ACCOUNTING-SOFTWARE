@@ -9,7 +9,7 @@ In a travel accounting ERP, financial entries originate from 20+ operational wor
 
 ## Decision
 
-1. Route **every** GL posting across the entire ERP through one **Central Accounting Engine** (Module 07 + `packages/accounting-engine`, implemented in Phase 02).
+1. Route **every** GL posting across the entire ERP through one **Central Accounting Engine** (Module 07 + `packages/accounting-engine`, scheduled for Phase 05 under the approved roadmap).
 2. Enforce all posting invariants inside one atomic PostgreSQL transaction:
    - `SUM(base_debit) === SUM(base_credit)` and positive total.
    - Transactional lock/check on open `accounting_periods` row.

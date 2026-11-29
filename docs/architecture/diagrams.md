@@ -26,7 +26,7 @@ flowchart TD
 
     subgraph CorePlatform["Enterprise Travel Accounting ERP Backend"]
         API["NestJS 12 + Fastify 5 Modular Monolith API"]
-        Engine["Central Double-Entry Accounting Engine (Phase 02)"]
+        Engine["Central Double-Entry Accounting Engine (Phase 05)"]
         Outbox["PostgreSQL Transactional Outbox"]
         Worker["Independent NestJS Background Worker + Worker Threads"]
     end

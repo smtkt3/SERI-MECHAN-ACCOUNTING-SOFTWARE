@@ -10,7 +10,7 @@ Supabase exposes three distinct PostgreSQL connection modes (`Supavisor Transact
 ## Decision
 
 1. **Dual-URL & Role Separation:**
-   - `DATABASE_URL` — Runtime `apps/api` and `apps/worker` via Supavisor Transaction Pooler (`:6543`, `?pgbouncer=true` recommended unless Supavisor `named_prepared_statements` is explicitly enabled) using `erp_app_runtime` (`NOSUPERUSER NOBYPASSRLS`).
+   - `DATABASE_URL` — Runtime `apps/api` and `apps/worker` via Supavisor Session Pooler (`:5432`) or Direct (`:5432`), with transaction pooling (`:6543`) deferred to a verified scale-out configuration using `erp_app_runtime` (`NOSUPERUSER NOBYPASSRLS`).
    - `DIRECT_DATABASE_URL` — Prisma Migrate CLI (`packages/database/prisma.config.ts`) via Direct or Session Pooler (`:5432`, **strictly rejecting `:6543`**) using `erp_migrator`.
 2. **Strict Non-Local TLS Verification:** Reject `sslmode=disable|no-verify` and enforce `ssl: { rejectUnauthorized: true }` for **all non-local databases** regardless of `NODE_ENV`. Allowlist only explicit local/disposable hosts (`localhost`, `127.0.0.1`, `::1`, `postgres`, `postgres-test`).
 3. **Workload-Specific Timeout Budgets (`DATABASE_TIMEOUT_POLICIES`):** Enforce connect, statement, query, and idle timeouts tailored to API (`15s` statement), readiness (`3s`), worker (`120s`), and async reporting (`300s`).

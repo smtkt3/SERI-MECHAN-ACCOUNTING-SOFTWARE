@@ -4,6 +4,7 @@ import { DomainRuleViolationError } from '../../../../common/errors/domain.excep
 import { DatabaseLifecycleService } from '../../../../core/database/database-lifecycle.service';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 import { toIsoDateString } from '../../shared/domain/accounting-policies';
+import { lockCompanyAccounting } from '../../shared/infrastructure/company-accounting-lock';
 import {
   FinancialConfigAuditWriter,
   rethrowAccountingDbError,
@@ -78,6 +79,7 @@ export class PrismaPostingConfigurationRepository implements PostingConfiguratio
   ): Promise<readonly PostingAccountMappingDto[]> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockCompanyAccounting(tx, ctx, 'accounting_coa');
         const results: PostingAccountMappingDto[] = [];
 
         for (const item of input.mappings) {
@@ -163,6 +165,11 @@ export class PrismaPostingConfigurationRepository implements PostingConfiguratio
                   mappingRole: existing.mappingRole,
                   accountId: existing.accountId,
                   status: existing.status,
+                  isMandatory: existing.isMandatory,
+                  effectiveFrom: existing.effectiveFrom
+                    ? toIsoDateString(existing.effectiveFrom)
+                    : null,
+                  version: existing.version,
                 }
               : null,
             newValues: {
@@ -171,6 +178,9 @@ export class PrismaPostingConfigurationRepository implements PostingConfiguratio
               accountId: saved.accountId,
               accountCode: saved.account.code,
               status: saved.status,
+              isMandatory: saved.isMandatory,
+              effectiveFrom: saved.effectiveFrom ? toIsoDateString(saved.effectiveFrom) : null,
+              version: saved.version,
             },
             reason: input.reason,
             correlationId: ctx.correlationId,

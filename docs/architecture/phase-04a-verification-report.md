@@ -9,6 +9,8 @@
 
 ---
 
+> **Historical checkpoint:** This report records the Migration 08 stage. The [final Phase 04A report](./codex-phase-04a-final-remediation-report.md) and revised hosted runbook govern current migration, locking and recovery procedures.
+
 ## 1. Executive Summary
 
 An independent, deep financial-systems audit of the locally completed Phase 04 implementation uncovered **10 genuine material defects** (**7 HIGH**, **3 MEDIUM**, **0 CRITICAL**) spanning intermediate decimal truncation on max-precision operands, PostgreSQL `READ COMMITTED` multi-connection write-skew races (fiscal calendar boundary shrinking vs period creation; COA account deactivation vs active control/posting mapping creation), stale descendant `hierarchy_depth` after COA subtree reparenting, SQL-bypassable policy/FX approval metadata and company financial anchors (`base_currency`/`timezone`), silent draft `policyPayload` persistence drop, idempotency payload-mismatch silent replay on template application, unbound CSV dry-run/confirm payloads, missing `exchangeRateId`/`policyVersion` traceability on FX conversion, 32-bit advisory lock key collision risk, audit `TRUNCATE` defense-in-depth, and inaccurate starter-template counts in Phase 04 documentation.

@@ -17,10 +17,11 @@ import {
   SYNTHETIC_DEV_USERS,
   type PrismaClient,
 } from '@erp/database';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDisposablePostgres } from './disposable-postgres';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -39,15 +40,6 @@ const SYSTEM_ROLE_TENANT_ADMIN = '01937000-0000-7200-8000-000000000002';
 
 const TEST_ISSUER = 'https://local-p3a-idp.invalid/auth/v1';
 const TEST_AUDIENCE = 'authenticated';
-
-function isDockerAvailable(): boolean {
-  try {
-    execSync('docker info', { stdio: 'ignore', timeout: 5_000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function buildRoleConnectionUrl(base: string, username: string, password: string): string {
   const parsed = new URL(base);
@@ -72,10 +64,9 @@ interface MockSupabaseAdminUser {
   banned_until?: string | null;
 }
 
-const canRunSuite = isDockerAvailable();
-
-describe.runIf(canRunSuite)(
+describe(
   'Phase 03A Local Identity, Invitation, Cross-Scope, Concurrency & 15-Table RLS Security Remediations (Sections 6–10)',
+  { concurrent: false },
   () => {
     let container: StartedPostgreSqlContainer | null = null;
     let mockAuthServer: Server | null = null;
@@ -203,11 +194,7 @@ describe.runIf(canRunSuite)(
       const mockBaseUrl = `http://127.0.0.1:${String(authAddr.port)}`;
       const jwksUrl = `${mockBaseUrl}/auth/v1/.well-known/jwks.json`;
 
-      container = await new PostgreSqlContainer('postgres:17-alpine')
-        .withDatabase('travel_erp_phase03a_sec')
-        .withUsername('postgres')
-        .withPassword('local_test_admin_only')
-        .start();
+      container = await startDisposablePostgres('travel_erp_phase03a_sec');
 
       const adminUrl = container.getConnectionUri();
       const adminPool = createManagedPgPool({

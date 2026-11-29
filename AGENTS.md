@@ -22,6 +22,7 @@ Before proposing or modifying any code, schema, dependency, or infrastructure fi
 3. Check `docs/architecture/module-boundaries.md` before adding or cross-importing modules.
 4. Inspect existing packages (`packages/config`, `packages/contracts`, `packages/database`, `packages/financial-math`, `packages/observability`, `packages/permissions`) and services to avoid duplicating existing code.
 5. Never alter approved architecture, technology choices, or financial invariants without first creating and obtaining approval for a new ADR.
+6. For account, mapping or calendar writes, follow the [verified company lock order](docs/accounting/phase-05-accounting-engine-contract.md#2-calendar-policy-and-coa-lock-order).
 
 ---
 

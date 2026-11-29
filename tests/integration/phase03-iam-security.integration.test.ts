@@ -17,9 +17,10 @@ import {
   SYNTHETIC_DEV_USERS,
   type PrismaClient,
 } from '@erp/database';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDisposablePostgres } from './disposable-postgres';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -38,15 +39,6 @@ const SYSTEM_ROLE_PLATFORM_SUPER_ADMIN = '01937000-0000-7200-8000-000000000001';
 const SYSTEM_ROLE_TENANT_ADMIN = '01937000-0000-7200-8000-000000000002';
 const SYSTEM_ROLE_COMPANY_ADMIN = '01937000-0000-7200-8000-000000000003';
 const SYSTEM_ROLE_CASHIER = '01937000-0000-7200-8000-000000000009';
-
-function isDockerAvailable(): boolean {
-  try {
-    execSync('docker info', { stdio: 'ignore', timeout: 5_000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function buildRoleConnectionUrl(base: string, username: string, password: string): string {
   const parsed = new URL(base);
@@ -68,10 +60,9 @@ function sha256Hex(raw: string): string {
   return createHash('sha256').update(raw, 'utf8').digest('hex');
 }
 
-const canRunRealPostgres = isDockerAvailable();
-
-describe.runIf(canRunRealPostgres)(
+describe(
   'Phase 03 Real PostgreSQL 17 IAM Security, Hardened RLS, Privilege Isolation & Concurrency (Section 31)',
+  { concurrent: false },
   () => {
     let container: StartedPostgreSqlContainer | null = null;
     let adminPool: Pool | null = null;
@@ -98,11 +89,7 @@ describe.runIf(canRunRealPostgres)(
     };
 
     beforeAll(async () => {
-      container = await new PostgreSqlContainer('postgres:17-alpine')
-        .withDatabase('travel_erp_phase03_iam_test')
-        .withUsername('postgres')
-        .withPassword('local_test_admin_only')
-        .start();
+      container = await startDisposablePostgres('travel_erp_phase03_iam_test');
 
       const adminUrl = container.getConnectionUri();
       adminPool = createManagedPgPool({

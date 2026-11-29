@@ -4,6 +4,7 @@ import { DomainRuleViolationError } from '../../../../common/errors/domain.excep
 import { DatabaseLifecycleService } from '../../../../core/database/database-lifecycle.service';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 import { validateControlAccountClassification } from '../../shared/domain/accounting-policies';
+import { lockCompanyAccounting } from '../../shared/infrastructure/company-accounting-lock';
 import {
   FinancialConfigAuditWriter,
   rethrowAccountingDbError,
@@ -79,6 +80,7 @@ export class PrismaControlAccountsRepository implements ControlAccountsRepositor
   ): Promise<readonly ControlAccountMappingDto[]> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockCompanyAccounting(tx, ctx, 'accounting_coa');
         const results: ControlAccountMappingDto[] = [];
 
         for (const item of input.mappings) {
@@ -89,6 +91,7 @@ export class PrismaControlAccountsRepository implements ControlAccountsRepositor
               code: true,
               name: true,
               classification: true,
+              isControlAccount: true,
               isPostingAccount: true,
               status: true,
             },
@@ -142,6 +145,14 @@ export class PrismaControlAccountsRepository implements ControlAccountsRepositor
             },
           });
 
+          // The mapping requires the flag at write time. Both changes share the audit transaction.
+          if (item.status === 'active' && !account.isControlAccount) {
+            await tx.account.update({
+              where: { id: account.id },
+              data: { isControlAccount: true, version: { increment: 1 } },
+            });
+          }
+
           const saved = existing
             ? await tx.controlAccountMapping.update({
                 where: { id: existing.id },
@@ -166,14 +177,6 @@ export class PrismaControlAccountsRepository implements ControlAccountsRepositor
                 include: { account: { select: { code: true, name: true, classification: true } } },
               });
 
-          // Mark target account as a control account when mapped actively
-          if (item.status === 'active') {
-            await tx.account.update({
-              where: { id: account.id },
-              data: { isControlAccount: true },
-            });
-          }
-
           await this.auditWriter.recordInTransaction(tx, {
             tenantId: ctx.tenantId,
             companyId: ctx.companyId,
@@ -188,6 +191,7 @@ export class PrismaControlAccountsRepository implements ControlAccountsRepositor
                   scopeQualifier: existing.scopeQualifier,
                   accountId: existing.accountId,
                   status: existing.status,
+                  version: existing.version,
                 }
               : null,
             newValues: {
@@ -196,6 +200,7 @@ export class PrismaControlAccountsRepository implements ControlAccountsRepositor
               accountId: saved.accountId,
               accountCode: saved.account.code,
               status: saved.status,
+              version: saved.version,
             },
             reason: input.reason,
             correlationId: ctx.correlationId,

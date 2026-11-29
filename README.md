@@ -88,8 +88,16 @@ pnpm typecheck:root    # TypeScript 6.0 strict mode across root tests
 pnpm lint              # ESLint 10 strict type-checked rules
 pnpm format:check      # Prettier formatting verification
 pnpm test              # Unit tests, Fastify API smoke tests & TypeScript AST architecture tests
-pnpm test:integration  # Real PostgreSQL integration tests (requires Docker or TEST_DATABASE_URL)
+pnpm test:integration  # Real PostgreSQL integration tests (requires local Docker)
 pnpm audit --prod      # Production dependency advisory audit
+```
+
+Integration tests provision fresh local PostgreSQL containers. On Windows, if Docker Desktop is running but `docker` is absent from PATH, add its installed `resources\bin` directory to the current shell. For the per-user installation:
+
+```powershell
+$env:Path = "$(Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin');$env:Path"
+docker version
+pnpm test:integration
 ```
 
 ---

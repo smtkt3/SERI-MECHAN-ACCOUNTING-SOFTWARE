@@ -20,6 +20,18 @@
       ],
       "outputs": []
     },
+    "@erp/database#typecheck": {
+      "dependsOn": ["build"],
+      "inputs": [
+        "src/**",
+        "!src/generated/**",
+        "prisma/**",
+        "tests/**",
+        "tsconfig*.json",
+        "package.json"
+      ],
+      "outputs": []
+    },
     "test": {
       "dependsOn": ["^build"],
       "inputs": ["src/**", "tests/**", "vitest*.config.*", "tsconfig*.json", "package.json"],

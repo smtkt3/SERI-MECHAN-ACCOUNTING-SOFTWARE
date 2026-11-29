@@ -28,10 +28,11 @@ import {
   SYNTHETIC_DEV_USERS,
   type PrismaClient,
 } from '@erp/database';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDisposablePostgres } from './disposable-postgres';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -94,15 +95,6 @@ const PHASE04_USERS = {
 const TEST_ISSUER = 'https://local-phase04-idp.invalid/auth/v1';
 const TEST_AUDIENCE = 'authenticated';
 
-function isDockerAvailable(): boolean {
-  try {
-    execSync('docker info', { stdio: 'ignore', timeout: 5_000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function buildRoleConnectionUrl(base: string, username: string, password: string): string {
   const parsed = new URL(base);
   parsed.username = username;
@@ -119,10 +111,9 @@ function runPrismaCommand(args: string, directDatabaseUrl: string): string {
   });
 }
 
-const canRun = isDockerAvailable();
-
-describe.runIf(canRun)(
+describe(
   'Phase 04 Real PostgreSQL 17 + Fastify 5 E2E Financial Configuration, Fiscal Calendar & COA Suite (Section 31)',
+  { concurrent: false },
   () => {
     let container: StartedPostgreSqlContainer | null = null;
     let jwksServer: Server | null = null;
@@ -204,11 +195,7 @@ describe.runIf(canRun)(
       const jwksAddr = jwksServer.address() as AddressInfo;
       const jwksUrl = `http://127.0.0.1:${String(jwksAddr.port)}/auth/v1/.well-known/jwks.json`;
 
-      container = await new PostgreSqlContainer('postgres:17-alpine')
-        .withDatabase('travel_erp_phase04_e2e')
-        .withUsername('postgres')
-        .withPassword('local_test_admin_only')
-        .start();
+      container = await startDisposablePostgres('travel_erp_phase04_e2e');
 
       const adminUrl = container.getConnectionUri();
       const adminPool = createManagedPgPool({

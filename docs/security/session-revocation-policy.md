@@ -44,7 +44,7 @@ In a stateless JWT architecture backed by Supabase Auth (`ES256`/`RS256` JWKS) a
 Phase 03A closed concurrent permission-revocation races for administrative operations using `SELECT id FROM platform.tenants WHERE id = $1::uuid FOR UPDATE` followed by live post-lock actor re-verification. Future financial modules MUST enforce the same pattern:
 
 1. **Journal Posting, Period Locking & Reversals (Phases 04–06):**
-   - Lock the target `accounting.fiscal_periods` row (`FOR SHARE` when posting; `FOR UPDATE` when locking/closing) inside the single `executeUnifiedPrismaTenantTransaction` boundary.
+   - Acquire the company calendar advisory lock first, then lock the target `accounting.accounting_periods` row (`FOR SHARE` when posting; `FOR UPDATE` when locking/closing) inside the single `executeUnifiedPrismaTenantTransaction` boundary.
    - Re-verify inside the transaction (prior to writing posted ledger lines) that the actor still holds active `accounting.journal.post` / `accounting.journal.reverse` permission in `(tenant_id, company_id)`, is NOT the same user who prepared the journal when maker-checker SoD applies (`maker_user_id <> approver_user_id`), and holds verified `aal2` where required.
 2. **Payment Approval, Bank Release, Payroll Release & BSP Remittance (Phases 09–11):**
    - Lock the target payment voucher / payroll run / BSP remittance batch (`SELECT ... FOR UPDATE`) inside the transaction.

@@ -23,7 +23,7 @@ JavaScript IEEE-754 `number` arithmetic (`+`, `-`, `*`, `/`, `parseFloat`, `Numb
 
 ### 1.2 Rounding Boundaries (Pending Accountant Confirmation — POL-04)
 
-- **Intermediate Calculations:** NEVER round intermediate products (e.g., `quantity * unit_price * fx_rate * tax_rate`) prematurely to 2 decimal places. Compute at full `Decimal.js` precision (`precision: 34`).
+- **Intermediate Calculations:** NEVER round intermediate products (e.g., `quantity * unit_price * fx_rate * tax_rate`) prematurely to 2 decimal places. Compute at the isolated `FINANCIAL_WORKING_PRECISION` of 80 significant digits.
 - **Approved Rounding Boundaries:** Round ONLY at explicit accounting boundaries:
   1. Document line net/tax totals according to currency minor units (MYR = 2 decimal places).
   2. Base-currency journal line translation (`base_amount = round(txn_amount * fx_rate, base_currency_scale)`), allocating any single-cent multi-line FX rounding residual to an approved FX rounding difference account rather than allowing an unbalanced journal.

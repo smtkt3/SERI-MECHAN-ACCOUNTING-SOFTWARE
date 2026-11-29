@@ -6,6 +6,8 @@
 
 ---
 
+> **Historical checkpoint:** This report predates Phase 04A. Current precision, test and deployment guidance is in the [development status](./current-development-status.md).
+
 ## 1. Executive Summary
 
 Phase 04 establishes the complete financial configuration, policy governance, fiscal calendar, ISO 4217 currency registry, historical foreign-exchange rate management, exact decimal mathematics (`@erp/financial-math`), hierarchical Chart of Accounts, illustrative Malaysian travel agency COA starter template, provider-neutral CSV import/export, control-account bindings, Phase 05+ posting configuration registry, document numbering policies, analytical financial dimensions, and append-only financial configuration audit trail across the approved **Node.js `24.18.0` / TypeScript `6.0.3` / NestJS `12.x` / Fastify `5.x` / Prisma `7.10.1` / PostgreSQL `17` / Decimal.js `10.6.0`** stack.

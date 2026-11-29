@@ -16,7 +16,7 @@
 | [ADR-010](./ADR-010-monetary-precision-and-decimaljs.md)     | Monetary Precision, Decimal.js, PostgreSQL NUMERIC & String Contracts | Accepted | Zero IEEE-754 float math                                         |
 | [ADR-011](./ADR-011-double-entry-accounting-architecture.md) | Central Double-Entry Accounting Engine & Immutable Ledger             | Accepted | Single posting gateway for all 31 modules                        |
 | [ADR-012](./ADR-012-authentication-and-authorisation.md)     | Supabase Auth JWKS Verification & App-Managed RBAC/SoD                | Accepted | Single IdP; zero client-trust scope resolution                   |
-| [ADR-013](./ADR-013-database-connection-pooling.md)          | Supabase Supavisor Connection Pooling & Dual-URL Strategy             | Accepted | Transaction Pooler (6543) runtime vs Direct (5432) migrations    |
+| [ADR-013](./ADR-013-database-connection-pooling.md)          | Supabase Supavisor Connection Pooling & Dual-URL Strategy             | Accepted | Session or Direct (5432), separate runtime and migration roles   |
 | [ADR-014](./ADR-014-financial-audit-trail-architecture.md)   | Four-Stream Financial Audit Trail & Statutory Retention               | Accepted | Companies Act 2016 s245 & future tamper-evident archival         |
 | [ADR-015](./ADR-015-database-migration-strategy.md)          | Controlled Prisma Migrate Strategy & Migration Safety                 | Accepted | Single schema, separate credentials, no boot auto-migrate        |
 | [ADR-016](./ADR-016-transactional-outbox.md)                 | Transactional Outbox Pattern for Reliable Domain Events               | Accepted | Atomic ledger + outbox commit                                    |
