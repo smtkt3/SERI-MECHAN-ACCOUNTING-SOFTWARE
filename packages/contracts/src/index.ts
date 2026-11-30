@@ -11,3 +11,4 @@ export * from './organisation';
 export * from './pagination';
 export * from './problem-details';
 export * from './storage';
+export * from './ticketing';

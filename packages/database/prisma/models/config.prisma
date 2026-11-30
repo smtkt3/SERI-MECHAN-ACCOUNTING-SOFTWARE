@@ -179,6 +179,9 @@ model Currency {
   journalEntryBaseCurrencyRef JournalEntry[]            @relation("JournalEntry_baseCurrencyRef")
   journalLineCurrency         JournalLine[]             @relation("JournalLine_currency")
 
+  ticketReceiptPayments TicketReceiptPayment[]
+  ticketDocuments       TicketDocument[]
+
   @@index([status], map: "idx_currencies_status")
   @@map("currencies")
   @@schema("config")

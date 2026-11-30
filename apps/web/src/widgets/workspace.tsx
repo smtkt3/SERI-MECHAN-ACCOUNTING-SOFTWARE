@@ -16,6 +16,8 @@ import {
   Settings2,
   ShieldCheck,
   Table2,
+  Ticket,
+  Users,
   TestTube2,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
@@ -30,9 +32,25 @@ import { JournalEditor } from '@/features/journals/journal-editor';
 import { WorkflowDetail } from '@/features/journals/workflow-detail';
 import { PostedDetail } from '@/features/reports/posted-detail';
 import { Report } from '@/features/reports/report';
+import { TicketingWorkspace } from '@/features/ticketing/ticketing-workspace';
+import { TicketReports } from '@/features/ticketing/ticket-reports';
+import { TicketParties } from '@/features/ticketing/ticket-parties';
 
 const nav = [
   { path: '', title: 'Workspace', icon: LayoutDashboard },
+  { path: '/ticketing', title: 'Ticketing', icon: Ticket, permission: 'travel.ticketing.read' },
+  {
+    path: '/ticket-dashboard',
+    title: 'Ticketing dashboard',
+    icon: LayoutDashboard,
+    permission: 'travel.reporting.read',
+  },
+  {
+    path: '/ticket-parties',
+    title: 'Customers and suppliers',
+    icon: Users,
+    permission: 'travel.master.read',
+  },
   { path: '/journals', title: 'Journals', icon: FileText, permission: 'accounting.ledger.read' },
   {
     path: '/approvals',
@@ -315,6 +333,12 @@ function CompanyScreen({
       return <Report base={base} kind="account" />;
     case 'trial-balance':
       return <Report base={base} kind="trial-balance" />;
+    case 'ticketing':
+      return <TicketingWorkspace base={base} id={id} />;
+    case 'ticket-dashboard':
+      return <TicketReports base={base} id={id} />;
+    case 'ticket-parties':
+      return <TicketParties base={base} />;
     default:
       return (
         <Notice title="This accounting page is unavailable" tone="error">

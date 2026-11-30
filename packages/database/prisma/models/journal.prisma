@@ -19,6 +19,7 @@ model PostingAuthorization {
   workflowEvents                     JournalWorkflowEvent[]
   journalEntryAuthorization          JournalEntry?           @relation("JournalEntry_authorization")
   financialPostingEventAuthorization FinancialPostingEvent[] @relation("FinancialPostingEvent_authorization")
+  ticketDocuments                    TicketDocument[]
 
   @@unique([tenantId, companyId, id], map: "uq_posting_authorizations_scope_id")
   @@map("posting_authorizations")
@@ -73,6 +74,8 @@ model JournalEntry {
   outboxEventJournal           OutboxEvent?            @relation("OutboxEvent_journal")
   workflowReversalRequests     JournalWorkflow[]       @relation("JournalWorkflow_original")
   completedWorkflows           JournalWorkflow[]       @relation("JournalWorkflow_posted")
+
+  ticketDocuments TicketDocument?
 
   @@unique([tenantId, companyId, id], map: "uq_journal_entries_scope_id")
   @@unique([tenantId, companyId, journalNumber], map: "uq_journal_entries_number")

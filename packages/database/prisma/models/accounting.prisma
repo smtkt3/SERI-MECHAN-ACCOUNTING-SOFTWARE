@@ -240,6 +240,10 @@ model Account {
   postingMappings    PostingAccountMapping[]
   journalLineAccount JournalLine[]           @relation("JournalLine_account")
 
+  ticketOpenItems       TicketOpenItem[]
+  ticketingCashAccount  TicketingCashAccount?
+  ticketReceiptPayments TicketReceiptPayment[]
+
   @@unique([tenantId, companyId, id], map: "uq_accounts_tenant_company_id")
   @@unique([tenantId, companyId, code], map: "uq_accounts_company_code")
   @@index([tenantId, companyId, classification, status], map: "idx_accounts_company_class_status")

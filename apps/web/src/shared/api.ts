@@ -24,6 +24,7 @@ export class ApiError extends Error {
     readonly code: string,
     readonly correlation?: string,
     readonly issues?: z.output<typeof problem>['errors'],
+    readonly detail?: string,
   ) {
     super(code);
   }
@@ -66,6 +67,7 @@ async function send<T>(
       issue?.code ?? 'REQUEST_FAILED',
       issue?.correlationId ?? response.headers.get('x-correlation-id') ?? undefined,
       issue?.errors,
+      issue?.detail,
     );
   }
   return data as T;

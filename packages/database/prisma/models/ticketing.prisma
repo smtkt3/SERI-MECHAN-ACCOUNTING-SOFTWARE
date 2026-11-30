@@ -1,0 +1,225 @@
+// Phase 08 source and subledger tables. SQL migrations add forced RLS and business constraints.
+
+model TicketingEvent {
+  id              String          @id @default(uuid(7)) @db.Uuid
+  tenantId        String          @map("tenant_id") @db.Uuid
+  companyId       String          @map("company_id") @db.Uuid
+  documentId      String?         @map("document_id") @db.Uuid
+  partyId         String?         @map("party_id") @db.Uuid
+  actorId         String          @map("actor_id") @db.Uuid
+  action          String
+  occurredAt      DateTime        @default(dbgenerated("clock_timestamp()")) @map("occurred_at") @db.Timestamptz(6)
+  correlation     String          @db.VarChar(128)
+  operationId     String          @map("operation_id") @db.Uuid
+  fingerprint     String          @db.VarChar(64)
+  review          Json?
+  actor           User            @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ticketDocuments TicketDocument? @relation(fields: [tenantId, companyId, documentId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  company         Company         @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  ticketParties   TicketParty?    @relation(fields: [tenantId, companyId, partyId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, actorId, operationId])
+  @@index([tenantId, companyId, documentId, id(sort: Desc)], map: "ticketing_events_document_idx")
+  @@map("ticketing_events")
+  @@schema("audit")
+}
+
+model TicketingCashAccount {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  accountId     String   @map("account_id") @db.Uuid
+  method        String
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  account       Account  @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  company       Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, accountId])
+  @@map("ticketing_cash_accounts")
+  @@schema("config")
+}
+
+model TicketOpenItem {
+  id                       String                    @id @default(uuid(7)) @db.Uuid
+  tenantId                 String                    @map("tenant_id") @db.Uuid
+  companyId                String                    @map("company_id") @db.Uuid
+  documentId               String                    @map("document_id") @db.Uuid
+  partyId                  String                    @map("party_id") @db.Uuid
+  kind                     String
+  purpose                  ControlAccountPurpose
+  controlAccountId         String                    @map("control_account_id") @db.Uuid
+  accountingDate           DateTime                  @map("accounting_date") @db.Date
+  dueDate                  DateTime                  @map("due_date") @db.Date
+  amount                   Decimal                   @db.Decimal(20, 4)
+  account                  Account                   @relation(fields: [tenantId, companyId, controlAccountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  ticketDocuments          TicketDocument            @relation(fields: [tenantId, companyId, documentId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  company                  Company                   @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  ticketParties            TicketParty               @relation(fields: [tenantId, companyId, partyId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  ticketReceiptAllocations TicketReceiptAllocation[]
+
+  @@unique([tenantId, companyId, documentId, kind])
+  @@unique([tenantId, companyId, id])
+  @@index([tenantId, companyId, dueDate, id], map: "ticket_open_items_due_idx")
+  @@index([tenantId, companyId, partyId, accountingDate, id], map: "ticket_open_items_party_idx")
+  @@map("ticket_open_items")
+  @@schema("finance")
+}
+
+model TicketReceiptAllocation {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  tenantId        String         @map("tenant_id") @db.Uuid
+  companyId       String         @map("company_id") @db.Uuid
+  documentId      String         @map("document_id") @db.Uuid
+  itemId          String         @map("item_id") @db.Uuid
+  accountingDate  DateTime       @map("accounting_date") @db.Date
+  amount          Decimal        @db.Decimal(20, 4)
+  ticketDocuments TicketDocument @relation(fields: [tenantId, companyId, documentId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  company         Company        @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  ticketOpenItems TicketOpenItem @relation(fields: [tenantId, companyId, itemId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, documentId, itemId])
+  @@index([tenantId, companyId, itemId, accountingDate], map: "ticket_receipt_allocations_item_idx")
+  @@map("ticket_receipt_allocations")
+  @@schema("finance")
+}
+
+model TicketReceiptPayment {
+  id                  String         @id @default(uuid(7)) @db.Uuid
+  tenantId            String         @map("tenant_id") @db.Uuid
+  companyId           String         @map("company_id") @db.Uuid
+  documentId          String         @map("document_id") @db.Uuid
+  lineNumber          Int            @map("line_number")
+  method              String
+  accountId           String         @map("account_id") @db.Uuid
+  currency            String         @db.Char(3)
+  amount              Decimal        @db.Decimal(20, 4)
+  valueDate           DateTime       @map("value_date") @db.Date
+  reference           String?        @db.VarChar(120)
+  transactionCurrency Currency       @relation(fields: [currency], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  account             Account        @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  ticketDocuments     TicketDocument @relation(fields: [tenantId, companyId, documentId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  company             Company        @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, documentId, lineNumber])
+  @@map("ticket_receipt_payments")
+  @@schema("finance")
+}
+
+model TicketingReportVersion {
+  tenantId  String  @map("tenant_id") @db.Uuid
+  companyId String  @map("company_id") @db.Uuid
+  version   BigInt
+  company   Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, companyId])
+  @@map("ticketing_report_versions")
+  @@schema("finance")
+}
+
+model IssuedTicketOccurrence {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  tenantId        String         @map("tenant_id") @db.Uuid
+  companyId       String         @map("company_id") @db.Uuid
+  documentId      String         @map("document_id") @db.Uuid
+  revision        Int
+  lineNumber      Int            @map("line_number")
+  issuer          String         @db.VarChar(3)
+  ticketNumber    String         @map("ticket_number") @db.VarChar(18)
+  ticketRevisions TicketRevision @relation(fields: [tenantId, companyId, documentId, revision], references: [tenantId, companyId, documentId, revision], onDelete: Restrict, onUpdate: Restrict)
+  company         Company        @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, documentId, lineNumber])
+  @@unique([tenantId, companyId, issuer, ticketNumber])
+  @@map("issued_ticket_occurrences")
+  @@schema("travel")
+}
+
+model TicketDocument {
+  id                       String                    @id @default(uuid(7)) @db.Uuid
+  tenantId                 String                    @map("tenant_id") @db.Uuid
+  companyId                String                    @map("company_id") @db.Uuid
+  kind                     String
+  status                   String                    @default("draft")
+  revision                 Int                       @default(1)
+  version                  Int                       @default(1)
+  customerId               String                    @map("customer_id") @db.Uuid
+  accountingDate           DateTime                  @map("accounting_date") @db.Date
+  currency                 String                    @db.Char(3)
+  preparedBy               String                    @map("prepared_by") @db.Uuid
+  preparedSubject          String                    @map("prepared_subject") @db.VarChar(255)
+  approvedBy               String?                   @map("approved_by") @db.Uuid
+  approvedSubject          String?                   @map("approved_subject") @db.VarChar(255)
+  executorId               String?                   @map("executor_id") @db.Uuid
+  authorizationId          String?                   @map("authorization_id") @db.Uuid
+  expiresAt                DateTime?                 @map("expires_at") @db.Timestamptz(6)
+  reviewDigest             String?                   @map("review_digest") @db.VarChar(64)
+  review                   Json?
+  journalId                String?                   @map("journal_id") @db.Uuid
+  documentNumber           String?                   @map("document_number") @db.VarChar(100)
+  amount                   Decimal?                  @db.Decimal(20, 4)
+  supplierAmount           Decimal?                  @map("supplier_amount") @db.Decimal(20, 4)
+  payableItemId            String?                   @map("payable_item_id") @db.Uuid
+  ticketCount              Int                       @default(0) @map("ticket_count")
+  createdAt                DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  ticketingEvents          TicketingEvent[]
+  ticketOpenItems          TicketOpenItem[]
+  ticketReceiptAllocations TicketReceiptAllocation[]
+  ticketReceiptPayments    TicketReceiptPayment[]
+  approver                 User?                     @relation("ticket_documents_approved_byTousers", fields: [approvedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  transactionCurrency      Currency                  @relation(fields: [currency], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  executor                 User?                     @relation("ticket_documents_executor_idTousers", fields: [executorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  preparer                 User                      @relation("ticket_documents_prepared_byTousers", fields: [preparedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  authorization            PostingAuthorization?     @relation(fields: [tenantId, companyId, authorizationId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  ticketParties            TicketParty               @relation(fields: [tenantId, companyId, customerId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  company                  Company                   @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  journal                  JournalEntry?             @relation(fields: [tenantId, companyId, journalId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  ticketRevisions          TicketRevision[]
+
+  @@unique([tenantId, companyId, documentNumber])
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, journalId])
+  @@index([tenantId, companyId, status, accountingDate, kind], map: "ticket_documents_activity_idx")
+  @@index([tenantId, companyId, kind, id(sort: Desc)], map: "ticket_documents_register_idx")
+  @@map("ticket_documents")
+  @@schema("travel")
+}
+
+model TicketParty {
+  id              String           @id @default(uuid(7)) @db.Uuid
+  tenantId        String           @map("tenant_id") @db.Uuid
+  companyId       String           @map("company_id") @db.Uuid
+  kind            String
+  code            String           @db.VarChar(40)
+  name            String           @db.VarChar(140)
+  termsDays       Int              @map("terms_days")
+  creditLimit     Decimal?         @map("credit_limit") @db.Decimal(20, 4)
+  phone           String?          @db.VarChar(35)
+  active          Boolean          @default(true)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  ticketingEvents TicketingEvent[]
+  ticketOpenItems TicketOpenItem[]
+  ticketDocuments TicketDocument[]
+  company         Company          @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, kind, code])
+  @@map("ticket_parties")
+  @@schema("travel")
+}
+
+model TicketRevision {
+  id                      String                   @id @default(uuid(7)) @db.Uuid
+  tenantId                String                   @map("tenant_id") @db.Uuid
+  companyId               String                   @map("company_id") @db.Uuid
+  documentId              String                   @map("document_id") @db.Uuid
+  revision                Int
+  draft                   Json
+  createdAt               DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  issuedTicketOccurrences IssuedTicketOccurrence[]
+  ticketDocuments         TicketDocument           @relation(fields: [tenantId, companyId, documentId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  company                 Company                  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, documentId, revision])
+  @@map("ticket_revisions")
+  @@schema("travel")
+}

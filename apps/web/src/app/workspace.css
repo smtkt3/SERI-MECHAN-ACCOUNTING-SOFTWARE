@@ -742,3 +742,191 @@ tbody tr:hover td {
     padding-inline: 8px;
   }
 }
+
+.ticket-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px 15px;
+  padding: 16px;
+}
+.ticket-customer-strip,
+.ticket-action-row,
+.ticket-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+}
+.ticket-customer-strip span,
+.ticket-totals span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ticket-customer-strip b,
+.ticket-totals b {
+  font-variant-numeric: tabular-nums;
+}
+.ticket-totals {
+  position: sticky;
+  bottom: 0;
+  justify-content: space-between;
+  z-index: 2;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 -5px 18px #122b4910;
+}
+.table-region .ticket-entry td {
+  padding: 7px;
+}
+.ticket-entry label {
+  font-size: 11px;
+  gap: 3px;
+}
+.ticket-entry input,
+.ticket-entry select {
+  min-width: 72px;
+}
+.ticket-entry input[inputmode='decimal'] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  min-width: 100px;
+}
+.ticket-sale-grid {
+  min-width: 1020px;
+  table-layout: fixed;
+}
+.ticket-sale-grid th {
+  padding-inline: 7px;
+}
+.ticket-sale-grid input,
+.ticket-sale-grid select,
+.ticket-sale-grid input[inputmode='decimal'] {
+  min-width: 0;
+}
+.ticket-sale-grid .button {
+  padding-inline: 5px;
+}
+.ticket-passenger-column {
+  width: 17%;
+}
+.ticket-category-column {
+  width: 9%;
+}
+.ticket-carrier-column {
+  width: 7.5%;
+}
+.ticket-number-column {
+  width: 14.5%;
+}
+.ticket-money-column {
+  width: 11%;
+}
+.ticket-remove-column {
+  width: 4%;
+}
+.ticket-drawer.native-dialog {
+  margin: 0 0 0 auto;
+  width: min(960px, 100%);
+  max-width: 100%;
+  min-height: 100%;
+  max-height: 100vh;
+  border-radius: 0;
+  padding: 20px;
+  overflow: auto;
+}
+.ticket-summary {
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+}
+.ticket-summary .summary-cell dd.amount {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ticket-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  gap: 12px;
+}
+.ticket-metric {
+  padding: 13px 16px 7px;
+  font-size: clamp(20px, 2vw, 28px);
+  font-weight: 730;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ticket-inset,
+.ticket-breakdown {
+  padding: 10px 16px;
+}
+.ticket-breakdown > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  margin: 0 0 4px;
+}
+.ticket-breakdown b {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.split.ticket-ranks {
+  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
+}
+.ticket-switch {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 3px 12px;
+  gap: 4px;
+}
+.ticket-switch button {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.ticket-switch button[aria-pressed='true'] {
+  color: #fff;
+  background: #22589d;
+  border-color: #22589d;
+}
+@media (max-width: 540px) {
+  .ticket-totals {
+    position: static;
+    align-items: flex-start;
+  }
+  .ticket-totals span {
+    flex: 1 1 140px;
+  }
+  .ticket-drawer.native-dialog {
+    padding: 12px;
+  }
+}
+@media print {
+  .sidebar,
+  .topbar,
+  .breadcrumbs,
+  .skip-link,
+  .page-heading .actions,
+  .report-filters,
+  .pagination,
+  .ticket-action-row,
+  .ticket-switch {
+    display: none !important;
+  }
+  .shell,
+  .content {
+    display: block;
+    padding: 0;
+  }
+  .table-region {
+    overflow: visible;
+    max-height: none;
+  }
+  .table-region table {
+    min-width: 0;
+  }
+  .panel {
+    break-inside: avoid-page;
+  }
+}

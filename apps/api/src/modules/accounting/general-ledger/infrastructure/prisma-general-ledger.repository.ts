@@ -24,7 +24,7 @@ const header = Prisma.sql`j.id, j.journal_number AS "journalNumber",
   j.description, j.base_currency AS "baseCurrency", j.branch_id AS "branchId", j.reverses_id AS "reversesId",
   j.reversal_reason AS "reversalReason", j.policy_version_id AS "policyVersionId", j.period_id AS "periodId",
   j.financial_year_id AS "financialYearId", j.posted_by_id AS "postedById",
-  j.source_module AS "sourceModule", j.source_document_id AS "sourceDocumentId"`;
+  j.source_module AS "sourceModule", j.source_document_type AS "sourceDocumentType", j.source_document_id AS "sourceDocumentId"`;
 
 const detail = Prisma.sql`l.id, l.line_number AS "lineNumber", l.account_id AS "accountId",
   l.account_classification::text AS "accountClassification", l.direction::text AS direction,
@@ -49,6 +49,15 @@ function staleCursor() {
     slug: 'stale-ledger-cursor',
     statusCode: 409,
     message: 'Restart the report from the first page to get a consistent ledger view.',
+  });
+}
+
+function ticketLedgerCostRestricted() {
+  return new DomainRuleViolationError({
+    code: 'TICKET_LEDGER_COST_RESTRICTED',
+    slug: 'ticket-ledger-cost-restricted',
+    statusCode: 403,
+    message: 'Ticket cost access is required for this complete ledger view.',
   });
 }
 
@@ -131,6 +140,12 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
         FROM accounting.journal_entries j
         WHERE (j.tenant_id,j.company_id,j.id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid)`);
       if (!journal) return null;
+      if (
+        !scope.mayReadTicketCost &&
+        journal.sourceModule === 'travel_ticketing' &&
+        journal.sourceDocumentType === 'ticket_sale'
+      )
+        throw ticketLedgerCostRestricted();
       const lines = await tx.$queryRaw<PostedJournalLine[]>(Prisma.sql`SELECT ${detail}
         FROM accounting.journal_lines l
         WHERE (l.tenant_id,l.company_id,l.journal_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid)
@@ -158,6 +173,18 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
       >(Prisma.sql`SELECT id,code,name,status::text FROM accounting.accounts
         WHERE (tenant_id,company_id,id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${query.accountId}::uuid)`);
       if (!account) return null;
+      if (!scope.mayReadTicketCost) {
+        const [sensitive] = await tx.$queryRaw<{ present: boolean }[]>(Prisma.sql`SELECT EXISTS (
+          SELECT 1 FROM accounting.journal_lines l JOIN accounting.journal_entries j
+            ON (j.tenant_id,j.company_id,j.id)=(l.tenant_id,l.company_id,l.journal_id)
+          WHERE (l.tenant_id,l.company_id,l.account_id)=
+            (${scope.tenantId}::uuid,${scope.companyId}::uuid,${account.id}::uuid)
+            AND j.source_module='travel_ticketing' AND j.source_document_type='ticket_sale'
+            AND j.accounting_date<=${query.to}::date
+            AND (l.account_classification='expense' OR l.subledger_type='ticket_supplier')
+        ) AS present`);
+        if (sensitive?.present) throw ticketLedgerCostRestricted();
+      }
       const scopedEntries = Prisma.sql`FROM accounting.journal_lines l
         JOIN accounting.journal_entries j ON (j.tenant_id,j.company_id,j.id)=(l.tenant_id,l.company_id,l.journal_id)
         WHERE (l.tenant_id,l.company_id,l.account_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${account.id}::uuid)`;
@@ -195,6 +222,15 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
 
   async trialBalance(scope: ResolvedCompanyAccountingContext, query: LedgerDateRange) {
     return this.snapshot(scope, async (tx) => {
+      if (!scope.mayReadTicketCost) {
+        const [sensitive] = await tx.$queryRaw<{ present: boolean }[]>(Prisma.sql`SELECT EXISTS (
+          SELECT 1 FROM accounting.journal_entries j
+          WHERE (j.tenant_id,j.company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
+            AND j.source_module='travel_ticketing' AND j.source_document_type='ticket_sale'
+            AND j.accounting_date<=${query.to}::date
+        ) AS present`);
+        if (sensitive?.present) throw ticketLedgerCostRestricted();
+      }
       const metadata = await this.reportContext(tx, scope, query);
       const context = this.cursorContext(scope, query, 'trial_balance');
       const position = this.cursor.unpack(

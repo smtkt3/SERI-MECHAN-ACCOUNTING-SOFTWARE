@@ -2,13 +2,23 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { postingCommandSchema, type PostingCommandInput } from '@erp/accounting-engine';
 import type { JournalPostingReceipt } from '@erp/accounting-engine';
 import type { JournalReviewSnapshot, JournalWorkflowSummary } from '@erp/contracts';
 import type { AccountLedgerReport, TrialBalanceReport } from '@erp/contracts';
+import type { TicketDashboard } from '@erp/contracts';
 import { createApiApplication, JournalPostingService } from '@erp/api';
 import {
   bootstrapDevelopmentIam,
@@ -1712,18 +1722,13 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       });
     }
 
-    function migration(args: string[]) {
+    function migration(args: string[], config = './prisma.config.ts') {
       const target = new URL(migratorUrl);
       expect(['localhost', '127.0.0.1', '[::1]']).toContain(target.hostname);
       expect(target.pathname).toBe('/travel_erp_phase05_disposable');
       return execFileSync(
         process.execPath,
-        [
-          resolve(dbDir, 'node_modules/prisma/build/index.js'),
-          ...args,
-          '--config',
-          './prisma.config.ts',
-        ],
+        [resolve(dbDir, 'node_modules/prisma/build/index.js'), ...args, '--config', config],
         {
           cwd: dbDir,
           env: { ...process.env, DIRECT_DATABASE_URL: migratorUrl },
@@ -1731,6 +1736,60 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
           timeout: 40_000,
         },
       );
+    }
+
+    function deployThroughPhase07() {
+      const parent = resolve(tmpdir());
+      const staged = mkdtempSync(resolve(parent, 'erp-phase08-upgrade-'));
+      if (dirname(staged) !== parent) throw new Error('Expected an isolated migration fixture');
+      const source = resolve(dbDir, 'prisma/migrations');
+      const target = resolve(staged, 'migrations');
+      const config = resolve(staged, 'prisma.config.ts');
+      try {
+        mkdirSync(target);
+        copyFileSync(
+          resolve(source, 'migration_lock.toml'),
+          resolve(target, 'migration_lock.toml'),
+        );
+        const names = readdirSync(source, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && entry.name < '20261130080000')
+          .map((entry) => entry.name);
+        expect(names).toHaveLength(14);
+        for (const name of names) {
+          mkdirSync(resolve(target, name));
+          copyFileSync(
+            resolve(source, name, 'migration.sql'),
+            resolve(target, name, 'migration.sql'),
+          );
+        }
+        writeFileSync(
+          config,
+          'export default ' +
+            JSON.stringify({
+              schema: resolve(dbDir, 'prisma'),
+              migrations: { path: target },
+              datasource: { url: migratorUrl },
+            }),
+        );
+        return migration(['migrate', 'deploy'], config);
+      } finally {
+        rmSync(staged, { recursive: true, force: true });
+      }
+    }
+
+    async function phase07Data() {
+      const snapshot = await admin.connect();
+      try {
+        await snapshot.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        return Object.fromEntries(
+          Object.entries(await dataManifest(snapshot)).filter(
+            ([table]) => table !== 'public._prisma_migrations' && table !== 'platform.permissions',
+          ),
+        );
+      } finally {
+        await snapshot.query('ROLLBACK');
+        snapshot.release();
+      }
     }
 
     async function oldEvidence() {
@@ -1798,10 +1857,18 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
           )
         ).rowCount,
       ).toBeGreaterThan(0);
-      expect(migration(['migrate', 'deploy'])).toContain(
-        '20261129060000_phase06_manual_workflow_ledger',
-      );
+      const phase07 = deployThroughPhase07();
+      expect(phase07).toContain('20261129060000_phase06_manual_workflow_ledger');
+      expect(phase07).toContain('20261129070000_phase07_workflow_approval_projection');
       expect(await oldEvidence()).toEqual(before);
+      const beforeTicketing = await phase07Data();
+      expect(migration(['migrate', 'deploy'])).toContain(
+        '20261130080000_phase08_ticketing_and_collections',
+      );
+      const afterTicketing = await phase07Data();
+      expect(
+        Object.fromEntries(Object.keys(beforeTicketing).map((key) => [key, afterTicketing[key]])),
+      ).toEqual(beforeTicketing);
       expect(await service.execute(actualContext, legacy)).toMatchObject({
         journalId: prior.journalId,
         replayed: true,
@@ -1982,7 +2049,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       const history = await owner.query<{ migration_name: string; checksum: string }>(
         'SELECT migration_name,checksum FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name',
       );
-      expect(history.rowCount).toBe(14);
+      expect(history.rowCount).toBe(15);
       for (const row of history.rows)
         expect(row.checksum).toBe(
           createHash('sha256')
@@ -1993,6 +2060,23 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
             )
             .digest('hex'),
         );
+      const sources = await admin.query(
+        `SELECT c.relrowsecurity AND c.relforcerowsecurity AS forced,
+          pg_get_userbyid(c.relowner) AS owner,
+          has_table_privilege('erp_app_runtime',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AS runtime_access,
+          has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE') AS web_access
+          FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE c.relkind='r' AND n.nspname IN ('travel','finance','audit','config')
+            AND (c.relname LIKE 'ticket%' OR c.relname='issued_ticket_occurrences')`,
+      );
+      expect(sources.rows).toHaveLength(10);
+      for (const row of sources.rows)
+        expect(row).toEqual({
+          forced: true,
+          owner: 'erp_migrator',
+          runtime_access: false,
+          web_access: false,
+        });
     });
 
     it('saves incomplete drafts, keeps revision history and serialises edit against submission', async () => {
@@ -2838,6 +2922,31 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       );
       expect(accountResult.statusCode, accountResult.body).toBe(200);
       expect(accountResult.json<AccountLedgerReport>().items).toHaveLength(4);
+    });
+
+    it('reports retained legacy control balances without inventing ticket open items', async () => {
+      await admin.query(`INSERT INTO platform.role_permissions(role_id,permission_id)
+        SELECT r.id,p.id FROM platform.roles r CROSS JOIN platform.permissions p
+        WHERE r.code='senior_accountant' AND r.is_system AND p.code='travel.reporting.read'
+        ON CONFLICT DO NOTHING`);
+      const rows = await admin.query<{ balance: string }>(
+        `SELECT sum(base_debit-base_credit)::text AS balance FROM accounting.journal_lines
+          WHERE (tenant_id,company_id,account_id)=($1,$2,$3)`,
+        [alpha.id, primary.id, accounts.receivable],
+      );
+      expect(rows.rows[0]?.balance).toBe('1000.0000');
+      const result = await api(
+        'GET',
+        '/api/v1/travel/ticketing/reports/dashboard?asOf=2024-07-31&from=2024-04-01&to=2024-07-31',
+        makerToken,
+      );
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json<TicketDashboard>()).toMatchObject({
+        complete: false,
+        customerReceivables: '0',
+        receivables: [],
+        reconciliation: { arGl: '1000.0000', arDifference: '1000.0000' },
+      });
     });
   });
 });

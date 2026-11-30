@@ -14,6 +14,16 @@ The starter binds Next.js, NestJS and the simulated Auth service to IPv4 loopbac
 
 The default web port is 3417. Set `ERP_DEMO_PORT` to an unused port to change it. The browser fixture uses the selected port plus one for loopback test controls when enabled. Open the address printed by the runner, then use `/sign-in`.
 
+## Ticket sale and receipt demonstration
+
+Select the synthetic company and open **Ticketing → New ticket sale** as the preparer. Choose **Meridian Travel Agency (Synthetic)** as the billed customer and **Orbit Ticket Supply (Synthetic)** as the supplier. The alternate direct customer has its own debtor record. Use the company currency MYR, the supplier-credit arrangement, and explicit supplier-document tax. Enter two issued-ticket rows with distinct ticket numbers, MYR 600 selling each and MYR 500 supplier cost each. For a synthetic source that states zero tax, enter `0` in the supplier tax field. Save, check and submit the draft.
+
+Use another browser profile or private window for the checker. Open the submitted document, elevate with the local authenticator, check it and approve with the preparer nominated. Return to the preparer's session, elevate and finalise. Open **Receipt voucher** from the posted sale. Record MYR 400 cash and MYR 300 bank, choose the respective synthetic accounts, and allocate MYR 700 to the sale. Submit, approve and finalise with the same independent workflow. The sale shows MYR 500 remaining. A later MYR 500 bank voucher settles it.
+
+Open **Ticketing dashboard**, select the matching as-of date and activity range, and compare Before Payables and After Payables. Open a ranked party for its statement. A default demo starts with empty posted balances. The browser acceptance test establishes the MYR 10,000 cash/bank, MYR 3,000 receivables and MYR 4,000 payables starting example through a posted bank funding journal, an earlier sale, and its first receipt.
+
+## Browser verification
+
 Run the browser suite after the build.
 
 ```powershell

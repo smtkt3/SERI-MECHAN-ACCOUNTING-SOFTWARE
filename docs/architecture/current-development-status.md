@@ -51,11 +51,17 @@ Phase 07A corrected recovery across web restarts, retired the opaque session bef
 
 The local production web/BFF verified real Supabase sign-in, refresh after the provider's 900-second expiry and logout. A temporary authenticator factor raised one established synthetic session to AAL2, was removed at AAL2, and left the original inventory intact. Hosted accounting retained its existing permission and branch-scope restrictions. All 41 non-security-audit table digests and Prisma history matched through the smoke, with four expected security denials appended.
 
+## Phase 08 local ticketing and collections
+
+Phase 08 covers recorded B2B and direct ticket sales on supplier credit, scoped customer and supplier open items, fully allocated cash and bank vouchers, and historical statements and dashboard reconciliation. Finalisation uses the existing approved central engine transaction. Migration 15 adds the new business sources following the 14-migration Phase 07A checkpoint. [Implementation and evidence](./phase-08-implementation-report.md) · [Ticketing and metric contract](../accounting/phase-08-ticketing-contract.md) · [Migration and future hosted gates](../database/phase-08-local-migration-plan.md)
+
+Phase 08 work is local. Hosted development's last verified checkpoint is Phase 07A. Public application staging and actual-company use require their own authorisation and configuration.
+
 ## Financial controls and next milestone
 
 Use exact decimal strings and the isolated 80-digit `@erp/financial-math` working precision. Preserve the approved PostgreSQL `NUMERIC` scales and round explicitly at approved boundaries. Journals balance in base currency, retain historical policy and FX references, respect period locks and commit audit and outbox effects in one transaction. Posted records are immutable and corrected via linked entries. Keep travel lifecycle and settlement states independent, preserve advance and wallet liabilities, treat airline deposits as assets, and separate BSP from direct-airline payables.
 
-All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and authorised use of the controlled issuer. The verified release covers the manual workflow and ledger scope. Recurring journals, legacy opening balances, automatic accruals, FX revaluation and relay activation remain deferred. Public application staging requires separate approval.
+All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and authorised use of the controlled issuer. The local release covers manual journals, ledger reporting, and the supported ticketing and collection case. Recurring journals, legacy opening balances, automatic accruals, FX revaluation and relay activation remain deferred.
 
 ## Authoritative references
 

@@ -5,6 +5,7 @@ import { webSettings } from '@/shared/server/settings';
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const workflow = 'accounting/journal-workflows';
+const ticketing = 'travel/ticketing';
 const matches = (prefix: string, suffix = '') =>
   new RegExp('^' + prefix + '/' + uuid + suffix + '$', 'i');
 const navigation = new Set(['me', 'me/companies']);
@@ -21,6 +22,11 @@ const scopedReads = new Set([
   'accounting/ledger/journals',
   'accounting/ledger/account',
   'accounting/ledger/trial-balance',
+  ticketing + '/lookups',
+  ticketing + '/documents',
+  ticketing + '/reports/dashboard',
+  ticketing + '/reports/receivables',
+  ticketing + '/reports/payables',
 ]);
 const canRead = (path: string) =>
   scopedReads.has(path) ||
@@ -28,15 +34,29 @@ const canRead = (path: string) =>
   matches(workflow, '/revisions/[1-9][0-9]{0,9}').test(path) ||
   matches(workflow, '/reviews/' + uuid).test(path) ||
   matches('accounting/ledger/journals').test(path) ||
-  matches('companies').test(path);
+  matches('companies').test(path) ||
+  matches(ticketing + '/documents').test(path) ||
+  matches(ticketing + '/operations').test(path) ||
+  matches(ticketing + '/open-items').test(path) ||
+  matches(ticketing + '/statements').test(path);
 
 const canPost = (path: string) =>
   path === workflow ||
   path === workflow + '/reversals' ||
-  matches(workflow, '/(?:submit|review|approve|reject|withdraw|cancel|post|reconcile)').test(path);
-const canPatch = matches(workflow, '/(?:draft|reversal-draft)');
+  matches(workflow, '/(?:submit|review|approve|reject|withdraw|cancel|post|reconcile)').test(
+    path,
+  ) ||
+  path === ticketing + '/documents' ||
+  path === ticketing + '/parties' ||
+  matches(ticketing + '/documents', '/(?:check|submit|approve|post|cancel)').test(path) ||
+  matches(ticketing + '/parties', '/disable').test(path);
+const canPatch = (path: string) =>
+  matches(workflow, '/(?:draft|reversal-draft)').test(path) ||
+  matches(ticketing + '/documents').test(path) ||
+  matches(ticketing + '/parties').test(path);
 const queryKeys = new Set([
   'from',
+  'asOf',
   'to',
   'cursor',
   'limit',
@@ -47,6 +67,7 @@ const queryKeys = new Set([
   'search',
   'type',
   'isPostingAccount',
+  'kind',
 ]);
 const scopeSchema = z.uuid();
 
@@ -60,7 +81,7 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
   if (
     read
       ? !(scoped ? canRead(path) : navigation.has(path))
-      : !(scoped && (request.method === 'POST' ? canPost(path) : canPatch.test(path)))
+      : !(scoped && (request.method === 'POST' ? canPost(path) : canPatch(path)))
   ) {
     return problem(404, 'OPERATION_UNAVAILABLE');
   }

@@ -188,7 +188,7 @@ export async function rehearseErpBackupRestore(
       .filter((item) => item.isDirectory())
       .map((item) => item.name)
       .sort();
-    expect(directories).toHaveLength(14);
+    expect(directories).toHaveLength(15);
     expect(history.rows).toEqual(
       directories.map((migration_name) => ({
         migration_name,

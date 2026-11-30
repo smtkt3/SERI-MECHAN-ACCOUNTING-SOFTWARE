@@ -101,6 +101,17 @@ model Company {
   journalWorkflows             JournalWorkflow[]
   ledgerVersion                CompanyLedgerVersion?
 
+  ticketingEvents          TicketingEvent[]
+  ticketingCashAccounts    TicketingCashAccount[]
+  ticketReceiptAllocations TicketReceiptAllocation[]
+  ticketingReportVersions  TicketingReportVersion?
+  issuedTicketOccurrences  IssuedTicketOccurrence[]
+  ticketParties            TicketParty[]
+  ticketOpenItems          TicketOpenItem[]
+  ticketReceiptPayments    TicketReceiptPayment[]
+  ticketDocuments          TicketDocument[]
+  ticketRevisions          TicketRevision[]
+
   @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
   @@unique([tenantId, code], map: "uq_companies_tenant_code")
   @@index([tenantId, status], map: "idx_companies_tenant_status")

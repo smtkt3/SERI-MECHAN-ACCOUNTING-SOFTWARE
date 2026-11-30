@@ -13,6 +13,7 @@ import type { ResolvedCompanyAccountingContext } from '../../shared/application/
 import type { JournalPostingRepository } from '../application/journal-posting.port';
 
 const failures = {
+  TICKET_SOURCE_REVERSAL_REQUIRED: 422,
   POSTING_SCOPE_REQUIRED: 403,
   POSTING_PERMISSION_REQUIRED: 403,
   MFA_ASSURANCE_REQUIRED: 403,

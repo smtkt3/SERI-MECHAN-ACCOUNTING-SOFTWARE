@@ -15,6 +15,7 @@ export interface PostedJournal {
   readonly financialYearId: string;
   readonly postedById: string;
   readonly sourceModule: string;
+  readonly sourceDocumentType?: string;
   readonly sourceDocumentId: string;
 }
 

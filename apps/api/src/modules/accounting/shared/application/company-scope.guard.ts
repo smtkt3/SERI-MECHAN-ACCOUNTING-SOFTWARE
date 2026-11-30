@@ -11,6 +11,7 @@ export interface ResolvedCompanyAccountingContext {
   readonly correlationId: string;
   readonly mfaLevel: 'aal1' | 'aal2' | 'unknown';
   readonly roleCodes: readonly string[];
+  readonly mayReadTicketCost?: boolean;
 }
 
 export function requireJournalCompany(
@@ -99,5 +100,6 @@ export function assertCompanyAccountingAccess(
     correlationId: ctx.correlationId,
     mfaLevel: ctx.mfaLevel,
     roleCodes: ctx.roleCodes,
+    mayReadTicketCost: ctx.effectivePermissions.has('travel.ticketing.cost'),
   };
 }

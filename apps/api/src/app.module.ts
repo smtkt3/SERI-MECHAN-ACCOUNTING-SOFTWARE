@@ -10,6 +10,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { HealthModule } from './modules/health/health.module';
 import { IdentityModule } from './modules/identity/identity.module';
 import { PlatformModule } from './modules/platform/platform.module';
+import { TicketingModule } from './modules/ticketing/ticketing.module';
 
 @Module({})
 export class AppModule {
@@ -40,6 +41,7 @@ export class AppModule {
         IdentityModule,
         AuditModule,
         AccountingModule,
+        TicketingModule,
       ],
     };
   }

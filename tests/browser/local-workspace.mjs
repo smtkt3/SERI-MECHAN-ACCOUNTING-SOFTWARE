@@ -15,6 +15,7 @@ import pg from 'pg';
 import { startAuthFixture } from './auth-fixture.mjs';
 import { startFinancialControls } from './financial-controls.mjs';
 import { startLoopbackHttps } from './loopback-https.mjs';
+import { configureTicketingFixture } from './ticketing-fixture.mjs';
 
 const forbidden = [
   'DATABASE_URL',
@@ -57,6 +58,9 @@ if (
 )
   throw new Error('Invalid isolated HTTPS harness configuration.');
 const origin = httpsPort ? 'https://127.0.0.1:' + httpsPort : 'http://127.0.0.1:' + port;
+const apiOnly = process.env.ERP_TICKETING_TEST_API_ONLY === '1';
+if (apiOnly && !process.env.ERP_BROWSER_CONTROL_KEY)
+  throw new Error('An isolated control key is required for API acceptance.');
 const primary = SYNTHETIC_DEV_TENANTS.ALPHA.companies[0];
 const second = SYNTHETIC_DEV_TENANTS.ALPHA.companies[1];
 const tenant = SYNTHETIC_DEV_TENANTS.ALPHA.id;
@@ -145,6 +149,7 @@ async function configuration() {
   const profile = uid(),
     fy = uid();
   const run = (query, args) => admin.query(query, args);
+  const ticketingPolicy = await configureTicketingFixture(admin, tenant, primary.id, start);
   await run(
     "INSERT INTO accounting.financial_years(id,tenant_id,company_id,code,name,start_date,end_date,status,updated_at) VALUES($1,$2,$3,'P07','Browser fixture financial year',$4,$5,'open',now())",
     [fy, tenant, primary.id, start, end],
@@ -158,8 +163,8 @@ async function configuration() {
     [profile, tenant, primary.id, start, checker.id],
   );
   await run(
-    "INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,professional_approval_ref,updated_at) VALUES ($1,$2,$3,$4,1,'approved',$5,'mpers','MYR','MYR','half_even','spot_daily','hybrid_by_product_line',$6,$7,now(),'DISPOSABLE-BROWSER-FIXTURE',now())",
-    [uid(), tenant, primary.id, profile, start, preparer.id, checker.id],
+    "INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,professional_approval_ref,updated_at,policy_payload) VALUES ($1,$2,$3,$4,1,'approved',$5,'mpers','MYR','MYR','half_even','spot_daily','hybrid_by_product_line',$6,$7,now(),'DISPOSABLE-BROWSER-FIXTURE',now(),$8)",
+    [uid(), tenant, primary.id, profile, start, preparer.id, checker.id, ticketingPolicy],
   );
   for (const code of ['MYR', 'USD'])
     await run(
@@ -272,56 +277,71 @@ try {
   const apiPort = api.getHttpServer().address().port;
   const dev = process.env.ERP_DEMO_DEV === '1';
   const server = resolve(web, '.next/standalone/apps/web/server.js');
-  if (!dev && !existsSync(server))
-    throw new Error('Build @erp/web before running the production demo.');
-  if (!dev)
-    cpSync(resolve(web, '.next/static'), resolve(web, '.next/standalone/apps/web/.next/static'), {
-      recursive: true,
-    });
-  startWeb = () => {
-    const instance = spawn(
-      process.execPath,
-      dev
-        ? [
-            resolve(web, 'node_modules/next/dist/bin/next'),
-            'dev',
-            '--hostname',
-            '127.0.0.1',
-            '--port',
-            port,
-          ]
-        : [server],
-      {
-        cwd: web,
-        stdio: 'inherit',
-        env: {
-          ...process.env,
-          NODE_ENV: dev ? 'development' : 'production',
-          PORT: port,
-          HOSTNAME: '127.0.0.1',
-          NEXT_TELEMETRY_DISABLED: '1',
-          ERP_WEB_ORIGIN: origin,
-          ERP_WEB_AUTH_ORIGIN: auth.origin,
-          ERP_WEB_API_ORIGIN: 'http://127.0.0.1:' + apiPort,
-          ERP_WEB_SYNTHETIC: '1',
-          ERP_WEB_AUTH_PUBLISHABLE_KEY: 'local-fixture-publishable-only',
-        },
-      },
+  if (apiOnly) {
+    process.stdout.write(
+      'Ticketing API fixture ' +
+        JSON.stringify({
+          api: 'http://127.0.0.1:' + apiPort,
+          auth: auth.origin,
+          tenant,
+          company: primary.id,
+          second: second.id,
+          container: postgres.getId(),
+        }) +
+        '\n',
     );
-    child = instance;
-    instance.on('exit', (code) => {
-      if (child === instance) void close().then(() => process.exit(code ?? 0));
-    });
-  };
-  startWeb();
-  if (httpsPort)
-    https = await startLoopbackHttps({
-      port: httpsPort,
-      upstream: port,
-      key: process.env.ERP_BROWSER_HTTPS_KEY,
-      cert: process.env.ERP_BROWSER_HTTPS_CERT,
-    });
-  process.stdout.write('Isolated accounting workspace ' + origin + '\n');
+  } else {
+    if (!dev && !existsSync(server))
+      throw new Error('Build @erp/web before running the production demo.');
+    if (!dev)
+      cpSync(resolve(web, '.next/static'), resolve(web, '.next/standalone/apps/web/.next/static'), {
+        recursive: true,
+      });
+    startWeb = () => {
+      const instance = spawn(
+        process.execPath,
+        dev
+          ? [
+              resolve(web, 'node_modules/next/dist/bin/next'),
+              'dev',
+              '--hostname',
+              '127.0.0.1',
+              '--port',
+              port,
+            ]
+          : [server],
+        {
+          cwd: web,
+          stdio: 'inherit',
+          env: {
+            ...process.env,
+            NODE_ENV: dev ? 'development' : 'production',
+            PORT: port,
+            HOSTNAME: '127.0.0.1',
+            NEXT_TELEMETRY_DISABLED: '1',
+            ERP_WEB_ORIGIN: origin,
+            ERP_WEB_AUTH_ORIGIN: auth.origin,
+            ERP_WEB_API_ORIGIN: 'http://127.0.0.1:' + apiPort,
+            ERP_WEB_SYNTHETIC: '1',
+            ERP_WEB_AUTH_PUBLISHABLE_KEY: 'local-fixture-publishable-only',
+          },
+        },
+      );
+      child = instance;
+      instance.on('exit', (code) => {
+        if (child === instance) void close().then(() => process.exit(code ?? 0));
+      });
+    };
+    startWeb();
+    if (httpsPort)
+      https = await startLoopbackHttps({
+        port: httpsPort,
+        upstream: port,
+        key: process.env.ERP_BROWSER_HTTPS_KEY,
+        cert: process.env.ERP_BROWSER_HTTPS_CERT,
+      });
+    process.stdout.write('Isolated accounting workspace ' + origin + '\n');
+  }
 } catch (error) {
   await close();
   process.stderr.write(

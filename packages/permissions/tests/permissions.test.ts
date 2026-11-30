@@ -32,8 +32,8 @@ const USER_THIRD = '01937000-0000-7300-8000-000000000003';
 
 describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties', () => {
   it('maintains a unique, version-controlled registry distinguishing implemented vs reserved permissions', () => {
-    expect(PERMISSION_REGISTRY).toHaveLength(67);
-    expect(getImplementedPermissions()).toHaveLength(55);
+    expect(PERMISSION_REGISTRY).toHaveLength(76);
+    expect(getImplementedPermissions()).toHaveLength(64);
     expect(getReservedPermissions()).toHaveLength(12);
 
     const uniqueCodes = new Set(PERMISSION_REGISTRY.map((p) => p.code));
@@ -52,6 +52,8 @@ describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties',
       'accounting.journal.post',
       'accounting.journal.reverse',
       'accounting.journal.backdate',
+      'travel.ticketing.approve',
+      'travel.ticketing.post',
     ] as const) {
       expect(getPermissionDefinition(code)).toMatchObject({
         status: 'implemented',
