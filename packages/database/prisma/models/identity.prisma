@@ -116,10 +116,11 @@ model User {
   journalEntryPostedBy         JournalEntry[]            @relation("JournalEntry_postedBy")
   financialPostingEventActor   FinancialPostingEvent[]   @relation("FinancialPostingEvent_actor")
 
-  approvedTicketDocuments TicketDocument[] @relation("ticket_documents_approved_byTousers")
-  executedTicketDocuments TicketDocument[] @relation("ticket_documents_executor_idTousers")
-  preparedTicketDocuments TicketDocument[] @relation("ticket_documents_prepared_byTousers")
+  approvedTicketDocuments TicketDocument[]    @relation("ticket_documents_approved_byTousers")
+  executedTicketDocuments TicketDocument[]    @relation("ticket_documents_executor_idTousers")
+  preparedTicketDocuments TicketDocument[]    @relation("ticket_documents_prepared_byTousers")
   ticketingEvents         TicketingEvent[]
+  ticketMasterEntries     TicketMasterEntry[]
 
   @@index([status], map: "idx_users_status")
   @@map("users")

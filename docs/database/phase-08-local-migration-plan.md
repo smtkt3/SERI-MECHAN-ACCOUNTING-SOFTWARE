@@ -13,3 +13,9 @@ Migration 15 is `20261130080000_phase08_ticketing_and_collections`. SHA-256 is `
 Stop on a migration, verification or authorization failure. Inspect authoritative migration history and the exact target before any retry. If a migration fails, use the established Prisma failed-migration procedure backed by the rehearsed restore and an approved recovery decision. Never reset a shared database or deploy migrations on application startup. After successful use of the source tables, retain financial evidence and prefer an approved forward correction. A destructive recovery or restoration requires incident authorisation and an assessment of intervening activity.
 
 This Phase 08 checkpoint is local. Its [business and metric contract](../accounting/phase-08-ticketing-contract.md) defines the source and reconciliation boundaries. The [Phase 07A hosted report](../architecture/phase-07a-release-verification-report.md) records the last observed hosted baseline.
+
+## Master Entry follow-up
+
+Migration 16 is `20261130133000_phase08_master_entry` with SHA-256 `7cc15e87aa3104f0624589a41c7a87fbd2d4c73c91494617fc3b30940757303d`. It adds scoped route, source, sector and carrier references. Existing agent management reuses the customer subledger party records. New ticket revisions can retain a reference and its company-scoped name and sector. Existing revisions keep their original values. The new catalog captures the creator and operation identity and uses the existing master-management MFA policy.
+
+For any future authorised hosted rollout, rehearse Migrations 15 and 16 in order on the restored 14-migration backup. Verify both hashes, existing data digests, and denied direct access to the new catalog. Hosted development has no Master Entry migration from this follow-up.

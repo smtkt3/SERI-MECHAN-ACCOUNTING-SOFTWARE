@@ -25,7 +25,7 @@ async function login(browser: Browser, who: string) {
   const page = await context.newPage();
   await page.goto('/sign-in');
   await signIn(page, who);
-  await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
   await expect(page.getByText('Local synthetic data')).toBeVisible();
   await expect(page.getByLabel('Legal company')).not.toHaveValue('');
   return { context, page, base: new URL(page.url()).pathname };
@@ -97,6 +97,7 @@ async function verifyFixtureSession(page: Page) {
 }
 
 async function editor(page: Page, title: string, amount = '900719925474099.12', currency = 'MYR') {
+  await page.getByRole('link', { name: 'Journals', exact: true }).click();
   await page.getByRole('link', { name: 'New journal', exact: true }).click();
   await page.getByLabel('Business date').fill(today());
   await page.getByLabel('Accounting date', { exact: true }).fill(today());
@@ -173,7 +174,7 @@ test('prepares, independently approves, reconciles a lost posting response and r
     path: testInfo.outputPath('accounting-readiness.png'),
     fullPage: true,
   });
-  await maker.page.getByRole('link', { name: 'Workspace', exact: true }).click();
+  await maker.page.getByRole('link', { name: 'Dashboard', exact: true }).click();
   const title = 'Synthetic office reimbursement';
   await editor(maker.page, title);
   await maker.page.screenshot({ path: testInfo.outputPath('journal-editor.png'), fullPage: true });
@@ -424,7 +425,7 @@ test('preserves entered content on optimistic conflict and rechecks stale review
   await expect(maker.page).toHaveURL((url) => url.pathname === formerCompany + '/journals/' + id);
   await other.goto(formerCompany + '/journals/' + id);
   const leavePrompt = maker.page.waitForEvent('dialog');
-  const leaveClick = maker.page.getByRole('link', { name: 'Workspace', exact: true }).click();
+  const leaveClick = maker.page.getByRole('link', { name: 'Dashboard', exact: true }).click();
   const leave = await leavePrompt;
   expect(leave.type()).toBe('beforeunload');
   await leave.dismiss();

@@ -2049,7 +2049,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       const history = await owner.query<{ migration_name: string; checksum: string }>(
         'SELECT migration_name,checksum FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name',
       );
-      expect(history.rowCount).toBe(15);
+      expect(history.rowCount).toBe(16);
       for (const row of history.rows)
         expect(row.checksum).toBe(
           createHash('sha256')
@@ -2069,7 +2069,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
           WHERE c.relkind='r' AND n.nspname IN ('travel','finance','audit','config')
             AND (c.relname LIKE 'ticket%' OR c.relname='issued_ticket_occurrences')`,
       );
-      expect(sources.rows).toHaveLength(10);
+      expect(sources.rows).toHaveLength(11);
       for (const row of sources.rows)
         expect(row).toEqual({
           forced: true,

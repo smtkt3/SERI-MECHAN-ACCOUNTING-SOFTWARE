@@ -422,6 +422,11 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
             <span>
               PNR <b>{draft.pnr}</b>
             </span>
+            {draft.route && (
+              <span>
+                Route <b>{draft.route}</b>
+              </span>
+            )}
             <span>
               Sector <b>{draft.sector}</b>
             </span>

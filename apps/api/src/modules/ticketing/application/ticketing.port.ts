@@ -1,6 +1,7 @@
 import type { ResolvedCompanyAccountingContext } from '../../accounting';
 
 export const TICKET_REPOSITORY = Symbol('TICKET_REPOSITORY');
+export type TicketMasterMode = 'list' | 'create' | 'operation';
 export type TicketWrite =
   | 'party-create'
   | 'party-edit'
@@ -29,6 +30,11 @@ export interface TicketMutationResult {
   replayed?: boolean;
 }
 export interface TicketingRepository {
+  master(
+    scope: ResolvedCompanyAccountingContext,
+    mode: TicketMasterMode,
+    input: object,
+  ): Promise<unknown>;
   write(
     scope: ResolvedCompanyAccountingContext,
     action: TicketWrite,

@@ -819,4 +819,82 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       'TICKET_CREDIT_LIMIT_EXCEEDED',
     );
   });
+
+  it('isolates master entries, requires MFA to create, and snapshots scoped ticket references', async () => {
+    const path = prefix + '/masters';
+    const route = {
+      ...op(),
+      kind: 'route',
+      code: 'WORK-ROUTE',
+      name: 'Penang to Kuala Lumpur',
+      sector: 'PEN-KUL',
+    };
+    const ordinary = await session('preparer', false);
+    expectCode(await ordinary(path, 'POST', route), 403, 'MFA_ASSURANCE_REQUIRED');
+    expectCode(await reader(path, 'POST', route), 403, 'INSUFFICIENT_PERMISSIONS');
+    const created = ok(await maker(path, 'POST', route), 201) as Result;
+    expect(ok(await maker(path, 'POST', route), 201)).toEqual({ id: created.id, replayed: true });
+    expect(ok(await maker(path + '/operations/' + route.operationId))).toEqual({
+      outcome: 'committed',
+      id: created.id,
+    });
+    expectCode(
+      await maker(path, 'POST', { ...route, name: 'Changed' }),
+      409,
+      'TICKET_OPERATION_MISMATCH',
+    );
+    expectCode(await maker(path, 'POST', { ...route, ...op() }), 409, 'TICKET_MASTER_CODE_EXISTS');
+    expect(ok(await reader(path + '?kind=route&search=WORK-ROUTE'))).toMatchObject([
+      { id: created.id, sector: 'PEN-KUL' },
+    ]);
+    expect(ok(await maker(path + '?kind=route', 'GET', undefined, fixture.second))).toEqual([]);
+    const foreign = ok(
+      await maker(
+        path,
+        'POST',
+        {
+          ...op(),
+          kind: 'source',
+          code: 'FOREIGN',
+          name: 'Other company source',
+        },
+        fixture.second,
+      ),
+      201,
+    ) as Result;
+    const source = ok(
+      await maker(path, 'POST', {
+        ...op(),
+        kind: 'source',
+        code: 'SOURCE',
+        name: 'Scoped issuing desk',
+      }),
+      201,
+    ) as Result;
+    const draft = {
+      ...sale('0000098123456'),
+      routeId: created.id,
+      route: 'Incorrect client route',
+      sector: 'Incorrect sector',
+      sourceId: source.id,
+      purchaseSource: 'Incorrect client source',
+    };
+    expectCode(
+      await maker(prefix + '/documents', 'POST', {
+        ...op(),
+        draft: { ...draft, sourceId: foreign.id },
+      }),
+      422,
+      'TICKET_MASTER_UNAVAILABLE',
+    );
+    const saved = await prepare(draft);
+    const result = ok(await maker(document(saved.id))) as TicketDetail;
+    expect(result.draft).toMatchObject({
+      routeId: created.id,
+      route: 'Penang to Kuala Lumpur',
+      sector: 'PEN-KUL',
+      sourceId: source.id,
+      purchaseSource: 'Scoped issuing desk',
+    });
+  });
 });

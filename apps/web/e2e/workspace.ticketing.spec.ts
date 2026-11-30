@@ -326,6 +326,53 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   const { customer, supplier, bank, cash } = await lookups(maker);
   await maker.stepUp();
   await checker.stepUp();
+  await maker.page.goto(maker.base);
+  const nav = maker.page.getByRole('navigation', { name: 'Accounting navigation' });
+  await expect(nav.getByRole('link').first()).toHaveText('Dashboard');
+  await expect(nav.getByRole('link', { name: /dashboard/i })).toHaveCount(1);
+  await expect(maker.page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+  await nav.getByText('Master Entry', { exact: true }).click();
+  await expect(nav.getByRole('link', { name: 'Route Info' })).toBeHidden();
+  await nav.getByText('Master Entry', { exact: true }).click();
+  await expect(nav.locator('.master-navigation a')).toHaveText([
+    'Account',
+    'Agent Info',
+    'Carriers Info',
+    'Route Info',
+    'Sectors Info',
+    'Sources Info',
+  ]);
+  await nav.getByRole('link', { name: 'Agent Info' }).click();
+  await maker.page.getByRole('button', { name: 'Add agent' }).click();
+  await maker.page.getByLabel('Code', { exact: true }).fill('MASTER-AGENT');
+  await maker.page.getByLabel('Name', { exact: true }).fill('New Master Agent');
+  await maker.page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(maker.page.getByRole('row').filter({ hasText: 'New Master Agent' })).toBeVisible();
+  await nav.getByRole('link', { name: 'Sources Info' }).click();
+  await maker.page.getByRole('button', { name: 'Add source' }).click();
+  await maker.page.getByLabel('Source code').fill('MASTER-SOURCE');
+  await maker.page.getByLabel('Source name').fill('Synthetic issuing desk');
+  await maker.page.getByRole('button', { name: 'Save source' }).click();
+  await expect(maker.page.getByText('Synthetic issuing desk', { exact: true })).toBeVisible();
+  await nav.getByRole('link', { name: 'Route Info' }).click();
+  await maker.page.getByRole('button', { name: 'Add route' }).click();
+  await maker.page.getByLabel('Route code').fill('MASTER-ROUTE');
+  await maker.page.getByLabel('Route name').fill('Kuala Lumpur to Kota Kinabalu');
+  await maker.page.getByLabel('Sector', { exact: true }).fill('KUL-BKI');
+  await maker.page.getByRole('button', { name: 'Save route' }).click();
+  await expect(
+    maker.page.getByText('Kuala Lumpur to Kota Kinabalu', { exact: true }),
+  ).toBeVisible();
+  await maker.page.reload();
+  await expect(
+    maker.page.getByText('Kuala Lumpur to Kota Kinabalu', { exact: true }),
+  ).toBeVisible();
+  await maker.page.screenshot({ path: testInfo.outputPath('master-entry.png'), fullPage: true });
+  const refreshed = await value<TicketLookups>(
+    await maker.api(trade + '/lookups?search=MASTER-AGENT'),
+  );
+  const agent = refreshed.customers.find((party) => party.code === 'MASTER-AGENT');
+  if (!agent) throw new Error('The saved master agent is unavailable in ticket lookups');
   await opening(maker, checker, bank.id);
   const earlier = await postTicket(
     maker,
@@ -345,16 +392,21 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   // Reload the shell after raising AAL so company capabilities reflect the provider session.
   await maker.page.goto(maker.base + '/ticketing');
   await maker.page.getByRole('link', { name: 'New ticket sale', exact: true }).click();
-  await maker.page.getByLabel('Billed customer').selectOption(customer.id);
+  await maker.page.getByLabel('Billed customer').selectOption(agent.id);
   await maker.page.getByLabel('Supplier', { exact: true }).selectOption(supplier.id);
   await maker.page.getByLabel('Accounting date', { exact: true }).fill(jan('20'));
   await maker.page.getByLabel('Business date', { exact: true }).fill(jan('20'));
   await maker.page.getByLabel('Backdate reason').fill(backdateReason);
   await maker.page.getByLabel('Travel date').fill(jan('28'));
   await maker.page.getByLabel('PNR', { exact: true }).fill('MULTI1');
-  await maker.page.getByLabel('Purchase source').fill('Synthetic issuing desk');
+  await maker.page
+    .getByLabel('Source', { exact: true })
+    .selectOption({ label: 'MASTER-SOURCE · Synthetic issuing desk' });
   await maker.page.getByLabel('Settlement reference').fill('SUP-ABC-01');
-  await maker.page.getByLabel('Route / sector').fill('KUL-BKI');
+  await maker.page
+    .getByLabel('Route', { exact: true })
+    .selectOption({ label: 'MASTER-ROUTE · Kuala Lumpur to Kota Kinabalu' });
+  await expect(maker.page.getByLabel('Sector', { exact: true })).toHaveValue('KUL-BKI');
   await maker.page.getByRole('button', { name: 'Add ticket', exact: true }).click();
   for (const n of [1, 2]) {
     await maker.page
@@ -365,10 +417,17 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     await maker.page
       .getByLabel('Ticket number ' + String(n), { exact: true })
       .fill('000000001000' + String(n));
-    await maker.page.getByLabel('Supplier cost ' + String(n), { exact: true }).fill('500');
-    await maker.page.getByLabel('Supplier tax ' + String(n), { exact: true }).fill('0');
-    await maker.page.getByLabel('Selling amount ' + String(n), { exact: true }).fill('600');
+    if (n === 2) {
+      await maker.page.getByLabel('Supplier cost ' + String(n), { exact: true }).fill('500');
+      await maker.page.getByLabel('Supplier tax ' + String(n), { exact: true }).fill('0');
+      await maker.page.getByLabel('Selling amount ' + String(n), { exact: true }).fill('600');
+    }
   }
+  await maker.page.getByLabel('Calculator supplier cost').fill('500');
+  await maker.page.getByLabel('Calculator included tax').fill('0');
+  await maker.page.getByLabel('Calculator selling amount').fill('600');
+  await maker.page.getByRole('button', { name: 'Apply to ticket' }).click();
+  await expect(maker.page.getByLabel('Supplier cost 1')).toHaveValue('500.0000');
   await maker.page.screenshot({ path: testInfo.outputPath('ticket-entry.png'), fullPage: true });
   await maker.page.setViewportSize({ width: 390, height: 844 });
   await maker.page.getByRole('button', { name: 'Add ticket', exact: true }).focus();
@@ -438,7 +497,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   });
   const saleId = new URL(saleUrl).pathname.split('/').at(-1);
   if (!saleId) throw new Error('Missing posted sale link');
-  await postTicket(maker, checker, voucher(customer.id, bank.id, jan('22'), saleId, '500'));
+  await postTicket(maker, checker, voucher(agent.id, bank.id, jan('22'), saleId, '500'));
   await maker.page.reload();
   await expect(maker.page.getByTestId('sale-balance')).toHaveText('0.0000');
   await expect(maker.page.getByText('Settled', { exact: true })).toBeVisible();
@@ -474,11 +533,13 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await expect(
     maker.page.getByRole('heading', { name: 'Counterparty statement', exact: true }),
   ).toBeVisible();
-  await expect(maker.page.getByText('collection', { exact: true })).toHaveCount(3);
+  await expect(maker.page.getByText('collection', { exact: true })).toHaveCount(1);
   await maker.page.screenshot({
     path: testInfo.outputPath('customer-statement.png'),
     fullPage: true,
   });
+  await maker.page.goto(maker.base + '/ticket-dashboard/' + agent.id);
+  await expect(maker.page.getByText('collection', { exact: true })).toHaveCount(2);
   await maker.page.goto(maker.base + '/ticket-dashboard/' + supplier.id);
   await expect(maker.page.getByText('payable', { exact: true })).toHaveCount(2);
   await maker.page.screenshot({

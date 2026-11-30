@@ -28,6 +28,9 @@ export const ticketSaleDraftSchema = z.strictObject({
   kind: z.literal('sale'),
   settlement: z.literal('supplier_credit'),
   supplierId: id,
+  routeId: id.optional(),
+  sourceId: id.optional(),
+  route: text(80).optional(),
   purchaseSource: text(80),
   settlementReference: text(100),
   pnr: text(35),
@@ -111,6 +114,33 @@ export const ticketPartySchema = z.strictObject({
   phone: text(35).optional(),
 });
 export const ticketIdSchema = z.strictObject({ id });
+export const ticketMasterKindSchema = z.enum(['carrier', 'route', 'sector', 'source']);
+export const ticketMasterCreateSchema = z
+  .strictObject({
+    ...operation,
+    kind: ticketMasterKindSchema,
+    code: text(40)
+      .regex(/^[a-z0-9][a-z0-9/._-]*$/i)
+      .transform((value) => value.toUpperCase()),
+    name: text(80),
+    sector: text(80).optional(),
+  })
+  .refine((entry) => (entry.kind === 'route') === (entry.sector !== undefined), {
+    path: ['sector'],
+    error: 'Enter the sector for a route.',
+  });
+export const ticketMasterQuerySchema = z.strictObject({
+  kind: ticketMasterKindSchema,
+  search: z.string().trim().max(80).optional(),
+});
+export type TicketMasterKind = z.output<typeof ticketMasterKindSchema>;
+export interface TicketMasterEntry {
+  id: string;
+  kind: TicketMasterKind;
+  code: string;
+  name: string;
+  sector: string | null;
+}
 export const ticketReportQuerySchema = z
   .strictObject({
     asOf: day,

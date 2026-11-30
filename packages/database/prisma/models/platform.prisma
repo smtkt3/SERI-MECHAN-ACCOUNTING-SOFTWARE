@@ -111,6 +111,7 @@ model Company {
   ticketReceiptPayments    TicketReceiptPayment[]
   ticketDocuments          TicketDocument[]
   ticketRevisions          TicketRevision[]
+  ticketMasterEntries      TicketMasterEntry[]
 
   @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
   @@unique([tenantId, code], map: "uq_companies_tenant_code")

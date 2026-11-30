@@ -16,6 +16,7 @@ const scopedReads = new Set([
   'departments',
   'accounting/configuration/readiness',
   'accounting/accounts',
+  'accounting/financial-years',
   'accounting/currencies',
   'accounting/dimensions',
   workflow,
@@ -23,6 +24,7 @@ const scopedReads = new Set([
   'accounting/ledger/account',
   'accounting/ledger/trial-balance',
   ticketing + '/lookups',
+  ticketing + '/masters',
   ticketing + '/documents',
   ticketing + '/reports/dashboard',
   ticketing + '/reports/receivables',
@@ -37,6 +39,7 @@ const canRead = (path: string) =>
   matches('companies').test(path) ||
   matches(ticketing + '/documents').test(path) ||
   matches(ticketing + '/operations').test(path) ||
+  matches(ticketing + '/masters/operations').test(path) ||
   matches(ticketing + '/open-items').test(path) ||
   matches(ticketing + '/statements').test(path);
 
@@ -48,6 +51,7 @@ const canPost = (path: string) =>
   ) ||
   path === ticketing + '/documents' ||
   path === ticketing + '/parties' ||
+  path === ticketing + '/masters' ||
   matches(ticketing + '/documents', '/(?:check|submit|approve|post|cancel)').test(path) ||
   matches(ticketing + '/parties', '/disable').test(path);
 const canPatch = (path: string) =>

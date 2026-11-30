@@ -35,7 +35,7 @@ interface Pending {
   absent?: boolean;
 }
 
-export function useTicketCommand(document: string) {
+export function useTicketCommand(document: string, operationPath = ticketPath + '/operations/') {
   const { generation, scope, profile } = useCompany();
   const query = useQueryClient();
   const storage = [
@@ -107,7 +107,7 @@ export function useTicketCommand(document: string) {
     try {
       const outcome = await erp<Outcome & { outcome: 'committed' | 'absent' }>(
         generation,
-        ticketPath + '/operations/' + pending.id,
+        operationPath + pending.id,
         scope,
       );
       if (outcome.outcome === 'absent') {

@@ -110,13 +110,13 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
         ? 'Supplier payables'
         : id
           ? 'Counterparty statement'
-          : 'Ticketing dashboard';
+          : 'Dashboard';
   const amount = (value: string) => (data?.configured ? exact(value) : '—');
   return (
     <div className="stack">
       {id && (
         <a className="text-link" href={base + '/ticket-dashboard' + queryString(dates)}>
-          ← Ticketing dashboard
+          ← Dashboard
         </a>
       )}
       <PageHeading

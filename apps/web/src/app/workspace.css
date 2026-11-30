@@ -200,6 +200,48 @@ label {
   background: #83b7ff;
   border-radius: 3px;
 }
+.master-navigation {
+  min-width: 0;
+  margin: 4px 0;
+}
+.master-navigation summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 7px 11px;
+  border-radius: 6px;
+  background: #255046;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 650;
+}
+.master-navigation summary svg:last-child {
+  margin-left: auto;
+}
+.master-navigation:not([open]) summary svg:last-child {
+  transform: rotate(-90deg);
+}
+.master-navigation ul {
+  position: relative;
+  margin: 6px 0 8px 16px;
+  border-left: 1px solid #56756f;
+  padding-left: 8px;
+}
+.sidebar nav .master-navigation a {
+  padding-block: 7px;
+  border-radius: 4px;
+  color: #e2efeb;
+}
+.master-navigation a::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: -12px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #84a89d;
+}
 .sidebar :focus-visible {
   outline-color: #a6caff;
 }
@@ -797,6 +839,125 @@ tbody tr:hover td {
 .ticket-sale-grid {
   min-width: 1020px;
   table-layout: fixed;
+}
+.ticket-sale-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(248px, 26%);
+  grid-template-areas:
+    'receipt rail'
+    'lines rail'
+    'save rail';
+  align-items: start;
+  align-content: start;
+  gap: 9px 13px;
+  min-width: 0;
+}
+.ticket-sale-form > .panel:first-child {
+  grid-area: receipt;
+}
+.ticket-sale-form > .panel:nth-child(2) {
+  grid-area: lines;
+}
+.ticket-sale-rail {
+  grid-area: rail;
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.ticket-sale-form .panel-heading,
+.ticket-master-page .panel-heading {
+  min-height: 34px;
+  padding: 6px 11px;
+  background: #e9f1ee;
+  color: #17473a;
+  border-bottom-color: #c9dad4;
+}
+.ticket-sale-form .panel-heading h2,
+.ticket-master-page .panel-heading h2 {
+  font-size: 13px;
+}
+.ticket-sale-form .ticket-fields {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px 9px;
+  padding: 9px 11px;
+}
+.ticket-sale-form input,
+.ticket-sale-form select {
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 6px;
+}
+.ticket-sale-form label {
+  gap: 3px;
+}
+.ticket-sale-form input[readonly] {
+  background: #f4f7f7;
+}
+.ticket-sale-form .ticket-customer-strip {
+  gap: 6px 12px;
+  padding: 7px 11px;
+  font-size: 12px;
+}
+.ticket-sale-form .ticket-sale-grid {
+  min-width: 810px;
+}
+.ticket-sale-form .ticket-entry td {
+  padding: 5px 4px;
+}
+.ticket-sale-form .ticket-entry th {
+  padding: 6px 4px;
+}
+.ticket-sale-action {
+  grid-area: save;
+  display: flex;
+  justify-content: center;
+  padding: 4px;
+}
+.ticket-rail-fields,
+.ticket-sale-subtotals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  padding: 9px 11px;
+}
+.ticket-rail-fields input {
+  text-align: right;
+}
+.ticket-sale-subtotals dt {
+  font-size: 11px;
+  color: var(--muted);
+}
+.ticket-sale-subtotals dd {
+  margin: 4px 0 0;
+  padding: 5px 6px;
+  background: #f6f8f9;
+  border-radius: 4px;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ticket-rail-actions {
+  display: grid;
+  gap: 7px;
+  padding: 0 11px 10px;
+  font-size: 12px;
+}
+.ticket-rail-actions p {
+  margin: 8px 0 0;
+}
+@media (max-width: 1130px) {
+  .ticket-sale-form {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'receipt' 'lines' 'rail' 'save';
+  }
+}
+@media (max-width: 760px) {
+  .master-navigation {
+    grid-column: 1 / -1;
+  }
+  .ticket-sale-form .ticket-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .ticket-sale-grid th {
   padding-inline: 7px;

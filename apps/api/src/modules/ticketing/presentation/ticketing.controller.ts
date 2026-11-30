@@ -1,10 +1,12 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   ticketApprovalSchema,
   ticketCreateSchema,
   ticketIdSchema,
   ticketListSchema,
+  ticketMasterCreateSchema,
+  ticketMasterQuerySchema,
   ticketPartySchema,
   ticketReportQuerySchema,
   ticketReviseSchema,
@@ -35,6 +37,38 @@ const partyPipe = new ZodValidationPipe(ticketPartySchema);
 @Controller({ path: 'travel/ticketing', version: '1' })
 export class TicketingController {
   constructor(private readonly service: TicketingService) {}
+
+  @Get('masters')
+  @ApiOperation({ summary: 'List the company route, carrier, sector or source catalog' })
+  @RequirePermission('travel.master.read')
+  masters(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(ticketMasterQuerySchema))
+    input: z.output<typeof ticketMasterQuerySchema>,
+  ) {
+    return this.service.master(ctx, 'list', input);
+  }
+
+  @Post('masters')
+  @ApiOperation({ summary: 'Add a scoped master entry with an idempotent operation identifier' })
+  @RequirePermission('travel.master.manage')
+  createMaster(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(ticketMasterCreateSchema))
+    input: z.output<typeof ticketMasterCreateSchema>,
+  ) {
+    return this.service.master(ctx, 'create', input);
+  }
+
+  @Get('masters/operations/:id')
+  @ApiOperation({ summary: 'Reconcile a master entry creation attempt for its original actor' })
+  @RequirePermission('travel.master.manage')
+  masterOperation(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) { id }: z.output<typeof ticketIdSchema>,
+  ) {
+    return this.service.master(ctx, 'operation', { operationId: id });
+  }
 
   @Get('lookups')
   @RequirePermission('travel.master.read')

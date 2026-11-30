@@ -1,17 +1,24 @@
 'use client';
 import { useEffect, useRef, useState, type SubmitEvent, type ReactNode } from 'react';
-import { Plus, Save, Trash2, X } from 'lucide-react';
+import { Banknote, List, Plus, Save, Trash2, X } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import {
   ticketDraftSchema,
+  ticketSaleDraftSchema,
+  type FinancialYearDto,
   type TicketDraft,
   type TicketLookups,
+  type TicketMasterEntry,
   type TicketSaleDraft,
   type TicketReceiptDraft,
 } from '@erp/contracts';
-import { formatFixedDecimal, subtractFinancialDecimals } from '@erp/financial-math';
+import {
+  formatFixedDecimal,
+  parseFinancialDecimal,
+  subtractFinancialDecimals,
+} from '@erp/financial-math';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { exact, localDay } from '@/shared/format';
+import { accountingDay, exact, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, totalMoney, useTicketCommand } from './ticketing-data';
 
@@ -95,6 +102,145 @@ function changeRow<T>(values: T[], index: number, changes: Partial<T>) {
   return values.map((value, position) => (position === index ? { ...value, ...changes } : value));
 }
 
+type TicketPrices = Pick<SaleLine, 'sell' | 'cost' | 'supplierTax'>;
+const ticketPriceSchema = ticketSaleDraftSchema.shape.lines.element.pick({
+  sell: true,
+  cost: true,
+  supplierTax: true,
+});
+
+function SaleEntryRail({
+  draft,
+  base,
+  currency,
+  sell,
+  cost,
+  difference,
+  apply,
+}: {
+  draft: TicketSaleDraft;
+  base: string;
+  currency: string;
+  sell: string;
+  cost: string;
+  difference: string;
+  apply: (index: number, prices: TicketPrices) => void;
+}) {
+  const { caps } = useCompany();
+  const [ticket, setTicket] = useState('0');
+  const [prices, setPrices] = useState<TicketPrices>({ cost: '', sell: '', supplierTax: '' });
+  const [issue, setIssue] = useState('');
+  const [applied, setApplied] = useState('');
+  function applyPrices() {
+    setApplied('');
+    const index = Number(ticket);
+    const parsed = ticketPriceSchema.safeParse(prices);
+    if (!draft.lines[index] || !parsed.success) {
+      setIssue('Select a ticket and enter exact cost, tax and selling amounts.');
+      return;
+    }
+    if (parseFinancialDecimal(parsed.data.supplierTax).greaterThan(parsed.data.cost)) {
+      setIssue('Supplier tax must fit within the recorded supplier cost.');
+      return;
+    }
+    apply(index, parsed.data);
+    setIssue('');
+    setApplied('Prices applied to ticket ' + String(index + 1) + '.');
+  }
+  return (
+    <aside className="ticket-sale-rail" aria-label="Sale totals and collection">
+      <Panel title="Cost & Sell Calculator">
+        <div className="ticket-rail-fields">
+          <label>
+            Ticket line
+            <select
+              value={draft.lines[Number(ticket)] ? ticket : '0'}
+              onChange={(event) => {
+                setTicket(event.target.value);
+              }}
+            >
+              {draft.lines.map((_, index) => (
+                <option key={index} value={String(index)}>
+                  Ticket {index + 1}
+                </option>
+              ))}
+            </select>
+          </label>
+          {input(
+            'Calculator supplier cost',
+            prices.cost,
+            (cost) => {
+              setPrices({ ...prices, cost });
+            },
+            { money: true },
+          )}
+          {input(
+            'Calculator included tax',
+            prices.supplierTax,
+            (supplierTax) => {
+              setPrices({ ...prices, supplierTax });
+            },
+            { money: true },
+          )}
+          {input(
+            'Calculator selling amount',
+            prices.sell,
+            (sell) => {
+              setPrices({ ...prices, sell });
+            },
+            { money: true },
+          )}
+        </div>
+        <div className="ticket-rail-actions">
+          <Button type="button" variant="outline" onClick={applyPrices}>
+            Apply to ticket
+          </Button>
+          {issue && <p role="alert">{issue}</p>}
+          {applied && <p role="status">{applied}</p>}
+        </div>
+      </Panel>
+      <Panel title="Sub Total" aside={<span>{currency}</span>}>
+        <dl className="ticket-sale-subtotals" aria-live="polite">
+          <div>
+            <dt>Tickets</dt>
+            <dd>{draft.lines.length}</dd>
+          </div>
+          <div>
+            <dt>Included supplier tax</dt>
+            <dd>{exact(totalMoney(draft.lines.map((row) => row.supplierTax)))}</dd>
+          </div>
+          <div>
+            <dt>Supplier cost</dt>
+            <dd>{exact(cost)}</dd>
+          </div>
+          <div>
+            <dt>Selling amount</dt>
+            <dd>{exact(sell)}</dd>
+          </div>
+          <div>
+            <dt>Margin</dt>
+            <dd>{exact(difference)}</dd>
+          </div>
+        </dl>
+      </Panel>
+      <Panel title="Bank Details">
+        <div className="ticket-rail-actions">
+          <p className="muted">
+            Record cash or bank collections against posted sales using a receipt voucher.
+          </p>
+          {caps.permissions.includes('travel.ticketing.collect') && (
+            <Button asChild variant="outline">
+              <a href={base + '/ticketing/new-receipt'}>
+                <Banknote size={15} /> Receipt voucher
+              </a>
+            </Button>
+          )}
+        </div>
+      </Panel>
+    </aside>
+  );
+}
+
 export function TicketEditor({
   base,
   kind,
@@ -147,6 +293,25 @@ export function TicketEditor({
     ticketPath + '/lookups',
     {},
     caps.permissions.includes('travel.master.read'),
+  );
+  const showMasters = kind === 'sale' && caps.permissions.includes('travel.master.read');
+  const sources = useCompanyQuery<TicketMasterEntry[]>(
+    ticketPath + '/masters',
+    { kind: 'source' },
+    showMasters,
+  );
+  const routes = useCompanyQuery<TicketMasterEntry[]>(
+    ticketPath + '/masters',
+    { kind: 'route' },
+    showMasters,
+  );
+  const years = useCompanyQuery<{ items: FinancialYearDto[] }>(
+    'accounting/financial-years',
+    {},
+    kind === 'sale' && caps.permissions.includes('accounting.financial_year.read'),
+  );
+  const year = years.data?.items.find(
+    (item) => draft.accountingDate >= item.startDate && draft.accountingDate <= item.endDate,
   );
   const items = useCompanyQuery<OpenItem[]>(
     ticketPath + '/open-items/' + draft.customerId,
@@ -227,7 +392,7 @@ export function TicketEditor({
         title={title}
         subtitle={company.legalName + ' · ' + currency}
         actions={
-          onClose && (
+          onClose ? (
             <Button
               variant="outline"
               onClick={() => {
@@ -237,6 +402,12 @@ export function TicketEditor({
               aria-label="Close voucher"
             >
               <X size={16} /> Close
+            </Button>
+          ) : (
+            <Button asChild variant="outline">
+              <a href={base + '/ticketing'}>
+                <List size={16} /> Data List
+              </a>
             </Button>
           )
         }
@@ -248,6 +419,7 @@ export function TicketEditor({
         }}
       />
       {lookups.error && <Failure error={lookups.error} />}
+      {(sources.error ?? routes.error) && <Failure error={sources.error ?? routes.error} />}
       {items.error && <Failure error={items.error} />}
       {validation.length > 0 && (
         <Notice title="Check the entered details" tone="error">
@@ -258,12 +430,66 @@ export function TicketEditor({
           </ul>
         </Notice>
       )}
-      <form className="stack" onSubmit={(event) => void save(event)}>
-        <Panel title={draft.kind === 'sale' ? 'Customer and booking' : 'Collection details'}>
+      <form
+        className={draft.kind === 'sale' ? 'ticket-sale-form' : 'stack'}
+        onSubmit={(event) => void save(event)}
+      >
+        <Panel title={draft.kind === 'sale' ? 'Receipt Details' : 'Collection details'}>
           <div className="ticket-fields">
-            {input('Find customer', search, setSearch)}
+            {input(
+              'Accounting date',
+              draft.accountingDate,
+              (v) => {
+                keyField('accountingDate', v);
+              },
+              {
+                date: true,
+              },
+            )}
+            {draft.kind === 'sale' && (
+              <>
+                <label>
+                  Fiscal year
+                  <input
+                    aria-label="Fiscal year"
+                    readOnly
+                    value={
+                      year ? accountingDay(year.startDate) + '–' + accountingDay(year.endDate) : ''
+                    }
+                    placeholder={years.data ? 'No matching year' : 'From accounting date'}
+                  />
+                </label>
+                {input(
+                  'Travel date',
+                  draft.travelDate,
+                  (value) => {
+                    set({ ...draft, travelDate: value });
+                  },
+                  { date: true },
+                )}
+                <label>
+                  Source
+                  <select
+                    aria-label="Source"
+                    value={draft.sourceId ?? ''}
+                    onChange={(event) => {
+                      const selected = sources.data?.find(
+                        (entry) => entry.id === event.target.value,
+                      );
+                      set({
+                        ...draft,
+                        sourceId: selected?.id,
+                        purchaseSource: selected?.name ?? '',
+                      });
+                    }}
+                  >
+                    {options(sources.data ?? [], 'Enter source manually')}
+                  </select>
+                </label>
+              </>
+            )}
             <label>
-              Billed customer
+              {draft.kind === 'sale' ? 'Agent / customer' : 'Billed customer'}
               <select
                 aria-label="Billed customer"
                 value={draft.customerId}
@@ -279,15 +505,40 @@ export function TicketEditor({
                 {options(selectedCustomers, 'Select agent or direct customer')}
               </select>
             </label>
-            {input(
-              'Accounting date',
-              draft.accountingDate,
-              (v) => {
-                keyField('accountingDate', v);
-              },
-              {
-                date: true,
-              },
+            {input('Find customer', search, setSearch)}
+            {draft.kind === 'sale' && (
+              <>
+                <label>
+                  Route
+                  <select
+                    aria-label="Route"
+                    value={draft.routeId ?? ''}
+                    onChange={(event) => {
+                      const selected = routes.data?.find(
+                        (entry) => entry.id === event.target.value,
+                      );
+                      set({
+                        ...draft,
+                        routeId: selected?.id,
+                        route: selected?.name,
+                        sector: selected?.sector ?? '',
+                      });
+                    }}
+                  >
+                    {options(routes.data ?? [], 'Enter sector manually')}
+                  </select>
+                </label>
+                {draft.routeId ? (
+                  <label>
+                    Sector
+                    <input aria-label="Sector" readOnly value={draft.sector} />
+                  </label>
+                ) : (
+                  input('Sector', draft.sector, (value) => {
+                    set({ ...draft, sector: value });
+                  })
+                )}
+              </>
             )}
             {input(
               draft.kind === 'receipt' ? 'Payment date' : 'Business date',
@@ -314,26 +565,16 @@ export function TicketEditor({
                     {options(all.data?.suppliers.filter((p) => p.active) ?? [], 'Select supplier')}
                   </select>
                 </label>
-                {input('Purchase source', draft.purchaseSource, (value) => {
-                  set({ ...draft, purchaseSource: value });
-                })}
+                {!draft.sourceId &&
+                  input('Purchase source', draft.purchaseSource, (value) => {
+                    set({ ...draft, purchaseSource: value });
+                  })}
                 {input('Settlement reference', draft.settlementReference, (value) => {
                   set({ ...draft, settlementReference: value });
                 })}
                 {input('PNR', draft.pnr, (value) => {
                   set({ ...draft, pnr: value });
                 })}
-                {input('Route / sector', draft.sector, (value) => {
-                  set({ ...draft, sector: value });
-                })}
-                {input(
-                  'Travel date',
-                  draft.travelDate,
-                  (value) => {
-                    set({ ...draft, travelDate: value });
-                  },
-                  { date: true },
-                )}
                 {input('Internal salesperson', draft.salesperson ?? '', (value) => {
                   set({ ...draft, salesperson: value || undefined });
                 })}
@@ -388,7 +629,7 @@ export function TicketEditor({
         {draft.kind === 'sale' ? (
           <>
             <Panel
-              title="Passenger tickets"
+              title="Ticket Details"
               aside={<span className="muted">Issued tickets · supplier credit</span>}
             >
               <div className="table-region" tabIndex={0} aria-label="Ticket lines">
@@ -763,23 +1004,39 @@ export function TicketEditor({
             </Panel>
           </>
         )}
-        <div className="ticket-totals" aria-live="polite">
-          <span>
-            {draft.kind === 'sale' ? 'Tickets' : 'Payment rows'}{' '}
-            <b>{draft.kind === 'sale' ? draft.lines.length : draft.payments.length}</b>
-          </span>
-          <span>
-            {draft.kind === 'sale' ? 'Selling amount' : 'Received'} · {currency}{' '}
-            <b>{exact(sell)}</b>
-          </span>
-          <span>
-            {draft.kind === 'sale' ? 'Supplier cost' : 'Allocated'} · {currency}{' '}
-            <b>{exact(cost)}</b>
-          </span>
-          <span>
-            {draft.kind === 'sale' ? 'Margin' : 'Available to allocate'} · {currency}{' '}
-            <b>{exact(difference)}</b>
-          </span>
+        {draft.kind === 'sale' && (
+          <SaleEntryRail
+            draft={draft}
+            base={base}
+            currency={currency}
+            sell={sell}
+            cost={cost}
+            difference={difference}
+            apply={(index, prices) => {
+              set({ ...draft, lines: changeRow(draft.lines, index, prices) });
+            }}
+          />
+        )}
+        <div
+          className={draft.kind === 'sale' ? 'ticket-sale-action' : 'ticket-totals'}
+          aria-live="polite"
+        >
+          {draft.kind === 'receipt' && (
+            <>
+              <span>
+                Payment rows <b>{draft.payments.length}</b>
+              </span>
+              <span>
+                Received · {currency} <b>{exact(sell)}</b>
+              </span>
+              <span>
+                Allocated · {currency} <b>{exact(cost)}</b>
+              </span>
+              <span>
+                Available to allocate · {currency} <b>{exact(difference)}</b>
+              </span>
+            </>
+          )}
           <Button
             type="submit"
             disabled={command.working || Boolean(command.pending && !command.pending.absent)}

@@ -57,6 +57,8 @@ Phase 08 covers recorded B2B and direct ticket sales on supplier credit, scoped 
 
 Phase 08 work is local. Hosted development's last verified checkpoint is Phase 07A. Public application staging and actual-company use require their own authorisation and configuration.
 
+The local Master Entry follow-up uses a single Dashboard entry and the compact receipt and ticket layout. Migration 16 supplies company routes, sectors, carriers and sources to the scoped catalog. Existing agent management is available under Agent Info. Ticketing uses the selected route's sector and retains its source name in the saved revision. [Master Entry migration](../database/phase-08-local-migration-plan.md#master-entry-follow-up)
+
 ## Financial controls and next milestone
 
 Use exact decimal strings and the isolated 80-digit `@erp/financial-math` working precision. Preserve the approved PostgreSQL `NUMERIC` scales and round explicitly at approved boundaries. Journals balance in base currency, retain historical policy and FX references, respect period locks and commit audit and outbox effects in one transaction. Posted records are immutable and corrected via linked entries. Keep travel lifecycle and settlement states independent, preserve advance and wallet liabilities, treat airline deposits as assets, and separate BSP from direct-airline payables.

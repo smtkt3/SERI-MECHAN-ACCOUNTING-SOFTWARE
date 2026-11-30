@@ -1,10 +1,11 @@
 'use client';
 import { useEffect, useState, type ReactNode } from 'react';
-import type { CompanyDto } from '@erp/contracts';
+import { ticketMasterKindSchema, type CompanyDto } from '@erp/contracts';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookOpenCheck,
   Building2,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   FileCheck2,
@@ -15,9 +16,9 @@ import {
   Scale,
   Settings2,
   ShieldCheck,
+  SquarePen,
   Table2,
   Ticket,
-  Users,
   TestTube2,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
@@ -35,22 +36,15 @@ import { Report } from '@/features/reports/report';
 import { TicketingWorkspace } from '@/features/ticketing/ticketing-workspace';
 import { TicketReports } from '@/features/ticketing/ticket-reports';
 import { TicketParties } from '@/features/ticketing/ticket-parties';
+import {
+  masterTitles,
+  TicketMasterAccounts,
+  TicketMasterCatalog,
+} from '@/features/ticketing/ticket-masters';
 
 const nav = [
-  { path: '', title: 'Workspace', icon: LayoutDashboard },
+  { path: '', title: 'Dashboard', icon: LayoutDashboard },
   { path: '/ticketing', title: 'Ticketing', icon: Ticket, permission: 'travel.ticketing.read' },
-  {
-    path: '/ticket-dashboard',
-    title: 'Ticketing dashboard',
-    icon: LayoutDashboard,
-    permission: 'travel.reporting.read',
-  },
-  {
-    path: '/ticket-parties',
-    title: 'Customers and suppliers',
-    icon: Users,
-    permission: 'travel.master.read',
-  },
   { path: '/journals', title: 'Journals', icon: FileText, permission: 'accounting.ledger.read' },
   {
     path: '/approvals',
@@ -77,6 +71,15 @@ const nav = [
     icon: Settings2,
     permission: 'accounting.configuration.read',
   },
+];
+const masterNav = [
+  { id: 'account', title: 'Account', permission: 'accounting.account.read' },
+  { id: 'agent', title: 'Agent Info', permission: 'travel.master.read' },
+  ...(['carrier', 'route', 'sector', 'source'] as const).map((id) => ({
+    id,
+    title: masterTitles[id],
+    permission: 'travel.master.read',
+  })),
 ];
 const remembered = (id: string) => 'erp-company-route-' + id;
 
@@ -124,9 +127,19 @@ export function Workspace({ segments }: { segments: string[] }) {
   });
   const suffix = route ? '/' + route : '';
   const base = company ? companyPath(company) : '/workspace';
-  const page = nav.find((item) => item.path === suffix);
+  const page = nav.find((item) => item.path === (route === 'ticket-dashboard' ? '' : suffix));
+  const masterPage =
+    route === 'master-entry' ? masterNav.find((item) => item.id === id) : undefined;
   const blocked = company && caps.data && !eligibleScope;
   const permissions = eligibleScope ? (caps.data?.permissions ?? []) : [];
+  const masterLinks = masterNav.filter((item) => permissions.includes(item.permission));
+  const renderNavLink = (item: (typeof nav)[number]) =>
+    (!item.permission || permissions.includes(item.permission)) && (
+      <a key={item.path} href={base + item.path} aria-current={item === page ? 'page' : undefined}>
+        <item.icon size={17} aria-hidden="true" />
+        {item.title}
+      </a>
+    );
   async function logout() {
     try {
       await session(generation, { action: 'logout' });
@@ -175,7 +188,9 @@ export function Workspace({ segments }: { segments: string[] }) {
           route={route}
           id={id}
           permission={
-            route === 'journals' && id === 'new' ? 'accounting.journal.create' : page?.permission
+            route === 'journals' && id === 'new'
+              ? 'accounting.journal.create'
+              : (masterPage?.permission ?? page?.permission)
           }
           permissions={permissions}
         />
@@ -198,18 +213,28 @@ export function Workspace({ segments }: { segments: string[] }) {
         </div>
         <nav aria-label="Accounting navigation">
           <span className="nav-caption">Accounting</span>
-          {nav
-            .filter((item) => !item.permission || permissions.includes(item.permission))
-            .map((item) => (
-              <a
-                key={item.path}
-                href={base + item.path}
-                aria-current={item.path === suffix ? 'page' : undefined}
-              >
-                <item.icon size={17} aria-hidden="true" />
-                {item.title}
-              </a>
-            ))}
+          {nav.slice(0, 2).map(renderNavLink)}
+          {masterLinks.length > 0 && (
+            <details className="master-navigation" open>
+              <summary>
+                <SquarePen size={16} aria-hidden="true" /> Master Entry{' '}
+                <ChevronDown size={14} aria-hidden="true" />
+              </summary>
+              <ul>
+                {masterLinks.map((entry) => (
+                  <li key={entry.id}>
+                    <a
+                      href={base + '/master-entry/' + entry.id}
+                      aria-current={masterPage?.id === entry.id ? 'page' : undefined}
+                    >
+                      {entry.title}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {nav.slice(2).map(renderNavLink)}
         </nav>
         <div className="sidebar-footer">
           <ShieldCheck size={14} aria-hidden="true" /> Company-scoped workspace
@@ -277,7 +302,7 @@ export function Workspace({ segments }: { segments: string[] }) {
           <nav className="breadcrumbs" aria-label="Breadcrumb">
             <a href={base}>Accounting</a>
             <ChevronRight size={12} aria-hidden="true" />
-            <span>{page?.title ?? 'Workspace'}</span>
+            <span>{masterPage?.title ?? page?.title ?? 'Accounting'}</span>
           </nav>
           {Boolean(signoutError) && <Failure error={signoutError} />}
           {content}
@@ -309,8 +334,13 @@ function CompanyScreen({
     );
   switch (route) {
     case '':
+      return permissions.includes('travel.reporting.read') ? (
+        <TicketReports base={base} />
+      ) : (
+        <Dashboard base={base} readinessOnly={false} />
+      );
     case 'readiness':
-      return <Dashboard base={base} readinessOnly={route === 'readiness'} />;
+      return <Dashboard base={base} readinessOnly />;
     case 'journals':
       return id === 'new' ? (
         <JournalEditor base={base} />
@@ -339,6 +369,13 @@ function CompanyScreen({
       return <TicketReports base={base} id={id} />;
     case 'ticket-parties':
       return <TicketParties base={base} />;
+    case 'master-entry': {
+      if (id === 'account') return <TicketMasterAccounts />;
+      if (id === 'agent') return <TicketParties base={base} agentsOnly />;
+      const entry = ticketMasterKindSchema.safeParse(id);
+      if (entry.success) return <TicketMasterCatalog kind={entry.data} />;
+      return <Notice title="Choose a master entry from the menu" />;
+    }
     default:
       return (
         <Notice title="This accounting page is unavailable" tone="error">

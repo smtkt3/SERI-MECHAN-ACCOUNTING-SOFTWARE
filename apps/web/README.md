@@ -16,6 +16,8 @@ The default web port is 3417. Set `ERP_DEMO_PORT` to an unused port to change it
 
 ## Ticket sale and receipt demonstration
 
+**Dashboard** is the first company page. Expand **Master Entry** to add an agent, route or source. Route Info records a sector, which fills automatically when you select that route on a new ticket sale. Source and agent records saved for the selected company appear in their respective ticket fields.
+
 Select the synthetic company and open **Ticketing → New ticket sale** as the preparer. Choose **Meridian Travel Agency (Synthetic)** as the billed customer and **Orbit Ticket Supply (Synthetic)** as the supplier. The alternate direct customer has its own debtor record. Use the company currency MYR, the supplier-credit arrangement, and explicit supplier-document tax. Enter two issued-ticket rows with distinct ticket numbers, MYR 600 selling each and MYR 500 supplier cost each. For a synthetic source that states zero tax, enter `0` in the supplier tax field. Save, check and submit the draft.
 
 Use another browser profile or private window for the checker. Open the submitted document, elevate with the local authenticator, check it and approve with the preparer nominated. Return to the preparer's session, elevate and finalise. Open **Receipt voucher** from the posted sale. Record MYR 400 cash and MYR 300 bank, choose the respective synthetic accounts, and allocate MYR 700 to the sale. Submit, approve and finalise with the same independent workflow. The sale shows MYR 500 remaining. A later MYR 500 bank voucher settles it.

@@ -10,6 +10,8 @@ Company policy must explicitly authorise the versioned ticketing contract. This 
 
 ## HTTP and state
 
+Master Entry uses `GET /masters?kind=route|source|carrier|sector` with optional `search`, and `POST /masters` with a scoped operation UUID. `GET /masters/operations/:id` reconciles a creation attempt for its original actor. Adding a reference requires master-management permission and AAL2. Agents reuse the existing party contract. A route carries a sector. Ticket drafts may send route and source reference IDs, in which case the server copies the scoped names and route sector into the immutable revision. Free-text fields keep earlier drafts and clients compatible. These references add classification only. They do not change prices, accounts, or approval rules.
+
 All routes below are relative to `/api/v1/travel/ticketing` and require an authenticated company scope. The server uses the resolved company, current membership and current permissions on every request. Report scope comes from the session. Machine-readable errors follow the application's Problem Details contract.
 
 | Routes                                                                             | Purpose                                                                                                               |

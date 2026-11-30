@@ -11,11 +11,15 @@ import { translatePostingFailure, type ResolvedCompanyAccountingContext } from '
 import type {
   TicketingRepository,
   TicketMutationResult,
+  TicketMasterMode,
   TicketRead,
   TicketWrite,
 } from '../application/ticketing.port';
 
 const errors: Record<string, [number, string]> = {
+  TICKET_MASTER_INVALID: [422, 'Check the fields for this master entry.'],
+  TICKET_MASTER_CODE_EXISTS: [409, 'This code already exists in the selected master list.'],
+  TICKET_MASTER_UNAVAILABLE: [422, 'Select a route and source available to this legal company.'],
   TICKET_NOT_FOUND: [404, 'The requested ticketing record was not found.'],
   TICKET_OPERATION_MISMATCH: [409, 'The operation identifier belongs to a different request.'],
   TICKET_DUPLICATE_OCCURRENCE: [
@@ -84,6 +88,26 @@ function failure(error: unknown) {
 @Injectable()
 export class PrismaTicketingRepository implements TicketingRepository {
   constructor(private readonly db: DatabaseLifecycleService) {}
+
+  async master(scope: ResolvedCompanyAccountingContext, mode: TicketMasterMode, input: object) {
+    try {
+      return await this.db.runInTenantTransaction(
+        this.scoped(scope),
+        async (tx) => {
+          const [row] = await tx.$queryRaw<
+            { result: unknown }[]
+          >(Prisma.sql`SELECT travel.ticket_master(
+            ${scope.actorSubject}, ${scope.mfaLevel}, ${scope.correlationId},
+            ${mode}, ${JSON.stringify(input)}::jsonb) AS result`);
+          if (!row) throw new Error('The master entry command returned no result.');
+          return row.result;
+        },
+        { isolationLevel: 'ReadCommitted' },
+      );
+    } catch (error) {
+      throw failure(error);
+    }
+  }
 
   async write(
     scope: ResolvedCompanyAccountingContext,

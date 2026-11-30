@@ -24,7 +24,7 @@ export function Dashboard({ base, readinessOnly }: { base: string; readinessOnly
   return (
     <div className="stack">
       <PageHeading
-        title={readinessOnly ? 'Accounting readiness' : 'Workspace'}
+        title={readinessOnly ? 'Accounting readiness' : 'Dashboard'}
         subtitle={company.legalName + ' · ' + company.baseCurrency}
         actions={
           !readinessOnly && journal ? (

@@ -7,6 +7,7 @@ import type { AuthenticatedRequestContext } from '../../../core/tenancy/authenti
 import { requireJournalCompany } from '../../accounting';
 import {
   TICKET_REPOSITORY,
+  type TicketMasterMode,
   type TicketRead,
   type TicketWrite,
   type TicketingRepository,
@@ -35,6 +36,16 @@ function invalidCursor(): never {
 @Injectable()
 export class TicketingService {
   constructor(@Inject(TICKET_REPOSITORY) private readonly repo: TicketingRepository) {}
+
+  master(ctx: AuthenticatedRequestContext, mode: TicketMasterMode, input: object) {
+    const manage = mode !== 'list';
+    const scope = requireJournalCompany(
+      ctx,
+      manage ? 'travel.master.manage' : 'travel.master.read',
+      manage,
+    );
+    return this.repo.master(scope, mode, input);
+  }
 
   write(
     ctx: AuthenticatedRequestContext,

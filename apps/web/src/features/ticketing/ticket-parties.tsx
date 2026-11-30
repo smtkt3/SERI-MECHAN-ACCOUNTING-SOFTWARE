@@ -26,7 +26,13 @@ const empty = (): PartyFields => ({
   credit: '',
   phone: '',
 });
-export function TicketParties({ base }: { base: string }) {
+export function TicketParties({
+  base,
+  agentsOnly = false,
+}: {
+  base: string;
+  agentsOnly?: boolean;
+}) {
   const { generation, caps, company } = useCompany();
   const query = useQueryClient();
   const [search, setSearch] = useState('');
@@ -100,18 +106,25 @@ export function TicketParties({ base }: { base: string }) {
   return (
     <div className="stack">
       <PageHeading
-        title="Customers and suppliers"
+        title={agentsOnly ? 'Agent Info' : 'Customers and suppliers'}
         subtitle={company.legalName}
         actions={
-          manage && (
-            <Button
-              onClick={() => {
-                edit();
-              }}
-            >
-              <Users size={16} /> New counterparty
-            </Button>
-          )
+          <>
+            {agentsOnly && (
+              <Button asChild variant="outline">
+                <a href={base + '/ticket-parties'}>Customers and suppliers</a>
+              </Button>
+            )}
+            {manage && (
+              <Button
+                onClick={() => {
+                  edit();
+                }}
+              >
+                <Users size={16} /> {agentsOnly ? 'Add agent' : 'New counterparty'}
+              </Button>
+            )}
+          </>
         }
       />
       <TicketFeedback
@@ -126,23 +139,27 @@ export function TicketParties({ base }: { base: string }) {
         </Notice>
       )}
       {open && (
-        <Panel title={selected ? 'Edit ' + selected.name : 'New counterparty'}>
+        <Panel
+          title={selected ? 'Edit ' + selected.name : agentsOnly ? 'New agent' : 'New counterparty'}
+        >
           <form onSubmit={(event) => void save(event)}>
             <div className="ticket-fields">
-              <label>
-                Type
-                <select
-                  disabled={Boolean(selected)}
-                  value={form.kind}
-                  onChange={(event) => {
-                    setForm({ ...form, kind: event.target.value as PartyFields['kind'] });
-                  }}
-                >
-                  <option value="agent">B2B agent</option>
-                  <option value="direct">Direct customer</option>
-                  <option value="supplier">Supplier</option>
-                </select>
-              </label>
+              {!agentsOnly && (
+                <label>
+                  Type
+                  <select
+                    disabled={Boolean(selected)}
+                    value={form.kind}
+                    onChange={(event) => {
+                      setForm({ ...form, kind: event.target.value as PartyFields['kind'] });
+                    }}
+                  >
+                    <option value="agent">B2B agent</option>
+                    <option value="direct">Direct customer</option>
+                    <option value="supplier">Supplier</option>
+                  </select>
+                </label>
+              )}
               <label>
                 Code
                 <input
@@ -250,7 +267,10 @@ export function TicketParties({ base }: { base: string }) {
                 </tr>
               </thead>
               <tbody>
-                {[...list.data.customers, ...list.data.suppliers].map((p) => (
+                {(agentsOnly
+                  ? list.data.customers.filter((p) => p.kind === 'agent')
+                  : [...list.data.customers, ...list.data.suppliers]
+                ).map((p) => (
                   <tr key={p.id}>
                     <td>
                       {p.name}

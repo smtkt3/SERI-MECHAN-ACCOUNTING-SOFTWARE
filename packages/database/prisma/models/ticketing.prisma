@@ -1,5 +1,27 @@
 // Phase 08 source and subledger tables. SQL migrations add forced RLS and business constraints.
 
+model TicketMasterEntry {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  kind        String
+  code        String   @db.VarChar(40)
+  name        String   @db.VarChar(80)
+  sector      String?  @db.VarChar(80)
+  createdBy   String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  correlation String   @db.VarChar(128)
+  operationId String   @map("operation_id") @db.Uuid
+  fingerprint String   @db.VarChar(64)
+  company     Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  creator     User     @relation(fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, kind, code], map: "ticket_master_company_kind_code_key")
+  @@unique([tenantId, companyId, createdBy, operationId], map: "ticket_master_actor_operation_key")
+  @@map("ticket_master_entries")
+  @@schema("travel")
+}
+
 model TicketingEvent {
   id              String          @id @default(uuid(7)) @db.Uuid
   tenantId        String          @map("tenant_id") @db.Uuid
