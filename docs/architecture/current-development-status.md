@@ -1,6 +1,6 @@
 # Current development status
 
-**As of 29 November 2026 (Asia/Kuala_Lumpur)**
+**As of 30 November 2026 (Asia/Kuala_Lumpur)**
 
 ## Project and architecture
 
@@ -45,11 +45,17 @@ The local production image verified hosted database readiness and real Supabase 
 
 The Next.js workspace covers legal company selection, readiness, journal drafting, independent review and approval, nominated posting and recovery, original and reversal enquiry, General Ledger and trial balance. Browser acceptance uses the production frontend, real NestJS accounting APIs and isolated PostgreSQL with a loopback Auth fixture. The additional read-only Migration 14 supplies scoped executor choices and approval provenance on the local database. [Phase 07 local frontend report](./phase-07-local-frontend-report.md)
 
+## Phase 07A development verification
+
+Phase 07A corrected recovery across web restarts, retired the opaque session before draining in-flight Auth work on logout, and fixed clipped journal totals at 390 px. Seven Chromium tests and 42 focused PostgreSQL tests passed. The visual review uses captures from the corrected build. The 13-migration encrypted hosted snapshot restored successfully and accepted the exact Migration 14. Hosted development now has 14 completed checksums and the 2,677-entry catalog matched the restored reference. [Phase 07A report](./phase-07a-release-verification-report.md) · [Staging proposal](./phase-07a-application-staging-proposal.md)
+
+The local production web/BFF verified real Supabase sign-in, refresh after the provider's 900-second expiry and logout. A temporary authenticator factor raised one established synthetic session to AAL2, was removed at AAL2, and left the original inventory intact. Hosted accounting retained its existing permission and branch-scope restrictions. All 41 non-security-audit table digests and Prisma history matched through the smoke, with four expected security denials appended.
+
 ## Financial controls and next milestone
 
 Use exact decimal strings and the isolated 80-digit `@erp/financial-math` working precision. Preserve the approved PostgreSQL `NUMERIC` scales and round explicitly at approved boundaries. Journals balance in base currency, retain historical policy and FX references, respect period locks and commit audit and outbox effects in one transaction. Posted records are immutable and corrected via linked entries. Keep travel lifecycle and settlement states independent, preserve advance and wallet liabilities, treat airline deposits as assets, and separate BSP from direct-airline payables.
 
-All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and authorised use of the controlled issuer. The verified release covers the manual workflow and ledger scope. Recurring journals, legacy opening balances, automatic accruals, FX revaluation and relay activation remain deferred. Hosted verification and deployment of Phase 07 require separate approval.
+All professional decisions `ACC-01`–`ACC-11` remain open. Actual company posting requires approved configuration, recorded professional and internal sign-off, and authorised use of the controlled issuer. The verified release covers the manual workflow and ledger scope. Recurring journals, legacy opening balances, automatic accruals, FX revaluation and relay activation remain deferred. Public application staging requires separate approval.
 
 ## Authoritative references
 

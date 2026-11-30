@@ -1,0 +1,18 @@
+# Phase 07A hosted development migration plan
+
+The authorised project is `travel-accounting-erp-dev` (`pnipvspmywinnbnwzhkf`). The reviewed Phase 07 implementation is `731ab7c29310fdd429253af3663d1917300d32b5`. Its database files contain exactly 14 migrations. Migration 01–13 match the Phase 06 runtime release. The Phase 07A web corrections preserve all 14 migration files and the dependency lockfile. [Phase 06A verified baseline](../architecture/phase-06a-hosted-deployment-report.md)
+
+| Expected order | Migration                                             | SHA-256                                                            |
+| -------------- | ----------------------------------------------------- | ------------------------------------------------------------------ |
+| 14             | `20261129070000_phase07_workflow_approval_projection` | `21617259d8ddb4eca6bf728f3ddb81fff9666301b6b70838a24cd869c58ea2e2` |
+
+1. Confirm the exact project, strict TLS on the session connection, PostgreSQL 17, restricted runtime and migrator role identity, and full backup visibility. Read all completed migration checksums, catalog definitions and effective ACLs. Verify Prisma parity against the Phase 06 baseline and that Prisma selects only Migration 14. Reconcile an already applied migration through history and catalog.
+2. Keep ERP writers quiescent. Export one repeatable-read snapshot with the separate backup role. Dump the 12 ERP schemas and the Prisma history table as two PostgreSQL 17 custom archives while the exporter stays open. Encrypt both archives outside the repository with AES-256-GCM and wrap the key with Windows DPAPI CurrentUser. Supabase Auth, Storage metadata and objects, provider schemas and cluster role passwords have separate recovery paths.
+3. Decrypt the retained encrypted archives into a network-isolated PostgreSQL 17 restore. Preserve object owners and grants. Compare history, per-table counts and digests, catalog, forced RLS and restricted runtime visibility with the snapshot. Apply Migration 14 as `erp_migrator` to the restore. Compare the resulting function definition, owner, search path and grants. Require identical application table data and catalog definitions outside the documented gateway additions.
+4. Reconcile live history, activity, data and catalog against the backup before running `pnpm prisma:migrate:deploy` with the restricted migrator. Run the command once. After interrupted connectivity or a nonzero exit, read authoritative history and catalog before any recovery decision. The migration uses an explicit transaction with an eight-second lock timeout and a 60-second statement timeout.
+5. Check all 14 finished checksums, absence of a failed attempt, Prisma status and zero schema drift. Match hosted catalog and application data to the restored result. Require company-scoped read authority in the projection and preserve private helper restrictions and Data API lockdown.
+6. Verify the local hosted-development web and API using only established synthetic identities. Reconcile business data before and after. Treat provider authentication events and expected security audit events separately. Keep journal posting and actual company setup gated.
+
+[Backup and recovery runbook](./backup-and-recovery.md)
+
+On 30 November 2026, the retained encrypted 13-migration backup restored successfully, and the restricted migrator applied the exact Migration 14 to the restored copy and then to hosted development. The live catalog and data matched the rehearsal. [Phase 07A release verification](../architecture/phase-07a-release-verification-report.md)
