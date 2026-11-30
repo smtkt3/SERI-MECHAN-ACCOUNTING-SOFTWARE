@@ -830,8 +830,9 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       sector: 'PEN-KUL',
     };
     const ordinary = await session('preparer', false);
+    const readOnly = await session('reader', false);
     expectCode(await ordinary(path, 'POST', route), 403, 'MFA_ASSURANCE_REQUIRED');
-    expectCode(await reader(path, 'POST', route), 403, 'INSUFFICIENT_PERMISSIONS');
+    expectCode(await readOnly(path, 'POST', route), 403, 'INSUFFICIENT_PERMISSIONS');
     const created = ok(await maker(path, 'POST', route), 201) as Result;
     expect(ok(await maker(path, 'POST', route), 201)).toEqual({ id: created.id, replayed: true });
     expect(ok(await maker(path + '/operations/' + route.operationId))).toEqual({
@@ -844,7 +845,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       'TICKET_OPERATION_MISMATCH',
     );
     expectCode(await maker(path, 'POST', { ...route, ...op() }), 409, 'TICKET_MASTER_CODE_EXISTS');
-    expect(ok(await reader(path + '?kind=route&search=WORK-ROUTE'))).toMatchObject([
+    expect(ok(await readOnly(path + '?kind=route&search=WORK-ROUTE'))).toMatchObject([
       { id: created.id, sector: 'PEN-KUL' },
     ]);
     expect(ok(await maker(path + '?kind=route', 'GET', undefined, fixture.second))).toEqual([]);

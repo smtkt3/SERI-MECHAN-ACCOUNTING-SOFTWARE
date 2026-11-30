@@ -139,6 +139,9 @@ test('prepares, independently approves, reconciles a lost posting response and r
   const maker = await login(browser, 'preparer');
   const checker = await login(browser, 'checker');
   const other = await login(browser, 'executor');
+  await expect(
+    maker.page.getByRole('button', { name: 'Before Payables', exact: true }),
+  ).toBeVisible();
   const contrast = await maker.page.evaluate(() => {
     const luminance = (color: string) => {
       const parts = color.match(/[\d.]+/g) ?? [];
@@ -150,16 +153,18 @@ test('prepares, independently approves, reconciles a lost posting response and r
         );
       }, 0);
     };
-    return ['.env-pill', '.sidebar nav a[aria-current="page"]', '.page-heading .button'].map(
-      (selector) => {
-        const element = document.querySelector(selector);
-        if (!element) return 0;
-        const style = getComputedStyle(element);
-        const text = luminance(style.color);
-        const surface = luminance(style.backgroundColor);
-        return (Math.max(text, surface) + 0.05) / (Math.min(text, surface) + 0.05);
-      },
-    );
+    return [
+      '.env-pill',
+      '.sidebar nav a[aria-current="page"]',
+      '.ticket-switch button[aria-pressed="true"]',
+    ].map((selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return 0;
+      const style = getComputedStyle(element);
+      const text = luminance(style.color);
+      const surface = luminance(style.backgroundColor);
+      return (Math.max(text, surface) + 0.05) / (Math.min(text, surface) + 0.05);
+    });
   });
   expect(Math.min(...contrast)).toBeGreaterThanOrEqual(4.5);
   await maker.page.screenshot({
