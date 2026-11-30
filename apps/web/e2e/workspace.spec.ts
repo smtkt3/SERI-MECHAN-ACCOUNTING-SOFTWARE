@@ -2,7 +2,9 @@ import { test, expect, type Page, type Browser } from '@playwright/test';
 
 const password = 'Local-accounting-demo-only!';
 const code = '417825';
-const origin = 'http://127.0.0.1:3417';
+const httpsPort = process.env.ERP_BROWSER_HTTPS_PORT;
+const webPort = process.env.ERP_DEMO_PORT ?? '3417';
+const origin = httpsPort ? 'https://127.0.0.1:' + httpsPort : 'http://127.0.0.1:' + webPort;
 const workflow = 'accounting/journal-workflows';
 const today = () => {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -22,13 +24,17 @@ async function login(browser: Browser, who: string) {
   });
   const page = await context.newPage();
   await page.goto('/sign-in');
-  await page.getByLabel('Email address').fill(who + '@workspace.example.invalid');
-  await page.getByLabel('Password').fill(password);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await signIn(page, who);
   await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
   await expect(page.getByText('Local synthetic data')).toBeVisible();
   await expect(page.getByLabel('Legal company')).not.toHaveValue('');
   return { context, page, base: new URL(page.url()).pathname };
+}
+
+async function signIn(page: Page, who: string) {
+  await page.getByLabel('Email address').fill(who + '@workspace.example.invalid');
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
 async function localApi(page: Page, path: string, method = 'GET', body?: object) {
@@ -159,9 +165,43 @@ test('prepares, independently approves, reconciles a lost posting response and r
     path: testInfo.outputPath('workspace-desktop.png'),
     fullPage: true,
   });
+  await maker.page.getByRole('link', { name: 'Accounting readiness', exact: true }).click();
+  await expect(
+    maker.page.getByRole('heading', { name: 'Accounting readiness', exact: true }),
+  ).toBeVisible();
+  await maker.page.screenshot({
+    path: testInfo.outputPath('accounting-readiness.png'),
+    fullPage: true,
+  });
+  await maker.page.getByRole('link', { name: 'Workspace', exact: true }).click();
   const title = 'Synthetic office reimbursement';
   await editor(maker.page, title);
   await maker.page.screenshot({ path: testInfo.outputPath('journal-editor.png'), fullPage: true });
+  await maker.page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() => maker.page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
+  await expect(
+    maker.page.getByRole('button', { name: 'Save draft', exact: true }).first(),
+  ).toBeInViewport();
+  await expect
+    .poll(() =>
+      maker.page.locator('.journal-entry-totals').evaluate((totals) =>
+        [...totals.querySelectorAll('.amount, small')].every((element) => {
+          const bounds = element.getBoundingClientRect();
+          return (
+            bounds.right <= document.documentElement.clientWidth &&
+            element.scrollWidth <= element.clientWidth + 1
+          );
+        }),
+      ),
+    )
+    .toBe(true);
+  await maker.page.screenshot({
+    path: testInfo.outputPath('journal-editor-narrow.png'),
+    fullPage: true,
+  });
+  await maker.page.setViewportSize({ width: 1440, height: 960 });
   const initialContext = maker.page.waitForResponse((response) =>
     response.url().includes('/approval-context'),
   );
@@ -189,9 +229,15 @@ test('prepares, independently approves, reconciles a lost posting response and r
     path: testInfo.outputPath('independent-review.png'),
     fullPage: true,
   });
+  let approvals = 0;
+  checker.page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/approve'))
+      approvals++;
+  });
   await checker.page.getByRole('button', { name: 'Verify to approve' }).click();
   await verify(checker.page);
   await expect(checker.page.getByText('Awaiting approval', { exact: true }).first()).toBeVisible();
+  expect(approvals).toBe(0);
   await checker.page.getByRole('button', { name: 'Approve journal', exact: true }).click();
   await expect(checker.page.getByText('approved', { exact: true }).first()).toBeVisible();
   await other.page.goto(other.base + '/journals/' + id);
@@ -204,22 +250,41 @@ test('prepares, independently approves, reconciles a lost posting response and r
   expect(wrong.status).toBe(403);
   expect(wrong.data.code).toBe('INSUFFICIENT_PERMISSIONS');
   await maker.page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  let attempted = 0;
+  maker.page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/post'))
+      attempted++;
+  });
   await maker.page.getByRole('button', { name: 'Verify to post' }).click();
   await verify(maker.page);
   await expect(maker.page.getByText('approved', { exact: true }).first()).toBeVisible();
+  expect(attempted).toBe(0);
   let sent = 0;
+  interface PostedReceipt {
+    journalId: string;
+    journalNumber: string;
+  }
+  let committed: PostedReceipt | undefined;
+  let operationId: string | undefined;
   await maker.page.route('**/api/erp/accounting/journal-workflows/*/post?*', async (route) => {
     sent++;
+    operationId = (route.request().postDataJSON() as { operationId: string }).operationId;
     const response = await route.fetch();
     expect(response.status()).toBe(200);
+    committed = ((await response.json()) as { receipt: PostedReceipt }).receipt;
     await route.abort('failed');
   });
+  const lost = maker.page.waitForEvent('requestfailed', {
+    predicate: (request) => new URL(request.url()).pathname.endsWith('/post'),
+  });
   await maker.page.getByRole('button', { name: 'Post journal', exact: true }).dblclick();
+  await lost;
   await expect(maker.page.getByRole('heading', { name: title, exact: true })).toBeVisible();
   await expect(
     maker.page.getByText('Posting status is not yet confirmed', { exact: true }),
   ).toBeVisible();
   expect(sent).toBe(1);
+  if (!committed || !operationId) throw new Error('Missing committed posting evidence');
   await expect(
     maker.page.getByRole('button', { name: 'Reconcile posting', exact: true }),
   ).toBeEnabled();
@@ -227,7 +292,42 @@ test('prepares, independently approves, reconciles a lost posting response and r
     path: testInfo.outputPath('unresolved-posting.png'),
     fullPage: true,
   });
+  const workflowUrl = origin + new URL(maker.page.url()).pathname;
+  const stored = () =>
+    maker.page.evaluate(
+      (id) =>
+        Object.keys(sessionStorage)
+          .filter((key) => key.startsWith('erp-unresolved:') && key.endsWith(':' + id))
+          .map((key) => sessionStorage.getItem(key)),
+      id,
+    );
+  expect(await stored()).toEqual([operationId]);
+  await maker.page.reload();
+  await expect(maker.page.getByText('Posting was recorded', { exact: true })).toBeVisible();
+  expect(await stored()).toEqual([operationId]);
+  await control('restart-web');
+  await expect
+    .poll(async () => (await maker.context.request.get('/api/session').catch(() => null))?.status())
+    .toBe(401);
+  await maker.page.goto(workflowUrl);
+  await expect(maker.page).toHaveURL(/sign-in/);
+  await signIn(maker.page, 'preparer');
+  await expect(maker.page).toHaveURL(workflowUrl);
+  await expect(maker.page.getByText('Posting was recorded', { exact: true })).toBeVisible();
+  expect(await stored()).toEqual([operationId]);
+  await maker.page.getByRole('button', { name: 'Verify to reconcile', exact: true }).click();
+  await verify(maker.page);
+  const reconciled = maker.page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith('/reconcile'),
+  );
   await maker.page.getByRole('button', { name: 'Reconcile posting', exact: true }).click();
+  expect(((await (await reconciled).json()) as { receipt: PostedReceipt }).receipt).toMatchObject({
+    journalId: committed.journalId,
+    journalNumber: committed.journalNumber,
+  });
+  expect(sent).toBe(1);
+  expect(attempted).toBe(1);
+  await expect.poll(stored).toEqual([]);
   await expect(
     maker.page.getByRole('status').filter({ hasText: 'Posted as DEMO-J' }),
   ).toBeVisible();
@@ -281,7 +381,7 @@ test('prepares, independently approves, reconciles a lost posting response and r
 
 test('preserves entered content on optimistic conflict and rechecks stale reviews', async ({
   browser,
-}) => {
+}, testInfo) => {
   const maker = await login(browser, 'preparer');
   const title = 'Conflicting journal revision';
   await editor(maker.page, title, '100.25', 'USD');
@@ -301,6 +401,28 @@ test('preserves entered content on optimistic conflict and rechecks stale review
   await expect(maker.page.getByLabel('Description', { exact: true })).toHaveValue(
     'Entries retained after conflict',
   );
+  const formerCompany = maker.base;
+  const chosen = await other
+    .getByLabel('Legal company')
+    .locator('option')
+    .evaluateAll(
+      (options, current) =>
+        options
+          .find(
+            (option) =>
+              option instanceof HTMLOptionElement && option.value && option.value !== current,
+          )
+          ?.getAttribute('value'),
+      formerCompany,
+    );
+  if (!chosen) throw new Error('Second company route is missing');
+  await other.getByLabel('Legal company').selectOption(chosen);
+  await expect(other).toHaveURL(origin + chosen);
+  await expect(maker.page.getByLabel('Description', { exact: true })).toHaveValue(
+    'Entries retained after conflict',
+  );
+  await expect(maker.page).toHaveURL((url) => url.pathname === formerCompany + '/journals/' + id);
+  await other.goto(formerCompany + '/journals/' + id);
   const leavePrompt = maker.page.waitForEvent('dialog');
   const leaveClick = maker.page.getByRole('link', { name: 'Workspace', exact: true }).click();
   const leave = await leavePrompt;
@@ -325,6 +447,10 @@ test('preserves entered content on optimistic conflict and rechecks stale review
       .filter({ hasText: /4\.4250000000/ }),
   ).toHaveCount(2);
   await checker.page.getByLabel('Nominated executor').selectOption('approver');
+  await checker.page.screenshot({
+    path: testInfo.outputPath('independent-review-fx.png'),
+    fullPage: true,
+  });
   await checker.page.getByRole('button', { name: 'Verify to approve' }).click();
   await verify(checker.page);
   let allowApproval: () => void = () => undefined;
@@ -382,15 +508,37 @@ test('protects private routes, checks origin and clears the former company and s
   await guest.getByLabel('Email address').fill('preparer@workspace.example.invalid');
   await guest.getByLabel('Password').fill(password);
   await guest.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(guest).toHaveURL(/127\.0\.0\.1:3417\/workspace/);
+  await expect(guest).toHaveURL(
+    (url) => url.origin === origin && url.pathname.startsWith('/workspace'),
+  );
   const maker = await login(browser, 'preparer');
   const cookies = await maker.context.cookies();
   expect(
     cookies.some(
       (cookie) =>
-        cookie.name === 'erp-loopback-workspace' && cookie.httpOnly && cookie.sameSite === 'Strict',
+        cookie.name === (httpsPort ? '__Host-erp-workspace' : 'erp-loopback-workspace') &&
+        cookie.httpOnly &&
+        cookie.secure === Boolean(httpsPort) &&
+        cookie.path === '/' &&
+        cookie.domain === '127.0.0.1' &&
+        cookie.sameSite === 'Strict',
     ),
   ).toBe(true);
+  const rejected = await request.post('/api/session', {
+    headers: { origin, 'x-forwarded-host': '127.0.0.1', 'x-forwarded-proto': 'https' },
+    data: { action: 'signin', email: 'x@example.invalid', password: 'x' },
+  });
+  expect(rejected.status()).toBe(403);
+  const forwarded = await request.post('/api/session', {
+    headers: {
+      origin: 'https://foreign.example.invalid',
+      'x-erp-action': 'same-origin',
+      'x-forwarded-host': 'foreign.example.invalid',
+      'x-forwarded-proto': 'https',
+    },
+    data: { action: 'signin', email: 'x@example.invalid', password: 'x' },
+  });
+  expect(forwarded.status()).toBe(403);
   const forbidden = await localApi(maker.page, 'users');
   expect(forbidden.status).toBe(404);
   const other = await maker.context.newPage();
@@ -476,6 +624,76 @@ test('serialises concurrent reads across a provider token rotation', async ({ br
   await context.close();
 });
 
+test('retires the opaque session during delayed refresh and MFA rotation', async ({
+  browser,
+  request,
+}) => {
+  for (const kind of ['refresh', 'verify'] as const) {
+    const context = await browser.newContext({ baseURL: origin });
+    const headers = { origin, 'x-erp-action': 'same-origin' };
+    const post = (data: object, generation?: string) =>
+      context.request.post('/api/session', {
+        headers: { ...headers, ...(generation && { 'x-workspace-session': generation }) },
+        data,
+      });
+    try {
+      const signedIn = await post({
+        action: 'signin',
+        email: (kind === 'refresh' ? 'reader' : 'checker') + '@workspace.example.invalid',
+        password,
+      });
+      expect(signedIn.status()).toBe(200);
+      expect(signedIn.headers()['cache-control']).toContain('no-store');
+      const { generation } = (await signedIn.json()) as { generation: string };
+      const setCookie = signedIn.headers()['set-cookie'] ?? '';
+      expect(setCookie).toContain('HttpOnly');
+      if (httpsPort) {
+        expect(setCookie).toMatch(/^__Host-erp-workspace=.*; Secure(?:;|$)/);
+        expect(setCookie).not.toMatch(/; Domain=/i);
+      }
+      const old = (await context.cookies())[0];
+      if (!old) throw new Error('Workspace cookie missing');
+      const resent = { cookie: old.name + '=' + old.value };
+      let factorId;
+      if (kind === 'verify') {
+        const factors = await post({ action: 'factors' }, generation);
+        factorId = ((await factors.json()) as { factors: { id: string }[] }).factors[0]?.id;
+        expect(factorId).toBeTruthy();
+      }
+      await control('auth-hold/' + kind);
+      const inFlight =
+        kind === 'refresh'
+          ? context.request.get('/api/session')
+          : post({ action: 'verify', factorId, code }, generation);
+      await expect.poll(() => controlStatus('auth-pending')).toBe(204);
+      const logout = post({ action: 'logout' }, generation);
+      await expect
+        .poll(
+          async () => {
+            const reply = await request
+              .get('/api/session', { headers: resent, timeout: 850 })
+              .catch(() => null);
+            return reply?.status();
+          },
+          { timeout: 4000 },
+        )
+        .toBe(401);
+      await control('auth-release');
+      const retired = await inFlight;
+      expect(retired.status()).toBe(401);
+      expect(retired.headers()['set-cookie']).toBeUndefined();
+      expect(retired.headers()['cache-control']).toContain('no-store');
+      const signedOut = await logout;
+      expect(signedOut.status()).toBe(200);
+      expect(signedOut.headers()['set-cookie']).toContain('Max-Age=0');
+      expect((await request.get('/api/session', { headers: resent })).status()).toBe(401);
+    } finally {
+      await control('auth-release');
+      await context.close();
+    }
+  }
+});
+
 interface DemoWorkflow {
   id: string;
   version: number;
@@ -551,11 +769,15 @@ async function prepareReview(
 }
 
 async function control(path: string) {
-  const response = await fetch('http://127.0.0.1:3418/' + path, {
+  expect(await controlStatus(path)).toBe(204);
+}
+
+async function controlStatus(path: string) {
+  const response = await fetch('http://127.0.0.1:' + String(Number(webPort) + 1) + '/' + path, {
     method: 'POST',
     headers: { 'x-local-fixture-key': process.env.ERP_BROWSER_CONTROL_KEY ?? '' },
   });
-  expect(response.status).toBe(204);
+  return response.status;
 }
 
 test('rejects expired approval and keeps the same two-person review before reversal', async ({

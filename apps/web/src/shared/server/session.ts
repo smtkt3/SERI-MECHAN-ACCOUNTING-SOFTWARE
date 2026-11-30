@@ -18,6 +18,23 @@ const processState = globalThis as typeof globalThis & {
   erpWorkspaceSessions?: Map<string, Entry>;
 };
 const sessions = (processState.erpWorkspaceSessions ??= new Map<string, Entry>());
+interface ActiveSession {
+  token: string;
+  generation: string;
+  handle: string;
+  entry: Entry;
+}
+function activeEntry(handle: string, entry: Entry) {
+  if (sessions.get(handle) !== entry) return false;
+  if (entry.end > Date.now()) return true;
+  sessions.delete(handle);
+  return false;
+}
+
+export function isCurrentSession(session: ActiveSession) {
+  return activeEntry(session.handle, session.entry);
+}
+
 const random = () => randomBytes(32).toString('base64url');
 const name = () => (webSettings().secure ? '__Host-erp-workspace' : 'erp-loopback-workspace');
 const cookieOptions = () => ({
@@ -85,15 +102,12 @@ export async function signIn(email: string, password: string) {
   return { generation };
 }
 
-export async function currentSession() {
+export async function currentSession(): Promise<ActiveSession | null> {
   const handle = (await cookies()).get(name())?.value;
   const entry = handle ? sessions.get(handle) : undefined;
   if (!handle || !entry) return null;
-  const result = await exclusive(entry, async () => {
-    if (sessions.get(handle) !== entry || entry.end <= Date.now()) {
-      sessions.delete(handle);
-      return null;
-    }
+  return exclusive(entry, async () => {
+    if (!activeEntry(handle, entry)) return null;
     const auth = authClient().auth;
     if ((entry.auth.expires_at ?? 0) <= Math.floor(Date.now() / 1000) + 20) {
       const refreshed = await auth.refreshSession({ refresh_token: entry.auth.refresh_token });
@@ -103,7 +117,9 @@ export async function currentSession() {
         sessions.delete(handle);
         return null;
       }
+      // Logout drains this queue and must revoke the latest provider session.
       entry.auth = refreshed.data.session;
+      if (!activeEntry(handle, entry)) return null;
     }
     const verified = await auth.getUser(entry.auth.access_token);
     if (verified.error && (!verified.error.status || verified.error.status >= 500))
@@ -112,35 +128,36 @@ export async function currentSession() {
       sessions.delete(handle);
       return null;
     }
+    if (!activeEntry(handle, entry)) return null;
     return { token: entry.auth.access_token, generation: entry.generation, handle, entry };
   });
-  return result;
 }
 
-export async function logout() {
+export async function logout(generation: string | null) {
   const jar = await cookies();
   const handle = jar.get(name())?.value;
   const entry = handle ? sessions.get(handle) : undefined;
-  if (handle) sessions.delete(handle);
+  if (!handle || entry?.generation !== generation) return false;
+  sessions.delete(handle);
   jar.set(name(), '', { ...cookieOptions(), maxAge: 0 });
-  if (entry)
-    await exclusive(entry, async () => {
-      await authClient().auth.admin.signOut(entry.auth.access_token, 'local');
-    });
+  await exclusive(entry, async () => {
+    await authClient().auth.admin.signOut(entry.auth.access_token, 'local');
+  });
+  return true;
 }
 
 export async function authenticator(
-  session: NonNullable<Awaited<ReturnType<typeof currentSession>>>,
+  session: ActiveSession,
   action: 'factors' | 'enrol' | 'verify',
   values?: { factorId: string; code: string },
 ) {
   return exclusive(session.entry, async () => {
     const entry = session.entry;
     const auth = authClient(entry.auth.access_token).auth;
-    if (sessions.get(session.handle) !== entry) return null;
+    if (!isCurrentSession(session)) return null;
     if (action === 'factors') {
       const { data, error } = await auth.mfa.listFactors();
-      return error
+      return error || !isCurrentSession(session)
         ? null
         : {
             factors: data.totp.map(({ id, friendly_name }) => ({
@@ -154,7 +171,9 @@ export async function authenticator(
         factorType: 'totp',
         friendlyName: 'Seri Mechan Accounting',
       });
-      return error ? null : { factorId: data.id, secret: data.totp.secret };
+      return error || !isCurrentSession(session)
+        ? null
+        : { factorId: data.id, secret: data.totp.secret };
     }
     if (!values) return null;
     const { data, error } = await auth.mfa.challengeAndVerify(values);
@@ -168,6 +187,6 @@ export async function authenticator(
       expires_in: data.expires_in,
       expires_at: Math.floor(Date.now() / 1000) + data.expires_in,
     };
-    return { verified: true };
+    return isCurrentSession(session) ? { verified: true } : null;
   });
 }

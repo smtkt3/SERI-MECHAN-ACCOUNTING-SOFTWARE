@@ -12,6 +12,8 @@ Open [the local workspace](http://127.0.0.1:3417/sign-in). The fixture uses four
 
 The starter binds Next.js, NestJS and the simulated Auth service to IPv4 loopback. It creates a disposable PostgreSQL 17 container, runs the actual migration history as the restricted migrator, and connects NestJS as the restricted runtime. It rejects inherited ERP database, hosted Supabase and external Docker destination overrides. Stop it with Ctrl+C.
 
+The default web port is 3417. Set `ERP_DEMO_PORT` to an unused port to change it. The browser fixture uses the selected port plus one for loopback test controls when enabled. Open the address printed by the runner, then use `/sign-in`.
+
 Run the browser suite after the build.
 
 ```powershell

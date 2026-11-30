@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { problem, protectsMutation, requestJson } from '@/shared/server/http';
-import { currentSession } from '@/shared/server/session';
+import { currentSession, isCurrentSession } from '@/shared/server/session';
 import { webSettings } from '@/shared/server/settings';
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -104,6 +104,7 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       headers.set('content-type', 'application/json');
       body = JSON.stringify(payload);
     }
+    if (!isCurrentSession(session)) return problem(401, 'SESSION_EXPIRED');
     const upstream = await fetch(destination, {
       method: request.method,
       headers,
@@ -112,6 +113,10 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       redirect: 'manual',
       signal: AbortSignal.timeout(23000),
     });
+    if (!isCurrentSession(session)) {
+      await upstream.body?.cancel();
+      return problem(401, 'SESSION_EXPIRED');
+    }
     if (upstream.status >= 300 && upstream.status < 400)
       return problem(502, 'UNEXPECTED_UPSTREAM_RESPONSE');
     return new Response(upstream.body, {

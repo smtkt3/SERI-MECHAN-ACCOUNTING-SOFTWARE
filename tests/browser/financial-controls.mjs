@@ -1,7 +1,16 @@
 import { createServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 
-export async function startFinancialControls({ port, key, admin, tenant, company, reader }) {
+export async function startFinancialControls({
+  port,
+  key,
+  admin,
+  tenant,
+  company,
+  reader,
+  restartWeb,
+  auth,
+}) {
   if (!key) return null;
   if (!/^[a-f0-9]{64}$/.test(key)) throw new Error('Invalid isolated test control key.');
   const server = createServer((request, response) => {
@@ -14,6 +23,25 @@ export async function startFinancialControls({ port, key, admin, tenant, company
       ) {
         response.writeHead(404);
         response.end();
+        return;
+      }
+      if (request.url === '/restart-web') {
+        await restartWeb();
+        response.writeHead(204).end();
+        return;
+      }
+      const hold = request.url?.match(/^\/auth-hold\/(refresh|verify)$/);
+      if (hold) {
+        response.writeHead(auth.hold(hold[1]) ? 204 : 409).end();
+        return;
+      }
+      if (request.url === '/auth-pending') {
+        response.writeHead(auth.pending() ? 204 : 409).end();
+        return;
+      }
+      if (request.url === '/auth-release') {
+        auth.release();
+        response.writeHead(204).end();
         return;
       }
       if (request.url === '/revoke-ledger-reader') {

@@ -476,10 +476,12 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
           >
             <Plus size={15} /> Add line
           </Button>
-          <div aria-live="polite">
+          <div className="journal-entry-totals" aria-live="polite">
             {[...totals].map(([code, total]) => (
               <div key={code} className="amount">
-                {code} · Debit {exact(total.debit)} · Credit {exact(total.credit)}
+                <span>{code}</span>
+                <span>Debit {exact(total.debit)}</span>
+                <span>Credit {exact(total.credit)}</span>
               </div>
             ))}
             <small className="muted">

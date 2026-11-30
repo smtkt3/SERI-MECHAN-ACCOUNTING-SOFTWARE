@@ -2090,6 +2090,23 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         eligibleExecutors: [],
       });
       expect(issuedProjection.json()).not.toHaveProperty('authorizationId');
+      expect(Object.keys(issuedProjection.json<object>()).sort()).toEqual([
+        'approver',
+        'eligibleExecutors',
+        'executor',
+        'expired',
+        'expiresAt',
+        'preparer',
+      ]);
+      await expect(
+        runtime.query('SELECT accounting.journal_approval_context($1,$2)', [subject, submitted.id]),
+      ).rejects.toMatchObject({ code: '42501', message: 'INSUFFICIENT_SCOPE' });
+      await expect(
+        runtime.query(
+          "SELECT accounting.workflow_actor_has($1,$2,$3,$4,'accounting.ledger.read')",
+          [alpha.id, primary.id, maker, subject],
+        ),
+      ).rejects.toMatchObject({ code: '42501' });
       expect(code(await action(approved.id, 'post', approved.version, makerAal1))).toBe(
         'MFA_ASSURANCE_REQUIRED',
       );
@@ -2622,6 +2639,8 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       await bindUser(reader, readerSubject, 'external_auditor', primary.id);
       await bindUser(reader, readerSubject, 'company_admin', primary.id);
       const readerToken = await sign(readerSubject, 'aal1');
+      const contextPath = workflowUrl + '/' + first.id + '/approval-context';
+      expect((await api('GET', contextPath, readerToken)).statusCode).toBe(200);
       const readerFirst = await api('GET', accountQuery, readerToken);
       expect(readerFirst.statusCode, readerFirst.body).toBe(200);
       const readerCursor = readerFirst.json<AccountLedgerReport>().nextCursor ?? '';
@@ -2637,6 +2656,24 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         ).rowCount,
       ).toBe(1);
       expect(code(await api('GET', readerNextUrl, readerToken))).toBe('INSUFFICIENT_PERMISSIONS');
+      expect(code(await api('GET', contextPath, readerToken))).toBe('INSUFFICIENT_PERMISSIONS');
+      const scopedReader = await runtime.connect();
+      try {
+        await scopedReader.query('BEGIN READ ONLY');
+        await scopedReader.query(
+          "SELECT set_config('app.current_scope_level','company',true), set_config('app.current_tenant_id',$1,true), set_config('app.current_company_id',$2,true), set_config('app.current_actor_id',$3,true)",
+          [alpha.id, primary.id, reader],
+        );
+        await expect(
+          scopedReader.query('SELECT accounting.journal_approval_context($1,$2)', [
+            readerSubject,
+            first.id,
+          ]),
+        ).rejects.toMatchObject({ code: '42501', message: 'INSUFFICIENT_PERMISSIONS' });
+      } finally {
+        await scopedReader.query('ROLLBACK');
+        scopedReader.release();
+      }
       expect(await ledgerVersion()).toBe(beforeRevocation);
       const historical = await api(
         'GET',

@@ -3,6 +3,7 @@ import { cpSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createApiApplication } from '@erp/api';
 import {
   bootstrapDevelopmentIam,
@@ -13,6 +14,7 @@ import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import pg from 'pg';
 import { startAuthFixture } from './auth-fixture.mjs';
 import { startFinancialControls } from './financial-controls.mjs';
+import { startLoopbackHttps } from './loopback-https.mjs';
 
 const forbidden = [
   'DATABASE_URL',
@@ -44,7 +46,17 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const web = resolve(root, 'apps/web');
 const port = process.env.ERP_DEMO_PORT ?? '3417';
 if (!/^(?:[1-9]\d{3}|[1-5]\d{4})$/.test(port)) throw new Error('Invalid local port.');
-const origin = 'http://127.0.0.1:' + port;
+const httpsPort = process.env.ERP_BROWSER_HTTPS_PORT;
+if (
+  httpsPort &&
+  (!/^(?:[1-9]\d{3}|[1-5]\d{4})$/.test(httpsPort) ||
+    [port, String(Number(port) + 1)].includes(httpsPort) ||
+    !process.env.ERP_BROWSER_CONTROL_KEY ||
+    !process.env.ERP_BROWSER_HTTPS_KEY ||
+    !process.env.ERP_BROWSER_HTTPS_CERT)
+)
+  throw new Error('Invalid isolated HTTPS harness configuration.');
+const origin = httpsPort ? 'https://127.0.0.1:' + httpsPort : 'http://127.0.0.1:' + port;
 const primary = SYNTHETIC_DEV_TENANTS.ALPHA.companies[0];
 const second = SYNTHETIC_DEV_TENANTS.ALPHA.companies[1];
 const tenant = SYNTHETIC_DEV_TENANTS.ALPHA.id;
@@ -88,13 +100,13 @@ const ownerUrl = role('erp_migrator', 'local_dev_migrator_only');
 const runtimeUrl = role('erp_app_runtime', 'local_dev_runtime_only');
 const admin = new pg.Pool({ connectionString: connection.href, max: 2 });
 const owner = new pg.Pool({ connectionString: ownerUrl, max: 2 });
-let auth, api, child, controls;
+let auth, api, child, controls, https, startWeb;
 let closing = false;
 async function close() {
   if (closing) return;
   closing = true;
   if (child && !child.killed) child.kill();
-  await Promise.allSettled([api?.close(), auth?.close(), controls?.close()]);
+  await Promise.allSettled([api?.close(), auth?.close(), controls?.close(), https?.close()]);
   await Promise.allSettled([admin.end(), owner.end()]);
   await postgres.stop();
 }
@@ -221,6 +233,7 @@ try {
   await bind(identities[3], 'external_auditor', primary);
   await bind(identities[3], 'company_admin', primary);
   await configuration();
+  auth = await startAuthFixture(identities);
   controls = await startFinancialControls({
     port: Number(port) + 1,
     key: process.env.ERP_BROWSER_CONTROL_KEY,
@@ -228,8 +241,17 @@ try {
     tenant,
     company: primary.id,
     reader: identities[3].id,
+    auth,
+    restartWeb: async () => {
+      if (!child) throw new Error('Web server is starting.');
+      const previous = child;
+      const exited = once(previous, 'exit');
+      child = undefined;
+      previous.kill();
+      await exited;
+      startWeb();
+    },
   });
-  auth = await startAuthFixture(identities);
   api = await createApiApplication({
     envOverrides: {
       NODE_ENV: 'test',
@@ -256,37 +278,50 @@ try {
     cpSync(resolve(web, '.next/static'), resolve(web, '.next/standalone/apps/web/.next/static'), {
       recursive: true,
     });
-  child = spawn(
-    process.execPath,
-    dev
-      ? [
-          resolve(web, 'node_modules/next/dist/bin/next'),
-          'dev',
-          '--hostname',
-          '127.0.0.1',
-          '--port',
-          port,
-        ]
-      : [server],
-    {
-      cwd: web,
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        NODE_ENV: dev ? 'development' : 'production',
-        PORT: port,
-        HOSTNAME: '127.0.0.1',
-        NEXT_TELEMETRY_DISABLED: '1',
-        ERP_WEB_ORIGIN: origin,
-        ERP_WEB_AUTH_ORIGIN: auth.origin,
-        ERP_WEB_API_ORIGIN: 'http://127.0.0.1:' + apiPort,
-        ERP_WEB_SYNTHETIC: '1',
-        ERP_WEB_AUTH_PUBLISHABLE_KEY: 'local-fixture-publishable-only',
+  startWeb = () => {
+    const instance = spawn(
+      process.execPath,
+      dev
+        ? [
+            resolve(web, 'node_modules/next/dist/bin/next'),
+            'dev',
+            '--hostname',
+            '127.0.0.1',
+            '--port',
+            port,
+          ]
+        : [server],
+      {
+        cwd: web,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          NODE_ENV: dev ? 'development' : 'production',
+          PORT: port,
+          HOSTNAME: '127.0.0.1',
+          NEXT_TELEMETRY_DISABLED: '1',
+          ERP_WEB_ORIGIN: origin,
+          ERP_WEB_AUTH_ORIGIN: auth.origin,
+          ERP_WEB_API_ORIGIN: 'http://127.0.0.1:' + apiPort,
+          ERP_WEB_SYNTHETIC: '1',
+          ERP_WEB_AUTH_PUBLISHABLE_KEY: 'local-fixture-publishable-only',
+        },
       },
-    },
-  );
+    );
+    child = instance;
+    instance.on('exit', (code) => {
+      if (child === instance) void close().then(() => process.exit(code ?? 0));
+    });
+  };
+  startWeb();
+  if (httpsPort)
+    https = await startLoopbackHttps({
+      port: httpsPort,
+      upstream: port,
+      key: process.env.ERP_BROWSER_HTTPS_KEY,
+      cert: process.env.ERP_BROWSER_HTTPS_CERT,
+    });
   process.stdout.write('Isolated accounting workspace ' + origin + '\n');
-  child.on('exit', (code) => void close().then(() => process.exit(code ?? 0)));
 } catch (error) {
   await close();
   process.stderr.write(

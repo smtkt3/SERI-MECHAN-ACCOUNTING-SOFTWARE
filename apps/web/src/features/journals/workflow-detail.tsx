@@ -97,6 +97,7 @@ export function WorkflowDetail({
   const { generation, profile, company, caps, scope, timezone } = useCompany();
   const path = workflowPath + '/' + id;
   const key = receiptKey(profile.id, company.id, id);
+  const reconciliationKey = key + ':reconcile';
   const [unresolved, setUnresolved] = useState(false);
   const [checkStorage, setCheckStorage] = useState(true);
   const details = useCompanyQuery<Detail>(path);
@@ -148,7 +149,9 @@ export function WorkflowDetail({
     snapshot?.revision === workflow?.revision && snapshot?.workflowVersion === workflow?.version
       ? snapshot
       : undefined;
-  const held = workflow?.status === 'posting' || (unresolved && workflow?.status !== 'posted');
+  const held =
+    workflow?.status === 'posting' ||
+    (unresolved && (workflow?.status === 'approved' || workflow?.status === 'posted'));
   const postingError =
     held &&
     error instanceof ApiError &&
@@ -169,10 +172,14 @@ export function WorkflowDetail({
     setMessage('');
     setBusy(action);
     inFlight.current = true;
-    const op = crypto.randomUUID();
+    const retry = action === 'reconcile' ? sessionStorage.getItem(reconciliationKey) : null;
+    const op = retry ?? crypto.randomUUID();
     if (action === 'post') {
       sessionStorage.setItem(key, op);
+      sessionStorage.removeItem(reconciliationKey);
       setUnresolved(true);
+    } else if (action === 'reconcile') {
+      sessionStorage.setItem(reconciliationKey, op);
     }
     try {
       const result = await erp<Outcome>(
@@ -195,6 +202,7 @@ export function WorkflowDetail({
       }
       if (action === 'post' || action === 'reconcile') {
         sessionStorage.removeItem(key);
+        sessionStorage.removeItem(reconciliationKey);
         setUnresolved(false);
         if (result.receipt) setMessage('Posted as ' + result.receipt.journalNumber);
         if (result.outcome === 'absent')
@@ -272,7 +280,14 @@ export function WorkflowDetail({
       {Boolean(error) && !postingError && <Failure error={error} />}
       {message && <Notice title={message} tone="success" />}
       {held && (
-        <Notice title="Posting status is not yet confirmed" tone="warning">
+        <Notice
+          title={
+            workflow.status === 'posted'
+              ? 'Posting was recorded'
+              : 'Posting status is not yet confirmed'
+          }
+          tone="warning"
+        >
           {isExecutor
             ? 'Reconcile with the ledger to establish the outcome before further changes.'
             : 'The nominated executor can reconcile this workflow.'}

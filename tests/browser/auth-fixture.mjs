@@ -10,6 +10,12 @@ export async function startAuthFixture(users) {
   const key = { ...(await exportJWK(publicKey)), kid: 'local-workspace', alg: 'ES256', use: 'sig' };
   const refreshTokens = new Map();
   const challenges = new Map();
+  let gate;
+  async function pause(kind) {
+    if (gate?.kind !== kind) return;
+    gate.pending = true;
+    await gate.promise;
+  }
   const denied = (message = 'Invalid local credentials') => ({
     status: 401,
     value: { error_code: 'invalid_credentials', message },
@@ -59,6 +65,7 @@ export async function startAuthFixture(users) {
       }
       const previous = refreshTokens.get(payload.refresh_token);
       if (!previous) return denied();
+      await pause('refresh');
       refreshTokens.delete(payload.refresh_token);
       return {
         status: 200,
@@ -113,6 +120,7 @@ export async function startAuthFixture(users) {
     )
       return denied('Invalid local verification code');
     factor.status = 'verified';
+    await pause('verify');
     return { status: 200, value: await response(user, 'aal2', claims.payload.session_id) };
   }
   const server = createServer((req, res) => {
@@ -130,6 +138,20 @@ export async function startAuthFixture(users) {
   const origin = 'http://127.0.0.1:' + server.address().port;
   return {
     origin,
+    hold(kind) {
+      if (gate) return false;
+      let release;
+      const promise = new Promise((resolve) => {
+        release = resolve;
+      });
+      gate = { kind, pending: false, promise, release };
+      return true;
+    },
+    pending: () => gate?.pending === true,
+    release() {
+      gate?.release();
+      gate = undefined;
+    },
     close: () =>
       new Promise((done) => {
         server.close(done);
