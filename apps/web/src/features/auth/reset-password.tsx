@@ -5,6 +5,7 @@ import { Failure, Notice } from '@/shared/ui';
 import { session } from '@/shared/api';
 
 export function ResetPassword() {
+  const [invited, setInvited] = useState(false);
   const [proof, setProof] = useState<{ tokenHash: string } | { accessToken: string }>();
   const [busy, setBusy] = useState(false),
     [done, setDone] = useState(false),
@@ -16,7 +17,10 @@ export function ResetPassword() {
     const params = hash.has('type') ? hash : url.searchParams;
     const tokenHash = params.get('token_hash'),
       accessToken = params.get('access_token');
-    if (params.get('type') === 'recovery') {
+    const type = params.get('type');
+    if (type === 'invite') setInvited(true);
+    if (type === 'invite' && accessToken) setProof({ accessToken });
+    if (type === 'recovery') {
       if (tokenHash) setProof({ tokenHash });
       else if (accessToken) setProof({ accessToken });
     }
@@ -49,7 +53,7 @@ export function ResetPassword() {
   return (
     <main className="sign-in">
       <form className="signin-form panel" onSubmit={(event) => void change(event)}>
-        <h1>Reset password</h1>
+        <h1>{invited ? 'Set your password' : 'Reset password'}</h1>
         {done ? (
           <Notice title="Password updated. Sign in with your new password." />
         ) : proof ? (
@@ -72,7 +76,7 @@ export function ResetPassword() {
             {message && <p role="alert">{message}</p>}
             {error !== undefined && error !== null && <Failure error={error} />}
             <Button type="submit" disabled={busy}>
-              {busy ? 'Updating…' : 'Update password'}
+              {busy ? 'Saving…' : invited ? 'Set password' : 'Update password'}
             </Button>
           </>
         ) : (
