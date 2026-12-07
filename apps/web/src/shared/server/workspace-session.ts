@@ -45,9 +45,9 @@ export async function readWorkspaceStartup(
       read<Profile>('me'),
       read<{ items: Company[] }>('me/companies'),
     ]);
-    const onlyCompany = companies.items.length === 1 ? companies.items[0] : undefined;
-    const capabilities = onlyCompany
-      ? await read<Capabilities>('me/permissions', onlyCompany).catch(() => undefined)
+    const defaultCompany = companies.items[0];
+    const capabilities = defaultCompany
+      ? await read<Capabilities>('me/permissions', defaultCompany).catch(() => undefined)
       : undefined;
     if (!isCurrentSession(session)) return undefined;
     return { profile, companies, capabilities };

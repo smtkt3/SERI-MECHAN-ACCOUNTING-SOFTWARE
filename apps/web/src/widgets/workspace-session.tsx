@@ -2,7 +2,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { WorkspaceStartup } from '@/entities/workspace';
-import { permissionKey } from '@/entities/company-queries';
 import { session } from '@/shared/api';
 import { isEndingWorkspaceSession } from '@/shared/end-workspace-session';
 
@@ -10,6 +9,7 @@ interface SessionState {
   generation: string;
   synthetic: boolean;
   query: QueryClient;
+  startup?: WorkspaceStartup;
 }
 const Context = createContext<SessionState | null>(null);
 export function useSessionState() {
@@ -52,26 +52,6 @@ function ActiveSession({
         mutations: { retry: false },
       },
     });
-    if (startup) {
-      client.setQueryData(['profile', generation], startup.profile);
-      client.setQueryData(['companies', generation], startup.companies);
-      const company = startup.companies.items[0];
-      const caps = startup.capabilities;
-      if (
-        company &&
-        caps &&
-        caps.activeScope.tenantId === company.tenantId &&
-        caps.activeScope.companyId === company.id
-      ) {
-        client.setQueryData(
-          permissionKey(generation, startup.profile.id, {
-            tenantId: company.tenantId,
-            companyId: company.id,
-          }),
-          caps,
-        );
-      }
-    }
     return client;
   });
   const [active, setActive] = useState(true);
@@ -110,7 +90,7 @@ function ActiveSession({
     };
   }, [generation, query]);
   return active ? (
-    <Context.Provider value={{ generation, synthetic, query }}>
+    <Context.Provider value={{ generation, synthetic, query, startup }}>
       <QueryClientProvider client={query}>{children}</QueryClientProvider>
     </Context.Provider>
   ) : null;

@@ -56,7 +56,9 @@ export function Workspace({ children }: { children: ReactNode }) {
     localStorage.setItem('erp-nav-compact', collapsed ? '0' : '1');
   }
 
-  const { generation, synthetic, query } = useSessionState();
+  const { generation, synthetic, query, startup } = useSessionState();
+  const [initial, setInitial] = useState(startup);
+  const [preferredPath, setPreferredPath] = useState<string>();
   const [mobile, setMobile] = useState(false);
   useEffect(() => {
     if (!mobile) return;
@@ -80,11 +82,13 @@ export function Workspace({ children }: { children: ReactNode }) {
   const [signoutError, setSignoutError] = useState<unknown>();
   const profile = useQuery({
     queryKey: ['profile', generation],
+    initialData: initial?.profile,
     refetchOnMount: false,
     queryFn: ({ signal }) => erp<Profile>(generation, 'me', undefined, {}, { signal }),
   });
   const companies = useQuery({
     queryKey: ['companies', generation],
+    initialData: initial?.companies,
     refetchOnMount: false,
     queryFn: ({ signal }) =>
       erp<{ items: Company[] }>(generation, 'me/companies', undefined, {}, { signal }),
@@ -92,18 +96,24 @@ export function Workspace({ children }: { children: ReactNode }) {
   const [tenant, companyId, route = '', id] = segments;
   const fallback = companies.data?.items[0];
   const hasRequestedCompany = tenant !== undefined || companyId !== undefined;
-  const company =
-    !hasRequestedCompany && companies.data?.items.length === 1
+  const company = hasRequestedCompany
+    ? companies.data?.items.find((item) => item.id === companyId && item.tenantId === tenant)
+    : companies.data?.items.length === 1
       ? fallback
-      : companies.data?.items.find((item) => item.id === companyId && item.tenantId === tenant);
+      : companies.data?.items.find((item) => companyPath(item) === preferredPath);
   useEffect(() => {
     if (!profile.data || !companies.data) return;
     const storageKey = remembered(profile.data.id);
-    if (company) localStorage.setItem(storageKey, companyPath(company));
-    if (!hasRequestedCompany && fallback) {
+    if (hasRequestedCompany) {
+      if (company) localStorage.setItem(storageKey, companyPath(company));
+      return;
+    }
+    if (fallback) {
       const saved = localStorage.getItem(storageKey);
       const selected = companies.data.items.find((item) => companyPath(item) === saved) ?? fallback;
-      router.replace(companyPath(selected));
+      const path = companyPath(selected);
+      setPreferredPath(path);
+      router.replace(path);
     }
   }, [company, companies.data, fallback, hasRequestedCompany, profile.data, router]);
   const scope = useMemo(
@@ -112,10 +122,20 @@ export function Workspace({ children }: { children: ReactNode }) {
   );
   const caps = useQuery({
     queryKey: permissionKey(generation, profile.data?.id, scope),
+    initialData:
+      scope &&
+      initial?.profile.id === profile.data?.id &&
+      initial?.capabilities?.activeScope.companyId === scope.companyId &&
+      initial?.capabilities?.activeScope.tenantId === scope.tenantId
+        ? initial.capabilities
+        : undefined,
     refetchOnMount: false,
     queryFn: ({ signal }) => erp<Capabilities>(generation, 'me/permissions', scope, {}, { signal }),
     enabled: !!scope && !!profile.data,
   });
+  useEffect(() => {
+    if (hasRequestedCompany && !caps.isPending) setInitial(undefined);
+  }, [hasRequestedCompany, caps.isPending]);
   const eligibleScope =
     !profile.error &&
     !companies.error &&
