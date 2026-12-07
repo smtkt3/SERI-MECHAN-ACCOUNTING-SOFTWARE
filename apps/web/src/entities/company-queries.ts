@@ -52,6 +52,7 @@ const accounts = [
   'accounting/journal-workflows/receive-options',
   lookups,
 ];
+const directoryRehearsal = ticketing + 'masters/routine';
 const ticketMasters = [ticketing + 'masters', ticketing + 'parties', lookups];
 
 export type MasterChange = 'accounts' | 'ticketMasters' | 'calendar';
@@ -87,6 +88,8 @@ export function invalidateResources(
       const path = queryKey[5];
       return (
         typeof path === 'string' &&
+        // Directory edits do not activate or expire the owner-controlled rehearsal.
+        path !== directoryRehearsal &&
         families.some((family) => path === family || path.startsWith(family + '/'))
       );
     },

@@ -1155,6 +1155,80 @@ test('password-only staff can add and edit an agent during the directory rehears
   }
 });
 
+test('password-only staff can add and edit all requested Master Entry records', async ({ browser }) => {
+  test.skip(process.env.ERP_TEST_DIRECTORY_REHEARSAL !== '1');
+  const { page, context, api } = await actor(browser, 'preparer', true);
+  page.setDefaultTimeout(12_000);
+  const nav = page.locator('#workspace-navigation');
+  try {
+    await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
+
+    const catalogs = [
+      { kind: 'sector', title: 'Sectors Info', code: 'RH-SEC', name: 'Rehearsal sector', locked: ['Reference tax rate (%)'] },
+      { kind: 'carrier', title: 'Carriers Info', code: 'RHC', name: 'Rehearsal carrier', locked: [] },
+      { kind: 'route', title: 'Route Info', code: 'RH-ROUTE', name: 'Rehearsal route', locked: ['Cost price', 'Sell price', 'Reference tax amount'] },
+      { kind: 'source', title: 'Sources Info', code: 'RH-SOURCE', name: 'Rehearsal source', locked: ['Account'] },
+    ];
+    for (const { kind, title, code, name, locked } of catalogs) {
+      const subject = kind.charAt(0).toUpperCase() + kind.slice(1);
+      await nav.getByRole('link', { name: title, exact: true }).click();
+      await page.getByRole('button', { name: 'Add ' + kind, exact: true }).click();
+      const save = page.getByRole('button', { name: 'Save ' + kind, exact: true });
+      await expect(save).toBeEnabled();
+      for (const label of [...locked, 'Active']) {
+        const input = page.getByLabel(label, { exact: true });
+        await expect(input).toBeVisible();
+        await expect(input).toBeDisabled();
+      }
+      await page.getByLabel(subject + ' code', { exact: true }).fill(code);
+      const nameField = page.getByLabel(subject + ' name', { exact: true });
+      await nameField.fill(name);
+      if (kind === 'sector') await page.getByLabel('Flight type').selectOption('domestic');
+      if (kind === 'carrier') await page.getByLabel('Carrier full name').fill('Rehearsal Airways');
+      if (kind === 'route') {
+        await page.getByLabel('Sector', { exact: true }).selectOption({ label: 'RH-SEC · Updated Rehearsal sector' });
+        await page.getByLabel('Carrier', { exact: true }).selectOption({ label: 'RHC · Updated Rehearsal carrier' });
+      }
+      await save.click();
+      await expect(page.getByText(subject + ' saved.', { exact: true })).toBeVisible();
+      const edit = page.getByRole('button', { name: 'Edit ' + code, exact: true });
+      await edit.click();
+      await expect(nameField).toHaveValue(name);
+      await nameField.fill('Updated ' + name);
+      await save.click();
+      await expect(page.getByRole('row').filter({ has: edit })).toContainText('Updated ' + name);
+    }
+
+    await nav.getByRole('link', { name: 'Customer Info', exact: true }).click();
+    await page.getByRole('button', { name: 'New customer', exact: true }).click();
+    for (const label of [
+      'Registration date', 'Date of birth', 'Sector', 'Relation', 'Father, spouse or guardian',
+      'Mother’s name', 'Gender', 'Profession', 'Present address', 'Permanent address', 'Note',
+      'Save national ID', 'Save passport details', 'Save visa details',
+    ]) await expect(page.getByLabel(label, { exact: true })).toBeVisible();
+    await page.getByLabel('Code', { exact: true }).fill('RH-CUSTOMER');
+    await page.getByLabel('Name', { exact: true }).fill('Rehearsal customer');
+    await page.getByLabel('Email', { exact: true }).fill('customer@example.test');
+    await page.getByLabel('Sector', { exact: true }).selectOption({ label: 'RH-SEC · Updated Rehearsal sector' });
+    const saveCustomer = page.getByRole('button', { name: 'Save changes', exact: true });
+    await saveCustomer.click();
+    const row = page.getByRole('row').filter({ hasText: 'RH-CUSTOMER' });
+    await expect(saveCustomer).toHaveCount(0);
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.getByLabel('Email', { exact: true })).toHaveValue('customer@example.test');
+    await page.getByLabel('Email', { exact: true }).fill('updated@example.test');
+    await saveCustomer.click();
+    await expect(saveCustomer).toHaveCount(0);
+    const lookups = await value<TicketLookups>(await api(trade + '/lookups?search=RH-CUSTOMER'));
+    const customer = lookups.customers.find(party => party.code === 'RH-CUSTOMER');
+    expect(customer?.id).toBeTruthy();
+    expect(await value<PartyProfileRecord>(await api(trade + '/masters/routine/parties/' + customer?.id + '/profile')))
+      .toMatchObject({ version: 2, profile: { email: 'updated@example.test', sectorId: expect.any(String) } });
+  } finally {
+    await context.close();
+  }
+});
+
 async function opening(maker: Actor, checker: Actor, bankId: string) {
   const accounts = await value<{ items: { id: string; code: string }[] }>(
     await maker.api('accounting/accounts?search=3111'),

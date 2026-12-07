@@ -80,6 +80,15 @@ describe('private workspace reads', () => {
     expect(client.getQueryData(key('2026-11-30', 'next', { search: 'one' }))).toBeUndefined();
     expect(client.getQueryData(key('2026-11-30', 'first', { search: 'two' }))).toBeUndefined();
   });
+  it('refreshes catalog lists without refetching the owner-controlled rehearsal status', async () => {
+    const catalog = companyReadKey(workspace, 'travel/ticketing/masters', { kind: 'route' }, true);
+    const status = companyReadKey(workspace, 'travel/ticketing/masters/routine', {}, true);
+    client.setQueryData(catalog, []);
+    client.setQueryData(status, { expiresAt: '2026-12-14T10:46:54.032Z' });
+    await refreshMasterReads(client, workspace, 'ticketMasters');
+    expect(client.getQueryState(catalog)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(status)?.isInvalidated).toBe(false);
+  });
   it('a receiving-account mapping refreshes relevant lookup variants only inside the correct company', async () => {
     const other = { ...workspace, scope: { ...scope, companyId: 'company-b' } };
     const lookup = 'travel/ticketing/lookups';

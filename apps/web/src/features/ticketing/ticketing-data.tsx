@@ -13,9 +13,17 @@ import { Button } from '@erp/ui/button';
 export const ticketPath = 'travel/ticketing';
 export const routineEntryPath = ticketPath + '/masters/routine';
 export function useRoutineDirectory(enabled: boolean) {
-  const status = useCompanyQuery<{ expiresAt: string | null }>(routineEntryPath, {}, enabled,
-    (data) => data?.expiresAt ? Math.max(1000, Date.parse(data.expiresAt) - Date.now()) : false);
-  return enabled && Boolean(status.data?.expiresAt && Date.parse(status.data.expiresAt) > Date.now());
+  const timeRemaining = (data: { expiresAt: string | null } | undefined) =>
+    data?.expiresAt ? Date.parse(data.expiresAt) - Date.now() : 0;
+  const status = useCompanyQuery<{ expiresAt: string | null }>(
+    routineEntryPath,
+    {},
+    enabled,
+    (data) => data?.expiresAt ? Math.max(1000, timeRemaining(data)) : false,
+    undefined,
+    (data) => Math.max(0, Math.min(timeRemaining(data), 30_000)),
+  );
+  return enabled && timeRemaining(status.data) > 0;
 }
 export const totalMoney = (values: readonly string[]) => {
   try {
