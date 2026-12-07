@@ -24,7 +24,7 @@ import {
   RegisterTable,
 } from '@/features/master-entry/controls';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
-import { TicketFeedback, ticketPath, useTicketCommand } from './ticketing-data';
+import { TicketFeedback, ticketPath, routineEntryPath, useRoutineDirectory, useTicketCommand } from './ticketing-data';
 
 export const masterTitles: Record<TicketMasterKind, string> = {
   carrier: 'Carriers Info',
@@ -88,11 +88,13 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
     link,
   );
   const manage = caps.permissions.includes('travel.master.manage');
+  const routine = useRoutineDirectory(manage && caps.mfaLevel === 'aal1');
   const showCost = caps.permissions.includes('travel.ticketing.cost');
   const subject = kind.charAt(0).toUpperCase() + kind.slice(1);
   const current = editor === 'new' ? undefined : editor;
   const records = catalog.data?.slice(0, 50);
   const configuredFields = fields[kind].filter(([key]) => key !== 'costPrice' || showCost);
+  const editFields = routine ? configuredFields.filter(([, , type]) => type !== 'decimal') : configuredFields;
   const listFields = configuredFields.filter(([key]) => key !== 'fax' && key !== 'address');
 
   function edit(entry?: TicketMasterEntry) {
@@ -109,7 +111,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
     setIssue('');
     const data = new FormData(event.currentTarget);
     const details: Record<string, string> = {};
-    for (const [key] of configuredFields) {
+    for (const [key] of editFields) {
       const value = data.get(key);
       if (typeof value === 'string' && value.trim()) details[key] = value.trim();
     }
@@ -134,7 +136,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
       const flightType = data.get('flightType');
       if (typeof flightType === 'string') details.flightType = flightType;
     }
-    if (kind === 'source') details.accountId = accountId;
+    if (kind === 'source' && !routine) details.accountId = accountId;
     const validated = masterDetailsSchema.safeParse(details);
     if (!validated.success) {
       const first = validated.error.issues[0];
@@ -150,7 +152,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
       kind,
       name: data.get('name'),
       code: data.get('code'),
-      active: data.get('active') === 'on',
+      ...(!routine && { active: data.get('active') === 'on' }),
       details: validated.data,
       ...(sector && { sector }),
     });
@@ -158,16 +160,16 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
       setIssue(parsed.error.issues[0]?.message ?? 'Check the entered fields.');
       return;
     }
-    if (caps.mfaLevel !== 'aal2') {
+    if (!routine && caps.mfaLevel !== 'aal2') {
       setMfa(true);
       return;
     }
     if (
       await command.run(
-        current ? 'master-edit' : 'master-create',
-        path,
+        routine ? 'routine-master' : current ? 'master-edit' : 'master-create',
+        routine ? routineEntryPath : path,
         { ...parsed.data, ...(current && { id: current.id, expectedVersion: current.version }) },
-        current ? 'PATCH' : 'POST',
+        current && !routine ? 'PATCH' : 'POST',
       )
     ) {
       setEditor(undefined);
@@ -289,7 +291,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                     {carriers.error && <Failure error={carriers.error} />}
                   </>
                 )}
-                {configuredFields.map(([key, title, type]) => (
+                {editFields.map(([key, title, type]) => (
                   <label key={key}>
                     {title}
                     {type === 'textarea' ? (
@@ -318,20 +320,21 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                     </select>
                   </label>
                 )}
-                {kind === 'source' && (
+                {!routine && kind === 'source' && (
                   <AccountPicker title="Account" value={accountId} onChange={setAccountId} />
                 )}
-                <label className="master-check">
+                {!routine && <label className="master-check">
                   <input name="active" type="checkbox" defaultChecked={current?.active ?? true} />{' '}
                   Active
-                </label>
+                </label>}
               </div>
               <div className="ticket-action-row">
+                {routine && <Button type="button" variant="outline" onClick={() => setMfa(true)}>Verify for all fields</Button>}
                 <Button
                   type="submit"
                   disabled={command.working || Boolean(command.pending && !command.pending.absent)}
                 >
-                  <Save size={16} /> {caps.mfaLevel === 'aal2' ? 'Save ' + kind : 'Verify to save'}
+                  <Save size={16} /> {routine || caps.mfaLevel === 'aal2' ? 'Save ' + kind : 'Verify to save'}
                 </Button>
                 <Button
                   type="button"

@@ -434,6 +434,9 @@ async function configuration() {
   const profile = uid(),
     fy = uid();
   const run = (query, args) => admin.query(query, args);
+  if (process.env.ERP_TEST_DIRECTORY_REHEARSAL === '1') {
+    await run('INSERT INTO config.hq_directory_rehearsal(tenant_id,company_id) VALUES($1,$2)', [tenant, primary.id]);
+  }
   const priorYear = String(parseInt(today, 10) - 1);
   const policyStart =
     process.env.ERP_TEST_DEBT_UPGRADE === '1' ||

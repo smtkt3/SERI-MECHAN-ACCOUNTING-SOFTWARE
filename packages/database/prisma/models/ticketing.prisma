@@ -422,3 +422,13 @@ model TicketRefundRuleDraft {
   @@map("ticket_refund_rule_drafts")
   @@schema("config")
 }
+
+model HqDirectoryRehearsal {
+  tenantId    String   @map("tenant_id") @db.Uuid
+  companyId   String   @id @map("company_id") @db.Uuid
+  activatedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("activated_at") @db.Timestamptz(6)
+  company     Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@map("hq_directory_rehearsal")
+  @@schema("config")
+}

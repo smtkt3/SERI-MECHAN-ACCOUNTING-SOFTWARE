@@ -391,6 +391,19 @@ export const ticketMasterCreateSchema = z
     path: ['sector'],
     error: 'Enter the sector for a route.',
   });
+// ADR-028 uses distinct request shapes so protected values cannot be overwritten.
+export const routinePartySchema = ticketPartySchema.pick({
+  operationId: true, code: true, name: true, phone: true,
+}).extend({ kind: z.enum(['agent', 'direct']), id: id.optional() });
+export const routineMasterSchema = ticketMasterCreateSchema.safeExtend({
+  active: z.never().optional(),
+  details: masterDetailsSchema.omit({
+    costPrice: true, sellPrice: true, taxAmount: true, taxPercent: true, accountId: true,
+  }).optional(),
+  id: id.optional(),
+  expectedVersion: version.optional(),
+}).refine((entry) => Boolean(entry.id) === Boolean(entry.expectedVersion));
+export const routineEntrySchema = z.union([routinePartySchema, routineMasterSchema]);
 export const ticketMasterQuerySchema = z.strictObject({
   kind: ticketMasterKindSchema,
   search: z.string().trim().max(80).optional(),

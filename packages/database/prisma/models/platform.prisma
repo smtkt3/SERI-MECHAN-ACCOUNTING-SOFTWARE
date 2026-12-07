@@ -65,6 +65,7 @@ model Tenant {
 }
 
 model Company {
+  directoryRehearsals HqDirectoryRehearsal[]
   ticketRefundRuleDrafts TicketRefundRuleDraft[]
   operationalExceptionCases    ExceptionCase[]
   operationalExceptionScans    ExceptionScan[]

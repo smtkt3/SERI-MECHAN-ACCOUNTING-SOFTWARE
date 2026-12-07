@@ -10,6 +10,7 @@ import { Save, Users } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import {
   ticketPartySchema,
+  routinePartySchema,
   type PartyProfileRecord,
   type TicketLookups,
   type TicketParty,
@@ -18,7 +19,7 @@ import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { Authenticator } from '@/features/auth/authenticator';
 import { exact } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
-import { TicketFeedback, ticketPath, useTicketCommand } from './ticketing-data';
+import { TicketFeedback, ticketPath, routineEntryPath, useRoutineDirectory, useTicketCommand } from './ticketing-data';
 import { ApiError, erp } from '@/shared/api';
 import { PartyProfileFields, readProfile } from './party-profile-fields';
 import { PrintRegister } from '@/features/master-entry/controls';
@@ -72,13 +73,14 @@ export function TicketParties({
   );
   const command = useTicketCommand(kind ? 'party-' + kind : 'party');
   const manage = caps.permissions.includes('travel.master.manage');
+  const routine = useRoutineDirectory(master && manage && caps.mfaLevel === 'aal1');
   function close() {
     openRequest.current?.abort();
     setPrivateProfile({ version: 0, profile: {} });
     setOpen(false);
   }
   async function edit(party?: TicketParty) {
-    if (party && master && caps.mfaLevel !== 'aal2') {
+    if (party && master && !routine && caps.mfaLevel !== 'aal2') {
       setMfa(true);
       return;
     }
@@ -102,8 +104,8 @@ export function TicketParties({
     );
     setIssue('');
     setOpen(true);
-    setProfileLoading(Boolean(party && master));
-    if (party && master) {
+    setProfileLoading(Boolean(party && master && !routine));
+    if (party && master && !routine) {
       try {
         const record = await erp<PartyProfileRecord>(
           generation,
@@ -122,6 +124,18 @@ export function TicketParties({
   }
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (routine) {
+      const input = routinePartySchema.omit({ operationId: true }).safeParse({
+        kind: form.kind, code: form.code, name: form.name, phone: form.phone || undefined,
+        ...(selected && { id: selected.id }),
+      });
+      if (!input.success) {
+        setIssue(input.error.issues.map((item) => item.path.join(' ') + ' ' + item.message).join(' · '));
+        return;
+      }
+      if (await command.run('routine-party', routineEntryPath, input.data)) close();
+      return;
+    }
     if (caps.mfaLevel !== 'aal2') {
       setMfa(true);
       return;
@@ -261,7 +275,7 @@ export function TicketParties({
                     }}
                   />
                 </label>
-                <label>
+                {!routine && <label>
                   Terms in days
                   <input
                     type="number"
@@ -274,8 +288,8 @@ export function TicketParties({
                       setForm({ ...form, terms: event.target.value });
                     }}
                   />
-                </label>
-                {form.kind !== 'supplier' && (
+                </label>}
+                {!routine && form.kind !== 'supplier' && (
                   <label>
                     Credit limit · {company.baseCurrency}
                     <DecimalInput
@@ -301,7 +315,7 @@ export function TicketParties({
               </div>
               {profileLoading && <Notice title="Loading private profile" />}
               {Boolean(profileError) && <Failure error={profileError} />}
-              {master && !profileLoading && !profileError && (
+              {master && !routine && !profileLoading && !profileError && (
                 <PartyProfileFields
                   key={selected?.id ?? 'new'}
                   agent={agentsOnly}
@@ -309,6 +323,7 @@ export function TicketParties({
                 />
               )}
               <div className="ticket-action-row">
+                {routine && <Button type="button" variant="outline" onClick={() => { close(); setMfa(true); }}>Verify for credit and profile fields</Button>}
                 <Button
                   type="submit"
                   disabled={
@@ -319,7 +334,7 @@ export function TicketParties({
                   }
                 >
                   <Save size={15} />
-                  {caps.mfaLevel === 'aal2' ? 'Save changes' : 'Verify to save'}
+                  {routine || caps.mfaLevel === 'aal2' ? 'Save changes' : 'Verify to save'}
                 </Button>
                 <Button
                   type="button"

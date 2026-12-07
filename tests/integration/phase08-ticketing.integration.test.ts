@@ -356,6 +356,61 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     ).trim();
   }
   const op = () => ({ operationId: randomUUID() });
+  it('enforces the seven-day routine directory window on real password-only API requests', async () => {
+    const path = prefix + '/masters/routine';
+    const ordinary = await session('preparer', false);
+    const observer = await session('reader', false);
+    const entry = { ...op(), kind: 'agent', code: 'BASIC-AGENT', name: 'Directory rehearsal' };
+    const ledger = () => sql('SELECT count(*) FROM accounting.journal_entries');
+    const before = ledger();
+    expect(ok(await ordinary(path))).toEqual({ expiresAt: null });
+    expectCode(await ordinary(path, 'POST', entry), 403, 'MFA_ASSURANCE_REQUIRED');
+    sql("INSERT INTO config.hq_directory_rehearsal(tenant_id,company_id) VALUES('" + fixture.tenant + "','" + fixture.company + "')");
+    try {
+      expect(ok(await ordinary(path))).toMatchObject({ expiresAt: expect.any(String) });
+      expectCode(await observer(path, 'POST', entry), 403, 'INSUFFICIENT_PERMISSIONS');
+      expectCode(await ordinary(path, 'POST', entry, fixture.second), 403, 'MFA_ASSURANCE_REQUIRED');
+      const created = ok(await ordinary(path, 'POST', entry), 201) as Result;
+      expect(ok(await ordinary(path, 'POST', entry), 201)).toEqual(created);
+      expect(ok(await ordinary(path + '/operations/' + entry.operationId))).toMatchObject({ outcome: 'committed', id: created.id });
+      expectCode(await ordinary(path, 'POST', { ...entry, name: 'Different request' }), 409, 'TICKET_OPERATION_MISMATCH');
+      for (const protectedFields of [{ creditLimit: '100' }, { termsDays: 30 }, { profile: { specialAgent: true } }]) {
+        expect((await ordinary(path, 'POST', { ...entry, ...op(), ...protectedFields })).status).toBe(422);
+      }
+      ok(await maker(prefix + '/parties/' + created.id, 'PATCH', { ...entry, ...op(), termsDays: 14, creditLimit: '150' }));
+      ok(await ordinary(path, 'POST', { ...entry, ...op(), id: created.id, name: 'Updated agent' }), 201);
+      const lookups = ok(await maker(prefix + '/lookups?search=BASIC-AGENT')) as TicketLookups;
+      expect(lookups.customers.find((item) => item.id === created.id)).toMatchObject({ name: 'Updated agent', termsDays: 14, creditLimit: '150.0000' });
+      const sector = { ...op(), kind: 'sector', name: 'Sector', code: 'BASIC-SEC' };
+      const catalog = ok(await maker(prefix + '/masters', 'POST', { ...sector, details: { taxPercent: '6' } }), 201) as Result;
+      ok(await ordinary(path, 'POST', { ...sector, ...op(), id: catalog.id, expectedVersion: 1, name: 'Updated sector' }), 201);
+      expect(ok(await maker(prefix + '/masters?kind=sector&search=BASIC-SEC'))).toMatchObject([{ name: 'Updated sector', details: { taxPercent: '6' } }]);
+      expect((await ordinary(path, 'POST', { ...sector, ...op(), details: { taxPercent: '1' } })).status).toBe(422);
+      const carrier = ok(await ordinary(path, 'POST', {
+        ...op(), kind: 'carrier', code: 'RHC', name: 'Rehearsal carrier',
+      }), 201) as Result;
+      for (const additional of [
+        { kind: 'direct', code: 'RHC-CUST', name: 'Rehearsal customer' },
+        { kind: 'hotel', code: 'RHC-HOTEL', name: 'Rehearsal hotel' },
+        { kind: 'source', code: 'RHC-SOURCE', name: 'Rehearsal source' },
+        { kind: 'sector', code: 'RHC-SECTOR', name: 'Rehearsal sector' },
+        { kind: 'route', code: 'RHC-ROUTE', name: 'Rehearsal route', sector: 'Updated sector',
+          details: { sectorId: catalog.id, carrierId: carrier.id } },
+      ]) ok(await ordinary(path, 'POST', { ...additional, ...op() }), 201);
+      for (const rejected of [
+        { ...sector, active: false },
+        { ...sector, kind: 'route', sector: 'Sector', details: { sellPrice: '10' } },
+        { ...sector, kind: 'source', details: { accountId: bank } },
+        { ...entry, kind: 'supplier' },
+      ]) expect((await ordinary(path, 'POST', { ...rejected, ...op() })).status).toBe(422);
+      sql("UPDATE config.hq_directory_rehearsal SET activated_at=now()-interval '168 hours'");
+      expect(ok(await ordinary(path))).toEqual({ expiresAt: null });
+      expectCode(await ordinary(path, 'POST', { ...entry, ...op() }), 403, 'MFA_ASSURANCE_REQUIRED');
+      expect(ledger()).toBe(before);
+    } finally {
+      sql('DELETE FROM config.hq_directory_rehearsal');
+    }
+  });
   const document = (id: string) => prefix + '/documents/' + id;
   function sale(
     number: string,

@@ -1085,6 +1085,30 @@ function voucher(
     allocations: [{ itemId, amount }],
   };
 }
+test('password-only staff can add and edit an agent during the directory rehearsal', async ({ browser }) => {
+  test.skip(process.env.ERP_TEST_DIRECTORY_REHEARSAL !== '1');
+  const maker = await actor(browser, 'preparer', true);
+  try {
+    const nav = maker.page.locator('#workspace-navigation');
+    await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
+    await nav.getByRole('link', { name: 'Agent Info' }).click();
+    await maker.page.getByRole('button', { name: 'Add agent' }).click();
+    await maker.page.getByLabel('Code', { exact: true }).fill('REHEARSAL-AGENT');
+    await maker.page.getByLabel('Name', { exact: true }).fill('Sample directory agent');
+    await expect(maker.page.getByRole('button', { name: 'Verify for credit and profile fields' })).toBeVisible();
+    await expect(maker.page.getByLabel('Terms in days')).toHaveCount(0);
+    await maker.page.getByRole('button', { name: 'Save changes' }).click();
+    const row = maker.page.getByRole('row').filter({ hasText: 'REHEARSAL-AGENT' });
+    await expect(row).toBeVisible();
+    await row.getByRole('button', { name: /edit/i }).click();
+    await maker.page.getByLabel('Name', { exact: true }).fill('Updated directory agent');
+    await maker.page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(row).toContainText('Updated directory agent');
+  } finally {
+    await maker.page.context().close();
+  }
+});
+
 async function opening(maker: Actor, checker: Actor, bankId: string) {
   const accounts = await value<{ items: { id: string; code: string }[] }>(
     await maker.api('accounting/accounts?search=3111'),

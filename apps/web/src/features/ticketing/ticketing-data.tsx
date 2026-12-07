@@ -5,12 +5,18 @@ import {
   formatFixedDecimal,
   parseFinancialDecimal,
 } from '@erp/financial-math';
-import { useCompany } from '@/entities/company-session';
+import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { ApiError, erp } from '@/shared/api';
 import { Failure, Notice } from '@/shared/ui';
 import { Button } from '@erp/ui/button';
 
 export const ticketPath = 'travel/ticketing';
+export const routineEntryPath = ticketPath + '/masters/routine';
+export function useRoutineDirectory(enabled: boolean) {
+  const status = useCompanyQuery<{ expiresAt: string | null }>(routineEntryPath, {}, enabled,
+    (data) => data?.expiresAt ? Math.max(1000, Date.parse(data.expiresAt) - Date.now()) : false);
+  return enabled && Boolean(status.data?.expiresAt && Date.parse(status.data.expiresAt) > Date.now());
+}
 export const totalMoney = (values: readonly string[]) => {
   try {
     return formatFixedDecimal(
@@ -105,7 +111,7 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
     try {
       const outcome = await erp<Outcome & { outcome: 'committed' | 'absent' }>(
         generation,
-        operationPath + pending.id,
+        (pending.action.startsWith('routine-') ? routineEntryPath + '/operations/' : operationPath) + pending.id,
         scope,
       );
       if (outcome.outcome === 'absent') {

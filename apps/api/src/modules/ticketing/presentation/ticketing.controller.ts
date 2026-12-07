@@ -17,6 +17,7 @@ import {
   ticketIssuanceQuerySchema,
   type TicketIssuanceQuery,
   ticketMasterCreateSchema,
+  routineEntrySchema,
   ticketMasterEditSchema,
   ticketMasterQuerySchema,
   ticketPartySchema,
@@ -120,6 +121,30 @@ export class TicketingController {
     input: z.output<typeof ticketCompareDatesSchema>,
   ) {
     return this.service.compare(ctx, 'sources', input);
+  }
+
+  // The separate rehearsal endpoints also require manage permission in the service and database.
+  @Get('masters/routine')
+  @RequirePermission('travel.master.read')
+  @ApiOperation({ summary: 'Check whether the HQ directory rehearsal is active' })
+  routineStatus(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.master(ctx, 'routine-status', {});
+  }
+
+  @Post('masters/routine')
+  @RequirePermission('travel.master.read')
+  @ApiOperation({ summary: 'Save ordinary directory fields during the approved HQ rehearsal' })
+  routineSave(@CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(routineEntrySchema)) input: z.output<typeof routineEntrySchema>) {
+    return this.service.master(ctx, 'routine-save', input);
+  }
+
+  @Get('masters/routine/operations/:id')
+  @RequirePermission('travel.master.read')
+  @ApiOperation({ summary: 'Reconcile the current staff member’s directory operation' })
+  routineOperation(@CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) { id }: z.output<typeof ticketIdSchema>) {
+    return this.service.master(ctx, 'routine-operation', { operationId: id });
   }
 
   @Get('masters')

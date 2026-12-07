@@ -194,7 +194,7 @@ export class TicketingService {
     const scope = requireJournalCompany(
       ctx,
       manage ? 'travel.master.manage' : 'travel.master.read',
-      manage,
+      manage && !mode.startsWith('routine-'),
     );
     return this.repo.master(scope, mode, input);
   }
