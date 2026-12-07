@@ -1,0 +1,120 @@
+model BspFeed {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  config    Json     @db.JsonB
+  version   Int
+  updatedAt DateTime @map("updated_at") @db.Timestamptz(6)
+  receiver  BspReceiverState?
+  company   Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "bsp_feeds_company_fk")
+
+  @@unique([tenantId, companyId])
+  @@map("bsp_feeds")
+  @@schema("integration")
+}
+
+model BspRaw {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  tenantId  String        @map("tenant_id") @db.Uuid
+  companyId String        @map("company_id") @db.Uuid
+  digest    String        @db.Char(64)
+  size      Int
+  createdAt DateTime      @map("created_at") @db.Timestamptz(6)
+  company   Company       @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "bsp_raw_objects_company_fk")
+  revisions BspRevision[]
+
+  @@unique([tenantId, companyId, digest])
+  @@map("bsp_raw_objects")
+  @@schema("integration")
+}
+
+model BspAttempt {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  tenantId    String       @map("tenant_id") @db.Uuid
+  companyId   String       @map("company_id") @db.Uuid
+  feedVersion Int          @map("feed_version")
+  config      Json         @db.JsonB
+  actor       String       @db.Uuid
+  channel     String
+  name        String?
+  digest      String?      @db.Char(64)
+  size        Int?
+  modified    Int?
+  marker      String?
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(6)
+  nextCheck   DateTime?    @map("next_check") @db.Timestamptz(6)
+  status      String
+  reason      String?
+  revisionId  String?      @map("revision_id") @db.Uuid
+  at          DateTime     @db.Timestamptz(6)
+  company     Company      @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "bsp_attempts_company_fk")
+  revision    BspRevision? @relation(fields: [tenantId, companyId, revisionId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "bsp_attempt_revision_fk")
+
+  @@index([tenantId, companyId, status, at])
+  @@map("bsp_attempts")
+  @@schema("integration")
+}
+
+model BspRevision {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  tenantId   String        @map("tenant_id") @db.Uuid
+  companyId  String        @map("company_id") @db.Uuid
+  cycle      String
+  document   String
+  number     Int
+  canonical  String        @db.Char(64)
+  rawDigest  String        @map("raw_digest") @db.Char(64)
+  statement  Json          @db.JsonB
+  previous   String?       @db.Uuid
+  preparer   String        @db.Uuid
+  at         DateTime      @db.Timestamptz(6)
+  company    Company       @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "bsp_revisions_company_fk")
+  raw        BspRaw        @relation(fields: [tenantId, companyId, rawDigest], references: [tenantId, companyId, digest], onDelete: Restrict, onUpdate: Restrict, map: "bsp_revision_raw_fk")
+  prior      BspRevision?  @relation("bsp_chain", fields: [tenantId, companyId, previous], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "bsp_revision_prior_fk")
+  successors BspRevision[] @relation("bsp_chain")
+  attempts   BspAttempt[]
+  decisions  BspDecision[]
+
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, cycle, document, number])
+  @@map("bsp_revisions")
+  @@schema("integration")
+}
+
+model BspDecision {
+  commandId String? @map("command_id") @db.Uuid
+  id         String      @id @default(uuid(7)) @db.Uuid
+  tenantId   String      @map("tenant_id") @db.Uuid
+  companyId  String      @map("company_id") @db.Uuid
+  revisionId String      @map("revision_id") @db.Uuid
+  snapshot   String      @db.Char(64)
+  actor      String      @db.Uuid
+  decision   String
+  reason     String
+  at         DateTime    @db.Timestamptz(6)
+  company    Company     @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "bsp_decisions_company_fk")
+  revision   BspRevision @relation(fields: [tenantId, companyId, revisionId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "bsp_decision_revision_fk")
+
+  @@unique([tenantId, companyId, actor, commandId], map: "bsp_decision_command_key")
+  @@map("bsp_decisions")
+  @@schema("integration")
+}
+
+model BspReceiverState {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  companyId     String    @map("company_id") @db.Uuid
+  configVersion Int       @map("config_version")
+  failureCount  Int       @default(0) @map("failure_count")
+  nextPollAt    DateTime? @map("next_poll_at") @db.Timestamptz(6)
+  pauseReason   String?   @map("pause_reason")
+  retryId       String?   @map("retry_id") @db.Uuid
+  leaseId       String?   @map("lease_id") @db.Uuid
+  leaseUntil    DateTime? @map("lease_until") @db.Timestamptz(6)
+  cursor        String    @default("")
+  feed          BspFeed   @relation(fields: [tenantId, companyId], references: [tenantId, companyId], onUpdate: Restrict, onDelete: Restrict, map: "bsp_receiver_feed_fk")
+
+  @@unique([tenantId, companyId])
+  @@map("bsp_receiver_states")
+  @@schema("integration")
+}

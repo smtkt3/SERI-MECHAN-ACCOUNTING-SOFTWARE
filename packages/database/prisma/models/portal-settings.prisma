@@ -1,0 +1,13 @@
+model CompanyPortalSettings {
+  id                    String   @id @default(uuid(7)) @db.Uuid
+  tenantId              String   @map("tenant_id") @db.Uuid
+  companyId             String   @map("company_id") @db.Uuid
+  myInvoisEnvironment   String   @map("myinvois_environment") @db.VarChar(12)
+  version               Int      @default(1)
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  company               Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_portal_settings_company")
+
+  @@unique([tenantId, companyId], map: "uq_company_portal_settings_company")
+  @@map("company_portal_settings")
+  @@schema("integration")
+}

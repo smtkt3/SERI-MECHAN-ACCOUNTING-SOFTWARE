@@ -12,6 +12,7 @@ if (httpsPort && !pin)
 
 export default defineConfig({
   testDir: './e2e',
+  globalTeardown: '../../tests/browser/stop-local-workspace.mjs',
   fullyParallel: false,
   workers: 1,
   timeout: 90_000,
@@ -30,7 +31,8 @@ export default defineConfig({
   webServer: {
     command: 'node ../../tests/browser/local-workspace.mjs',
     url: origin + '/sign-in',
-    timeout: 120_000,
+    // Development mode compiles the sign-in route after the database fixture is ready.
+    timeout: process.env.ERP_DEMO_DEV === '1' ? 300_000 : 120_000,
     reuseExistingServer: false,
     stdout: 'pipe',
     stderr: 'pipe',

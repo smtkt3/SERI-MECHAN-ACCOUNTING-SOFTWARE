@@ -1,8 +1,7 @@
-import { Notice } from '@/shared/ui';
 export default function Loading() {
   return (
-    <main className="offline">
-      <Notice title="Loading workspace" />
-    </main>
+    <div className="route-progress" role="status">
+      Opening workspace…
+    </div>
   );
 }

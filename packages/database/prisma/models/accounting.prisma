@@ -168,6 +168,7 @@ model FinancialYear {
   company          Company            @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_financial_years_company")
   periods          AccountingPeriod[]
   journalEntryYear JournalEntry[]     @relation("JournalEntry_year")
+  chequeEntries    ChequeEntry[]
 
   @@unique([tenantId, companyId, id], map: "uq_financial_years_tenant_company_id")
   @@unique([tenantId, companyId, code], map: "uq_financial_years_company_code")
@@ -243,6 +244,10 @@ model Account {
   ticketOpenItems       TicketOpenItem[]
   ticketingCashAccount  TicketingCashAccount?
   ticketReceiptPayments TicketReceiptPayment[]
+  creditedCheques       ChequeEntry[] @relation("ChequeCredit")
+  debitedCheques        ChequeEntry[] @relation("ChequeDebit")
+  creditedAssets        AssetRegisterRevision[] @relation("AssetRegisterCredit")
+  debitedAssets         AssetRegisterRevision[] @relation("AssetRegisterDebit")
 
   @@unique([tenantId, companyId, id], map: "uq_accounts_tenant_company_id")
   @@unique([tenantId, companyId, code], map: "uq_accounts_company_code")

@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import { type AddressInfo } from 'node:net';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { redactConnectionUrl, type AppEnvConfig, type WorkerMode } from '@erp/config';
@@ -18,7 +18,7 @@ export const WORKER_ENV_TOKEN = Symbol('WORKER_ENV_TOKEN');
 
 export interface WorkerRuntimeSummary {
   readonly mode: WorkerMode;
-  readonly status: 'ready' | 'standby' | 'shutting_down';
+  readonly status: 'ready' | 'unavailable' | 'standby' | 'shutting_down';
   readonly registeredQueues: number;
   readonly databaseConfigured: boolean;
   readonly redisConfigured: boolean;
@@ -48,6 +48,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
   private healthServerPort: number | null = null;
   private redisProbeClient: Redis | null = null;
   private redisVerified = false;
+  private readinessProbe?: Promise<void>;
   private shuttingDown = false;
 
   constructor(
@@ -77,7 +78,9 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
     const status = this.shuttingDown
       ? 'shutting_down'
       : this.mode === 'active'
-        ? 'ready'
+        ? this.redisVerified
+          ? 'ready'
+          : 'unavailable'
         : 'standby';
 
     return {
@@ -175,6 +178,39 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async checkActiveRedis(): Promise<void> {
+    const client = this.redisProbeClient;
+    if (!client || this.shuttingDown) return;
+    try {
+      if (client.status === 'end' || client.status === 'wait') await client.connect();
+      await client.ping();
+      this.redisVerified = true;
+    } catch {
+      this.redisVerified = false;
+    }
+  }
+
+  private async sendReadiness(res: ServerResponse): Promise<void> {
+    if (this.mode === 'active' && !this.shuttingDown) {
+      this.readinessProbe ??= this.checkActiveRedis().finally(() => {
+        this.readinessProbe = undefined;
+      });
+      await this.readinessProbe;
+    }
+    const summary = this.getSummary();
+    const isReady =
+      !this.shuttingDown &&
+      (this.mode === 'standby' || (this.mode === 'active' && this.redisVerified));
+    res.statusCode = isReady ? 200 : 503;
+    res.end(
+      JSON.stringify({
+        ...summary,
+        ready: isReady,
+        timestamp: new Date().toISOString(),
+      }),
+    );
+  }
+
   private async startHealthServer(): Promise<void> {
     const server = createServer((req, res) => {
       const url = req.url ?? '/';
@@ -195,18 +231,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
       }
 
       if (url === '/health/ready') {
-        const summary = this.getSummary();
-        const isReady =
-          !this.shuttingDown &&
-          (this.mode === 'standby' || (this.mode === 'active' && this.redisVerified));
-        res.statusCode = isReady ? 200 : 503;
-        res.end(
-          JSON.stringify({
-            ...summary,
-            ready: isReady,
-            timestamp: new Date().toISOString(),
-          }),
-        );
+        void this.sendReadiness(res);
         return;
       }
 

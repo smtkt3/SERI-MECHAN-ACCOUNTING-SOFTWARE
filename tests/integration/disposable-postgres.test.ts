@@ -15,6 +15,10 @@ describe('Disposable integration database safety', () => {
   });
 
   it.each([
+    'DATABASE_URL',
+    'DIRECT_DATABASE_URL',
+    'SHADOW_DATABASE_URL',
+    'BACKUP_DATABASE_URL',
     'DOCKER_HOST',
     'DOCKER_CONTEXT',
     'TESTCONTAINERS_HOST_OVERRIDE',

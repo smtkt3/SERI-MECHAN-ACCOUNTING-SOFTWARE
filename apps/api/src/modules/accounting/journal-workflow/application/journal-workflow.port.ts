@@ -1,9 +1,14 @@
 import type { JournalPostingReceipt, PostingCommandInput } from '@erp/accounting-engine';
 import type {
+  ContraAccount,
+  ContraAccountQuery,
   JournalApprovalContext,
   JournalReviewSnapshot,
   JournalWorkflowSummary,
   LedgerPage,
+  ReceiveVoucherOptions,
+  ReceiveVoucherQuery,
+  ReceiveVoucherRegister,
 } from '@erp/contracts';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 
@@ -25,6 +30,7 @@ export interface WorkflowPageQuery {
   readonly limit?: number;
   readonly cursor?: string;
   readonly status?: 'submitted';
+  readonly voucherKind?: 'contra' | 'payment' | 'receive' | 'journal';
 }
 
 export interface WorkflowTransition {
@@ -55,6 +61,15 @@ export interface WorkflowHistoryEvent {
 }
 
 export interface JournalWorkflowRepository {
+  receiveRegister(
+    scope: ResolvedCompanyAccountingContext,
+    query: ReceiveVoucherQuery,
+  ): Promise<ReceiveVoucherRegister>;
+  receiveOptions(scope: ResolvedCompanyAccountingContext): Promise<ReceiveVoucherOptions>;
+  contraAccounts(
+    scope: ResolvedCompanyAccountingContext,
+    query: ContraAccountQuery,
+  ): Promise<{ items: ContraAccount[] }>;
   approvalContext(
     scope: ResolvedCompanyAccountingContext,
     id: string,

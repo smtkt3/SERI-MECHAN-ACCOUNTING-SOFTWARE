@@ -57,6 +57,8 @@ export interface LedgerMovement extends PostedJournalLine {
   readonly journalNumber: string;
   readonly accountingDate: string;
   readonly runningBalance: string;
+  readonly sourceDocumentType?: string;
+  readonly reversesId?: string | null;
 }
 
 export interface LedgerAccount {
@@ -66,7 +68,9 @@ export interface LedgerAccount {
   readonly status: string;
 }
 
-export interface TrialBalanceRow extends TrialBalanceAmounts, LedgerAccount {}
+export interface TrialBalanceRow extends TrialBalanceAmounts, LedgerAccount {
+  readonly subgroup?: string;
+}
 
 export interface ReportContext {
   readonly from: string;

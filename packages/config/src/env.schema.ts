@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sabreEnvShape } from './sabre';
 
 export const APP_ENVIRONMENTS = ['development', 'test', 'staging', 'production'] as const;
 export type AppEnvironment = (typeof APP_ENVIRONMENTS)[number];
@@ -162,6 +163,25 @@ function isLocalPostgresHost(connectionString: string): boolean {
 
 export const rawEnvSchema = z
   .object({
+    ...sabreEnvShape,
+    SABRE_IUR_FEED: z.preprocess(emptyToUndefined, z.string().max(1024).optional()),
+    MASTER_ENTRY_PROFILE_KEY: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .regex(/^[0-9a-f]{64}$/i)
+        .optional(),
+    ),
+    SABRE_ENS_ACTOR_SUBJECT: z.preprocess(emptyToUndefined, z.uuid().optional()),
+    SABRE_ENS_SUBSCRIBER_PCC: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .regex(/^[A-Z0-9]{4}$/)
+        .optional(),
+    ),
+    SABRE_ENS_SUBSCRIPTION_ID: z.preprocess(emptyToUndefined, z.uuid().optional()),
+    SABRE_ENS_PARTY_CODE_MAP: z.preprocess(emptyToUndefined, z.string().max(12000).optional()),
     NODE_ENV: z.enum(APP_ENVIRONMENTS).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3001),
     HOST: z.string().min(1).default('0.0.0.0'),

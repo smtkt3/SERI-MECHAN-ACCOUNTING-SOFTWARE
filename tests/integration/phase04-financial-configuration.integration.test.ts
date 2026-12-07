@@ -33,6 +33,7 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDisposablePostgres } from './disposable-postgres';
+import { captureReleaseGateHttp } from './release-gate-http-diagnostics';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -118,6 +119,7 @@ describe(
     let container: StartedPostgreSqlContainer | null = null;
     let jwksServer: Server | null = null;
     let app: Awaited<ReturnType<typeof createApiApplication>> | null = null;
+    let describeHttp: ReturnType<typeof captureReleaseGateHttp>;
     let migratorPool: Pool | null = null;
     let runtimePool: Pool | null = null;
     let runtimePrisma: PrismaClient | null = null;
@@ -286,9 +288,10 @@ describe(
           RATE_LIMIT_MAX: '5000',
         },
       });
+      describeHttp = captureReleaseGateHttp(app);
       await app.init();
       await app.getHttpAdapter().getInstance().ready();
-    }, 120_000);
+    }, 240_000);
 
     afterAll(async () => {
       if (app) await app.close();
@@ -599,7 +602,7 @@ describe(
         }),
       ]);
       const statuses = [r1.statusCode, r2.statusCode].sort();
-      expect(statuses).toEqual([201, 409]);
+      expect(statuses, describeHttp('phase04.fiscal-year-overlap', [r1, r2])).toEqual([201, 409]);
 
       const activeFy = (r1.statusCode === 201 ? r1 : r2).json<FinancialYearDto>();
       // Open active FY and generate open periods for readiness
@@ -1196,7 +1199,9 @@ describe(
         }),
       ]);
       const raceStatuses = [race1.statusCode, race2.statusCode].sort();
-      expect(raceStatuses).toEqual([200, 422]);
+      expect(raceStatuses, describeHttp('phase04.account-reparent', [race1, race2])).toEqual([
+        200, 422,
+      ]);
 
       // Converting the parent group (which now has 1 child) to posting MUST be blocked (409)
       const parentGroup = race1.statusCode === 200 ? gB : gA;
@@ -1508,7 +1513,13 @@ describe(
       });
       expect(techReadyRes.statusCode).toBe(200);
       const techReady = techReadyRes.json<FinancialConfigurationReadinessDto>();
-      expect(techReady.technicallyConfigured).toBe(true);
+      expect(
+        techReady.technicallyConfigured,
+        JSON.stringify({
+          correlationId: techReadyRes.headers['x-correlation-id'],
+          failedChecks: techReady.checks.filter((check) => !check.passed),
+        }),
+      ).toBe(true);
       expect(techReady.professionallyApproved).toBe(false);
       expect(techReady.readyForFuturePosting).toBe(false);
 

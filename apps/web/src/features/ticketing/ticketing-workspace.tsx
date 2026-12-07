@@ -1,6 +1,11 @@
 'use client';
+import { DateInput } from '@/shared/date-input';
+import { permissionKey } from '@/entities/company-queries';
+import WorkspaceLink from '@/shared/workspace-link';
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'next/navigation';
 import {
   Banknote,
   CircleCheck,
@@ -17,7 +22,15 @@ import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { Authenticator } from '@/features/auth/authenticator';
 import { accountingDay, eventTime, exact } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
+import { SupplierCorrectionEditor } from './supplier-correction';
+import { SupplierPaymentEditor } from './supplier-payment';
 import { TicketEditor } from './ticket-editor';
+import { useSaleTicketPrint } from './sale-ticket-print';
+import { TicketCompare } from './ticket-compare';
+import { TicketRefund } from './ticket-refund';
+import { TicketSaleRegisterPage } from './ticket-sale-register';
+import { SabreImports, SabreSaleEditor } from './sabre-imports';
+import { IurReview } from './sabre-iur';
 import { TicketFeedback, ticketPath, totalMoney, useTicketCommand } from './ticketing-data';
 
 interface Register {
@@ -37,13 +50,37 @@ export function TicketingWorkspace({ base, id }: { base: string; id?: string }) 
       </Notice>
     );
   if (id === 'new-sale' || id === 'new-receipt')
-    return <TicketEditor base={base} kind={id === 'new-sale' ? 'sale' : 'receipt'} />;
+    return <TicketEditor key={id} base={base} kind={id === 'new-sale' ? 'sale' : 'receipt'} />;
+  if (id?.startsWith('replace-')) return <ReplacementPayment base={base} id={id.slice(8)} />;
+  if (id?.startsWith('correct-'))
+    return <SupplierCorrectionEditor key={id} base={base} originalId={id.slice(8)} />;
+  if (id === 'compare') return <TicketCompare base={base} />;
+  if (id === 'refund-compare') return <TicketCompare base={base} kind="refund" />;
+  if (id === 'refund') return <TicketRefund base={base} />;
+  if (id === 'refund-new') return <TicketRefund base={base} newDraft />;
+  const refund = /^refund-(new-)?([a-f0-9-]{36})$/.exec(id ?? '');
+  if (refund?.[2])
+    return refund[1] ? (
+      <TicketRefund key={id} base={base} newDraft saleId={refund[2]} />
+    ) : (
+      <TicketRefund key={id} base={base} refundId={refund[2]} />
+    );
+  if (id === 'sabre' || id === 'developer-hub')
+    return <SabreImports base={base} developer={id === 'developer-hub'} />;
+  const imported = /^sabre-draft-([a-f0-9-]{36})$/.exec(id ?? '')?.[1];
+  const iur = /^iur-([a-f0-9-]{36})$/.exec(id ?? '')?.[1];
+  if (iur) return <IurReview key={iur} base={base} id={iur} />;
+  if (imported) return <SabreSaleEditor key={imported} base={base} observationId={imported} />;
+  if (id === 'documents') return <TicketRegister base={base} />;
+  if (id === 'receipt-vouchers') return <TicketRegister base={base} vouchers />;
   if (id) return <TicketDocumentPage key={id} base={base} id={id} />;
-  return <TicketRegister base={base} />;
+  return <TicketSaleRegisterPage base={base} />;
 }
 
-function TicketRegister({ base }: { base: string }) {
-  const { caps } = useCompany();
+function TicketRegister({ base, vouchers = false }: { base: string; vouchers?: boolean }) {
+  const { caps, profile } = useCompany();
+  const params = useSearchParams();
+  const recovery = vouchers && params.get('drafts') === 'me';
   const [draftSearch, setDraftSearch] = useState('');
   const [draftFrom, setDraftFrom] = useState('');
   const [draftTo, setDraftTo] = useState('');
@@ -52,34 +89,54 @@ function TicketRegister({ base }: { base: string }) {
   const [cursors, setCursors] = useState<string[]>([]);
   const list = useCompanyQuery<Register>(ticketPath + '/documents', {
     ...filter,
+    ...(vouchers && { kind: 'receipt' }),
+    ...(recovery && !filter.search && { search: 'draft' }),
     ...(cursors.at(-1) ? { cursor: cursors.at(-1) ?? '' } : {}),
   });
+  const rows = list.data?.items.filter(
+    (row) => !recovery || (row.status === 'draft' && row.preparedBy === profile.id),
+  );
   return (
     <div className="stack">
       <PageHeading
-        title="Ticket register"
-        subtitle="Issued ticket sales and receipt vouchers"
+        title={
+          recovery
+            ? 'My saved Receipt Voucher drafts'
+            : vouchers
+              ? 'Receipt Voucher Register'
+              : 'Ticket register'
+        }
+        subtitle={vouchers ? undefined : 'Issued ticket sales and receipt vouchers'}
         actions={
           <>
-            {caps.permissions.includes('travel.ticketing.draft') &&
+            {!vouchers &&
+              caps.permissions.includes('travel.ticketing.draft') &&
               caps.permissions.includes('travel.ticketing.cost') && (
                 <Button asChild>
-                  <a href={ticketingHref(base, 'new-sale')}>
+                  <WorkspaceLink href={ticketingHref(base, 'new-sale')}>
                     <Ticket size={16} /> New ticket sale
-                  </a>
+                  </WorkspaceLink>
                 </Button>
               )}
+            {vouchers && (
+              <WorkspaceLink
+                className="text-link"
+                href={ticketingHref(base, 'receipt-vouchers') + (recovery ? '' : '?drafts=me')}
+              >
+                {recovery ? 'All receipt vouchers' : 'Recover my drafts'}
+              </WorkspaceLink>
+            )}
             {caps.permissions.includes('travel.ticketing.collect') && (
               <Button asChild variant="outline">
-                <a href={ticketingHref(base, 'new-receipt')}>
-                  <Banknote size={16} /> Receipt voucher
-                </a>
+                <WorkspaceLink href={ticketingHref(base, 'new-receipt')}>
+                  <Banknote size={16} /> {vouchers ? 'New Voucher' : 'Receipt voucher'}
+                </WorkspaceLink>
               </Button>
             )}
           </>
         }
       />
-      <Panel title="Filter documents">
+      <Panel title={vouchers ? 'Find vouchers' : 'Filter documents'}>
         <form
           className="report-filters"
           onSubmit={(e) => {
@@ -96,7 +153,11 @@ function TicketRegister({ base }: { base: string }) {
           <label>
             Search
             <input
-              placeholder="Agent, PNR, ticket, carrier, flight or reference"
+              placeholder={
+                vouchers
+                  ? 'Voucher number or customer'
+                  : 'Agent, PNR, ticket, carrier, flight or reference'
+              }
               value={draftSearch}
               onChange={(e) => {
                 setDraftSearch(e.target.value);
@@ -105,7 +166,7 @@ function TicketRegister({ base }: { base: string }) {
           </label>
           <label>
             Accounting from
-            <input
+            <DateInput
               type="date"
               value={draftFrom}
               onChange={(e) => {
@@ -115,7 +176,7 @@ function TicketRegister({ base }: { base: string }) {
           </label>
           <label>
             Accounting to
-            <input
+            <DateInput
               type="date"
               value={draftTo}
               onChange={(e) => {
@@ -123,19 +184,21 @@ function TicketRegister({ base }: { base: string }) {
               }}
             />
           </label>
-          <label>
-            Document type
-            <select
-              value={kind}
-              onChange={(e) => {
-                setKind(e.target.value as typeof kind);
-              }}
-            >
-              <option value="">All</option>
-              <option value="sale">Ticket sale</option>
-              <option value="receipt">Receipt voucher</option>
-            </select>
-          </label>
+          {!vouchers && (
+            <label>
+              Document type
+              <select
+                value={kind}
+                onChange={(e) => {
+                  setKind(e.target.value as typeof kind);
+                }}
+              >
+                <option value="">All</option>
+                <option value="sale">Ticket sale</option>
+                <option value="receipt">Receipt voucher</option>
+              </select>
+            </label>
+          )}
           <Button type="submit">
             <Filter size={15} /> Apply filters
           </Button>
@@ -145,15 +208,23 @@ function TicketRegister({ base }: { base: string }) {
       {list.isPending && <Notice title="Loading ticket register" />}
       {list.data && (
         <Panel
-          title="Documents"
+          title={vouchers ? 'Receipt vouchers' : 'Documents'}
           aside={
             <Button variant="outline" onClick={print}>
-              <Printer size={16} /> Print
+              <Printer size={16} /> Print current page
             </Button>
           }
         >
-          {list.data.items.length === 0 ? (
-            <Notice title="No documents found" />
+          {rows?.length === 0 ? (
+            <Notice
+              title={
+                recovery
+                  ? 'No saved drafts on this page'
+                  : vouchers
+                    ? 'No receipt vouchers found'
+                    : 'No documents found'
+              }
+            />
           ) : (
             <div className="table-region" tabIndex={0} aria-label="Ticket register rows">
               <table>
@@ -162,38 +233,42 @@ function TicketRegister({ base }: { base: string }) {
                     <th>Document</th>
                     <th>Accounting date</th>
                     <th>Billed customer</th>
-                    <th>Type</th>
+                    {!vouchers && <th>Type</th>}
                     <th>Status</th>
-                    <th>Tickets</th>
+                    {!vouchers && <th>Tickets</th>}
                     <th className="amount">Amount</th>
-                    <th className="amount">Customer balance</th>
+                    {!vouchers && <th className="amount">Customer balance</th>}
                   </tr>
                 </thead>
                 <tbody>
-                  {list.data.items.map((row) => (
+                  {rows?.map((row) => (
                     <tr key={row.id}>
                       <td>
-                        <a className="text-link" href={ticketingHref(base, row.id)}>
+                        <WorkspaceLink className="text-link" href={ticketingHref(base, row.id)}>
                           {row.documentNumber ?? 'Draft ' + row.id.slice(-6)}
-                        </a>
+                        </WorkspaceLink>
                       </td>
                       <td>{accountingDay(row.accountingDate)}</td>
                       <td>{row.customer}</td>
-                      <td>{row.kind === 'sale' ? 'Ticket sale' : 'Voucher'}</td>
+                      {!vouchers && <td>{row.kind === 'sale' ? 'Ticket sale' : 'Voucher'}</td>}
                       <td>
                         <Status value={row.status} />
                       </td>
-                      <td>
-                        {row.kind === 'sale' && row.status === 'posted' ? row.ticketCount : '—'}
-                      </td>
+                      {!vouchers && (
+                        <td>
+                          {row.kind === 'sale' && row.status === 'posted' ? row.ticketCount : '—'}
+                        </td>
+                      )}
                       <td className="amount">
                         {row.amount ? row.currency + ' ' + exact(row.amount) : '—'}
                       </td>
-                      <td className="amount">
-                        {row.outstanding !== null
-                          ? row.currency + ' ' + exact(row.outstanding)
-                          : '—'}
-                      </td>
+                      {!vouchers && (
+                        <td className="amount">
+                          {row.outstanding !== null
+                            ? row.currency + ' ' + exact(row.outstanding)
+                            : '—'}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -227,13 +302,36 @@ function TicketRegister({ base }: { base: string }) {
   );
 }
 
+function ReplacementPayment({ base, id }: { base: string; id: string }) {
+  const { caps } = useCompany();
+  const source = useCompanyQuery<TicketDetail>(ticketPath + '/documents/' + id);
+  if (source.error) return <Failure error={source.error} />;
+  const doc = source.data?.document;
+  if (!doc) return <Notice title="Loading correction" />;
+  if (
+    !caps.permissions.includes('travel.ticketing.pay') ||
+    doc.kind !== 'supplier_correction' ||
+    doc.status !== 'posted' ||
+    !doc.supplierId ||
+    !doc.documentNumber
+  )
+    return <Notice title="A posted supplier correction is required" />;
+  return (
+    <SupplierPaymentEditor
+      base={base}
+      replacement={{ supplierId: doc.supplierId, reference: doc.documentNumber }}
+    />
+  );
+}
 function TicketDocumentPage({ base, id }: { base: string; id: string }) {
-  const { caps, generation, profile, timezone } = useCompany();
+  const { caps, generation, profile, timezone, scope, company } = useCompany();
   const queryClient = useQueryClient();
   const detail = useCompanyQuery<TicketDetail>(ticketPath + '/documents/' + id);
   const command = useTicketCommand(id);
+  const { printTicket, ticketPrintCopy } = useSaleTicketPrint();
   const [editing, setEditing] = useState(false);
   const [voucher, setVoucher] = useState(false);
+  const [staffCopy, setStaffCopy] = useState(false);
   const [showMfa, setShowMfa] = useState(false);
   const [executor, setExecutor] = useState<'preparer' | 'approver'>('preparer');
   const [notice, setNotice] = useState('');
@@ -251,12 +349,19 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
     executorChoices,
     history,
   } = detail.data;
+  const labels = detail.data.accountLabels;
   const owns = profile.id === doc.preparedBy;
   const draftAccess =
     doc.kind === 'sale'
       ? caps.permissions.includes('travel.ticketing.draft') &&
         caps.permissions.includes('travel.ticketing.cost')
-      : caps.permissions.includes('travel.ticketing.collect');
+      : doc.kind === 'supplier_correction'
+        ? caps.permissions.includes('travel.ticketing.correct') &&
+          caps.permissions.includes('travel.ticketing.cost')
+        : doc.kind === 'supplier_payment'
+          ? caps.permissions.includes('travel.ticketing.pay') &&
+            caps.permissions.includes('travel.ticketing.cost')
+          : caps.permissions.includes('travel.ticketing.collect');
   const aal2 = caps.mfaLevel === 'aal2';
   const unresolved = Boolean(command.pending && !command.pending.absent);
   const disabled = (action: string) =>
@@ -264,18 +369,70 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
     unresolved ||
     Boolean(command.pending?.absent && command.pending.action !== action);
   const canCollect = Boolean(
+    (owns || caps.permissions.includes('travel.ticketing.collect_company_items')) &&
     saleItem &&
     /[1-9]/.test(saleItem.remaining) &&
     caps.permissions.includes('travel.ticketing.collect'),
   );
+  const plan = detail.data.collectionPlan;
+  const usablePlan = Boolean(
+    plan &&
+    !plan.hasActiveVoucher &&
+    !plan.voucherId &&
+    saleItem &&
+    /[1-9]/.test(saleItem.remaining),
+  );
   const parsed = ticketDraftSchema.safeParse(draft);
-  if (editing && owns && doc.status === 'draft' && parsed.success)
+  if (
+    editing &&
+    owns &&
+    doc.status === 'draft' &&
+    parsed.success &&
+    parsed.data.kind === 'supplier_payment'
+  )
+    return (
+      <SupplierPaymentEditor
+        initial={parsed.data}
+        base={base}
+        documentId={id}
+        onSaved={() => {
+          setEditing(false);
+        }}
+        version={doc.version}
+      />
+    );
+  if (
+    editing &&
+    owns &&
+    doc.status === 'draft' &&
+    parsed.success &&
+    parsed.data.kind !== 'supplier_correction' &&
+    parsed.data.kind !== 'supplier_payment'
+  )
     return (
       <TicketEditor
         base={base}
-        kind={doc.kind}
+        kind={parsed.data.kind}
+        savedPlan={plan ?? undefined}
         initial={parsed.data}
         documentId={id}
+        documentNumber={doc.documentNumber ?? undefined}
+        onSaved={() => {
+          setEditing(false);
+        }}
+        version={doc.version}
+      />
+    );
+  if (editing && owns && doc.status === 'draft' && draft.kind === 'supplier_correction')
+    return (
+      <SupplierCorrectionEditor
+        base={base}
+        originalId={draft.originalPaymentId}
+        documentId={id}
+        onSaved={() => {
+          setEditing(false);
+        }}
+        initial={draft}
         version={doc.version}
       />
     );
@@ -295,26 +452,163 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
   const saleTotal =
     draft.kind === 'sale'
       ? totalMoney(draft.lines.map((row) => row.sell))
-      : totalMoney(draft.payments.map((row) => row.amount));
+      : draft.kind === 'supplier_correction'
+        ? totalMoney(draft.allocations.map((a) => a.amount))
+        : totalMoney(draft.payments.map((row) => row.amount));
   return (
-    <div className="stack">
-      <a className="text-link" href={base + '/ticketing'}>
-        ← Ticket register
-      </a>
+    <div className="stack ticket-document">
+      {ticketPrintCopy}
+      {(draft.kind === 'sale' || draft.kind === 'receipt') && (
+        <section className="customer-print-copy">
+          <h1>
+            {draft.kind === 'sale' ? 'Ticket sale' : 'Receipt voucher'} · {doc.documentNumber}
+          </h1>
+          <p>
+            {doc.customer} · {accountingDay(doc.accountingDate)} · {doc.status}
+          </p>
+          {draft.kind === 'sale' ? (
+            <>
+              <p>
+                PNR {draft.pnr} · {draft.sector}
+              </p>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ticket</th>
+                    <th>Passenger</th>
+                    <th>Carrier</th>
+                    <th>Selling amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {draft.lines.map((line, i) => (
+                    <tr key={i}>
+                      <td>{line.ticketNumber}</td>
+                      <td>{line.passenger}</td>
+                      <td>{line.carrier}</td>
+                      <td>{exact(line.sell)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ) : (
+            <>
+              <p>
+                Actual payer {draft.payer ?? doc.customer} · Payment date{' '}
+                {accountingDay(draft.businessDate)}
+              </p>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Method</th>
+                    <th>Receiving account</th>
+                    <th>Value date</th>
+                    <th>Reference</th>
+                    <th>Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {draft.payments.map((row, i) => (
+                    <tr key={i}>
+                      <td>{row.method}</td>
+                      <td>{labels?.[row.accountId] ?? row.accountId}</td>
+                      <td>{accountingDay(row.valueDate)}</td>
+                      <td>{row.reference}</td>
+                      <td>{exact(row.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+          <p>
+            Total · {doc.currency} {exact(doc.amount ?? saleTotal)}
+          </p>
+          {draft.kind === 'receipt' &&
+            draft.allocations.map((allocation) => (
+              <p key={allocation.itemId}>
+                Applied to receipt{' '}
+                {detail.data.allocationLabels?.[allocation.itemId] ?? 'reference restricted'} ·{' '}
+                {doc.currency} {exact(allocation.amount)}
+              </p>
+            ))}
+          {staffCopy && doc.journalId && caps.permissions.includes('accounting.ledger.read') && (
+            <p>
+              Posted journal ·{' '}
+              <WorkspaceLink href={base + '/posted/' + doc.journalId}>
+                {doc.journalId}
+              </WorkspaceLink>
+            </p>
+          )}
+          {saleItem && (
+            <p>
+              Outstanding · {doc.currency} {exact(saleItem.remaining)}
+            </p>
+          )}
+        </section>
+      )}
+      <WorkspaceLink
+        className="text-link"
+        href={
+          doc.kind === 'supplier_payment' || doc.kind === 'supplier_correction'
+            ? base + '/payment-vouchers/supplier'
+            : base + '/ticketing' + (doc.kind === 'receipt' ? '/receipt-vouchers' : '?return=1')
+        }
+      >
+        ← Data List
+      </WorkspaceLink>
       <PageHeading
-        title={doc.documentNumber ?? (doc.kind === 'sale' ? 'Ticket sale' : 'Receipt voucher')}
+        title={
+          doc.documentNumber ??
+          (doc.kind === 'supplier_correction'
+            ? 'Supplier payment accounting correction'
+            : doc.kind === 'supplier_payment'
+              ? 'Supplier payment'
+              : doc.kind === 'sale'
+                ? 'Ticket sale'
+                : 'Receipt voucher')
+        }
         subtitle={doc.customer + ' · ' + doc.currency + ' · ' + accountingDay(doc.accountingDate)}
         actions={
           <>
             <Status value={doc.status} />
+            {doc.kind === 'receipt' && caps.permissions.includes('travel.ticketing.collect') && (
+              <Button asChild variant="outline">
+                <WorkspaceLink href={ticketingHref(base, 'new-receipt')}>
+                  <FilePlus2 size={15} /> New Voucher
+                </WorkspaceLink>
+              </Button>
+            )}
             <Button variant="outline" onClick={() => void detail.refetch()}>
               <RefreshCw size={15} /> Refresh
             </Button>
             {doc.status === 'posted' && (
               <Button variant="outline" onClick={print}>
-                <Printer size={15} /> Print
+                <Printer size={15} />{' '}
+                {doc.kind === 'receipt' || doc.kind === 'sale' ? 'Print customer copy' : 'Print'}
               </Button>
             )}
+            {doc.status === 'posted' &&
+              (doc.kind === 'sale' || doc.kind === 'receipt') &&
+              doc.journalId &&
+              caps.permissions.includes('accounting.ledger.read') && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    flushSync(() => {
+                      setStaffCopy(true);
+                    });
+                    try {
+                      window.print();
+                    } finally {
+                      setStaffCopy(false);
+                    }
+                  }}
+                >
+                  <Printer size={15} /> Print with journal reference
+                </Button>
+              )}
             {canCollect && (
               <Button
                 onClick={() => {
@@ -329,10 +623,72 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
       />
       <TicketFeedback command={command} />
       {notice && <Notice title={notice} />}
+      {detail.data.originalCollectionPlan && (
+        <Panel title="Original intended collection">
+          <p>
+            Actual payer on the original plan:{' '}
+            {detail.data.originalCollectionPlan.payer ?? 'Unspecified'}
+          </p>
+          {detail.data.originalCollectionPlan.payments.map((row, index) => (
+            <p key={index}>
+              {row.method} · {detail.data.accountLabels?.[row.accountId] ?? row.accountId} ·{' '}
+              {row.currency} {exact(row.amount)} ·{' '}
+              {row.valueDate ? accountingDay(row.valueDate) : 'Unavailable'} ·{' '}
+              {row.reference ?? 'No reference'}
+            </p>
+          ))}
+        </Panel>
+      )}
+      {plan && (
+        <Panel title="Intended collection">
+          <p>
+            {doc.currency} {exact(totalMoney(plan.payments.map((p) => p.amount)))} ·{' '}
+            {plan.voucherId ? (
+              <WorkspaceLink href={ticketingHref(base, plan.voucherId)}>
+                Open linked receipt voucher
+              </WorkspaceLink>
+            ) : plan.hasActiveVoucher ? (
+              'A linked collection is already in progress.'
+            ) : doc.status !== 'posted' ? (
+              'Pending sale posting'
+            ) : usablePlan ? (
+              doc.outstanding === doc.amount ? (
+                'Ready for voucher review'
+              ) : (
+                'Outstanding balance changed. Review the payment and allocation before saving.'
+              )
+            ) : (
+              'Balance changed. Review before collecting.'
+            )}
+          </p>
+          {plan.cancelledVouchers?.map((voucherId) => (
+            <p key={voucherId}>
+              <WorkspaceLink href={ticketingHref(base, voucherId)}>
+                View cancelled collection attempt
+              </WorkspaceLink>
+            </p>
+          ))}
+          {plan.payments.map((p, i) => (
+            <p key={i}>
+              {p.method} · {p.valueDate} · {exact(p.amount)} {p.reference ?? ''}
+            </p>
+          ))}
+        </Panel>
+      )}
+      {Boolean(detail.data.paymentHistory?.length) && (
+        <Panel title="Posted collections">
+          {detail.data.paymentHistory?.map((p) => (
+            <p key={p.id}>
+              <WorkspaceLink href={ticketingHref(base, p.id)}>{p.reference}</WorkspaceLink> ·{' '}
+              {p.date} · {doc.currency} {exact(p.amount)}
+            </p>
+          ))}
+        </Panel>
+      )}
       <Panel title="Document and posting details">
         <dl className="summary-grid ticket-summary">
           <div className="summary-cell">
-            <dt>Billed customer</dt>
+            <dt>{doc.supplierId ? 'Supplier' : 'Billed customer'}</dt>
             <dd>{doc.customer}</dd>
           </div>
           <div className="summary-cell">
@@ -345,7 +701,14 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
           </div>
           <div className="summary-cell">
             <dt>
-              {doc.kind === 'sale' ? 'Selling amount' : 'Received'} · {doc.currency}
+              {doc.kind === 'sale'
+                ? 'Selling amount'
+                : doc.kind === 'supplier_correction'
+                  ? 'Accounting correction'
+                  : doc.kind === 'supplier_payment'
+                    ? 'Payment outflow'
+                    : 'Received'}{' '}
+              · {doc.currency}
             </dt>
             <dd className="amount">{exact(doc.amount ?? saleTotal)}</dd>
           </div>
@@ -387,9 +750,9 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
             <dt>Journal</dt>
             <dd>
               {doc.journalId && caps.permissions.includes('accounting.ledger.read') ? (
-                <a className="text-link" href={base + '/posted/' + doc.journalId}>
+                <WorkspaceLink className="text-link" href={base + '/posted/' + doc.journalId}>
                   Posted journal
-                </a>
+                </WorkspaceLink>
               ) : (
                 '—'
               )}
@@ -410,9 +773,9 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
         </dl>
         {terms && caps.permissions.includes('travel.reporting.read') && (
           <div className="workflow-tools">
-            <a className="text-link" href={base + '/ticket-dashboard/' + terms.id}>
-              Customer statement
-            </a>
+            <WorkspaceLink className="text-link" href={base + '/ticket-dashboard/' + terms.id}>
+              {doc.supplierId ? 'Supplier statement' : 'Customer statement'}
+            </WorkspaceLink>
           </div>
         )}
       </Panel>
@@ -445,9 +808,12 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
               </span>
             )}
             {caps.permissions.includes('travel.reporting.read') && (
-              <a className="text-link" href={base + '/ticket-dashboard/' + draft.supplierId}>
+              <WorkspaceLink
+                className="text-link"
+                href={base + '/ticket-dashboard/' + draft.supplierId}
+              >
                 Supplier statement
-              </a>
+              </WorkspaceLink>
             )}
           </div>
           <div className="table-region" tabIndex={0} aria-label="Recorded ticket rows">
@@ -466,6 +832,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                       <th className="amount">Supplier tax</th>
                     </>
                   )}
+                  <th scope="col">Print</th>
                 </tr>
               </thead>
               <tbody>
@@ -485,26 +852,70 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                         <td className="amount">{exact(l.supplierTax ?? '0')}</td>
                       </>
                     )}
+                    <td>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        aria-label={'Print ticket ' + String(index + 1)}
+                        onClick={() => {
+                          printTicket({
+                            ticket: l,
+                            companyName: company.legalName,
+                            status: doc.status,
+                            documentNumber: doc.documentNumber,
+                            route: draft.route ?? draft.sector,
+                            travelDate: draft.travelDate,
+                            pnr: draft.pnr,
+                            currency: doc.currency,
+                          });
+                        }}
+                      >
+                        <Printer size={15} aria-hidden="true" /> Print
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </Panel>
+      ) : draft.kind === 'supplier_correction' ? (
+        <Panel title="Accounting correction evidence">
+          <p>{draft.reason}</p>
+          <p>Evidence reference · {draft.evidenceReference}</p>
+          <WorkspaceLink
+            className="text-link"
+            href={base + '/payment-vouchers/supplier/' + draft.originalPaymentId}
+          >
+            Original supplier payment
+          </WorkspaceLink>
+          <ul>
+            {draft.allocations.map((a) => (
+              <li key={a.allocationId}>
+                {a.allocationId} · {doc.currency} {exact(a.amount)}
+              </li>
+            ))}
+          </ul>
+        </Panel>
       ) : (
         <Panel
-          title="Collection evidence"
+          title={
+            doc.kind === 'supplier_payment' ? 'Supplier payment allocations' : 'Collection evidence'
+          }
           aside={
             <span className="muted">
               {doc.status === 'posted'
                 ? 'Bank-statement matching pending for bank rows'
-                : 'Collection not yet recorded'}
+                : doc.kind === 'supplier_payment'
+                  ? 'Payment not yet recorded'
+                  : 'Collection not yet recorded'}
             </span>
           }
         >
           <div className="ticket-customer-strip">
             <span>
-              Actual payer <b>{draft.payer ?? doc.customer}</b>
+              {draft.kind === 'supplier_payment' ? 'Supplier' : 'Actual payer'}{' '}
+              <b>{draft.kind === 'receipt' ? (draft.payer ?? doc.customer) : doc.customer}</b>
             </span>
             <span>
               Payment date <b>{accountingDay(draft.businessDate)}</b>
@@ -519,7 +930,9 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
               <thead>
                 <tr>
                   <th>Method</th>
-                  <th>Receiving account</th>
+                  <th>
+                    {doc.kind === 'supplier_payment' ? 'Funding account' : 'Receiving account'}
+                  </th>
                   <th>Value date</th>
                   <th>Reference</th>
                   <th className="amount">Amount</th>
@@ -529,7 +942,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                 {draft.payments.map((p, index) => (
                   <tr key={index}>
                     <td>{p.method === 'cash' ? 'Cash' : 'Bank'}</td>
-                    <td className="mono">{p.accountId}</td>
+                    <td className="mono">{labels?.[p.accountId] ?? p.accountId}</td>
                     <td>{accountingDay(p.valueDate)}</td>
                     <td>{p.reference ?? '—'}</td>
                     <td className="amount">
@@ -542,9 +955,13 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
           </div>
           <div className="ticket-customer-strip">
             {draft.allocations.map((a) => (
-              <a key={a.itemId} className="text-link" href={ticketingHref(base, a.itemId)}>
+              <WorkspaceLink
+                key={a.itemId}
+                className="text-link"
+                href={ticketingHref(base, detail.data.allocationSources?.[a.itemId] ?? a.itemId)}
+              >
                 Allocated {doc.currency} {exact(a.amount)} · open sale
-              </a>
+              </WorkspaceLink>
             ))}
           </div>
         </Panel>
@@ -643,6 +1060,17 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
               {aal2 ? 'Finalise' : 'Verify to finalise'}
             </Button>
           )}
+          {(doc.kind === 'supplier_payment' || doc.kind === 'supplier_correction') &&
+            (owns || profile.id === doc.approvedBy) &&
+            ['submitted', 'approved'].includes(doc.status) && (
+              <Button
+                variant="outline"
+                disabled={disabled('withdraw')}
+                onClick={() => void send('withdraw', {}, doc.status === 'approved')}
+              >
+                Withdraw for revision
+              </Button>
+            )}
           {owns && draftAccess && ['draft', 'submitted', 'approved'].includes(doc.status) && (
             <Button
               variant="outline"
@@ -655,11 +1083,51 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
               Cancel document
             </Button>
           )}
-          {doc.status === 'posted' && (
-            <span className="muted">
-              Posted source document. Commercial refunds and reversals require a separate workflow.
-            </span>
-          )}
+          {doc.kind === 'supplier_correction' &&
+            doc.status === 'posted' &&
+            caps.permissions.includes('travel.ticketing.pay') && (
+              <Button asChild variant="outline">
+                <WorkspaceLink href={base + '/payment-vouchers/supplier/replace-' + id}>
+                  Prepare replacement payment
+                </WorkspaceLink>
+              </Button>
+            )}
+          {doc.kind === 'supplier_payment' &&
+            doc.status === 'posted' &&
+            caps.permissions.includes('travel.ticketing.correct') &&
+            detail.data.correctable?.some((a) => /[1-9]/.test(a.available)) && (
+              <Button asChild variant="outline">
+                <WorkspaceLink href={base + '/payment-vouchers/supplier/correct-' + id}>
+                  Correct accounting entry
+                </WorkspaceLink>
+              </Button>
+            )}
+          {detail.data.corrections?.map((x) => (
+            <WorkspaceLink
+              className="text-link"
+              href={base + '/payment-vouchers/supplier/' + x.id}
+              key={x.id}
+            >
+              {x.number ?? 'Correction draft'} · {accountingDay(x.date)} · {x.status}
+              {x.amount && ' · ' + exact(x.amount) + ' ' + doc.currency}
+            </WorkspaceLink>
+          ))}
+          {doc.status === 'posted' &&
+            (doc.kind === 'sale' &&
+            caps.permissions.includes('travel.ticketing.draft') &&
+            caps.permissions.includes('travel.ticketing.cost') ? (
+              <Button asChild variant="outline">
+                <WorkspaceLink href={ticketingHref(base, 'refund-new-' + id)}>
+                  New Refund
+                </WorkspaceLink>
+              </Button>
+            ) : (
+              <span className="muted">
+                {doc.kind === 'supplier_payment'
+                  ? 'Posted supplier payment.'
+                  : 'Posted source document.'}
+              </span>
+            ))}
           {doc.status === 'submitted' && owns && (
             <span className="muted">A separate checker must review this revision.</span>
           )}
@@ -693,8 +1161,11 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
         <TicketEditor
           base={base}
           kind="receipt"
-          customerId={doc.customerId}
+          customerId={doc.customerId ?? undefined}
           itemId={saleItem.id}
+          savedPlan={usablePlan ? (plan ?? undefined) : undefined}
+          planRevision={usablePlan ? doc.revision : undefined}
+          expectedOutstanding={usablePlan ? saleItem.remaining : undefined}
           onClose={() => {
             setVoucher(false);
           }}
@@ -707,7 +1178,9 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
             setShowMfa(false);
           }}
           onVerified={async () => {
-            await queryClient.invalidateQueries({ queryKey: ['permissions'] });
+            await queryClient.invalidateQueries({
+              queryKey: permissionKey(generation, profile.id, scope),
+            });
             await detail.refetch();
             setShowMfa(false);
             setNotice('Authenticator verified. Confirm the financial action again.');

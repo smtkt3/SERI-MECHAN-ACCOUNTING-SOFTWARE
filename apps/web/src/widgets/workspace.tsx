@@ -1,91 +1,80 @@
 'use client';
-import { useEffect, useState, type ReactNode } from 'react';
-import { ticketMasterKindSchema, type CompanyDto } from '@erp/contracts';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { CompanyDto } from '@erp/contracts';
+import { useQuery } from '@tanstack/react-query';
 import {
   BookOpenCheck,
   Building2,
-  ChevronDown,
   ChevronRight,
-  ClipboardList,
-  FileCheck2,
-  FileText,
-  LayoutDashboard,
   LogOut,
   Menu,
-  Scale,
-  Settings2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
   ShieldCheck,
-  SquarePen,
-  Table2,
-  Ticket,
   TestTube2,
+  X,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
-import { erp, session } from '@/shared/api';
+import { erp } from '@/shared/api';
+import { endWorkspaceSession } from '@/shared/end-workspace-session';
 import { Failure, Notice, PageHeading } from '@/shared/ui';
 import { CompanySession } from '@/entities/company-session';
+import { entitlementKey, permissionKey } from '@/entities/company-queries';
 import { companyPath, type Profile, type Company, type Capabilities } from '@/entities/workspace';
 import { useSessionState } from './workspace-session';
-import { Dashboard } from '@/features/workspace/dashboard';
-import { WorkflowList } from '@/features/journals/workflow-list';
-import { JournalEditor } from '@/features/journals/journal-editor';
-import { WorkflowDetail } from '@/features/journals/workflow-detail';
-import { PostedDetail } from '@/features/reports/posted-detail';
-import { Report } from '@/features/reports/report';
-import { TicketingWorkspace } from '@/features/ticketing/ticketing-workspace';
-import { TicketReports } from '@/features/ticketing/ticket-reports';
-import { TicketParties } from '@/features/ticketing/ticket-parties';
-import {
-  masterTitles,
-  TicketMasterAccounts,
-  TicketMasterCatalog,
-} from '@/features/ticketing/ticket-masters';
-
-const nav = [
-  { path: '', title: 'Dashboard', icon: LayoutDashboard },
-  { path: '/ticketing', title: 'Ticketing', icon: Ticket, permission: 'travel.ticketing.read' },
-  { path: '/journals', title: 'Journals', icon: FileText, permission: 'accounting.ledger.read' },
-  {
-    path: '/approvals',
-    title: 'Approvals',
-    icon: ClipboardList,
-    permission: 'accounting.journal.approve',
-  },
-  {
-    path: '/posted',
-    title: 'Posted journals',
-    icon: FileCheck2,
-    permission: 'accounting.ledger.read',
-  },
-  { path: '/ledger', title: 'General Ledger', icon: Table2, permission: 'accounting.ledger.read' },
-  {
-    path: '/trial-balance',
-    title: 'Trial balance',
-    icon: Scale,
-    permission: 'accounting.ledger.read',
-  },
-  {
-    path: '/readiness',
-    title: 'Accounting readiness',
-    icon: Settings2,
-    permission: 'accounting.configuration.read',
-  },
-];
-const masterNav = [
-  { id: 'account', title: 'Account', permission: 'accounting.account.read' },
-  { id: 'agent', title: 'Agent Info', permission: 'travel.master.read' },
-  ...(['carrier', 'route', 'sector', 'source'] as const).map((id) => ({
-    id,
-    title: masterTitles[id],
-    permission: 'travel.master.read',
-  })),
-];
+import { WorkspaceNavigation, workspaceNavigationItem } from './workspace-navigation';
+import dynamic from 'next/dynamic';
+import { useParams, usePathname, useRouter } from 'next/navigation';
+import WorkspaceLink from '@/shared/workspace-link';
+import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
+import { searchPermissions } from '@/features/workspace/permissions';
+const RecordSearch = dynamic(() =>
+  import('@/features/workspace/record-search').then((module) => module.RecordSearch),
+);
 const remembered = (id: string) => 'erp-company-route-' + id;
 
-export function Workspace({ segments }: { segments: string[] }) {
+export function Workspace({ children }: { children: ReactNode }) {
+  const params = useParams<{ segments?: string[] }>();
+  const segments = params.segments ?? [];
+  const router = useRouter();
+  const pathname = usePathname();
+  const [collapsed, setCollapsed] = useState(false);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    setCollapsed(localStorage.getItem('erp-nav-compact') === '1');
+  }, []);
+  useEffect(() => {
+    setMobile(false);
+    setSearchOpen(false);
+  }, [pathname]);
+  function toggleRail() {
+    setCollapsed(!collapsed);
+    localStorage.setItem('erp-nav-compact', collapsed ? '0' : '1');
+  }
+
   const { generation, synthetic, query } = useSessionState();
   const [mobile, setMobile] = useState(false);
+  useEffect(() => {
+    if (!mobile) return;
+    const sidebar = sidebarRef.current;
+    const close = () => {
+      setMobile(false);
+      requestAnimationFrame(() => toggleRef.current?.focus());
+    };
+    const button = sidebar?.querySelector<HTMLButtonElement>('.drawer-close');
+    button?.focus();
+    const wide = window.matchMedia('(min-width: 761px)');
+    wide.addEventListener('change', close);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      wide.removeEventListener('change', close);
+      document.body.style.overflow = previous;
+    };
+  }, [mobile]);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [signoutError, setSignoutError] = useState<unknown>();
   const profile = useQuery({
     queryKey: ['profile', generation],
@@ -109,57 +98,69 @@ export function Workspace({ segments }: { segments: string[] }) {
     if (!hasRequestedCompany && fallback) {
       const saved = localStorage.getItem(storageKey);
       const selected = companies.data.items.find((item) => companyPath(item) === saved) ?? fallback;
-      window.location.replace(companyPath(selected));
+      router.replace(companyPath(selected));
     }
-  }, [company, companies.data, fallback, hasRequestedCompany, profile.data]);
-  const scope = company ? { tenantId: company.tenantId, companyId: company.id } : undefined;
+  }, [company, companies.data, fallback, hasRequestedCompany, profile.data, router]);
+  const scope = useMemo(
+    () => (company ? { tenantId: company.tenantId, companyId: company.id } : undefined),
+    [company],
+  );
   const caps = useQuery({
-    queryKey: ['permissions', generation, profile.data?.id, scope],
+    queryKey: permissionKey(generation, profile.data?.id, scope),
     queryFn: ({ signal }) => erp<Capabilities>(generation, 'me/permissions', scope, {}, { signal }),
-    enabled: !!scope,
+    enabled: !!scope && !!profile.data,
   });
-  const eligibleScope = caps.data?.activeScope.scopeLevel === 'company';
+  const eligibleScope =
+    !profile.error &&
+    !companies.error &&
+    !caps.error &&
+    caps.data?.activeScope.scopeLevel === 'company';
   const details = useQuery({
     queryKey: ['company-details', generation, profile.data?.id, scope],
     queryFn: ({ signal }) =>
       erp<CompanyDto>(generation, 'companies/' + (company?.id ?? ''), scope, {}, { signal }),
     enabled: !!scope && eligibleScope,
   });
-  const suffix = route ? '/' + route : '';
   const base = company ? companyPath(company) : '/workspace';
-  const page = nav.find((item) => item.path === (route === 'ticket-dashboard' ? '' : suffix));
-  const masterPage =
-    route === 'master-entry' ? masterNav.find((item) => item.id === id) : undefined;
+  const page = workspaceNavigationItem(route, id);
   const blocked = company && caps.data && !eligibleScope;
   const permissions = eligibleScope ? (caps.data?.permissions ?? []) : [];
-  const masterLinks = masterNav.filter((item) => permissions.includes(item.permission));
-  const renderNavLink = (item: (typeof nav)[number]) =>
-    (!item.permission || permissions.includes(item.permission)) && (
-      <a key={item.path} href={base + item.path} aria-current={item === page ? 'page' : undefined}>
-        <item.icon size={17} aria-hidden="true" />
-        {item.title}
-      </a>
-    );
-  async function logout() {
-    try {
-      await session(generation, { action: 'logout' });
-      void query.cancelQueries();
-      query.clear();
-      if ('BroadcastChannel' in window) {
-        const channel = new BroadcastChannel('erp-session');
-        channel.postMessage('changed');
-        channel.close();
+  const canSearch = searchPermissions.some((code) => permissions.includes(code));
+  useEffect(() => {
+    if (!canSearch) return;
+    function shortcut(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        if (!document.querySelector('dialog[open]')) setSearchOpen(true);
       }
-      window.location.replace('/sign-in');
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => {
+      window.removeEventListener('keydown', shortcut);
+    };
+  }, [canSearch]);
+  async function logout() {
+    if (!confirmWorkspaceNavigation()) return;
+    try {
+      await endWorkspaceSession(generation, 'logout', query);
     } catch (issue) {
       setSignoutError(issue);
     }
   }
   let content: ReactNode;
-  if (profile.isPending || companies.isPending || (company && caps.isPending))
+  if (profile.error || companies.error || caps.error)
+    content = (
+      <Failure
+        error={profile.error ?? companies.error ?? caps.error}
+        retry={() => {
+          if (profile.error) void profile.refetch();
+          if (companies.error) void companies.refetch();
+          if (caps.error && scope && profile.data) void caps.refetch();
+        }}
+      />
+    );
+  else if (profile.isPending || companies.isPending || (company && caps.isPending))
     content = <Notice title="Loading company workspace" />;
-  else if (profile.error || companies.error || caps.error)
-    content = <Failure error={profile.error ?? companies.error ?? caps.error} />;
   else if (!company || !scope || blocked || !caps.data)
     content = (
       <>
@@ -181,28 +182,55 @@ export function Workspace({ segments }: { segments: string[] }) {
           caps: caps.data,
           timezone: details.data?.timezone ?? profile.data.timezone,
         }}
-        key={profile.data.id + ':' + company.id}
+        key={profile.data.id + ':' + company.id + ':' + entitlementKey(caps.data, false)}
       >
-        <CompanyScreen
-          base={base}
-          route={route}
-          id={id}
-          permission={
-            route === 'journals' && id === 'new'
-              ? 'accounting.journal.create'
-              : (masterPage?.permission ?? page?.permission)
-          }
-          permissions={permissions}
-        />
+        {children}
+        {canSearch && searchOpen && (
+          <RecordSearch
+            base={base}
+            open={searchOpen}
+            close={() => {
+              setSearchOpen(false);
+            }}
+          />
+        )}
       </CompanySession>
     );
   return (
-    <div className="shell">
+    <div
+      className={'shell' + (collapsed ? ' rail-compact' : '')}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && mobile) {
+          setMobile(false);
+          requestAnimationFrame(() => toggleRef.current?.focus());
+        }
+      }}
+    >
       <a className="skip-link" href="#page-content">
         Skip to content
       </a>
-      <aside className={'sidebar' + (mobile ? ' open' : '')} id="workspace-navigation">
-        <div className="brand">
+      <aside
+        className={'sidebar' + (mobile ? ' open' : '')}
+        id="workspace-navigation"
+        ref={sidebarRef}
+        aria-label="Workspace navigation"
+        onKeyDown={(event) => {
+          if (!mobile || event.key !== 'Tab') return;
+          const controls = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>('a[href],button,summary'),
+          ).filter((element) => element.getClientRects().length > 0);
+          const first = controls[0],
+            last = controls.at(-1);
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last?.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first?.focus();
+          }
+        }}
+      >
+        <div className="brand" title="Seri Mechan Accounting">
           <span className="brand-icon">
             <BookOpenCheck size={19} aria-hidden="true" />
           </span>
@@ -210,40 +238,50 @@ export function Workspace({ segments }: { segments: string[] }) {
             <strong>Seri Mechan</strong>
             <small>Accounting workspace</small>
           </div>
+          <button
+            type="button"
+            className="drawer-close"
+            aria-label="Close menu"
+            onClick={() => {
+              setMobile(false);
+              requestAnimationFrame(() => toggleRef.current?.focus());
+            }}
+          >
+            <X size={18} />
+          </button>
         </div>
-        <nav aria-label="Accounting navigation">
-          <span className="nav-caption">Accounting</span>
-          {nav.slice(0, 2).map(renderNavLink)}
-          {masterLinks.length > 0 && (
-            <details className="master-navigation" open>
-              <summary>
-                <SquarePen size={16} aria-hidden="true" /> Master Entry{' '}
-                <ChevronDown size={14} aria-hidden="true" />
-              </summary>
-              <ul>
-                {masterLinks.map((entry) => (
-                  <li key={entry.id}>
-                    <a
-                      href={base + '/master-entry/' + entry.id}
-                      aria-current={masterPage?.id === entry.id ? 'page' : undefined}
-                    >
-                      {entry.title}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {nav.slice(2).map(renderNavLink)}
-        </nav>
-        <div className="sidebar-footer">
-          <ShieldCheck size={14} aria-hidden="true" /> Company-scoped workspace
+        <WorkspaceNavigation
+          onExpandRail={() => {
+            if (collapsed && window.matchMedia('(min-width: 761px)').matches) {
+              setCollapsed(false);
+              localStorage.setItem('erp-nav-compact', '0');
+            }
+          }}
+          base={base}
+          route={route}
+          id={id}
+          permissions={permissions}
+          companyScoped={eligibleScope}
+        />
+        <div className="sidebar-footer" title="Company-scoped workspace">
+          <ShieldCheck size={14} aria-hidden="true" /> <span>Company-scoped workspace</span>
         </div>
       </aside>
-      <div className="main-side">
+      {mobile && (
+        <button
+          className="nav-backdrop"
+          aria-label="Close navigation"
+          onClick={() => {
+            setMobile(false);
+            requestAnimationFrame(() => toggleRef.current?.focus());
+          }}
+        />
+      )}
+      <div className="main-side" inert={mobile}>
         <header className="topbar">
           <div className="company-control">
             <Button
+              ref={toggleRef}
               className="mobile-menu"
               variant="outline"
               aria-label="Toggle navigation"
@@ -255,6 +293,16 @@ export function Workspace({ segments }: { segments: string[] }) {
             >
               <Menu size={16} />
             </Button>
+            <Button
+              variant="ghost"
+              className="rail-toggle"
+              onClick={toggleRail}
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+              aria-controls="workspace-navigation"
+            >
+              {collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+            </Button>
             <Building2 size={17} aria-hidden="true" />
             {companies.data?.items.length ? (
               <select
@@ -262,7 +310,10 @@ export function Workspace({ segments }: { segments: string[] }) {
                 value={company ? base : ''}
                 onChange={(event) => {
                   const url = event.currentTarget.value;
-                  if (url) window.location.assign(url);
+                  if (url && confirmWorkspaceNavigation()) {
+                    window.dispatchEvent(new Event('erp-workspace-leaving'));
+                    window.location.assign(url);
+                  }
                 }}
               >
                 <option value="" disabled>
@@ -284,6 +335,22 @@ export function Workspace({ segments }: { segments: string[] }) {
             )}
           </div>
           <div className="profile">
+            {canSearch && (
+              <Button
+                type="button"
+                variant="outline"
+                className="workspace-search-button"
+                aria-label="Search records"
+                aria-keyshortcuts="Control+k Meta+k"
+                onClick={() => {
+                  setSearchOpen(true);
+                }}
+              >
+                <Search size={16} aria-hidden="true" />
+                <span>Search records</span>
+                <kbd aria-hidden="true">Ctrl K</kbd>
+              </Button>
+            )}
             {profile.data && (
               <>
                 <span className="initial" aria-hidden="true">
@@ -300,9 +367,11 @@ export function Workspace({ segments }: { segments: string[] }) {
         </header>
         <main className="content" id="page-content">
           <nav className="breadcrumbs" aria-label="Breadcrumb">
-            <a href={base}>Accounting</a>
+            <WorkspaceLink href={base}>Accounting</WorkspaceLink>
             <ChevronRight size={12} aria-hidden="true" />
-            <span>{masterPage?.title ?? page?.title ?? 'Accounting'}</span>
+            <span>
+              {page?.title ?? (route === 'ticket-dashboard' ? 'Statement' : 'Accounting')}
+            </span>
           </nav>
           {Boolean(signoutError) && <Failure error={signoutError} />}
           {content}
@@ -310,77 +379,4 @@ export function Workspace({ segments }: { segments: string[] }) {
       </div>
     </div>
   );
-}
-
-function CompanyScreen({
-  base,
-  route,
-  id,
-  permission,
-  permissions,
-}: {
-  base: string;
-  route: string;
-  id?: string;
-  permission?: string;
-  permissions: string[];
-}) {
-  const query = useQueryClient();
-  if (permission && !permissions.includes(permission))
-    return (
-      <Notice title="Access restricted" tone="error">
-        Your role cannot open this company screen.
-      </Notice>
-    );
-  switch (route) {
-    case '':
-      return permissions.includes('travel.reporting.read') ? (
-        <TicketReports base={base} />
-      ) : (
-        <Dashboard base={base} readinessOnly={false} />
-      );
-    case 'readiness':
-      return <Dashboard base={base} readinessOnly />;
-    case 'journals':
-      return id === 'new' ? (
-        <JournalEditor base={base} />
-      ) : id ? (
-        <WorkflowDetail
-          base={base}
-          id={id}
-          refreshPermissions={async () => {
-            await query.invalidateQueries({ queryKey: ['permissions'] });
-          }}
-        />
-      ) : (
-        <WorkflowList base={base} />
-      );
-    case 'approvals':
-      return <WorkflowList base={base} approvals />;
-    case 'posted':
-      return id ? <PostedDetail base={base} id={id} /> : <Report base={base} kind="journals" />;
-    case 'ledger':
-      return <Report base={base} kind="account" />;
-    case 'trial-balance':
-      return <Report base={base} kind="trial-balance" />;
-    case 'ticketing':
-      return <TicketingWorkspace base={base} id={id} />;
-    case 'ticket-dashboard':
-      return <TicketReports base={base} id={id} />;
-    case 'ticket-parties':
-      return <TicketParties base={base} />;
-    case 'master-entry': {
-      if (id === 'account') return <TicketMasterAccounts />;
-      if (id === 'agent') return <TicketParties base={base} agentsOnly />;
-      const entry = ticketMasterKindSchema.safeParse(id);
-      if (entry.success) return <TicketMasterCatalog kind={entry.data} />;
-      return <Notice title="Choose a master entry from the menu" />;
-    }
-    default:
-      return (
-        <Notice title="This accounting page is unavailable" tone="error">
-          <a href={base}>Open workspace</a>
-        </Notice>
-      );
-  }
 }

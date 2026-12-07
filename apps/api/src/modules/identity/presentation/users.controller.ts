@@ -1,6 +1,8 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  PasswordResetRequestSchema,
+  type PasswordResetRequest,
   OffsetPaginationQuerySchema,
   UserStatusTransitionRequestSchema,
   UuidParamSchema,
@@ -47,6 +49,33 @@ export class UsersController {
     @Param('id', new ZodValidationPipe(UuidParamSchema)) id: string,
   ): Promise<UserSummaryDto> {
     return this.userService.getUserById(ctx, id);
+  }
+
+  @Post(':id/password-reset')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @RequirePermission('identity.user.invite')
+  @RequireMinScope('company')
+  @RequireMfa()
+  @ApiOperation({
+    summary: 'Request password recovery at an active staff member’s registered mailbox',
+  })
+  async requestReset(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param('id', new ZodValidationPipe(UuidParamSchema)) id: string,
+    @Body(new ZodValidationPipe(PasswordResetRequestSchema)) body: PasswordResetRequest,
+  ) {
+    return this.userService.requestPasswordReset(ctx, id, body.origin);
+  }
+
+  @Get(':id/company-access')
+  @RequirePermission('identity.role.read')
+  @RequireMinScope('company')
+  @ApiOperation({ summary: 'Inspect company membership and active direct role assignments' })
+  async getCompanyAccess(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param('id', new ZodValidationPipe(UuidParamSchema)) id: string,
+  ) {
+    return this.userService.getCompanyUserAccess(ctx, id);
   }
 
   @Post(':id/suspend')

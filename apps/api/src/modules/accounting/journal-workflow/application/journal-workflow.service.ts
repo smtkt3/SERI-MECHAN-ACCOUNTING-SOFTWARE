@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PostingOutcomeUnknownError } from '@erp/accounting-engine';
-import type { JournalMutation } from '@erp/contracts';
+import type { ContraAccountQuery, JournalMutation, ReceiveVoucherQuery } from '@erp/contracts';
 import type { PermissionCode } from '@erp/permissions';
 import { DomainRuleViolationError } from '../../../../common/errors/domain.exception';
 import type { AuthenticatedRequestContext } from '../../../../core/tenancy/authenticated-context';
@@ -66,6 +66,7 @@ export class JournalWorkflowService {
       mutationPermissions[action],
       action === 'approve' || action === 'reject',
     );
+    if (id) requireResource(await this.repository.find(scope, id));
     const result = await this.repository.mutate(scope, action, id, input);
     return {
       workflow: result.workflow,
@@ -81,6 +82,7 @@ export class JournalWorkflowService {
 
   async post(ctx: AuthenticatedRequestContext, id: string, input: JournalMutation) {
     const scope = requireJournalCompany(ctx, mutationPermissions.start_post, true);
+    requireResource(await this.repository.find(scope, id));
     const result = await this.repository.mutate(scope, 'start_post', id, input);
     if (!result.command) throw outcomeUnknown();
     try {
@@ -108,6 +110,25 @@ export class JournalWorkflowService {
 
   list(ctx: AuthenticatedRequestContext, page: WorkflowPageQuery) {
     return this.repository.list(requireJournalCompany(ctx, 'accounting.ledger.read'), page);
+  }
+
+  receiveRegister(ctx: AuthenticatedRequestContext, query: ReceiveVoucherQuery) {
+    return this.repository.receiveRegister(
+      requireJournalCompany(ctx, 'accounting.ledger.read'),
+      query,
+    );
+  }
+
+  receiveOptions(ctx: AuthenticatedRequestContext) {
+    return this.repository.receiveOptions(requireJournalCompany(ctx, 'accounting.ledger.read'));
+  }
+
+  contraAccounts(ctx: AuthenticatedRequestContext, query: ContraAccountQuery) {
+    requireJournalCompany(ctx, 'accounting.journal.create');
+    return this.repository.contraAccounts(
+      requireJournalCompany(ctx, 'accounting.account.read'),
+      query,
+    );
   }
 
   async approvalContext(ctx: AuthenticatedRequestContext, id: string) {

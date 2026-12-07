@@ -1,13 +1,19 @@
 'use client';
+import { useDebouncedValue } from '@/shared/use-debounced-value';
+import WorkspaceLink from '@/shared/workspace-link';
 import { useState } from 'react';
 import { Button } from '@erp/ui/button';
-import { Filter, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import {
+  AccountReportingSubcategorySchema,
   accountLedgerQuerySchema,
   ledgerDateRangeSchema,
   type AccountDto,
   type AccountLedgerReport,
   type JournalRegister,
+  type LedgerMovement,
+  type PostedJournal,
   type OffsetPaginatedResult,
   type TrialBalanceReport,
   type TrialBalanceRow,
@@ -18,12 +24,15 @@ import { ApiError } from '@/shared/api';
 import { accountingDay, exact, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { Grid, type GridColumn } from '@/shared/table';
+import { DateFields, ReportActions, ReportPagination, useReportPages } from './report-controls';
 
 type Kind = 'journals' | 'account' | 'trial-balance';
 interface Filters {
   from: string;
   to: string;
   accountId: string;
+  subgroup: string;
+  grouped: boolean;
 }
 const names: Record<Kind, string> = {
   journals: 'Posted journals',
@@ -44,39 +53,64 @@ const columns = [
   ['closingCredit', 'Closing credit'],
 ] as const;
 
-export function Report({ base, kind }: { base: string; kind: Kind }) {
-  const { timezone, company } = useCompany();
+export function Report({
+  base,
+  kind,
+  statement = false,
+}: {
+  base: string;
+  kind: Kind;
+  statement?: boolean;
+}) {
+  const { timezone, caps } = useCompany();
+  const params = useSearchParams();
+  const title = statement ? 'General Statement' : names[kind];
   const initial = () => {
     const to = localDay(timezone);
-    return { from: to.slice(0, 4) + '-01-01', to, accountId: '' };
+    const dates = {
+      from: params.get('from') ?? to.slice(0, 4) + '-01-01',
+      to: params.get('to') ?? to,
+    };
+    const accountId = params.get('accountId') ?? '';
+    const valid = ledgerDateRangeSchema.safeParse(dates);
+    return {
+      ...(valid.success ? dates : { from: to.slice(0, 4) + '-01-01', to }),
+      accountId: accountLedgerQuerySchema.safeParse({ ...dates, accountId }).success
+        ? accountId
+        : '',
+      subgroup: '',
+      grouped: false,
+    };
   };
   const [filters, setFilters] = useState<Filters>(initial);
   const [applied, setApplied] = useState<Filters>(initial);
   const [ref, setRef] = useState('');
-  const [cursors, setCursors] = useState<string[]>([]);
+  const searchTerm = useDebouncedValue(ref.trim());
   const [error, setError] = useState('');
-  const cursor = cursors.at(-1);
   const accounts = useCompanyQuery<OffsetPaginatedResult<AccountDto>>(
     'accounting/accounts',
     {
       limit: '100',
       isPostingAccount: 'true',
-      ...(ref.trim() && { search: ref.trim() }),
+      ...(searchTerm && { search: searchTerm }),
     },
-    kind === 'account',
+    kind === 'account' && caps.permissions.includes('accounting.account.read'),
   );
   const scopeParams = {
     from: applied.from,
     to: applied.to,
     limit: '25',
-    ...(cursor && { cursor }),
     ...(kind === 'account' && { accountId: applied.accountId }),
+    ...(kind === 'trial-balance' && {
+      ...(applied.subgroup && { subgroup: applied.subgroup }),
+      ...(applied.grouped && { grouped: 'true' }),
+    }),
   };
-  const result = useCompanyQuery<JournalRegister | AccountLedgerReport | TrialBalanceReport>(
+  const report = useReportPages<JournalRegister | AccountLedgerReport | TrialBalanceReport>(
     ledgerPath + '/' + kind,
-    scopeParams,
-    kind !== 'account' || !!applied.accountId,
+    kind !== 'account' || applied.accountId ? scopeParams : null,
   );
+  const result = report.query;
   function apply() {
     setError('');
     const values = {
@@ -91,22 +125,28 @@ export function Report({ base, kind }: { base: string; kind: Kind }) {
       setError('Select a valid account and accounting date range.');
       return;
     }
-    setCursors([]);
+    report.reset();
     setApplied(filters);
     if (
       filters.from === applied.from &&
       filters.to === applied.to &&
       filters.accountId === applied.accountId &&
-      !cursors.length
+      filters.subgroup === applied.subgroup &&
+      filters.grouped === applied.grouped &&
+      !report.index
     ) {
       void result.refetch();
     }
   }
-  const data = result.data;
+  const first = report.pages[0];
+  const items = report.pages.flatMap<PostedJournal | LedgerMovement | TrialBalanceRow>(
+    (page) => page.items,
+  );
+  const data = first && { ...first, items };
   const show = data && !result.error;
   return (
-    <div className="stack">
-      <PageHeading title={names[kind]} subtitle={descriptors[kind]} />
+    <div className="stack financial-report">
+      <PageHeading title={title} subtitle={descriptors[kind]} />
       <Panel title="Report filters">
         <form
           className="report-filters"
@@ -154,34 +194,87 @@ export function Report({ base, kind }: { base: string; kind: Kind }) {
               </label>
             </>
           )}
-          <label>
-            From
-            <input
-              required
-              type="date"
-              value={filters.from}
-              onChange={(event) => {
-                setFilters({ ...filters, from: event.target.value });
-              }}
-            />
-          </label>
-          <label>
-            To
-            <input
-              required
-              type="date"
-              value={filters.to}
-              onChange={(event) => {
-                setFilters({ ...filters, to: event.target.value });
-              }}
-            />
-          </label>
-          <Button type="submit">
-            <Filter size={15} /> Apply filters
-          </Button>
+          <DateFields
+            dates={filters}
+            fiscalYear={kind === 'trial-balance'}
+            onChange={(dates) => {
+              setFilters({ ...filters, ...dates });
+            }}
+          />
+          {kind === 'trial-balance' && (
+            <>
+              <label>
+                Subgroup
+                <select
+                  aria-label="Subgroup"
+                  value={filters.subgroup}
+                  onChange={(event) => {
+                    setFilters({ ...filters, subgroup: event.target.value });
+                  }}
+                >
+                  <option value="">All subgroups</option>
+                  {AccountReportingSubcategorySchema.options.map((group) => (
+                    <option key={group} value={group}>
+                      {group.replaceAll('_', ' ')}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="report-check">
+                <input
+                  type="checkbox"
+                  checked={filters.grouped}
+                  onChange={(event) => {
+                    setFilters({ ...filters, grouped: event.target.checked });
+                  }}
+                />{' '}
+                Group by subgroup
+              </label>
+            </>
+          )}
+          <ReportActions
+            print={report.print}
+            canPrint={Boolean(data)}
+            busy={report.printing}
+            viewLabel={statement ? 'Date View' : 'Apply filters'}
+            printLabel={statement ? 'Date Print' : 'Print'}
+          />
         </form>
+        {statement && (
+          <div className="actions panel-body report-shortcuts">
+            {caps.permissions.includes('travel.ticketing.read') && (
+              <WorkspaceLink
+                className="text-link"
+                href={
+                  base +
+                  '/ticketing?' +
+                  new URLSearchParams({
+                    from: applied.from,
+                    to: applied.to,
+                    status: 'posted',
+                  }).toString()
+                }
+              >
+                Ticket Summary
+              </WorkspaceLink>
+            )}
+            {caps.permissions.includes('travel.reporting.read') && (
+              <WorkspaceLink
+                className="text-link"
+                href={
+                  base +
+                  '/agent-statement?' +
+                  new URLSearchParams({ from: applied.from, to: applied.to }).toString()
+                }
+              >
+                Agent Summary
+              </WorkspaceLink>
+            )}
+          </div>
+        )}
       </Panel>
       {error && <Notice title={error} tone="error" />}
+      {report.error && !result.error && <Failure error={report.error} />}
       {kind === 'account' && accounts.error && <Failure error={accounts.error} />}
       {result.error instanceof ApiError && result.error.code === 'STALE_LEDGER_CURSOR' ? (
         <Notice title="The ledger changed" tone="warning">
@@ -190,8 +283,8 @@ export function Report({ base, kind }: { base: string; kind: Kind }) {
             <Button
               variant="outline"
               onClick={() => {
-                setCursors([]);
-                if (!cursor) void result.refetch();
+                report.reset();
+                if (!report.index) void result.refetch();
               }}
             >
               <RefreshCw size={15} /> Refresh report
@@ -210,7 +303,7 @@ export function Report({ base, kind }: { base: string; kind: Kind }) {
           title={
             kind === 'account' && 'account' in data
               ? data.account.code + ' · ' + data.account.name
-              : names[kind]
+              : title
           }
           aside={
             <span className="muted">
@@ -219,9 +312,13 @@ export function Report({ base, kind }: { base: string; kind: Kind }) {
           }
         >
           {kind === 'journals' && <JournalRows data={data as JournalRegister} base={base} />}
-          {'account' in data && <AccountRows data={data} base={base} />}
+          {'account' in data && <AccountRows data={data as AccountLedgerReport} base={base} />}
           {kind === 'trial-balance' && 'totals' in data && !('account' in data) && (
-            <TrialRows data={data} />
+            <TrialRows
+              data={data as TrialBalanceReport}
+              grouped={applied.grouped}
+              scoped={Boolean(applied.subgroup)}
+            />
           )}
           {!data.items.length && (
             <div className="panel-body muted">
@@ -230,31 +327,14 @@ export function Report({ base, kind }: { base: string; kind: Kind }) {
                 : 'No records for the selected dates.'}
             </div>
           )}
-          <div className="pagination">
-            <span className="muted">
-              {data.items.length} rows on this page · {data.baseCurrency || company.baseCurrency}
-            </span>
-            <div className="actions">
-              <Button
-                variant="outline"
-                disabled={!cursor || result.isFetching}
-                onClick={() => {
-                  setCursors(cursors.slice(0, -1));
-                }}
-              >
-                Previous
-              </Button>
-              <Button
-                variant="outline"
-                disabled={!data.nextCursor || result.isFetching}
-                onClick={() => {
-                  if (data.nextCursor) setCursors([...cursors, data.nextCursor]);
-                }}
-              >
-                Next
-              </Button>
-            </div>
-          </div>
+          <ReportPagination
+            index={report.index}
+            count={items.length}
+            next={report.next}
+            previous={report.previous}
+            hasNext={Boolean(result.data?.nextCursor)}
+            busy={result.isFetching || report.printing}
+          />
         </Panel>
       )}
     </div>
@@ -273,9 +353,9 @@ function JournalRows({ data, base }: { data: JournalRegister; base: string }) {
             key: 'number',
             label: 'Journal number',
             render: (item) => (
-              <a className="mono text-link" href={base + '/posted/' + item.id}>
+              <WorkspaceLink className="mono text-link" href={base + '/posted/' + item.id}>
                 {item.journalNumber}
-              </a>
+              </WorkspaceLink>
             ),
           },
           { key: 'description', label: 'Description', render: (item) => item.description },
@@ -315,7 +395,7 @@ function AccountRows({ data, base }: { data: AccountLedgerReport; base: string }
             <dt>
               {label} · {data.baseCurrency}
             </dt>
-            <dd className="amount">{exact(value ?? '')}</dd>
+            <dd className="amount">{typeof value === 'string' ? exact(value) : 'Unavailable'}</dd>
           </div>
         ))}
       </dl>
@@ -334,10 +414,18 @@ function AccountRows({ data, base }: { data: AccountLedgerReport; base: string }
               key: 'journal',
               label: 'Journal number',
               render: (item) => (
-                <a className="mono text-link" href={base + '/posted/' + item.journalId}>
+                <WorkspaceLink className="mono text-link" href={base + '/posted/' + item.journalId}>
                   {item.journalNumber}
-                </a>
+                </WorkspaceLink>
               ),
+            },
+            {
+              key: 'type',
+              label: 'Transaction type',
+              render: (item) =>
+                item.reversesId
+                  ? 'Reversal'
+                  : (item.sourceDocumentType?.replaceAll('_', ' ') ?? 'Journal'),
             },
             { key: 'narrative', label: 'Description', render: (item) => item.description ?? '—' },
             {
@@ -377,17 +465,28 @@ function AccountRows({ data, base }: { data: AccountLedgerReport; base: string }
   );
 }
 
-function TrialRows({ data }: { data: TrialBalanceReport }) {
+function TrialRows({
+  data,
+  grouped,
+  scoped,
+}: {
+  data: TrialBalanceReport;
+  grouped: boolean;
+  scoped: boolean;
+}) {
   const cells: GridColumn<TrialBalanceRow>[] = [
     {
       key: 'code',
-      label: 'Account',
-      render: (item) => (
-        <>
-          <span className="mono">{item.code}</span> · {item.name}
-          {item.status === 'active' ? '' : ' (inactive)'}
-        </>
-      ),
+      label: grouped ? 'Subgroup' : 'Account',
+      render: (item) =>
+        grouped ? (
+          item.name.replaceAll('_', ' ')
+        ) : (
+          <>
+            <span className="mono">{item.code}</span> · {item.name}
+            {item.status === 'active' ? '' : ' (inactive)'}
+          </>
+        ),
     },
     ...columns.map(([key, label]): GridColumn<TrialBalanceRow> => ({
       key,
@@ -398,7 +497,10 @@ function TrialRows({ data }: { data: TrialBalanceReport }) {
   ];
   return (
     <>
-      <dl className="summary-grid report-summary" aria-label="Company totals">
+      <dl
+        className="summary-grid report-summary"
+        aria-label={scoped ? 'Filtered subgroup totals' : 'Company totals'}
+      >
         {columns.map(([key, label]) => (
           <div className="summary-cell" key={key}>
             <dt>

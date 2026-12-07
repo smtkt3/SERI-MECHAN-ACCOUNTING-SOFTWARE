@@ -1,15 +1,30 @@
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from 'jose';
 
 export const password = 'Local-accounting-demo-only!';
 export const verificationCode = '417825';
 
-export async function startAuthFixture(users) {
+export async function startAuthFixture(users, storage, recoveryMailbox) {
   const { privateKey, publicKey } = await generateKeyPair('ES256');
   const key = { ...(await exportJWK(publicKey)), kid: 'local-workspace', alg: 'ES256', use: 'sig' };
   const refreshTokens = new Map();
   const challenges = new Map();
+  const recovery = new Map(),
+    changedPasswords = new Map(),
+    recoverySessions = new Set();
+  const digest = (token) => createHash('sha256').update(token).digest('hex');
+  function passwordMatches(user, value) {
+    if (typeof value !== 'string' || value.length > 1000) return false;
+    const saved = recoveryMailbox?.credentials?.[user.id];
+    const changed =
+      changedPasswords.get(user.id) ??
+      (saved && { salt: Buffer.from(saved.salt, 'hex'), hash: Buffer.from(saved.hash, 'hex') });
+    return changed
+      ? timingSafeEqual(scryptSync(value, changed.salt, 32), changed.hash)
+      : value === password;
+  }
+  const expiredProbeSessions = new Set();
   let gate;
   async function pause(kind) {
     if (gate?.kind !== kind) return;
@@ -54,10 +69,29 @@ export async function startAuthFixture(users) {
       if (body.length > 32000) return { status: 413, value: { message: 'Request too large' } };
     }
     const payload = body ? JSON.parse(body) : {};
+    if (path === '/auth/v1/recover' && request.method === 'POST' && recoveryMailbox) {
+      const to = users.find((u) => u.email === payload.email),
+        redirect = url.searchParams.get('redirect_to');
+      if (to && redirect === recoveryMailbox.origin + '/reset-password') {
+        const token = randomBytes(32).toString('hex');
+        recovery.set(to.id, { hash: digest(token), until: Date.now() + 600000 });
+        await recoveryMailbox.deliver(to.email, redirect + '#type=recovery&token_hash=' + token);
+      }
+      return { status: 200, value: {} };
+    }
+    if (path === '/auth/v1/verify' && request.method === 'POST' && recoveryMailbox) {
+      if (payload.type !== 'recovery' || typeof payload.token_hash !== 'string') return denied();
+      const user = users.find((u) => recovery.get(u.id)?.hash === digest(payload.token_hash));
+      if (!user || recovery.get(user.id).until < Date.now()) return denied();
+      recovery.delete(user.id);
+      const handle = randomUUID();
+      recoverySessions.add(handle);
+      return { status: 200, value: await response(user, 'aal1', handle) };
+    }
     if (path === '/auth/v1/token') {
       if (url.searchParams.get('grant_type') === 'password') {
         const user = users.find((value) => value.email === payload.email);
-        if (!user || payload.password !== password) return denied();
+        if (!user || !passwordMatches(user, payload.password)) return denied();
         return {
           status: 200,
           value: await response(user, 'aal1', undefined, user.who === 'reader' ? 18 : 600),
@@ -79,7 +113,34 @@ export async function startAuthFixture(users) {
       audience: 'authenticated',
     }).catch(() => null);
     const user = users.find((value) => value.id === claims?.payload.sub);
-    if (!user || !claims) return denied();
+    if (!user || !claims || expiredProbeSessions.has(claims.payload.session_id)) return denied();
+    if (path === '/auth/v1/user' && request.method === 'PUT') {
+      const handle = claims.payload.session_id;
+      if (
+        !recoverySessions.delete(handle) ||
+        typeof payload.password !== 'string' ||
+        payload.password.length < 8 ||
+        payload.password.length > 128
+      )
+        return denied();
+      const salt = randomBytes(16);
+      const hash = scryptSync(payload.password, salt, 32);
+      if (recoveryMailbox?.saveCredentials) {
+        const next = {
+          ...recoveryMailbox.credentials,
+          [user.id]: { salt: salt.toString('hex'), hash: hash.toString('hex') },
+        };
+        await recoveryMailbox.saveCredentials(next);
+        recoveryMailbox.credentials = next;
+      }
+      changedPasswords.set(user.id, { salt, hash });
+      for (const [key, entry] of refreshTokens)
+        if (entry.session.id === user.id) {
+          expiredProbeSessions.add(entry.sessionId);
+          refreshTokens.delete(key);
+        }
+      return { status: 200, value: user };
+    }
     if (path === '/auth/v1/user') return { status: 200, value: user };
     if (path === '/auth/v1/logout') {
       for (const [refresh, entry] of refreshTokens)
@@ -124,6 +185,10 @@ export async function startAuthFixture(users) {
     return { status: 200, value: await response(user, 'aal2', claims.payload.session_id) };
   }
   const server = createServer((req, res) => {
+    if (storage && req.url.startsWith('/storage/v1/')) {
+      void storage(req, res).catch(() => res.destroy());
+      return;
+    }
     void request(req)
       .then(({ status, value }) => {
         res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -138,6 +203,18 @@ export async function startAuthFixture(users) {
   const origin = 'http://127.0.0.1:' + server.address().port;
   return {
     origin,
+    expireProbeSessions() {
+      for (const [token, entry] of refreshTokens) {
+        if (entry.session.who !== 'inbox-probe') continue;
+        expiredProbeSessions.add(entry.sessionId);
+        refreshTokens.delete(token);
+      }
+    },
+    expireReaderSessions() {
+      for (const [token, entry] of refreshTokens) {
+        if (entry.session.who === 'reader') refreshTokens.delete(token);
+      }
+    },
     hold(kind) {
       if (gate) return false;
       let release;

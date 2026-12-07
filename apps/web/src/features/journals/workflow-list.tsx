@@ -1,4 +1,5 @@
 'use client';
+import WorkspaceLink from '@/shared/workspace-link';
 import { useState } from 'react';
 import { ArrowRight, FilePlus2 } from 'lucide-react';
 import type { JournalWorkflowSummary, LedgerPage } from '@erp/contracts';
@@ -9,16 +10,35 @@ import { accountingDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { Grid } from '@/shared/table';
 
-export function WorkflowList({ base, approvals = false }: { base: string; approvals?: boolean }) {
+export function WorkflowList({
+  base,
+  approvals = false,
+  voucher,
+}: {
+  base: string;
+  approvals?: boolean;
+  voucher?: 'contra' | 'payment';
+}) {
   const { caps } = useCompany();
   const [cursors, setCursors] = useState<string[]>([]);
+  const [limit, setLimit] = useState('25');
   const cursor = cursors.at(-1);
   const data = useCompanyQuery<LedgerPage<JournalWorkflowSummary>>(workflowPath, {
-    limit: '25',
+    limit,
     ...(cursor && { cursor }),
     ...(approvals && { status: 'submitted' }),
+    ...(!approvals && { voucherKind: voucher ?? 'journal' }),
   });
-  const title = approvals ? 'Approvals' : 'Journals';
+  const title = approvals
+    ? 'Approvals'
+    : voucher === 'contra'
+      ? 'Contra Voucher'
+      : voucher === 'payment'
+        ? 'Payment Voucher'
+        : 'Journal Voucher';
+  const root = voucher ? '/' + voucher + '-vouchers' : '/journals';
+  const detailPath = (item: JournalWorkflowSummary) =>
+    base + (item.voucherKind ? '/' + item.voucherKind + '-vouchers/' : '/journals/') + item.id;
   return (
     <div className="stack">
       <PageHeading
@@ -26,25 +46,47 @@ export function WorkflowList({ base, approvals = false }: { base: string; approv
         subtitle={
           approvals
             ? 'Submitted journals awaiting independent review'
-            : 'Prepare, review and track company journal workflows'
+            : voucher === 'contra'
+              ? 'Track internal transfers between cash and bank accounts.'
+              : voucher === 'payment'
+                ? 'Track payments through approval and posting.'
+                : 'Prepare, review and track company journal workflows'
         }
         actions={
           !approvals &&
-          caps.permissions.includes('accounting.journal.create') && (
+          caps.permissions.includes('accounting.journal.create') &&
+          (!voucher || caps.permissions.includes('accounting.account.read')) && (
             <Button asChild>
-              <a href={base + '/journals/new'}>
-                <FilePlus2 size={16} /> New journal
-              </a>
+              <WorkspaceLink href={base + root + '/new'}>
+                <FilePlus2 size={16} /> {voucher ? 'New voucher' : 'New journal'}
+              </WorkspaceLink>
             </Button>
           )
         }
       />
+      <div className="workflow-tools register-size">
+        <label>
+          Rows per page
+          <select
+            value={limit}
+            onChange={(event) => {
+              setLimit(event.target.value);
+              setCursors([]);
+            }}
+          >
+            {['25', '50', '100'].map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </label>
+        {data.isFetching && <span role="status">Loading records…</span>}
+      </div>
       {data.error ? (
         <Failure error={data.error} />
       ) : data.isPending ? (
-        <Notice title="Loading journals" />
+        <Notice title={voucher ? 'Loading vouchers' : 'Loading journals'} />
       ) : data.data.items.length ? (
-        <Panel title={approvals ? 'Submitted journals' : 'Journal workflows'}>
+        <Panel title={approvals ? 'Submitted journals' : 'Data List'}>
           <Grid
             label={title}
             rows={data.data.items}
@@ -52,12 +94,12 @@ export function WorkflowList({ base, approvals = false }: { base: string; approv
             columns={[
               {
                 key: 'journal',
-                label: 'Journal',
+                label: voucher ? 'Details' : 'Journal',
                 render: (item) => (
-                  <a className="text-link" href={base + '/journals/' + item.id}>
+                  <WorkspaceLink className="text-link" href={detailPath(item)}>
                     {item.description ??
                       (item.kind === 'reverse' ? 'Reversal request' : 'Untitled journal')}
-                  </a>
+                  </WorkspaceLink>
                 ),
               },
               {
@@ -66,19 +108,33 @@ export function WorkflowList({ base, approvals = false }: { base: string; approv
                 render: (item) => (item.accountingDate ? accountingDay(item.accountingDate) : '—'),
               },
               {
-                key: 'type',
-                label: 'Type',
-                render: (item) => (item.kind === 'reverse' ? 'Reversal' : 'Manual'),
+                key: approvals ? 'type' : 'number',
+                label: approvals ? 'Type' : 'Voucher no.',
+                render: (item) =>
+                  !approvals
+                    ? (item.journalNumber ?? 'Pending posting')
+                    : item.voucherKind === 'receive'
+                      ? 'Receive voucher'
+                      : item.voucherKind === 'payment'
+                        ? 'Payment voucher'
+                        : item.voucherKind === 'contra'
+                          ? 'Contra voucher'
+                          : item.kind === 'reverse'
+                            ? 'Reversal'
+                            : 'Manual',
               },
               { key: 'status', label: 'Status', render: (item) => <Status value={item.status} /> },
               { key: 'revision', label: 'Revision', render: (item) => item.revision },
               {
                 key: 'open',
-                label: 'Details',
+                label: 'Open',
                 render: (item) => (
-                  <a aria-label="Open journal" href={base + '/journals/' + item.id}>
+                  <WorkspaceLink
+                    aria-label={voucher ? 'Open voucher' : 'Open journal'}
+                    href={detailPath(item)}
+                  >
                     <ArrowRight size={16} />
-                  </a>
+                  </WorkspaceLink>
                 ),
               },
             ]}
@@ -105,7 +161,15 @@ export function WorkflowList({ base, approvals = false }: { base: string; approv
           </div>
         </Panel>
       ) : (
-        <Notice title={approvals ? 'No submitted journals on this page' : 'No journals yet'}>
+        <Notice
+          title={
+            approvals
+              ? 'No submitted journals on this page'
+              : voucher
+                ? 'No ' + voucher + ' vouchers yet'
+                : 'No journals yet'
+          }
+        >
           {cursor && (
             <Button
               variant="outline"

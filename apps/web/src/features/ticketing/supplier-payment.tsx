@@ -1,0 +1,450 @@
+'use client';
+
+import { DecimalInput } from '@/shared/decimal-input';
+import { DateInput } from '@/shared/date-input';
+import { useDebouncedValue } from '@/shared/use-debounced-value';
+import { useRouter } from 'next/navigation';
+import WorkspaceLink from '@/shared/workspace-link';
+import { useEffect, useState, type SubmitEvent } from 'react';
+import { Button } from '@erp/ui/button';
+import {
+  supplierPaymentDraftSchema,
+  type SupplierPaymentDraft,
+  type SupplierPayableItem,
+  type TicketLookups,
+  type TicketDocument,
+} from '@erp/contracts';
+import {
+  parseFinancialDecimal,
+  subtractFinancialDecimals,
+  formatFixedDecimal,
+} from '@erp/financial-math';
+import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { accountingDay, localDay, exact } from '@/shared/format';
+import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
+import { TicketFeedback, ticketPath, totalMoney, useTicketCommand } from './ticketing-data';
+
+export function SupplierPaymentList({ base }: { base: string }) {
+  const { caps } = useCompany();
+  const [search, setSearch] = useState('');
+  const [pages, setPages] = useState<string[]>([]);
+  const list = useCompanyQuery<{ items: TicketDocument[]; nextCursor: string | null }>(
+    ticketPath + '/documents',
+    {
+      kind: 'supplier_payment',
+      ...(search && { search }),
+      ...(pages.length && { cursor: pages.at(-1) ?? '' }),
+    },
+  );
+  return (
+    <div className="stack">
+      <PageHeading
+        title="Supplier payments"
+        subtitle="Ticket supplier obligations"
+        actions={
+          caps.permissions.includes('travel.ticketing.pay') && (
+            <Button asChild>
+              <WorkspaceLink href={base + '/payment-vouchers/supplier-new'}>
+                New supplier payment
+              </WorkspaceLink>
+            </Button>
+          )
+        }
+      />
+      <WorkspaceLink className="text-link" href={base + '/payment-vouchers'}>
+        Payment vouchers
+      </WorkspaceLink>
+      <label>
+        Find supplier or voucher
+        <input
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPages([]);
+          }}
+        />
+      </label>
+      {list.error && <Failure error={list.error} />}
+      <Panel title="Payment register">
+        <table>
+          <thead>
+            <tr>
+              <th>Voucher</th>
+              <th>Supplier</th>
+              <th>Accounting date</th>
+              <th>Status</th>
+              <th>Posted outflow</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.data?.items.map((d) => (
+              <tr key={d.id}>
+                <td>
+                  <WorkspaceLink
+                    className="text-link"
+                    href={base + '/payment-vouchers/supplier/' + d.id}
+                  >
+                    {d.documentNumber ?? d.id}
+                  </WorkspaceLink>
+                </td>
+                <td>{d.customer}</td>
+                <td>{d.accountingDate ? accountingDay(d.accountingDate) : 'Unavailable'}</td>
+                <td>{d.status}</td>
+                <td>{d.amount ? exact(d.amount) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {list.data?.items.length === 0 && <p>No supplier payments found.</p>}
+        <div className="actions panel-actions">
+          <Button
+            variant="outline"
+            disabled={!pages.length}
+            onClick={() => {
+              setPages(pages.slice(0, -1));
+            }}
+          >
+            Previous
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!list.data?.nextCursor}
+            onClick={() => {
+              if (list.data?.nextCursor) setPages([...pages, list.data.nextCursor]);
+            }}
+          >
+            Next
+          </Button>
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+export function SupplierPaymentEditor({
+  base,
+  initial,
+  replacement,
+  documentId,
+  version,
+  onSaved,
+}: {
+  base: string;
+  initial?: SupplierPaymentDraft;
+  replacement?: { supplierId: string; reference: string };
+  documentId?: string;
+  version?: number;
+  onSaved?: () => void;
+}) {
+  const { company, timezone, dirty } = useCompany();
+  const router = useRouter();
+  useEffect(
+    () => () => {
+      dirty(false);
+    },
+    [dirty],
+  );
+  const today = localDay(timezone);
+  const currency = company.baseCurrency;
+  const original = initial?.payments[0];
+  const [supplier, setSupplier] = useState(initial?.supplierId ?? replacement?.supplierId ?? '');
+  const [supplierSearch, setSupplierSearch] = useState('');
+  const [date, setDate] = useState(initial?.accountingDate ?? today);
+  const [paymentDate, setPaymentDate] = useState(initial?.businessDate ?? today);
+  const [account, setAccount] = useState(original?.accountId ?? '');
+  const [reference, setReference] = useState(original?.reference ?? replacement?.reference ?? '');
+  const [amount, setAmount] = useState(original?.amount ?? '');
+  const [reason, setReason] = useState(initial?.backdateReason ?? '');
+  const [search, setSearch] = useState('');
+  const [allocations, setAllocations] = useState<Record<string, string>>(
+    Object.fromEntries(initial?.allocations.map((a) => [a.itemId, a.amount]) ?? []),
+  );
+  const [error, setError] = useState('');
+  const supplierQuery = useDebouncedValue(supplierSearch.trim());
+  const itemQuery = useDebouncedValue(search.trim());
+  const options = useCompanyQuery<TicketLookups>(
+    ticketPath + '/lookups',
+    supplierQuery ? { search: supplierQuery } : {},
+  );
+  const items = useCompanyQuery<SupplierPayableItem[]>(
+    ticketPath + '/supplier-items/' + supplier,
+    { asOf: date, ...(itemQuery && { search: itemQuery }) },
+    Boolean(supplier && date),
+  );
+  const command = useTicketCommand(
+    documentId ?? (replacement ? 'replacement-' + replacement.reference : 'new-supplier-payment'),
+  );
+  const allocated = totalMoney(Object.values(allocations));
+  function residual(face: string, applied: string) {
+    try {
+      return formatFixedDecimal(
+        subtractFinancialDecimals(
+          parseFinancialDecimal(face || '0'),
+          parseFinancialDecimal(applied || '0'),
+        ),
+        4,
+      );
+    } catch {
+      return '—';
+    }
+  }
+  const go = (id: string) => {
+    dirty(false);
+    if (id === documentId && onSaved) onSaved();
+    else router.push(base + '/payment-vouchers/supplier/' + id);
+  };
+  async function save(e: SubmitEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const funding = options.data?.accounts.find((a) => a.id === account);
+    const parsed = supplierPaymentDraftSchema.safeParse({
+      kind: 'supplier_payment',
+      supplierId: supplier,
+      accountingDate: date,
+      businessDate: paymentDate,
+      currency,
+      ...(initial?.notes && { notes: initial.notes }),
+      ...(reason && { backdateReason: reason }),
+      payments: [
+        {
+          method: funding?.method,
+          accountId: account,
+          reference,
+          amount,
+          currency,
+          valueDate: paymentDate,
+        },
+      ],
+      allocations: Object.entries(allocations)
+        .filter(([, v]) => v !== '')
+        .map(([itemId, v]) => ({ itemId, amount: v })),
+    });
+    if (!parsed.success) {
+      setError(parsed.error.issues.map((i) => i.path.join(' · ') + ' — ' + i.message).join('\n'));
+      return;
+    }
+    if (residual(amount, allocated) !== '0.0000') {
+      setError('Allocate the exact payment amount before saving.');
+      return;
+    }
+    if (paymentDate > date || date > today || (date < today && reason.trim().length < 10)) {
+      setError('Check the payment dates and enter a backdate reason of at least ten characters.');
+      return;
+    }
+    setError('');
+    const result = await command.run(
+      documentId ? 'revise' : 'create',
+      ticketPath + '/documents' + (documentId ? '/' + documentId : ''),
+      { draft: parsed.data, ...(documentId && { expectedVersion: version }) },
+      documentId ? 'PATCH' : 'POST',
+    );
+    if (result) go(result.id);
+  }
+  return (
+    <div className="stack">
+      <WorkspaceLink className="text-link" href={base + '/payment-vouchers/supplier'}>
+        Supplier payment register
+      </WorkspaceLink>
+      <PageHeading
+        title={documentId ? 'Revise supplier payment' : 'New supplier payment'}
+        subtitle={company.legalName + ' · ' + currency}
+      />
+      <TicketFeedback
+        command={command}
+        recover={(r) => {
+          go(r.id);
+        }}
+      />
+      {error && (
+        <Notice title="Check payment details" tone="error">
+          {error}
+        </Notice>
+      )}
+      {options.error && <Failure error={options.error} />}
+      <form
+        onChangeCapture={() => {
+          dirty(true);
+        }}
+        className="stack"
+        onSubmit={(event) => {
+          void save(event);
+        }}
+      >
+        <fieldset disabled={command.working || Boolean(command.pending && !command.pending.absent)}>
+          <Panel title="Payment details">
+            <div className="form-grid">
+              <label>
+                Find supplier
+                <input
+                  value={supplierSearch}
+                  onChange={(e) => {
+                    setSupplierSearch(e.target.value);
+                  }}
+                />
+              </label>
+              <label>
+                Supplier
+                <select
+                  required
+                  value={supplier}
+                  onChange={(e) => {
+                    setSupplier(e.target.value);
+                    setAllocations({});
+                  }}
+                >
+                  <option value="">Choose supplier</option>
+                  {options.data?.suppliers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Accounting date
+                <DateInput
+                  required
+                  type="date"
+                  value={date}
+                  onChange={(e) => {
+                    setDate(e.target.value);
+                  }}
+                />
+              </label>
+              <label>
+                Payment date
+                <DateInput
+                  required
+                  type="date"
+                  value={paymentDate}
+                  onChange={(e) => {
+                    setPaymentDate(e.target.value);
+                  }}
+                />
+              </label>
+              <label>
+                Funding account
+                <select
+                  required
+                  value={account}
+                  onChange={(e) => {
+                    setAccount(e.target.value);
+                  }}
+                >
+                  <option value="">Choose cash or bank</option>
+                  {options.data?.accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.code} · {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Payment reference
+                <input
+                  required
+                  maxLength={120}
+                  value={reference}
+                  onChange={(e) => {
+                    setReference(e.target.value);
+                  }}
+                />
+              </label>
+              <label>
+                Payment outflow ({currency})
+                <DecimalInput
+                  required
+                  value={amount}
+                  onChange={(e) => {
+                    setAmount(e.target.value);
+                  }}
+                />
+              </label>
+              {date < today && (
+                <label>
+                  Backdate reason
+                  <input
+                    required
+                    minLength={10}
+                    value={reason}
+                    onChange={(e) => {
+                      setReason(e.target.value);
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          </Panel>
+          <Panel title="Allocate to supplier items">
+            <label>
+              Find invoice or settlement reference
+              <input
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                }}
+              />
+            </label>
+            {items.error && <Failure error={items.error} />}
+            <div
+              className="table-region"
+              role="region"
+              aria-label="Supplier item allocations"
+              tabIndex={0}
+            >
+              <table>
+                <thead>
+                  <tr>
+                    <th>Source voucher</th>
+                    <th>Reference</th>
+                    <th>Due date</th>
+                    <th>Face amount</th>
+                    <th>Previously allocated</th>
+                    <th>Available</th>
+                    <th>Allocation</th>
+                    <th>Projected remaining</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.data?.map((i) => (
+                    <tr key={i.id}>
+                      <td>
+                        <WorkspaceLink
+                          className="text-link"
+                          href={base + '/ticketing/' + i.documentId}
+                        >
+                          {i.documentNumber}
+                        </WorkspaceLink>
+                      </td>
+                      <td>{i.reference}</td>
+                      <td>{i.dueDate ? accountingDay(i.dueDate) : 'Unavailable'}</td>
+                      <td>{exact(i.faceAmount)}</td>
+                      <td className="amount">{residual(i.faceAmount, i.remaining)}</td>
+                      <td className="amount">{exact(i.remaining)}</td>
+                      <td>
+                        <DecimalInput
+                          aria-label={'Allocate ' + i.documentNumber}
+                          value={allocations[i.id] ?? ''}
+                          onChange={(e) => {
+                            setAllocations({ ...allocations, [i.id]: e.target.value });
+                          }}
+                        />
+                      </td>
+                      <td>{residual(i.remaining, allocations[i.id] ?? '')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {items.data?.length === 0 && (
+              <p>No available items match this supplier, date and search.</p>
+            )}
+            <p>
+              Allocated {allocated} · Unallocated {residual(amount, allocated)} {currency}
+            </p>
+          </Panel>
+          <Button type="submit">{command.working ? 'Saving draft…' : 'Save draft'}</Button>
+        </fieldset>
+      </form>
+    </div>
+  );
+}

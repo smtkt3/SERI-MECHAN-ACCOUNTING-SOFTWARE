@@ -1,6 +1,10 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  approveRefundPolicySchema,
+  submitRefundPolicySchema,
+  type ApproveRefundPolicy,
+  type SubmitRefundPolicy,
   ApproveFinancialConfigurationRequestSchema,
   FinancialConfigAuditQuerySchema,
   SubmitFinancialConfigurationRequestSchema,
@@ -31,6 +35,57 @@ import { FinancialConfigurationService } from '../application/financial-configur
 @Controller({ path: 'accounting/configuration', version: '1' })
 export class FinancialConfigurationController {
   constructor(private readonly service: FinancialConfigurationService) {}
+
+  @Get('refund-policy')
+  @RequirePermission('accounting.configuration.read')
+  @RequireMinScope('company')
+  @ApiOperation({
+    summary: 'Review company refund posting terms, account mappings and effective versions',
+  })
+  refundPolicy(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.refundSettings(ctx);
+  }
+
+  @Post('refund-policy/submit')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('accounting.configuration.manage')
+  @RequireMinScope('company')
+  @RequireMfa()
+  @ApiOperation({ summary: 'Submit a refund policy version for independent approval' })
+  submitRefundPolicy(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(submitRefundPolicySchema)) input: SubmitRefundPolicy,
+  ) {
+    return this.service.submitRefundPolicy(ctx, input);
+  }
+
+  @Post('refund-policy/officer-approval')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('accounting.refund_policy.approve')
+  @RequireMinScope('company')
+  @RequireMfa()
+  @ApiOperation({ summary: 'Independently approve only a pending Settings refund submission' })
+  approveAsRefundOfficer(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(approveRefundPolicySchema)) input: ApproveRefundPolicy,
+  ) {
+    return this.service.approveRefundPolicy(ctx, input, 'accounting.refund_policy.approve');
+  }
+
+  @Post('refund-policy/approve')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('accounting.configuration.approve')
+  @RequireMinScope('company')
+  @RequireMfa()
+  @ApiOperation({
+    summary: 'Approve the reviewed refund policy version with a finance sign-off reference',
+  })
+  approveRefundPolicy(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(approveRefundPolicySchema)) input: ApproveRefundPolicy,
+  ) {
+    return this.service.approveRefundPolicy(ctx, input);
+  }
 
   @Get()
   @RequirePermission('accounting.configuration.read')

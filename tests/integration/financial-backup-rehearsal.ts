@@ -6,11 +6,70 @@ import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { PoolClient } from 'pg';
 import { expect } from 'vitest';
 
+const diagnosticIdentitySql =
+  "SELECT json_build_object('database',current_database(),'role',current_user) AS identity";
+
+export async function recordPhase04ANativeIdentity(
+  container: StartedPostgreSqlContainer,
+  database: string,
+  stage: string,
+) {
+  if (process.env.ERP_TEST_RELEASE_DIAGNOSTICS !== '1') return;
+  const outcome = await container.exec([
+    'psql',
+    '-XAtq',
+    '-U',
+    'postgres',
+    '-d',
+    database,
+    '-c',
+    diagnosticIdentitySql,
+  ]);
+  process.stdout.write(
+    JSON.stringify({
+      event: 'phase04a-fixture-identity',
+      stage,
+      containerId: container.getId(),
+      transport: 'container-native',
+      exitCode: outcome.exitCode,
+      identity: outcome.exitCode === 0 ? JSON.parse(outcome.output.trim()) : undefined,
+    }) + '\n',
+  );
+}
+
+export async function recordPhase04ARoutedIdentity(
+  container: StartedPostgreSqlContainer,
+  client: Pick<PoolClient, 'query'>,
+  stage: string,
+) {
+  if (process.env.ERP_TEST_RELEASE_DIAGNOSTICS !== '1') return;
+  const identity = (
+    await client.query<{ identity: { database: string; role: string } }>(diagnosticIdentitySql)
+  ).rows[0]?.identity;
+  process.stdout.write(
+    JSON.stringify({
+      event: 'phase04a-fixture-identity',
+      stage,
+      containerId: container.getId(),
+      transport: 'fixture-pg-client',
+      identity,
+    }) + '\n',
+  );
+}
+
 const RESTORED_DATABASE = 'travel_erp_phase04a_restored';
 const ERP_ARCHIVE = '/tmp/erp-schemas.dump';
 const HISTORY_ARCHIVE = '/tmp/prisma-history.dump';
 const schemas = [...APPROVED_POSTGRES_SCHEMAS];
 
+interface CatalogEntry {
+  schema_name: string;
+  object_name: string;
+  kind: string;
+  definition: string;
+}
+
+// Anchor UNION definitions to text. PostgreSQL's name type truncates DDL at 63 bytes.
 export const catalogSql = `
   WITH base_tables AS (
     SELECT c.oid, n.nspname AS schema_name, c.relname AS object_name, c.relowner,
@@ -20,7 +79,7 @@ export const catalogSql = `
       OR (n.nspname='public' AND c.relname='_prisma_migrations'))
   ), manifest AS (
     SELECT 'schema' AS kind, nspname AS schema_name, nspname AS object_name,
-      pg_get_userbyid(nspowner) AS definition FROM pg_namespace WHERE nspname=ANY($1::text[])
+      pg_get_userbyid(nspowner)::text AS definition FROM pg_namespace WHERE nspname=ANY($1::text[])
     UNION ALL
     SELECT 'table', schema_name, object_name,
       concat_ws(',', pg_get_userbyid(relowner), relrowsecurity, relforcerowsecurity)
@@ -61,6 +120,111 @@ export const catalogSql = `
       WHERE n.nspname=ANY($1::text[]) AND r.rolname IN ('erp_app_runtime','anon','authenticated')
   )
   SELECT * FROM manifest ORDER BY kind,schema_name,object_name,definition`;
+
+// PostgreSQL may render a CHECK differently after reading its own pg_dump DDL
+// (for example, array casts and nested AND expressions). Validate the restored
+// text against one independent reparse of the complete original constraint.
+async function expectedRestoredCheck(client: PoolClient, original: CatalogEntry) {
+  const table = await client.query<{ sql_name: string }>(
+    `SELECT format('%I.%I', n.nspname, t.relname) AS sql_name
+     FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+     JOIN pg_namespace n ON n.oid = t.relnamespace
+     WHERE n.nspname = $1 AND c.conname = $2 AND c.contype = 'c'`,
+    [original.schema_name, original.object_name],
+  );
+  const relation = table.rows[0];
+  if (table.rows.length !== 1 || !relation) throw new Error('Ambiguous restore check owner');
+  // The identifier is quoted by pg_catalog. The DDL is pg_get_constraintdef
+  // from the owned, read-only source snapshot. Neither contains request data.
+  await client.query('CREATE TEMP TABLE restore_check_shape (LIKE ' + relation.sql_name + ')');
+  try {
+    await client.query(
+      'ALTER TABLE pg_temp.restore_check_shape ADD CONSTRAINT expected_check ' +
+        original.definition,
+    );
+    const parsed = await client.query<{ definition: string }>(
+      `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+       WHERE conrelid='pg_temp.restore_check_shape'::regclass AND conname='expected_check'`,
+    );
+    const row = parsed.rows[0];
+    if (!row) throw new Error('Missing reparsed source constraint');
+    return row.definition;
+  } finally {
+    await client.query('DROP TABLE pg_temp.restore_check_shape');
+  }
+}
+
+export async function assertRestoredCatalog(
+  destination: PoolClient,
+  sourceCatalog: CatalogEntry[],
+  restoredCatalog: CatalogEntry[],
+) {
+  const expectedCatalog: CatalogEntry[] = [];
+  for (const [index, original] of sourceCatalog.entries()) {
+    const restored = restoredCatalog[index];
+    if (
+      original.kind === 'constraint' &&
+      original.definition.startsWith('CHECK (') &&
+      restored?.kind === original.kind &&
+      restored.schema_name === original.schema_name &&
+      restored.object_name === original.object_name &&
+      restored.definition !== original.definition
+    ) {
+      const definition = await expectedRestoredCheck(destination, original);
+      expectedCatalog.push({ ...original, definition });
+    } else {
+      expectedCatalog.push(original);
+    }
+  }
+  expect(restoredCatalog).toEqual(expectedCatalog);
+}
+
+// Exercise the same comparator used for the restored application database.
+// All DDL is rolled back on this disposable destination.
+export async function checkComparatorControls(client: PoolClient) {
+  await client.query('BEGIN');
+  try {
+    await client.query(`CREATE SCHEMA restore_probe;
+      CREATE TABLE restore_probe.environment (mode varchar(20),
+        CONSTRAINT environment_mode CHECK (mode IN ('sandbox','production')));
+      ALTER TABLE restore_probe.environment ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE restore_probe.environment FORCE ROW LEVEL SECURITY`);
+    const snapshot = async () =>
+      (await client.query<CatalogEntry>(catalogSql, [['restore_probe']])).rows;
+    const original = await snapshot();
+    const check = original.find(
+      (entry) => entry.kind === 'constraint' && entry.object_name === 'environment_mode',
+    );
+    if (!check) throw new Error('Missing source CHECK fixture');
+    await client.query('ALTER TABLE restore_probe.environment DROP CONSTRAINT environment_mode');
+    await client.query(
+      'ALTER TABLE restore_probe.environment ADD CONSTRAINT environment_mode ' + check.definition,
+    );
+    await assertRestoredCatalog(client, original, await snapshot());
+    for (const [kind, ddl] of [
+      [
+        'constraint',
+        "ALTER TABLE restore_probe.environment DROP CONSTRAINT environment_mode, ADD CONSTRAINT environment_mode CHECK (mode IN ('sandbox','retired'))",
+      ],
+      ['constraint', 'ALTER TABLE restore_probe.environment DROP CONSTRAINT environment_mode'],
+      ['table-grant', 'GRANT SELECT ON restore_probe.environment TO erp_app_runtime'],
+      ['table', 'ALTER TABLE restore_probe.environment NO FORCE ROW LEVEL SECURITY'],
+    ] as const) {
+      await client.query('SAVEPOINT control');
+      await client.query(ddl);
+      const changed = await snapshot();
+      expect(changed.filter((entry) => entry.kind === kind)).not.toEqual(
+        original.filter((entry) => entry.kind === kind),
+      );
+      await expect(assertRestoredCatalog(client, original, changed)).rejects.toThrow(
+        expect.objectContaining({ name: 'AssertionError' }),
+      );
+      await client.query('ROLLBACK TO SAVEPOINT control');
+    }
+  } finally {
+    await client.query('ROLLBACK');
+  }
+}
 
 export async function dataManifest(client: PoolClient) {
   const tables = await client.query<{ sql_name: string }>(
@@ -154,14 +318,43 @@ export async function rehearseErpBackupRestore(
     const erpToc = await runInContainer(container, ['pg_restore', '--list', ERP_ARCHIVE]);
     expect(erpToc).toMatch(/TABLE DATA.*accounting accounts/);
     expect(erpToc).toMatch(/ROW SECURITY.*accounting accounts/);
+    const exceptionTables = [
+      'exception_activity',
+      'exception_cases',
+      'exception_policy_settings',
+      'exception_reminders',
+      'exception_scans',
+    ];
+    for (const table of exceptionTables) {
+      expect(erpToc).toMatch(new RegExp('TABLE DATA.*business ' + table + ' '));
+      expect(erpToc).toMatch(new RegExp('ROW SECURITY.*business ' + table + ' '));
+    }
     const historyToc = await runInContainer(container, ['pg_restore', '--list', HISTORY_ARCHIVE]);
     expect(historyToc).toMatch(/TABLE DATA.*public _prisma_migrations/);
 
-    const sourceCatalog = (await snapshot.query(catalogSql, [schemas])).rows;
+    const sourceCatalog = (await snapshot.query<CatalogEntry>(catalogSql, [schemas])).rows;
     const sourceData = await dataManifest(snapshot);
+    for (const object_name of exceptionTables) {
+      expect(sourceCatalog).toContainEqual({
+        kind: 'table',
+        schema_name: 'business',
+        object_name,
+        definition: 'erp_migrator,t,t',
+      });
+      for (const role of ['erp_app_runtime', 'anon', 'authenticated']) {
+        expect(sourceCatalog).toContainEqual({
+          kind: 'table-grant',
+          schema_name: 'business',
+          object_name,
+          definition: role + ',SELECT,f',
+        });
+      }
+    }
     await snapshot.query('COMMIT');
     await runInContainer(container, ['createdb', '-U', 'postgres', RESTORED_DATABASE]);
+    await recordPhase04ANativeIdentity(container, RESTORED_DATABASE, 'restore-created');
     await restoredPool.query(bootstrapSql);
+    await recordPhase04ARoutedIdentity(container, restoredPool, 'restore-bootstrapped');
     for (const archive of [ERP_ARCHIVE, HISTORY_ARCHIVE]) {
       await runInContainer(container, [
         'pg_restore',
@@ -176,8 +369,10 @@ export async function rehearseErpBackupRestore(
 
     const destination = await restoredPool.connect();
     try {
-      expect((await destination.query(catalogSql, [schemas])).rows).toEqual(sourceCatalog);
+      const restoredCatalog = (await destination.query<CatalogEntry>(catalogSql, [schemas])).rows;
+      await assertRestoredCatalog(destination, sourceCatalog, restoredCatalog);
       expect(await dataManifest(destination)).toEqual(sourceData);
+      await checkComparatorControls(destination);
     } finally {
       destination.release();
     }
@@ -188,7 +383,33 @@ export async function rehearseErpBackupRestore(
       .filter((item) => item.isDirectory())
       .map((item) => item.name)
       .sort();
-    expect(directories).toHaveLength(16);
+    expect(
+      directories.slice(0, directories.indexOf('20261201113000_company_portal_settings') + 1),
+    ).toHaveLength(34);
+    expect(directories.at(34)).toBe('20261202010000_ticket_supplier_settlement');
+    expect(directories.at(35)).toBe('20261202020000_supplier_payment_corrections');
+    expect(directories.at(36)).toBe('20261202030000_company_cash_book_coverage');
+    expect(directories.at(37)).toBe('20261202040000_trade_debt_reconciliation');
+    expect(directories.at(38)).toBe('20261202050000_bsp_evidence');
+    expect(directories.at(39)).toBe('20261203010000_bsp_review_commands');
+    expect(directories.at(40)).toBe('20261203020000_daily_collections');
+    expect(directories.at(41)).toBe('20261203030000_operational_staff_handoff');
+    expect(directories.at(42)).toBe('20261203040000_bsp_receiver_coordination');
+    expect(directories.at(43)).toBe('20261205010000_receipt_register_visibility');
+    expect(directories.at(44)).toBe('20261205020000_daily_ticket_issuance');
+    expect(directories.at(45)).toBe('20261205030000_exception_management');
+    expect(directories.at(46)).toBe('20261205040000_exception_detectors');
+    expect(directories.slice(47)).toEqual([
+      '20261205050000_exception_coverage',
+      '20261205060000_exception_disposition',
+      '20261205070000_exception_bsp_parity',
+      '20261206080000_ticket_operating_branch',
+      '20261206090000_refund_rule_proposal',
+      '20261206100000_refund_settlement',
+      '20261206110000_dashboard_sales_insights',
+      '20261207090000_finance_refund_rule_review',
+    ]);
+    expect(directories).toHaveLength(55);
     expect(history.rows).toEqual(
       directories.map((migration_name) => ({
         migration_name,

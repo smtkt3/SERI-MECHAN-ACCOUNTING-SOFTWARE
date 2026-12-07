@@ -21,6 +21,76 @@ const lineCounts = [2, 32];
 const eventsPerCase = 24;
 const warmupPerShape = 2;
 
+interface Attempt {
+  elapsedMs: number;
+  code: string;
+  receipt?: string;
+}
+
+async function reconcileOriginals(
+  admin: Pool,
+  jobs: readonly { company: BenchmarkCompany; input: PostingCommandInput }[],
+  attempts: ReadonlyMap<string, Attempt>,
+  stage: { lines: number; callers: number; distribution: string; companyId?: string },
+  warmup = false,
+) {
+  const identities = jobs.map(({ company, input }) => ({
+    company: company.companyId,
+    event: input.sourceEventId,
+    key: input.idempotencyKey,
+    approval_id: input.approvalId,
+    source: input.sourceDocumentId,
+  }));
+  process.stdout.write(
+    (warmup ? 'phase05a-warmup-attempted ' : 'phase05a-attempted-operations ') +
+      JSON.stringify({
+        ...stage,
+        attempts: identities.map((id) => ({ ...id, ...attempts.get(id.event) })),
+      }) +
+      '\n',
+  );
+  const persisted = (
+    await admin.query<{
+      event: string;
+      journal: string | null;
+      approval: boolean;
+      bound: boolean;
+      preparer: string | null;
+      checker: string | null;
+      approved: string | null;
+      executor: string | null;
+      period: string | null;
+      correlation: string | null;
+    }>(
+      `SELECT i.event,j.id journal,a.id IS NOT NULL approval,j.authorization_id=a.id bound,a.prepared_by_id preparer,a.approved_by_id checker,a.approved_at approved,j.posted_by_id executor,j.period_id period,j.correlation_id correlation
+      FROM jsonb_to_recordset($1::jsonb) i(company uuid,event text,key text,approval_id uuid,source text)
+      LEFT JOIN accounting.posting_authorizations a ON a.company_id=i.company AND a.id=i.approval_id
+      LEFT JOIN accounting.journal_entries j ON j.company_id=i.company AND j.source_event_id=i.event AND j.idempotency_key=i.key AND j.source_document_id=i.source`,
+      [JSON.stringify(identities)],
+    )
+  ).rows;
+  const outcomes = persisted.map((row) => ({
+    ...row,
+    ...attempts.get(row.event),
+    outcome: row.journal ? 'committed' : 'confirmed absence',
+  }));
+  process.stdout.write(
+    (warmup ? 'phase05a-warmup-reconciled ' : 'phase05a-original-operations ') +
+      JSON.stringify({ ...stage, outcomes }) +
+      '\n',
+  );
+  expect(outcomes).toHaveLength(jobs.length);
+  for (const operation of outcomes) {
+    expect(operation.approval).toBe(true);
+    if (operation.code === 'ok')
+      expect(operation).toMatchObject({
+        journal: operation.receipt,
+        bound: true,
+        correlation: operation.event,
+      });
+  }
+}
+
 export async function runPhase05PostingBenchmark(
   admin: Pool,
   companies: readonly [BenchmarkCompany, BenchmarkCompany],
@@ -46,8 +116,50 @@ export async function runPhase05PostingBenchmark(
   );
   for (const company of companies) {
     for (const lines of lineCounts) {
-      for (const input of await company.prepare(lines, warmupPerShape, true))
-        await company.post(input);
+      const inputs = await company.prepare(lines, warmupPerShape, true);
+      for (const input of inputs) {
+        const started = performance.now();
+        process.stdout.write(
+          'phase05a-warmup-intent ' +
+            JSON.stringify({
+              company: company.companyId,
+              lines,
+              event: input.sourceEventId,
+              key: input.idempotencyKey,
+              source: input.sourceDocumentId,
+              approval_id: input.approvalId,
+            }) +
+            '\n',
+        );
+        const attempts = new Map<string, Attempt>();
+        try {
+          const result = await company.post(input);
+          attempts.set(input.sourceEventId, {
+            elapsedMs: performance.now() - started,
+            code: 'ok',
+            receipt: result.journalId,
+          });
+          expect(result.replayed).toBe(false);
+          expect(result.lines).toHaveLength(lines);
+        } catch (error) {
+          if (!attempts.has(input.sourceEventId)) {
+            const code =
+              error && typeof error === 'object' && 'code' in error
+                ? String(error.code)
+                : 'UNEXPECTED';
+            attempts.set(input.sourceEventId, { elapsedMs: performance.now() - started, code });
+          }
+          throw error;
+        } finally {
+          await reconcileOriginals(
+            admin,
+            [{ company, input }],
+            attempts,
+            { lines, callers: 1, distribution: 'warmup', companyId: company.companyId },
+            true,
+          );
+        }
+      }
     }
   }
 
@@ -79,6 +191,7 @@ export async function runPhase05PostingBenchmark(
         let peakAdvisoryWaiters = 0;
         const latencies: number[] = [];
         const errors: Record<string, number> = {};
+        const attempts = new Map<string, Attempt>();
         const sample = async () => {
           while (running) {
             const waiters = (
@@ -120,12 +233,21 @@ export async function runPhase05PostingBenchmark(
                   if (receipts.has(numberKey)) throw new Error('Duplicated company journal number');
                   receipts.add(numberKey);
                   latencies.push(elapsed);
+                  attempts.set(job.input.sourceEventId, {
+                    elapsedMs: elapsed,
+                    code: 'ok',
+                    receipt: result.journalId,
+                  });
                 } catch (error) {
                   const code =
                     error && typeof error === 'object' && 'code' in error
                       ? String(error.code)
                       : 'UNEXPECTED';
                   errors[code] = (errors[code] ?? 0) + 1;
+                  attempts.set(job.input.sourceEventId, {
+                    elapsedMs: performance.now() - begin,
+                    code,
+                  });
                 }
               }
             }),
@@ -136,6 +258,7 @@ export async function runPhase05PostingBenchmark(
         const elapsed = performance.now() - started;
         const samplerFailure = await observation;
         if (samplerFailure) throw samplerFailure;
+        await reconcileOriginals(admin, jobs, attempts, { lines, callers, distribution });
         latencies.sort((a, b) => a - b);
         const percentile = (p: number) =>
           latencies[Math.ceil(latencies.length * p) - 1]?.toFixed(2) ?? null;

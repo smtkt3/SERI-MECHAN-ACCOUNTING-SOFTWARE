@@ -1,0 +1,140 @@
+model ExceptionCase {
+  id                      String    @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId                String    @map("tenant_id") @db.Uuid
+  companyId               String    @map("company_id") @db.Uuid
+  branchId                String?   @map("branch_id") @db.Uuid
+  reference               String
+  rule                    String
+  ruleVersion             Int       @default(1) @map("rule_version")
+  sourceType              String    @map("source_type")
+  sourceId                String    @map("source_id")
+  sourceRevision          String?   @map("source_revision")
+  sourcePath              String?   @map("source_path")
+  sourcePermissions       String[]  @map("source_permissions")
+  sourceOwnerId           String?   @map("source_owner_id") @db.Uuid
+  crossOwnerPermission    String?   @map("cross_owner_permission")
+  category                String
+  title                   String
+  description             String
+  department              String
+  priority                Int       @db.SmallInt
+  status                  String    @default("open")
+  sourceCondition         String    @map("source_condition")
+  amount                  String?
+  expectedAmount          String?   @map("expected_amount")
+  observedAmount          String?   @map("observed_amount")
+  currency                String?
+  recommendedAction       String    @map("recommended_action")
+  sourceDueDate           DateTime? @map("source_due_date") @db.Date
+  deadline                DateTime? @db.Timestamptz(6)
+  snoozedUntil            DateTime? @map("snoozed_until") @db.Timestamptz(6)
+  detectedAt              DateTime  @default(dbgenerated("statement_timestamp()")) @map("detected_at") @db.Timestamptz(6)
+  lastObservedAt          DateTime  @default(dbgenerated("statement_timestamp()")) @map("last_observed_at") @db.Timestamptz(6)
+  resolvedAt              DateTime? @map("resolved_at") @db.Timestamptz(6)
+  disposition             String?
+  assigneeId              String?   @map("assignee_id") @db.Uuid
+  assigneeName            String?   @map("assignee_name")
+  createdBy               String    @map("created_by") @db.Uuid
+  modifiedBy              String    @map("modified_by") @db.Uuid
+  version                 Int       @default(1)
+  verificationRequestedBy String?  @map("verification_requested_by") @db.Uuid
+  recurrence              Int       @default(1)
+
+  company               Company            @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction, map: "exception_case_company")
+  branch                Branch?            @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction, map: "exception_case_branch")
+  assignee              CompanyMembership? @relation(fields: [tenantId, companyId, assigneeId], references: [tenantId, companyId, userId], onDelete: Restrict, onUpdate: NoAction, map: "exception_case_assignee")
+  sourceOwner           User?              @relation("OperationalExceptionOwner", fields: [sourceOwnerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  creator               User               @relation("OperationalExceptionCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  modifier              User               @relation("OperationalExceptionModifier", fields: [modifiedBy], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  verificationRequester User?              @relation("OperationalExceptionRequester", fields: [verificationRequestedBy], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  activity              ExceptionActivity[]
+  reminders             ExceptionReminder[]
+
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, reference])
+  @@unique([tenantId, companyId, rule, sourceId])
+  @@index([tenantId, companyId, detectedAt(sort: Desc), id], map: "exception_cases_detected")
+  @@index([tenantId, companyId, status, deadline, id], map: "exception_cases_task")
+  @@index([tenantId, companyId, assigneeId, status], map: "exception_cases_assignee")
+  @@index([tenantId, companyId, priority, status, id], map: "exception_cases_priority")
+  @@index([tenantId, companyId, category, status], map: "exception_cases_category")
+  @@map("exception_cases")
+  @@schema("business")
+}
+
+model ExceptionActivity {
+  id          String   @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  caseId      String   @map("case_id") @db.Uuid
+  action      String
+  actorId     String   @map("actor_id") @db.Uuid
+  actorName   String?  @map("actor_name")
+  note        String?
+  previous    Json?
+  next        Json?
+  happenedAt  DateTime @default(dbgenerated("statement_timestamp()")) @map("happened_at") @db.Timestamptz(6)
+
+  exceptionCase ExceptionCase @relation(fields: [tenantId, companyId, caseId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  actor         User          @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([tenantId, companyId, caseId, happenedAt, id], map: "exception_activity_case")
+  @@map("exception_activity")
+  @@schema("business")
+}
+
+model ExceptionScan {
+  tenantId         String    @map("tenant_id") @db.Uuid
+  companyId        String    @map("company_id") @db.Uuid
+  actorId          String    @map("actor_id") @db.Uuid
+  cursorKey        String?   @map("cursor_key")
+  observedAt       DateTime  @default(dbgenerated("statement_timestamp()")) @map("observed_at") @db.Timestamptz(6)
+  lastSuccessAt    DateTime? @map("last_success_at") @db.Timestamptz(6)
+  available        Boolean
+  evaluationCursor String?   @map("evaluation_cursor")
+  coverageScope    String?   @map("coverage_scope")
+  coverage         Json      @default("{}") @db.JsonB
+  sweepStartedAt   DateTime? @map("sweep_started_at") @db.Timestamptz(6)
+
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  actor   User    @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([tenantId, companyId, actorId])
+  @@map("exception_scans")
+  @@schema("business")
+}
+
+model ExceptionPolicySetting {
+  tenantId         String   @map("tenant_id") @db.Uuid
+  companyId        String   @map("company_id") @db.Uuid
+  version          Int
+  followUpDays     Int?     @map("follow_up_days")
+  upcomingDays     Int      @map("upcoming_days")
+  longRunningDays  Int      @map("long_running_days")
+  remindersEnabled Boolean  @map("reminders_enabled")
+  modifiedBy       String   @map("modified_by") @db.Uuid
+  modifiedAt       DateTime @default(dbgenerated("statement_timestamp()")) @map("modified_at") @db.Timestamptz(6)
+
+  company  Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  modifier User    @relation(fields: [modifiedBy], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([tenantId, companyId, version])
+  @@map("exception_policy_settings")
+  @@schema("business")
+}
+
+model ExceptionReminder {
+  id            String   @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  caseId        String   @map("case_id") @db.Uuid
+  kind          String
+  conditionKey  String   @map("condition_key")
+  createdAt     DateTime @default(dbgenerated("statement_timestamp()")) @map("created_at") @db.Timestamptz(6)
+
+  exceptionCase ExceptionCase @relation(fields: [tenantId, companyId, caseId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, companyId, caseId, kind, conditionKey], map: "exception_reminders_deduplicated")
+  @@map("exception_reminders")
+  @@schema("business")
+}

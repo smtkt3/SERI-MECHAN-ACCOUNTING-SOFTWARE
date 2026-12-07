@@ -1,27 +1,21 @@
 import { redirect } from 'next/navigation';
 import { safeReturn } from '@/shared/server/http';
-import { currentSession } from '@/shared/server/session';
-import { webSettings } from '@/shared/server/settings';
+import { readWorkspaceSession } from '@/shared/server/workspace-session';
 import { Notice } from '@/shared/ui';
-import { Workspace } from '@/widgets/workspace';
-import { SessionRoot } from '@/widgets/workspace-session';
+import { WorkspaceContent } from '@/widgets/workspace-content';
 
 export default async function Page({ params }: { params: Promise<{ segments?: string[] }> }) {
   const segments = (await params).segments ?? [];
   const path = safeReturn('/workspace/' + segments.join('/'));
-  const session = await currentSession().catch(() => 'unavailable' as const);
+  const session = await readWorkspaceSession();
   if (!session) redirect('/sign-in?returnTo=' + encodeURIComponent(path));
   if (session === 'unavailable')
     return (
-      <main className="offline">
+      <section className="offline">
         <Notice title="Sign-in service is temporarily unavailable" tone="error">
           <a href={path}>Try again</a>
         </Notice>
-      </main>
+      </section>
     );
-  return (
-    <SessionRoot generation={session.generation} synthetic={webSettings().synthetic}>
-      <Workspace segments={segments} />
-    </SessionRoot>
-  );
+  return <WorkspaceContent segments={segments} verifiedGeneration={session.generation} />;
 }

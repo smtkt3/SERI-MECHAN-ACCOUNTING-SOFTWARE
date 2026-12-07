@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { masterDetailsSchema, partyProfileSchema, type MasterDetails } from './master-entry';
 
 const id = z.uuid().transform((value) => value.toLowerCase());
 const day = z.iso.date().refine((value) => !value.startsWith('0000-'));
@@ -14,6 +15,127 @@ const money = z
 const positive = money.refine((value) => /[1-9]/.test(value));
 const version = z.number().int().positive().max(2147483647);
 const operation = { operationId: id };
+const refundLeg = z.strictObject({
+  date: day,
+  amount: money.optional(),
+  accountId: id.optional(),
+  note: text(500).optional(),
+});
+const refundPricing = z.strictObject({
+  lines: z
+    .array(z.strictObject({ line: version, gross: money, supplierCredit: money }))
+    .min(1)
+    .max(60),
+  penaltyBearer: z.enum(['customer', 'agency']).optional(),
+  airlinePenalty: money,
+  agencyFee: money,
+  payoutReference: text(120).optional(),
+  backdateReason: text(500).optional(),
+});
+const refundBreakdown = z.object({
+  gross: money,
+  supplierCredit: money,
+  netCredit: money,
+  dueBefore: money,
+  dueOffset: money,
+  payout: money,
+  dueAfter: money,
+});
+export const ticketRefundTransitionSchema = z.strictObject({
+  ...operation,
+  expectedVersion: version,
+});
+export const ticketRefundDraftSchema = z.strictObject({
+  saleId: id,
+  entryDate: day,
+  tickets: z
+    .array(z.number().int().min(1).max(60))
+    .min(1)
+    .max(60)
+    .refine((lines) => new Set(lines).size === lines.length, 'Select each ticket only once.'),
+  action: z.enum(['not_applied', 'applied']),
+  raNumber: text(80).optional(),
+  pricing: refundPricing.optional(),
+  supplier: refundLeg,
+  customer: refundLeg,
+});
+export const ticketRefundSaveSchema = z.strictObject({
+  ...operation,
+  expectedVersion: version.optional(),
+  draft: ticketRefundDraftSchema,
+});
+export const ticketRefundDiscardSchema = z.strictObject({ ...operation, expectedVersion: version });
+export const ticketRefundListSchema = z.strictObject({
+  search: z.string().trim().max(100).optional(),
+  cursor: id.optional(),
+});
+export const ticketRefundSourceQuerySchema = ticketRefundListSchema.pick({ search: true });
+const ticketRefundSaleSchema = z.object({
+  id,
+  number: z.string(),
+  issueDate: day,
+  customer: z.string(),
+  pnr: z.string(),
+});
+export const ticketRefundSourcesSchema = z.array(ticketRefundSaleSchema);
+export const ticketRefundSourceSchema = ticketRefundSaleSchema.extend({
+  travelDate: day,
+  source: z.string(),
+  route: z.string().nullable(),
+  sector: z.string(),
+  currency,
+  customerKind: z.enum(['direct', 'agent']),
+  creditLimit: money.nullable(),
+  due: money,
+  supplierControlAccount: id,
+  tickets: z.array(
+    z.object({
+      line: z.number().int().positive(),
+      number: z.string(),
+      issuer: z.string(),
+      carrier: z.string(),
+      passenger: z.string(),
+      grossRemaining: money,
+      supplierRemaining: money,
+      sell: money,
+      cost: money,
+      tax: money,
+    }),
+  ),
+});
+const refundRecord = z.object({
+  id,
+  reference: z.string(),
+  version,
+  status: z.enum(['draft', 'submitted', 'approved', 'posted', 'discarded']),
+  breakdown: refundBreakdown.nullable(),
+  journalId: id.nullable(),
+  canReview: z.boolean(),
+  canPost: z.boolean(),
+  isOwner: z.boolean(),
+  receiptNumber: z.string(),
+  pnr: z.string(),
+  billedTo: z.string(),
+  currency,
+  draft: ticketRefundDraftSchema,
+});
+export const ticketRefundRecordSchema = refundRecord;
+export const ticketRefundPageSchema = z.object({
+  items: z.array(refundRecord),
+  nextCursor: id.nullable(),
+});
+const refundAccount = z.object({ id, code: z.string(), name: z.string() });
+export const ticketRefundOptionsSchema = z.object({
+  receiveAccounts: z.array(refundAccount),
+  paymentAccounts: z.array(refundAccount.extend({ effectiveFrom: day })),
+  years: z.array(z.object({ code: z.string(), startDate: day, endDate: day })),
+});
+export type TicketRefundDraft = z.output<typeof ticketRefundDraftSchema>;
+export type TicketRefundSource = z.output<typeof ticketRefundSourceSchema>;
+export type TicketRefundSale = z.output<typeof ticketRefundSaleSchema>;
+export type TicketRefundRecord = z.output<typeof ticketRefundRecordSchema>;
+export type TicketRefundPage = z.output<typeof ticketRefundPageSchema>;
+export type TicketRefundOptions = z.output<typeof ticketRefundOptionsSchema>;
 const dates = {
   accountingDate: day,
   businessDate: day,
@@ -26,6 +148,7 @@ const dates = {
 export const ticketSaleDraftSchema = z.strictObject({
   ...dates,
   kind: z.literal('sale'),
+  branchId: id.optional(),
   settlement: z.literal('supplier_credit'),
   supplierId: id,
   routeId: id.optional(),
@@ -37,6 +160,7 @@ export const ticketSaleDraftSchema = z.strictObject({
   sector: text(80),
   travelDate: day,
   salesperson: text(120).optional(),
+  issuedByStaff: text(120).optional(),
   invoiceReference: text(100).optional(),
   lines: z
     .array(
@@ -90,11 +214,80 @@ export const ticketReceiptDraftSchema = z.strictObject({
     .max(60),
 });
 
+export const supplierPaymentDraftSchema = ticketReceiptDraftSchema
+  .omit({ customerId: true, payer: true })
+  .extend({
+    kind: z.literal('supplier_payment'),
+    supplierId: id,
+    payments: z
+      .array(ticketReceiptDraftSchema.shape.payments.element.extend({ reference: text(120) }))
+      .length(1),
+  });
+export type SupplierPaymentDraft = z.output<typeof supplierPaymentDraftSchema>;
+export const supplierCorrectionDraftSchema = z.strictObject({
+  kind: z.literal('supplier_correction'),
+  originalPaymentId: id,
+  accountingDate: day,
+  backdateReason: dates.backdateReason,
+  mode: z.enum(['partial', 'full_remaining']),
+  reason: z.string().trim().min(10).max(500),
+  evidenceReference: text(120),
+  allocations: z
+    .array(z.strictObject({ allocationId: id, amount: positive }))
+    .min(1)
+    .max(60),
+});
+export type SupplierCorrectionDraft = z.output<typeof supplierCorrectionDraftSchema>;
+export interface CorrectableAllocation {
+  id: string;
+  itemId: string;
+  saleNumber: string;
+  amount: string;
+  available: string;
+}
+export interface PaymentCorrectionLink {
+  id: string;
+  number: string | null;
+  date: string;
+  status: string;
+  amount: string | null;
+}
+export const supplierItemQuerySchema = z.strictObject({
+  asOf: day.optional(),
+  search: z.string().trim().max(100).optional(),
+});
+export interface SupplierPayableItem {
+  id: string;
+  documentId: string;
+  documentNumber: string;
+  recognitionDate: string;
+  dueDate: string;
+  faceAmount: string;
+  remaining: string;
+  reference: string;
+}
 export const ticketDraftSchema = z.discriminatedUnion('kind', [
   ticketSaleDraftSchema,
   ticketReceiptDraftSchema,
+  supplierPaymentDraftSchema,
+  supplierCorrectionDraftSchema,
 ]);
-export const ticketCreateSchema = z.strictObject({ ...operation, draft: ticketDraftSchema });
+export const collectionPlanSchema = ticketReceiptDraftSchema.pick({ payer: true, payments: true });
+export type CollectionPlan = z.output<typeof collectionPlanSchema>;
+export const receivingMappingSchema = z.strictObject({
+  ...operation,
+  accountId: id,
+  effectiveFrom: day,
+  defaultCash: z.boolean(),
+});
+export const ticketCreateSchema = z.strictObject({
+  ...operation,
+  draft: ticketDraftSchema,
+  collectionPlan: collectionPlanSchema.optional(),
+  planSource: z
+    .strictObject({ saleId: id, revision: version, expectedOutstanding: positive.optional() })
+    .optional(),
+});
 export const ticketReviseSchema = ticketCreateSchema.extend({ expectedVersion: version });
 export const ticketVersionSchema = z.strictObject({ ...operation, expectedVersion: version });
 export const ticketApprovalSchema = ticketVersionSchema.extend({
@@ -112,9 +305,76 @@ export const ticketPartySchema = z.strictObject({
   termsDays: z.number().int().min(0).max(365),
   creditLimit: money.nullable(),
   phone: text(35).optional(),
+  profile: partyProfileSchema.optional(),
+  expectedProfileVersion: z.number().int().nonnegative().optional(),
 });
 export const ticketIdSchema = z.strictObject({ id });
-export const ticketMasterKindSchema = z.enum(['carrier', 'route', 'sector', 'source']);
+const compareDates = { from: day, to: day };
+const compareRange = ({ from, to }: { from: string; to: string }) =>
+  to >= from && Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z') <= 365 * 86400000;
+const compareRangeError = {
+  path: ['to'],
+  error: 'Choose an accounting date range of up to 366 days.',
+};
+const compareSourceKey = z
+  .string()
+  .max(87)
+  .refine(
+    (value) =>
+      (value.startsWith('master:') && z.uuid().safeParse(value.slice(7)).success) ||
+      (value.startsWith('legacy:') && value.slice(7).trim().length > 0),
+  );
+
+export const ticketCompareDatesSchema = z
+  .strictObject(compareDates)
+  .refine(compareRange, compareRangeError);
+export const ticketCompareQuerySchema = z
+  .strictObject({ ...compareDates, source: compareSourceKey.optional() })
+  .refine(compareRange, compareRangeError);
+export const ticketCompareSourcesSchema = z
+  .array(
+    z.strictObject({
+      key: compareSourceKey,
+      label: z.string().min(1).max(135),
+    }),
+  )
+  .max(1500);
+const ticketCompareRow = z.strictObject({
+  id,
+  documentId: id,
+  receiptNumber: z.string().min(1).max(100),
+  date: day,
+  ticketNumber: z.string().regex(/^\d{8,18}$/),
+  issuer: z.string().regex(/^[A-Z0-9]{2,3}$/),
+  source: z.string().min(1).max(80),
+  currency,
+  cost: money,
+});
+export const ticketCompareDatabaseSchema = z.strictObject({
+  currency,
+  rows: z.array(ticketCompareRow).max(5000),
+});
+export const ticketRefundCompareDatabaseSchema = z.strictObject({
+  currency,
+  rows: z
+    .array(
+      ticketCompareRow.extend({
+        refundId: id,
+        refundReference: z.string().min(1).max(100),
+        cost: money.nullable(),
+        amountIssue: z.enum(['missing', 'combined']).nullable(),
+      }),
+    )
+    .max(5000),
+});
+export type TicketCompareDates = z.output<typeof ticketCompareDatesSchema>;
+export type TicketCompareQuery = z.output<typeof ticketCompareQuerySchema>;
+export type TicketCompareSources = z.output<typeof ticketCompareSourcesSchema>;
+export type TicketCompareDatabase = z.output<typeof ticketCompareDatabaseSchema>;
+export type TicketCompareDatabaseRow = TicketCompareDatabase['rows'][number];
+export type TicketRefundCompareDatabase = z.output<typeof ticketRefundCompareDatabaseSchema>;
+export type TicketRefundCompareRow = TicketRefundCompareDatabase['rows'][number];
+export const ticketMasterKindSchema = z.enum(['carrier', 'route', 'sector', 'source', 'hotel']);
 export const ticketMasterCreateSchema = z
   .strictObject({
     ...operation,
@@ -124,6 +384,8 @@ export const ticketMasterCreateSchema = z
       .transform((value) => value.toUpperCase()),
     name: text(80),
     sector: text(80).optional(),
+    active: z.boolean().optional(),
+    details: masterDetailsSchema.optional(),
   })
   .refine((entry) => (entry.kind === 'route') === (entry.sector !== undefined), {
     path: ['sector'],
@@ -132,6 +394,12 @@ export const ticketMasterCreateSchema = z
 export const ticketMasterQuerySchema = z.strictObject({
   kind: ticketMasterKindSchema,
   search: z.string().trim().max(80).optional(),
+  includeInactive: z.literal('true').optional(),
+  after: text(40).optional(),
+});
+export const ticketMasterEditSchema = ticketMasterCreateSchema.safeExtend({
+  id,
+  expectedVersion: version,
 });
 export type TicketMasterKind = z.output<typeof ticketMasterKindSchema>;
 export interface TicketMasterEntry {
@@ -140,6 +408,9 @@ export interface TicketMasterEntry {
   code: string;
   name: string;
   sector: string | null;
+  active?: boolean;
+  version?: number;
+  details?: MasterDetails;
 }
 export const ticketReportQuerySchema = z
   .strictObject({
@@ -153,12 +424,105 @@ export const ticketReportQuerySchema = z
   })
   .refine((value) => value.from <= value.to && value.to <= value.asOf);
 export const ticketListSchema = z.strictObject({
-  kind: z.enum(['sale', 'receipt']).optional(),
+  kind: z.enum(['sale', 'receipt', 'supplier_payment', 'supplier_correction']).optional(),
   search: z.string().trim().max(100).optional(),
   cursor: id.optional(),
   from: day.optional(),
   to: day.optional(),
 });
+
+const saleRegisterStatus = z.enum([
+  'draft',
+  'submitted',
+  'approved',
+  'posted',
+  'cancelled',
+  'posting',
+]);
+const passengerCategory = z.enum(['adult', 'child', 'infant']);
+const saleRegisterPage = z
+  .string()
+  .regex(/^[1-9]\d{0,4}$/)
+  .transform(Number);
+const saleRegisterTotal = z.string().regex(/^(?:0|[1-9]\d{0,17})(?:\.\d{1,4})?$/);
+export const ticketSaleRegisterQuerySchema = z
+  .strictObject({
+    from: day.optional(),
+    to: day.optional(),
+    sector: text(80).optional(),
+    carrier: text(3).optional(),
+    source: text(80).optional(),
+    flight: text(16).optional(),
+    phone: z
+      .string()
+      .trim()
+      .regex(/^[0-9+(). -]{3,35}$/)
+      .refine((value) => value.replace(/\D/g, '').length >= 3)
+      .optional(),
+    pnr: text(35).optional(),
+    customerId: id.optional(),
+    status: saleRegisterStatus.optional(),
+    ticket: z
+      .string()
+      .trim()
+      .regex(/^\d{3,18}$/)
+      .optional(),
+    category: passengerCategory.optional(),
+    preparer: z.literal('me').optional(),
+    page: saleRegisterPage.optional(),
+    sort: z.enum(['newest', 'oldest']).optional(),
+    focusId: id.optional(),
+    pageSize: z.enum(['25', '50', '100']).transform(Number).optional(),
+  })
+  .refine(
+    (input) =>
+      (!input.from && !input.to) ||
+      (!!input.from && !!input.to && compareRange({ from: input.from, to: input.to })),
+    compareRangeError,
+  );
+
+export const ticketSaleRegisterSchema = z.strictObject({
+  snapshot: z.string().optional(),
+  savedOutsideFilters: id.nullish(),
+  total: z.number().int().nonnegative(),
+  page: z.number().int().positive(),
+  pageSize: z.union([z.literal(25), z.literal(50), z.literal(100)]),
+  items: z
+    .array(
+      z.strictObject({
+        id,
+        currency,
+        documentNumber: z.string().nullable(),
+        accountingDate: day,
+        customer: z.string(),
+        contactPhone: z.string().nullable(),
+        sector: z.string(),
+        source: z.string(),
+        pnr: z.string(),
+        status: saleRegisterStatus,
+        preparedBy: z.string().nullable(),
+        selling: saleRegisterTotal,
+        cost: saleRegisterTotal.nullable(),
+        collected: money.nullable(),
+        outstanding: money.nullable(),
+        tickets: z
+          .array(
+            z.strictObject({
+              number: z.string(),
+              category: passengerCategory,
+              carrier: z.string(),
+              flight: z.string().nullable(),
+              sell: money,
+              cost: money.nullable(),
+            }),
+          )
+          .max(60),
+      }),
+    )
+    .max(100),
+});
+export type TicketSaleRegisterQuery = z.output<typeof ticketSaleRegisterQuerySchema>;
+export type TicketSaleRegister = z.output<typeof ticketSaleRegisterSchema>;
 
 export type TicketDraft = z.output<typeof ticketDraftSchema>;
 export type TicketSaleDraft = z.output<typeof ticketSaleDraftSchema>;
@@ -168,7 +532,7 @@ export type TicketReportQuery = z.output<typeof ticketReportQuerySchema>;
 
 export interface TicketDocument {
   id: string;
-  kind: 'sale' | 'receipt';
+  kind: 'sale' | 'receipt' | 'supplier_payment' | 'supplier_correction';
   status: 'draft' | 'submitted' | 'approved' | 'posted' | 'cancelled' | 'posting';
   version: number;
   revision: number;
@@ -176,7 +540,8 @@ export interface TicketDocument {
   journalId: string | null;
   accountingDate: string;
   currency: string;
-  customerId: string;
+  customerId: string | null;
+  supplierId?: string | null;
   preparedBy: string;
   approvedBy: string | null;
   executorId: string | null;
@@ -195,9 +560,34 @@ export type TicketSaleView = Omit<TicketSaleDraft, 'lines'> & {
     supplierTax?: string;
   })[];
 };
+export interface CollectionSource {
+  id: string;
+  customerId: string;
+  customer: string;
+  documentNumber: string;
+  amount: string;
+  outstanding: string;
+  revision: number;
+  canOpenSource: boolean;
+  plan: CollectionPlan | null;
+}
 export interface TicketDetail {
+  accountLabels?: Record<string, string> | null;
+  originalCollectionPlan?: CollectionPlan | null;
+  collectionPlan?:
+    | (CollectionPlan & {
+        voucherId: string | null;
+        cancelledVouchers?: string[];
+        hasActiveVoucher?: boolean;
+      })
+    | null;
+  paymentHistory?: { id: string; reference: string; date: string; amount: string }[];
+  correctable?: CorrectableAllocation[];
+  corrections?: PaymentCorrectionLink[];
+  allocationLabels?: Record<string, string>;
+  allocationSources?: Record<string, string>;
   document: TicketDocument;
-  draft: TicketSaleView | TicketReceiptDraft;
+  draft: TicketSaleView | TicketReceiptDraft | SupplierPaymentDraft | SupplierCorrectionDraft;
   history: { action: string; actorId: string; occurredAt: string }[];
   saleItem: { id: string; remaining: string } | null;
   terms: TicketParty | null;
@@ -230,10 +620,20 @@ export interface TicketParty {
   applicableCredits: string;
 }
 export interface TicketLookups {
+  branches?: { id: string; code: string; name: string }[];
   currency: string;
   customers: TicketParty[];
   suppliers: TicketParty[];
-  accounts: { id: string; method: 'cash' | 'bank'; name: string; code: string }[];
+  accounts: {
+    id: string;
+    method: 'cash' | 'bank';
+    name: string;
+    code: string;
+    effectiveFrom?: string;
+    effectiveTo?: string | null;
+    mappingFrom?: string;
+    defaultCash?: boolean;
+  }[];
 }
 export interface TicketReportMeta {
   companyId: string;
@@ -252,19 +652,152 @@ export interface TicketBalanceRow {
   balance: string;
   overdue: string;
 }
+export interface DebtAccountBalance {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+  side: 'receivable' | 'payable' | 'conflict';
+  valuation: boolean;
+  opening: string;
+  debit: string;
+  credit: string;
+  closing: string;
+  ticket: string | null;
+  otherSupported: string | null;
+  difference: string | null;
+  ticketDifference: string | null;
+  unsupported: { source: string; documentType: string; balance: string }[];
+  matched: boolean;
+}
+
+export interface DebtCoverage {
+  configured: boolean;
+  numerical: 'matched' | 'difference' | 'classification_conflict' | 'unavailable';
+  book: string | null;
+  ticket: string;
+  difference: string | null;
+  sourceCoverage: 'ticket_only';
+  catalogueOpening: 'unverified';
+  ageing: {
+    notDue: string;
+    dueToday: string;
+    days1To30: string;
+    days31To60: string;
+    over60: string;
+    unknown: string;
+  };
+}
+
+export const ticketIssuanceQuerySchema = z.strictObject({
+  date: day,
+  branch: z.union([id, z.literal('unassigned')]).optional(),
+});
+const ticketIssuanceAirline = z.strictObject({
+  code: z.union([z.string().regex(/^[A-Z0-9]{2,3}$/), z.literal('Unknown')]),
+  count: z.int().positive(),
+});
+const ticketIssuanceBreakdown = {
+  total: z.int().positive(),
+  airlines: z.array(ticketIssuanceAirline),
+};
+export const ticketIssuanceSummarySchema = z.strictObject({
+  branches: z.array(z.strictObject({ id, code: z.string(), name: z.string() })),
+  date: day,
+  total: z.int().nonnegative(),
+  airlines: z.array(ticketIssuanceAirline),
+  agents: z.array(
+    z.strictObject({
+      ...ticketIssuanceBreakdown,
+      id: id.nullable(),
+      kind: z.enum(['agent', 'direct', 'unrecorded']),
+      label: z.string(),
+    }),
+  ),
+  staff: z.array(
+    z.strictObject({
+      ...ticketIssuanceBreakdown,
+      label: z.string().nullable(),
+    }),
+  ),
+});
+export type TicketIssuanceQuery = z.output<typeof ticketIssuanceQuerySchema>;
+export type TicketIssuanceSummary = z.output<typeof ticketIssuanceSummarySchema>;
+
+const analyticsDecimal = z.string().regex(/^\d+(?:\.\d+)?$/);
+const salesSlice = z.strictObject({
+  label: z.string(),
+  category: z.enum(['named', 'other', 'unrecorded']),
+  amount: analyticsDecimal,
+  tickets: z.int().nonnegative(),
+  share: analyticsDecimal,
+  through: analyticsDecimal,
+});
+const salesPeriod = z.strictObject({
+  from: day,
+  to: day,
+  amount: analyticsDecimal,
+  tickets: z.int().nonnegative(),
+  average: analyticsDecimal.nullable(),
+  agentShare: analyticsDecimal.nullable(),
+  buckets: z
+    .array(
+      z.strictObject({
+        date: day,
+        amount: analyticsDecimal,
+        tickets: z.int().nonnegative(),
+        height: analyticsDecimal,
+      }),
+    )
+    .max(31),
+  agents: z.array(salesSlice).max(7),
+  staff: z.array(salesSlice).max(7),
+  airlines: z.array(salesSlice).max(7),
+});
+export const dashboardSalesInsightsSchema = z.strictObject({
+  weekly: salesPeriod,
+  monthly: salesPeriod,
+  yearly: salesPeriod,
+});
+export type DashboardSalesInsights = z.output<typeof dashboardSalesInsightsSchema>;
+export type SalesInsightPeriod = z.output<typeof salesPeriod>;
+
 export interface TicketDashboard extends TicketReportMeta {
+  salesInsights?: DashboardSalesInsights;
   configured: boolean;
   missing: string[];
   complete: boolean;
-  cashBankBalance: string;
+  branchDebt?:
+    { branchId: string | null; name: string; receivable: string; payable: string }[] | null;
+  debtAccounts: DebtAccountBalance[] | null;
+  debtCoverage: { receivable: DebtCoverage; payable: DebtCoverage };
+  cashBankBalance: string | null;
   customerReceivables: string;
   outstandingPayables: string;
-  totalBalance: string;
-  netAfterPayables: string;
-  cashAccounts: { id: string; code: string; name: string; method: string; balance: string }[];
+  totalBalance: string | null;
+  netAfterPayables: string | null;
+  cashAccounts: {
+    id: string;
+    code: string;
+    name: string;
+    method: string;
+    accountCurrency: string | null;
+    active: boolean;
+    mapped: boolean;
+    opening: string;
+    debit: string;
+    credit: string;
+    correction: string;
+    balance: string;
+  }[];
   sales: { count: number; amount: string };
   collections: { count: number; amount: string };
-  reconciliation: { arGl: string; arDifference: string; apGl: string; apDifference: string };
+  reconciliation: {
+    arGl: string | null;
+    arDifference: string | null;
+    apGl: string | null;
+    apDifference: string | null;
+  };
   receivables: TicketBalanceRow[];
   payables: TicketBalanceRow[];
   due: {
@@ -278,6 +811,9 @@ export interface TicketDashboard extends TicketReportMeta {
   }[];
 }
 export interface TicketStatement extends TicketReportMeta {
+  sideCoverage: DebtCoverage;
+  companyNumerical: DebtCoverage['numerical'];
+  closing?: string;
   items: TicketBalanceRow[];
   entries: {
     id: string;
@@ -289,6 +825,7 @@ export interface TicketStatement extends TicketReportMeta {
     debit: string;
     credit: string;
     remaining: string;
+    runningBalance?: string;
   }[];
   party: TicketBalanceRow | null;
   nextCursor: string | null;

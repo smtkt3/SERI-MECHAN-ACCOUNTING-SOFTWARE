@@ -1,0 +1,574 @@
+/* Shared light workspace. Financial forms keep their own column and print layouts. */
+:root {
+  --canvas: #f4f6fa;
+  --paper: #fff;
+  --ink: #172033;
+  --muted: #53647b;
+  --sidebar: #172b4d;
+  --nav-hover: #223b60;
+  --primary: #2563eb;
+  --primary-dark: #1d4ed8;
+  --selected: #eff6ff;
+  --border: #dce3ec;
+  --success: #08775a;
+  --warning: #934508;
+  --error: #b91c1c;
+  --info: #0369a1;
+  --field-height: 44px;
+  --dense-height: 38px;
+  --card-radius: 10px;
+  --field-radius: 7px;
+  --content-gap: 16px;
+}
+@media screen {
+  .content {
+    width: 100%;
+    max-width: 1760px;
+    padding: 20px clamp(16px, 2vw, 24px) 44px;
+  }
+  .brand {
+    min-height: 72px;
+    border-bottom: 1px solid #344968;
+    padding: 15px 18px;
+  }
+  .brand-icon {
+    background: #284977;
+    border: 1px solid #496385;
+    border-radius: 10px;
+  }
+  .brand strong {
+    font-size: 16px;
+    letter-spacing: -0.025em;
+  }
+  .workspace-navigation {
+    gap: 4px;
+    padding: 14px 10px;
+    overscroll-behavior: contain;
+  }
+  .workspace-nav-group summary,
+  .sidebar nav .workspace-nav-dashboard {
+    min-height: 42px;
+    background: transparent;
+    color: #e7eef8;
+    font-weight: 560;
+    margin: 0;
+  }
+  .workspace-nav-group[open] summary,
+  .workspace-nav-group summary:hover,
+  .sidebar nav a:hover {
+    background: var(--nav-hover);
+  }
+  .workspace-nav-group summary svg:first-child,
+  .workspace-nav-dashboard > svg {
+    color: #b8cde8;
+  }
+  .workspace-nav-group ul {
+    margin: 4px 0 6px 19px;
+    padding-left: 8px;
+    border-color: #425877;
+  }
+  .workspace-nav-group li::before {
+    display: none;
+  }
+  .sidebar nav .workspace-nav-group a {
+    color: #d4e1f4;
+    padding: 8px 12px;
+    border-radius: 6px;
+  }
+  .sidebar nav a[aria-current='page'],
+  .sidebar nav a.workspace-nav-dashboard[aria-current='page'] {
+    background: #2d4972;
+    color: #fff;
+    font-weight: 650;
+  }
+  .sidebar nav a[aria-current='page']::before {
+    background: #8db8ff;
+  }
+  .sidebar-footer {
+    border-color: #344968;
+    color: #c6d5e9;
+  }
+  .topbar {
+    min-height: 62px;
+    z-index: 8;
+    padding-block: 6px;
+  }
+  .topbar .button,
+  .company-control select {
+    min-height: 40px;
+  }
+  .company-control select {
+    text-overflow: ellipsis;
+  }
+  .breadcrumbs {
+    font-size: 12px;
+    margin-bottom: 12px;
+  }
+  .page-heading {
+    align-items: center;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .page-heading h1 {
+    font-size: clamp(24px, 2vw, 30px);
+    font-weight: 700;
+    letter-spacing: -0.045em;
+    color: #182d4d;
+  }
+  .page-heading p {
+    line-height: 1.55;
+  }
+  .stack {
+    min-width: 0;
+  }
+  .panel {
+    border-radius: var(--card-radius);
+    background: var(--paper);
+    box-shadow: 0 1px 2px #172b4d08;
+  }
+  .panel-heading {
+    background: var(--canvas);
+    color: var(--ink);
+    padding: 14px 18px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .panel-heading h2 {
+    color: #20334e;
+    font-size: 15px;
+    letter-spacing: -0.017em;
+  }
+  .panel > :where(p, ul, ol, details):not([class]) {
+    margin: 12px 16px;
+  }
+  .panel > p.muted {
+    margin: 12px 16px;
+  }
+  .button {
+    min-height: 42px;
+    border-radius: var(--field-radius);
+    font-size: 13px;
+    padding: 0 14px;
+  }
+  .button[data-variant='outline'] {
+    border-color: #b7c6d8;
+  }
+  :where(input, select, textarea):not(
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='hidden'],
+    [type='color']
+  ) {
+    min-height: var(--field-height);
+  }
+  input:not([type='checkbox'], [type='radio']),
+  select,
+  textarea {
+    border-radius: var(--field-radius);
+    max-width: 100%;
+  }
+  td input:not([type='checkbox'], [type='radio']),
+  td select,
+  td .button,
+  .pagination .button {
+    min-height: var(--dense-height);
+  }
+  input[readonly],
+  textarea[readonly] {
+    background: #f3f6fa;
+    color: #354761;
+  }
+  input:disabled,
+  textarea:disabled,
+  select:disabled {
+    background: #f0f3f7;
+    color: #57667a;
+  }
+  [aria-invalid='true']:is(input, textarea, select) {
+    border-color: var(--error);
+    box-shadow: 0 0 0 1px var(--error);
+  }
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  th {
+    color: #334760;
+    line-height: 1.4;
+  }
+  td {
+    height: 42px;
+  }
+  .amount,
+  .ticket-metric,
+  .ticket-totals,
+  .journal-entry-totals {
+    font-variant-numeric: tabular-nums;
+  }
+  .notice {
+    border-radius: 8px;
+  }
+  .table-region,
+  .access-matrix-wrap {
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+  }
+  .signin-form.panel {
+    border-top: 3px solid var(--primary);
+    gap: 16px;
+    padding: clamp(20px, 4vw, 32px);
+  }
+  .signin-form input {
+    min-height: 46px;
+  }
+  .route-progress {
+    padding: 12px 16px;
+    min-height: 42px;
+    border-left: 3px solid var(--primary);
+    background: var(--selected);
+    color: #27466e;
+  }
+  .link-pending {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-inline-start: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .dashboard-heading-meta,
+  .metric-section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .metric-section-heading h2 {
+    font-size: 17px;
+    font-weight: 680;
+    letter-spacing: -0.025em;
+    color: #233751;
+    margin: 0;
+  }
+  .metric-section-heading small {
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .financial-overview {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .financial-overview .panel,
+  .activity-metrics .panel {
+    display: flex;
+    flex-direction: column;
+  }
+  .financial-overview .panel:last-child {
+    background: var(--selected);
+    border-color: #c0d6f8;
+  }
+  .financial-overview .panel-heading,
+  .activity-metrics .panel-heading {
+    background: transparent;
+    border: 0;
+    padding: 14px 16px 0;
+    flex-wrap: nowrap;
+  }
+  .financial-overview .panel-heading h2,
+  .activity-metrics .panel-heading h2 {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .metric-symbol {
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 7px;
+    background: #edf2f8;
+    color: #395677;
+    width: 32px;
+    height: 32px;
+  }
+  .financial-overview .panel:last-child .metric-symbol {
+    background: #daebff;
+    color: var(--primary-dark);
+  }
+  .financial-overview .ticket-metric,
+  .activity-metrics .ticket-metric {
+    line-height: 1.13;
+    letter-spacing: -0.045em;
+    font-size: clamp(21px, 1.8vw, 31px);
+    padding-top: 10px;
+    color: #162d4c;
+  }
+  .financial-overview .ticket-inset,
+  .activity-metrics .ticket-inset {
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--muted);
+    padding: 5px 16px 14px;
+  }
+  .financial-overview .panel > .button {
+    align-self: flex-start;
+    margin: auto 16px 13px;
+    min-height: 36px;
+    font-size: 12px;
+  }
+  .ticket-switch {
+    padding-inline: 16px;
+  }
+  .ticket-switch button {
+    min-height: 32px;
+    font-size: 12px;
+    background: white;
+  }
+  .ticket-switch button[aria-pressed='true'] {
+    background: #204675;
+    border-color: #204675;
+  }
+  .activity-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .balance-report .report-filters {
+    gap: 12px;
+    align-items: end;
+  }
+  .balance-report .report-filters label {
+    flex: 1 1 145px;
+    max-width: 270px;
+  }
+  .balance-report .report-filters input {
+    width: 100%;
+  }
+  .balance-report .ticket-ranks {
+    align-items: start;
+  }
+  .nav-backdrop {
+    display: none;
+  }
+}
+@media screen and (min-width: 761px) {
+  .rail-compact.shell {
+    grid-template-columns: 68px minmax(0, 1fr);
+  }
+  .rail-compact .brand {
+    padding: 14px;
+    justify-content: center;
+  }
+  .rail-compact .brand > div,
+  .rail-compact .sidebar-footer span,
+  .rail-compact .workspace-nav-group summary span,
+  .rail-compact .workspace-nav-dashboard span,
+  .rail-compact .workspace-nav-chevron,
+  .rail-compact .workspace-nav-group ul {
+    display: none;
+  }
+  .rail-compact .workspace-nav-group summary,
+  .rail-compact .sidebar nav .workspace-nav-dashboard,
+  .rail-compact .sidebar-footer {
+    justify-content: center;
+  }
+}
+@media screen and (max-width: 1150px) {
+  .financial-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .topbar {
+    padding-inline: 14px;
+    gap: 8px;
+  }
+  .profile .workspace-search-button kbd {
+    display: none;
+  }
+}
+@media screen and (min-width: 761px) and (max-width: 1050px) {
+  .profile .workspace-search-button span,
+  .profile > span:not(.initial) {
+    display: none;
+  }
+  .topbar .company-control {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+}
+@media screen and (max-width: 760px) {
+  .shell .rail-toggle {
+    display: none;
+  }
+  .sidebar.open {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(280px, 85vw);
+    height: 100dvh;
+    z-index: 20;
+    box-shadow: 6px 0 22px #14203322;
+  }
+  .workspace-navigation {
+    max-height: none;
+  }
+  .nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    background: #15243e66;
+    border: 0;
+    border-radius: 0;
+  }
+  .topbar {
+    gap: 5px;
+    align-items: center;
+    padding: 8px;
+  }
+  .company-control {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 2px 6px;
+    flex: 1;
+  }
+  .company-control select {
+    width: 100%;
+    max-width: 100%;
+    min-height: 36px;
+    padding: 5px;
+    font-size: 12px;
+  }
+  .company-control .env-pill {
+    grid-column: 2;
+    justify-self: start;
+    font-size: 9px;
+    padding: 1px 4px;
+  }
+  .profile {
+    gap: 4px;
+  }
+  .profile .button,
+  .mobile-menu {
+    width: 40px;
+    min-height: 40px;
+    padding: 0;
+  }
+  .profile .workspace-search-button kbd {
+    display: none;
+  }
+  .content {
+    padding: 14px 12px 32px;
+  }
+  .actions,
+  .report-filters {
+    flex-wrap: wrap;
+  }
+  .metric-section-heading h2 {
+    font-size: 16px;
+  }
+}
+@media screen and (max-width: 520px) {
+  .financial-overview,
+  .activity-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .balance-report .report-filters label {
+    max-width: none;
+  }
+  .page-heading .actions {
+    width: 100%;
+  }
+}
+@media print {
+  .nav-backdrop,
+  .rail-toggle,
+  .route-progress,
+  .link-pending {
+    display: none !important;
+  }
+}
+
+@media screen {
+  .drawer-close {
+    display: none;
+  }
+  .settings-sections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 5px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: white;
+    align-self: start;
+  }
+  .settings-sections a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 38px;
+    padding: 0 12px;
+    border-radius: 5px;
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .settings-sections a:hover {
+    background: var(--selected);
+  }
+  .workspace-settings > div[id] {
+    scroll-margin-top: 78px;
+  }
+  .access-page .access-grid thead th,
+  .finance-review-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #edf2f8;
+  }
+  .access-page .access-grid {
+    max-height: 62vh;
+  }
+  .access-page .access-grid tbody th[scope='row'] {
+    position: sticky;
+    left: 0;
+    background: #f6f8fb;
+  }
+  .access-page fieldset label:has(input[type='checkbox']) {
+    padding: 9px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: white;
+  }
+  .access-page fieldset label:has(input:checked) {
+    background: var(--selected);
+    border-color: #86a9ec;
+  }
+}
+@media screen and (max-width: 760px) {
+  .drawer-close {
+    display: grid;
+    place-items: center;
+    color: white;
+    margin-left: auto;
+    background: transparent;
+    width: 40px;
+    height: 40px;
+    border: 1px solid #52688b;
+    border-radius: 7px;
+  }
+}
+
+.balance-report .ticket-ranks .panel-heading .text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.refund-policy-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: .75rem 1.25rem;
+  margin: .75rem 0;
+}
+.refund-policy-facts dt { font-weight: 600; }
+.refund-policy-facts dd { margin: .25rem 0 0; overflow-wrap: anywhere; }

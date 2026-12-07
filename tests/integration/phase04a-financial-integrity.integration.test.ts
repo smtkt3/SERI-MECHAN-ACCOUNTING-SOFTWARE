@@ -25,7 +25,11 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDisposablePostgres } from './disposable-postgres';
-import { rehearseErpBackupRestore } from './financial-backup-rehearsal';
+import {
+  recordPhase04ANativeIdentity,
+  recordPhase04ARoutedIdentity,
+  rehearseErpBackupRestore,
+} from './financial-backup-rehearsal';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -348,7 +352,37 @@ describe(
           },
         }),
       ]);
-      expect([app1.statusCode, app2.statusCode].sort()).toEqual([200, 422]);
+      const outcomes = [app1, app2].map((response) => ({
+        status: response.statusCode,
+        code: response.statusCode === 200 ? null : response.json<{ code?: string }>().code,
+      }));
+      const persisted = await withCompany(
+        async (client) =>
+          (
+            await client.query<{
+              policy_version: number;
+              status: string;
+              approvals: number;
+            }>(
+              `SELECT v.policy_version,v.status,
+        (SELECT count(*)::int FROM audit.financial_configuration_events e
+         WHERE e.entity_id=v.id::text AND e.action='financial_configuration.approved') AS approvals
+        FROM config.accounting_policy_versions v WHERE v.id=ANY($1::uuid[]) ORDER BY v.policy_version`,
+              [[v1?.id, v2?.id]],
+            )
+          ).rows,
+      );
+      const evidence = JSON.stringify({ outcomes, persisted });
+      process.stdout.write('DEBUG09_POLICY_RACE ' + evidence + '\n');
+      expect(
+        persisted.filter((row) => row.status === 'approved' && row.approvals === 1),
+        evidence,
+      ).toHaveLength(1);
+      expect(
+        persisted.filter((row) => row.status === 'pending_approval' && row.approvals === 0),
+        evidence,
+      ).toHaveLength(1);
+      expect(outcomes.map((result) => result.status).sort(), evidence).toEqual([200, 422]);
 
       // 1d. Advancing effectiveFrom (2026-07-01) cleanly supersedes v1 with effectiveTo = 2026-06-30 (strictly disjoint!)
       const sub3 = await api.inject({
@@ -1530,6 +1564,7 @@ describe(
         'travel_erp_phase04a_dirty',
       ]);
       expect(create.exitCode).toBe(0);
+      await recordPhase04ANativeIdentity(container, 'travel_erp_phase04a_dirty', 'dirty-created');
       base.pathname = '/travel_erp_phase04a_dirty';
       const options = {
         environment: 'test' as const,
@@ -1554,6 +1589,7 @@ describe(
       });
       try {
         await admin.query(readFileSync(INIT_ROLES_SQL_PATH, 'utf8'));
+        await recordPhase04ARoutedIdentity(container, admin, 'dirty-bootstrapped');
         const migrationsPath = resolve(DATABASE_PKG_DIR, 'prisma/migrations');
         const migrations = readdirSync(migrationsPath, { withFileTypes: true })
           .filter((item) => item.isDirectory())

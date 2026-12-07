@@ -1,14 +1,27 @@
 'use client';
-import { useState, type SubmitEvent } from 'react';
+import { DecimalInput } from '@/shared/decimal-input';
+import { permissionKey } from '@/entities/company-queries';
+
+import { useDebouncedValue } from '@/shared/use-debounced-value';
+import WorkspaceLink from '@/shared/workspace-link';
+import { useRef, useState, type SubmitEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Save, Users } from 'lucide-react';
 import { Button } from '@erp/ui/button';
-import { ticketPartySchema, type TicketLookups, type TicketParty } from '@erp/contracts';
+import {
+  ticketPartySchema,
+  type PartyProfileRecord,
+  type TicketLookups,
+  type TicketParty,
+} from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { Authenticator } from '@/features/auth/authenticator';
 import { exact } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, useTicketCommand } from './ticketing-data';
+import { ApiError, erp } from '@/shared/api';
+import { PartyProfileFields, readProfile } from './party-profile-fields';
+import { PrintRegister } from '@/features/master-entry/controls';
 
 interface PartyFields {
   kind: TicketParty['kind'];
@@ -29,11 +42,13 @@ const empty = (): PartyFields => ({
 export function TicketParties({
   base,
   agentsOnly = false,
+  customersOnly = false,
 }: {
   base: string;
   agentsOnly?: boolean;
+  customersOnly?: boolean;
 }) {
-  const { generation, caps, company } = useCompany();
+  const { generation, caps, company, scope, profile } = useCompany();
   const query = useQueryClient();
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<TicketParty>();
@@ -41,10 +56,37 @@ export function TicketParties({
   const [open, setOpen] = useState(false);
   const [mfa, setMfa] = useState(false);
   const [issue, setIssue] = useState('');
-  const list = useCompanyQuery<TicketLookups>(ticketPath + '/lookups', search ? { search } : {});
-  const command = useTicketCommand('party');
+  const [privateProfile, setPrivateProfile] = useState<PartyProfileRecord>({
+    version: 0,
+    profile: {},
+  });
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<unknown>();
+  const openRequest = useRef<AbortController | undefined>(undefined);
+  const master = agentsOnly || customersOnly;
+  const kind = agentsOnly ? 'agent' : customersOnly ? 'direct' : undefined;
+  const partyQuery = useDebouncedValue(search.trim());
+  const list = useCompanyQuery<TicketLookups>(
+    ticketPath + '/lookups',
+    partyQuery ? { search: partyQuery } : {},
+  );
+  const command = useTicketCommand(kind ? 'party-' + kind : 'party');
   const manage = caps.permissions.includes('travel.master.manage');
-  function edit(party?: TicketParty) {
+  function close() {
+    openRequest.current?.abort();
+    setPrivateProfile({ version: 0, profile: {} });
+    setOpen(false);
+  }
+  async function edit(party?: TicketParty) {
+    if (party && master && caps.mfaLevel !== 'aal2') {
+      setMfa(true);
+      return;
+    }
+    openRequest.current?.abort();
+    const request = new AbortController();
+    openRequest.current = request;
+    setPrivateProfile({ version: 0, profile: {} });
+    setProfileError(undefined);
     setSelected(party);
     setForm(
       party
@@ -56,10 +98,27 @@ export function TicketParties({
             credit: party.creditLimit ?? '',
             phone: party.phone ?? '',
           }
-        : empty(),
+        : { ...empty(), kind: kind ?? 'agent' },
     );
     setIssue('');
     setOpen(true);
+    setProfileLoading(Boolean(party && master));
+    if (party && master) {
+      try {
+        const record = await erp<PartyProfileRecord>(
+          generation,
+          ticketPath + '/parties/' + party.id + '/profile',
+          scope,
+          {},
+          { signal: request.signal },
+        );
+        if (!request.signal.aborted) setPrivateProfile(record);
+      } catch (error) {
+        if (!request.signal.aborted) setProfileError(error);
+      } finally {
+        if (!request.signal.aborted) setProfileLoading(false);
+      }
+    }
   }
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -67,6 +126,9 @@ export function TicketParties({
       setMfa(true);
       return;
     }
+    if (profileLoading || profileError) return;
+    const values = new FormData(event.currentTarget);
+    const profile = master ? readProfile(values, privateProfile.profile, agentsOnly) : undefined;
     const parsed = ticketPartySchema.omit({ operationId: true }).safeParse({
       kind: form.kind,
       code: form.code,
@@ -74,6 +136,11 @@ export function TicketParties({
       termsDays: /^\d+$/.test(form.terms) ? Number(form.terms) : undefined,
       creditLimit: form.kind === 'supplier' ? null : form.credit || null,
       phone: form.phone || undefined,
+      ...(profile &&
+        (privateProfile.version > 0 || Object.keys(profile).length > 0) && {
+          profile,
+          expectedProfileVersion: privateProfile.version,
+        }),
     });
     if (!parsed.success) {
       setIssue(
@@ -87,7 +154,7 @@ export function TicketParties({
       parsed.data,
       selected ? 'PATCH' : 'POST',
     );
-    if (saved) setOpen(false);
+    if (saved) close();
   }
   async function deactivate(party: TicketParty) {
     if (caps.mfaLevel !== 'aal2') {
@@ -100,159 +167,204 @@ export function TicketParties({
         ticketPath + '/parties/' + party.id + '/disable',
         {},
       );
-      if (result) setOpen(false);
+      if (result) close();
     }
   }
   return (
-    <div className="stack">
+    <div className={master ? 'stack master-entry' : 'stack'}>
       <PageHeading
-        title={agentsOnly ? 'Agent Info' : 'Customers and suppliers'}
+        title={
+          agentsOnly ? 'Agent Info' : customersOnly ? 'Customer Info' : 'Customers and suppliers'
+        }
         subtitle={company.legalName}
         actions={
           <>
             {agentsOnly && (
               <Button asChild variant="outline">
-                <a href={base + '/ticket-parties'}>Customers and suppliers</a>
+                <WorkspaceLink href={base + '/ticket-parties'}>
+                  Customers and suppliers
+                </WorkspaceLink>
               </Button>
             )}
             {manage && (
               <Button
                 onClick={() => {
-                  edit();
+                  void edit();
                 }}
               >
-                <Users size={16} /> {agentsOnly ? 'Add agent' : 'New counterparty'}
+                <Users size={16} />{' '}
+                {agentsOnly ? 'Add agent' : customersOnly ? 'New customer' : 'New counterparty'}
               </Button>
             )}
           </>
         }
       />
-      <TicketFeedback
-        command={command}
-        recover={() => {
-          setOpen(false);
-        }}
-      />
+      <TicketFeedback command={command} recover={close} />
+      {command.error instanceof ApiError &&
+        command.error.code === 'MASTER_PROFILE_UNAVAILABLE' &&
+        command.error.detail && (
+          <Notice title="Private profile storage is unavailable" tone="error">
+            {command.error.detail}
+          </Notice>
+        )}
       {issue && (
         <Notice title="Check the entered details" tone="error">
           {issue}
         </Notice>
       )}
       {open && (
-        <Panel
-          title={selected ? 'Edit ' + selected.name : agentsOnly ? 'New agent' : 'New counterparty'}
-        >
-          <form onSubmit={(event) => void save(event)}>
-            <div className="ticket-fields">
-              {!agentsOnly && (
+        <div className={master ? 'master-entry-controls' : undefined}>
+          <Panel
+            title={
+              selected
+                ? 'Edit ' + selected.name
+                : agentsOnly
+                  ? 'New agent'
+                  : customersOnly
+                    ? 'New customer'
+                    : 'New counterparty'
+            }
+          >
+            <form onSubmit={(event) => void save(event)}>
+              <div className="ticket-fields">
+                {!master && (
+                  <label>
+                    Type
+                    <select
+                      disabled={Boolean(selected)}
+                      value={form.kind}
+                      onChange={(event) => {
+                        setForm({ ...form, kind: event.target.value as PartyFields['kind'] });
+                      }}
+                    >
+                      <option value="agent">B2B agent</option>
+                      <option value="direct">Direct customer</option>
+                      <option value="supplier">Supplier</option>
+                    </select>
+                  </label>
+                )}
                 <label>
-                  Type
-                  <select
-                    disabled={Boolean(selected)}
-                    value={form.kind}
-                    onChange={(event) => {
-                      setForm({ ...form, kind: event.target.value as PartyFields['kind'] });
-                    }}
-                  >
-                    <option value="agent">B2B agent</option>
-                    <option value="direct">Direct customer</option>
-                    <option value="supplier">Supplier</option>
-                  </select>
-                </label>
-              )}
-              <label>
-                Code
-                <input
-                  value={form.code}
-                  onChange={(event) => {
-                    setForm({ ...form, code: event.target.value.toUpperCase() });
-                  }}
-                />
-              </label>
-              <label>
-                Name
-                <input
-                  value={form.name}
-                  onChange={(event) => {
-                    setForm({ ...form, name: event.target.value });
-                  }}
-                />
-              </label>
-              <label>
-                Terms in days
-                <input
-                  inputMode="numeric"
-                  value={form.terms}
-                  onChange={(event) => {
-                    setForm({ ...form, terms: event.target.value });
-                  }}
-                />
-              </label>
-              {form.kind !== 'supplier' && (
-                <label>
-                  Credit limit · {company.baseCurrency}
+                  Code
                   <input
-                    inputMode="decimal"
-                    value={form.credit}
+                    value={form.code}
                     onChange={(event) => {
-                      setForm({ ...form, credit: event.target.value });
+                      setForm({ ...form, code: event.target.value.toUpperCase() });
                     }}
-                    placeholder="No configured limit"
                   />
                 </label>
-              )}
-              <label>
-                Contact phone
-                <input
-                  value={form.phone}
-                  onChange={(event) => {
-                    setForm({ ...form, phone: event.target.value });
-                  }}
+                <label>
+                  Name
+                  <input
+                    value={form.name}
+                    onChange={(event) => {
+                      setForm({ ...form, name: event.target.value });
+                    }}
+                  />
+                </label>
+                <label>
+                  Terms in days
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={365}
+                    step={1}
+                    value={form.terms}
+                    onChange={(event) => {
+                      setForm({ ...form, terms: event.target.value });
+                    }}
+                  />
+                </label>
+                {form.kind !== 'supplier' && (
+                  <label>
+                    Credit limit · {company.baseCurrency}
+                    <DecimalInput
+                      value={form.credit}
+                      onChange={(event) => {
+                        setForm({ ...form, credit: event.target.value });
+                      }}
+                      placeholder="No configured limit"
+                    />
+                  </label>
+                )}
+                <label>
+                  Contact phone
+                  <input
+                    type="tel"
+                    maxLength={35}
+                    value={form.phone}
+                    onChange={(event) => {
+                      setForm({ ...form, phone: event.target.value });
+                    }}
+                  />
+                </label>
+              </div>
+              {profileLoading && <Notice title="Loading private profile" />}
+              {Boolean(profileError) && <Failure error={profileError} />}
+              {master && !profileLoading && !profileError && (
+                <PartyProfileFields
+                  key={selected?.id ?? 'new'}
+                  agent={agentsOnly}
+                  value={privateProfile.profile}
                 />
-              </label>
-            </div>
-            <div className="ticket-action-row">
-              <Button
-                type="submit"
-                disabled={command.working || Boolean(command.pending && !command.pending.absent)}
-              >
-                <Save size={15} />
-                {caps.mfaLevel === 'aal2' ? 'Save changes' : 'Verify to save'}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setOpen(false);
-                }}
-              >
-                Close
-              </Button>
-              {selected?.active && (
-                <Button type="button" variant="outline" onClick={() => void deactivate(selected)}>
-                  Deactivate
-                </Button>
               )}
-            </div>
-          </form>
-        </Panel>
-      )}
-      <Panel title="Find counterparties">
-        <div className="ticket-inset">
-          <label>
-            Search by code or name
-            <input
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-              }}
-            />
-          </label>
+              <div className="ticket-action-row">
+                <Button
+                  type="submit"
+                  disabled={
+                    command.working ||
+                    profileLoading ||
+                    Boolean(profileError) ||
+                    Boolean(command.pending && !command.pending.absent)
+                  }
+                >
+                  <Save size={15} />
+                  {caps.mfaLevel === 'aal2' ? 'Save changes' : 'Verify to save'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    close();
+                  }}
+                >
+                  Close
+                </Button>
+                {selected?.active && (
+                  <Button type="button" variant="outline" onClick={() => void deactivate(selected)}>
+                    Deactivate
+                  </Button>
+                )}
+              </div>
+            </form>
+          </Panel>
         </div>
-      </Panel>
+      )}
+      <div className={master ? 'master-entry-controls' : undefined}>
+        <Panel
+          title={
+            agentsOnly ? 'Find agents' : customersOnly ? 'Find customers' : 'Find counterparties'
+          }
+        >
+          <div className="ticket-inset">
+            <label>
+              Search by code or name
+              <input
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                }}
+              />
+            </label>
+          </div>
+        </Panel>
+      </div>
       {list.error && <Failure error={list.error} />}
       {list.data && (
-        <Panel title="Accounts">
+        <Panel
+          title={master ? 'Data list' : 'Accounts'}
+          aside={master ? <PrintRegister /> : undefined}
+        >
           <div className="table-region" tabIndex={0} aria-label="Counterparty accounts">
             <table>
               <thead>
@@ -267,8 +379,8 @@ export function TicketParties({
                 </tr>
               </thead>
               <tbody>
-                {(agentsOnly
-                  ? list.data.customers.filter((p) => p.kind === 'agent')
+                {(kind
+                  ? list.data.customers.filter((p) => p.kind === kind)
                   : [...list.data.customers, ...list.data.suppliers]
                 ).map((p) => (
                   <tr key={p.id}>
@@ -287,15 +399,18 @@ export function TicketParties({
                     <td>
                       <div className="actions">
                         {caps.permissions.includes('travel.reporting.read') && (
-                          <a className="text-link" href={base + '/ticket-dashboard/' + p.id}>
+                          <WorkspaceLink
+                            className="text-link"
+                            href={base + '/ticket-dashboard/' + p.id}
+                          >
                             Statement
-                          </a>
+                          </WorkspaceLink>
                         )}
                         {manage && (
                           <Button
                             variant="ghost"
                             onClick={() => {
-                              edit(p);
+                              void edit(p);
                             }}
                           >
                             Edit
@@ -317,7 +432,9 @@ export function TicketParties({
             setMfa(false);
           }}
           onVerified={async () => {
-            await query.invalidateQueries({ queryKey: ['permissions'] });
+            await query.invalidateQueries({
+              queryKey: permissionKey(generation, profile.id, scope),
+            });
             setMfa(false);
           }}
         />

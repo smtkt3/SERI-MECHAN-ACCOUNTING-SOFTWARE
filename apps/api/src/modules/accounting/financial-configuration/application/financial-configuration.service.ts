@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import type { ApproveRefundPolicy, SubmitRefundPolicy, RefundPolicySettings } from '@erp/contracts';
 import type {
   ApproveFinancialConfigurationRequest,
   CompanyFinancialProfileDto,
@@ -22,6 +23,41 @@ export class FinancialConfigurationService {
     @Inject(FINANCIAL_CONFIGURATION_REPOSITORY)
     private readonly repo: FinancialConfigurationRepositoryPort,
   ) {}
+
+  refundSettings(ctx: AuthenticatedRequestContext): Promise<RefundPolicySettings> {
+    return this.repo.refundSettings(
+      assertCompanyAccountingAccess(ctx, { requiredPermission: 'accounting.configuration.read' }),
+    );
+  }
+
+  async submitRefundPolicy(ctx: AuthenticatedRequestContext, input: SubmitRefundPolicy) {
+    const scope = assertCompanyAccountingAccess(ctx, {
+      requiredPermission: 'accounting.configuration.manage',
+      requireMfa: true,
+    });
+    await this.repo.submitForApproval(scope, input, input);
+  }
+
+  async approveRefundPolicy(
+    ctx: AuthenticatedRequestContext,
+    input: ApproveRefundPolicy,
+    permission: 'accounting.configuration.approve' | 'accounting.refund_policy.approve' = 'accounting.configuration.approve',
+  ) {
+    const scope = assertCompanyAccountingAccess(ctx, {
+      requiredPermission: permission,
+      requireMfa: true,
+    });
+    await this.repo.approveConfiguration(
+      scope,
+      {
+        policyVersionId: input.policyVersionId,
+        professionalApprovalStatus: 'approved',
+        professionalApprovalRef: input.professionalApprovalRef,
+        reason: 'Approved refund posting policy in Settings',
+      },
+      input,
+    );
+  }
 
   async getConfiguration(ctx: AuthenticatedRequestContext): Promise<CompanyFinancialProfileDto> {
     const scope = assertCompanyAccountingAccess(ctx, {

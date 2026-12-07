@@ -6,5 +6,13 @@
   "tabWidth": 2,
   "useTabs": false,
   "endOfLine": "lf",
-  "arrowParens": "always"
+  "arrowParens": "always",
+  "overrides": [
+    {
+      "files": "docs/handover/DEBUGGING_01_EVIDENCE.json",
+      "options": {
+        "parser": "json-stringify"
+      }
+    }
+  ]
 }

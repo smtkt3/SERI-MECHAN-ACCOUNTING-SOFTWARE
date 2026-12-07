@@ -1,0 +1,17 @@
+model WorkspaceEvent {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  name      String   @db.VarChar(120)
+  nameKey   String   @map("name_key") @db.VarChar(120)
+  workflow  String?  @db.VarChar(40)
+  version   Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  company   Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "workspace_event_company")
+
+  @@unique([tenantId, companyId, nameKey], map: "workspace_event_name")
+  @@unique([tenantId, companyId, workflow], map: "workspace_event_workflow")
+  @@map("workspace_events")
+  @@schema("platform")
+}

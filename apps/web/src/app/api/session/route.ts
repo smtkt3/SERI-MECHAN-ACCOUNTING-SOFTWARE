@@ -1,20 +1,41 @@
+import { setClientDemo } from '@/shared/server/client-demo';
+import { resolveLogin } from '@/shared/server/staff-login';
 import { z } from 'zod';
 import { problem, protectsMutation, requestJson } from '@/shared/server/http';
 import {
   currentSession,
   isCurrentSession,
   signIn,
+  completeRecovery,
   logout,
   authenticator,
 } from '@/shared/server/session';
 
-const action = z.discriminatedUnion('action', [
+import { traced, traceOperation } from '@/shared/server/request-trace';
+
+const action = z.union([
   z.strictObject({
     action: z.literal('signin'),
     email: z.email().max(254),
     password: z.string().min(1).max(1000),
   }),
+  z.strictObject({
+    action: z.literal('signin'),
+    username: z.string().trim().min(1).max(254),
+    password: z.string().min(1).max(1000),
+  }),
+  z.strictObject({
+    action: z.literal('recover'),
+    tokenHash: z.string().min(20).max(512),
+    password: z.string().min(8).max(128),
+  }),
+  z.strictObject({
+    action: z.literal('recover'),
+    accessToken: z.string().min(20).max(8192),
+    password: z.string().min(8).max(128),
+  }),
   z.strictObject({ action: z.literal('logout') }),
+  z.strictObject({ action: z.literal('start-client-demo') }),
   z.strictObject({ action: z.literal('factors') }),
   z.strictObject({ action: z.literal('enrol') }),
   z.strictObject({
@@ -24,28 +45,41 @@ const action = z.discriminatedUnion('action', [
   }),
 ]);
 
-export async function GET() {
+async function getSession() {
   try {
     const session = await currentSession();
     return session && isCurrentSession(session)
       ? Response.json({ generation: session.generation })
       : problem(401, 'SESSION_EXPIRED');
-  } catch {
-    return problem(503, 'AUTH_UNAVAILABLE');
+  } catch (error) {
+    return problem(503, 'AUTH_UNAVAILABLE', error);
   }
 }
 
-export async function POST(request: Request) {
+async function sessionAction(request: Request) {
   if (!protectsMutation(request)) return problem(403, 'REQUEST_ORIGIN_DENIED');
   const input = action.safeParse(await requestJson(request));
   if (!input.success) return problem(400, 'VALIDATION_ERROR');
   try {
     const value = input.data;
+    traceOperation('session.' + value.action);
     if (value.action === 'signin') {
-      const result = await signIn(value.email, value.password);
-      return result ? Response.json(result) : problem(401, 'SIGNIN_FAILED');
+      const email = 'email' in value ? value.email : resolveLogin(value.username);
+      const result = email ? await signIn(email.toLowerCase(), value.password) : null;
+      if (!result) return problem(401, 'SIGNIN_FAILED');
+      await setClientDemo(false);
+      return Response.json(result);
+    }
+    if (value.action === 'recover') {
+      const done = await completeRecovery(value);
+      return done ? Response.json({ updated: true }) : problem(422, 'PASSWORD_RECOVERY_FAILED');
     }
     const generation = request.headers.get('x-workspace-session');
+    if (value.action === 'start-client-demo') {
+      if (!(await logout(generation))) return problem(401, 'SESSION_CHANGED');
+      await setClientDemo(true);
+      return Response.json({ started: true });
+    }
     if (value.action === 'logout') {
       return (await logout(generation))
         ? Response.json({ signedOut: true })
@@ -61,7 +95,10 @@ export async function POST(request: Request) {
     );
     if (!isCurrentSession(session)) return problem(401, 'SESSION_EXPIRED');
     return result ? Response.json(result) : problem(422, 'AUTHENTICATOR_ACTION_FAILED');
-  } catch {
-    return problem(503, 'AUTH_UNAVAILABLE');
+  } catch (error) {
+    return problem(503, 'AUTH_UNAVAILABLE', error);
   }
 }
+
+export const GET = traced('session.bootstrap', getSession);
+export const POST = traced('session.action', sessionAction);

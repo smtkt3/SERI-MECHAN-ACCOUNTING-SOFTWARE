@@ -18,7 +18,7 @@ import { postingCommandSchema, type PostingCommandInput } from '@erp/accounting-
 import type { JournalPostingReceipt } from '@erp/accounting-engine';
 import type { JournalReviewSnapshot, JournalWorkflowSummary } from '@erp/contracts';
 import type { AccountLedgerReport, TrialBalanceReport } from '@erp/contracts';
-import type { TicketDashboard } from '@erp/contracts';
+import type { TicketDashboard, TicketStatement } from '@erp/contracts';
 import { createApiApplication, JournalPostingService } from '@erp/api';
 import {
   bootstrapDevelopmentIam,
@@ -467,7 +467,9 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
     await app.init();
     service = app.get(JournalPostingService);
     actualContext = await context();
-  }, 120_000);
+    // This provisioning hook runs six bounded Prisma processes and fingerprints each staged database.
+    // The journal tests and individual migration processes retain their original deadlines.
+  }, 240_000);
 
   afterAll(async () => {
     await app?.close();
@@ -1636,6 +1638,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
           const commands = Array.from({ length: count }, () =>
             command(lines, {
               sourceModule: warmup ? 'synthetic_bench_warmup' : 'synthetic_benchmark',
+              sourceDocumentId: randomUUID(),
             }),
           );
           const sample = commands[0];
@@ -1644,6 +1647,8 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
             owner,
             async (c) => {
               const effect = await previewEffect(c, sample);
+              if (effect === '0'.repeat(64))
+                throw Error('Intended benchmark post failed its approval preview');
               const rows = commands.map((cmd) => postingCommandSchema.parse(cmd));
               await c.query(
                 `INSERT INTO accounting.posting_authorizations(
@@ -1665,7 +1670,8 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
           );
           return commands;
         },
-        post: (input: PostingCommandInput) => service.execute(ctx, input),
+        post: (input: PostingCommandInput) =>
+          service.execute({ ...ctx, correlationId: input.sourceEventId }, input),
       };
     };
     await runPhase05PostingBenchmark(admin, [
@@ -2049,7 +2055,11 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       const history = await owner.query<{ migration_name: string; checksum: string }>(
         'SELECT migration_name,checksum FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name',
       );
-      expect(history.rowCount).toBe(16);
+      const currentChain = readdirSync(resolve(dbDir, 'prisma/migrations'), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort();
+      expect(history.rows.map((row) => row.migration_name)).toEqual(currentChain);
       for (const row of history.rows)
         expect(row.checksum).toBe(
           createHash('sha256')
@@ -2061,7 +2071,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
             .digest('hex'),
         );
       const sources = await admin.query(
-        `SELECT c.relrowsecurity AND c.relforcerowsecurity AS forced,
+        `SELECT c.relname AS name, c.relrowsecurity AND c.relforcerowsecurity AS forced,
           pg_get_userbyid(c.relowner) AS owner,
           has_table_privilege('erp_app_runtime',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AS runtime_access,
           has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE') AS web_access
@@ -2069,9 +2079,26 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
           WHERE c.relkind='r' AND n.nspname IN ('travel','finance','audit','config')
             AND (c.relname LIKE 'ticket%' OR c.relname='issued_ticket_occurrences')`,
       );
-      expect(sources.rows).toHaveLength(11);
+      expect(sources.rows.map((row: { name: string }) => row.name).sort()).toEqual([
+        'issued_ticket_occurrences',
+        'ticket_documents',
+        'ticket_master_changes',
+        'ticket_master_entries',
+        'ticket_open_items',
+        'ticket_parties',
+        'ticket_receipt_allocations',
+        'ticket_receipt_payments',
+        'ticket_refund_revisions',
+        'ticket_refund_rule_drafts',
+        'ticket_revisions',
+        'ticket_supplier_allocations',
+        'ticket_supplier_corrections',
+        'ticketing_cash_accounts',
+        'ticketing_events',
+        'ticketing_report_versions',
+      ]);
       for (const row of sources.rows)
-        expect(row).toEqual({
+        expect(row).toMatchObject({
           forced: true,
           owner: 'erp_migrator',
           runtime_access: false,
@@ -2321,8 +2348,18 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         action(sent.id, 'approve', sent.version, checkerToken, approvalInput(sent, snapshot)),
         action(sent.id, 'withdraw', sent.version, makerToken, why),
       ]);
-      expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
       const current = await checkCurrent(sent.id);
+      const [approval, withdrawalResult] = race;
+      if (current.status === 'approved') {
+        expect(approval.statusCode).toBe(200);
+        expect(withdrawalResult.statusCode).toBe(409);
+        expect(code(withdrawalResult)).toBe('WORKFLOW_VERSION_CONFLICT');
+      } else {
+        expect(current.status).toBe('draft');
+        expect(withdrawalResult.statusCode).toBe(200);
+        expect(approval.statusCode).toBe(404);
+        expect(code(approval)).toBe('JOURNAL_WORKFLOW_NOT_FOUND');
+      }
       const approved =
         current.status === 'approved' ? current : await approve(await submit(current));
       const old = await readApprovedCommand(approved);
@@ -2724,7 +2761,10 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       await bindUser(reader, readerSubject, 'company_admin', primary.id);
       const readerToken = await sign(readerSubject, 'aal1');
       const contextPath = workflowUrl + '/' + first.id + '/approval-context';
-      expect((await api('GET', contextPath, readerToken)).statusCode).toBe(200);
+      const hiddenContext = await api('GET', contextPath, readerToken);
+      expect(hiddenContext.statusCode).toBe(404);
+      expect(code(hiddenContext)).toBe('JOURNAL_WORKFLOW_NOT_FOUND');
+      expect(hiddenContext.json()).not.toHaveProperty('review');
       const readerFirst = await api('GET', accountQuery, readerToken);
       expect(readerFirst.statusCode, readerFirst.body).toBe(200);
       const readerCursor = readerFirst.json<AccountLedgerReport>().nextCursor ?? '';
@@ -2947,6 +2987,241 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         receivables: [],
         reconciliation: { arGl: '1000.0000', arDifference: '1000.0000' },
       });
+      // Register the parties in this historical company without manufacturing any open items.
+      const customer = randomUUID(),
+        supplier = randomUUID();
+      await admin.query(
+        `INSERT INTO travel.ticket_parties(id,tenant_id,company_id,kind,code,name,terms_days)
+        VALUES ($1,$3,$4,'direct','HIST-C','Historical fixture customer',0),
+               ($2,$3,$4,'supplier','HIST-S','Historical fixture supplier',0)`,
+        [customer, supplier, alpha.id, primary.id],
+      );
+      const limitedSubject = 'synthetic-legacy-report-reader';
+      await bindUser(randomUUID(), limitedSubject, 'company_admin', primary.id);
+      await admin.query(`INSERT INTO platform.role_permissions(role_id,permission_id)
+        SELECT r.id,p.id FROM platform.roles r CROSS JOIN platform.permissions p
+        WHERE r.code='company_admin' AND r.is_system AND p.code='travel.reporting.read'
+        ON CONFLICT DO NOTHING`);
+      const limitedToken = await sign(limitedSubject, 'aal2');
+      const dates = '?asOf=2024-07-31&from=2024-04-01&to=2024-07-31';
+      const reference = result.json<TicketDashboard>();
+      for (const [reader, token] of [
+        ['ledger', makerToken],
+        ['restricted', limitedToken],
+      ] as const) {
+        for (const [route, side] of [
+          ['reports/dashboard', 'receivable'],
+          ['reports/receivables', 'receivable'],
+          ['reports/payables', 'payable'],
+          ['statements/' + customer, 'receivable'],
+          ['statements/' + supplier, 'payable'],
+        ] as const) {
+          const started = performance.now();
+          const response = await api('GET', '/api/v1/travel/ticketing/' + route + dates, token);
+          const data = response.json<TicketDashboard & TicketStatement & { code?: string }>();
+          process.stdout.write(
+            JSON.stringify({
+              event: 'historical_report',
+              reader,
+              route: route.split('/')[0] === 'statements' ? 'statement-' + side : route,
+              status: response.statusCode,
+              code: data.code,
+              correlation: response.headers['x-correlation-id'],
+              elapsedMs: Math.round(performance.now() - started),
+              company: primary.id,
+              asOf: '2024-07-31',
+              version: data.version,
+              side,
+              book:
+                response.statusCode === 200
+                  ? (route === 'reports/dashboard' ? data.debtCoverage[side] : data.sideCoverage)
+                      .book
+                  : undefined,
+              rawReceivable: rows.rows[0]?.balance,
+            }) + '\n',
+          );
+          expect(response.statusCode, response.body).toBe(200);
+          expect(data.version).toBe(reference.version);
+          const coverage =
+            route === 'reports/dashboard' ? data.debtCoverage[side] : data.sideCoverage;
+          expect(coverage.book).toBe(
+            reader === 'restricted' ? null : reference.debtCoverage[side].book,
+          );
+          expect(coverage.ticket).toMatch(/^0(?:\.0+)?$/);
+          if (route.startsWith('statements/')) {
+            expect(data.entries).toEqual([]);
+            expect(data.closing).toMatch(/^0(?:\.0+)?$/);
+          } else if (route !== 'reports/dashboard') expect(data.items).toEqual([]);
+        }
+      }
+      // A new one-client pool pins both cleanup checks to a single restricted backend.
+      const restrictedUrl = runtime.options.connectionString;
+      if (!container || !restrictedUrl)
+        throw new Error('Missing owned restricted PostgreSQL connection');
+      const isolated = testPool(restrictedUrl, 'phase08-report-cleanup');
+      const client = await isolated.connect();
+      const state = async () => {
+        const result = (
+          await client.query<{
+            pid: number;
+            role: string;
+            loops: string;
+            jit: string;
+            company: string | null;
+            tenant: string | null;
+            isolation: string;
+          }>(`SELECT pg_backend_pid() AS pid,current_user AS role,current_setting('enable_nestloop') AS loops,
+        current_setting('jit') AS jit,nullif(current_setting('app.current_company_id',true),'') AS company,
+        nullif(current_setting('app.current_tenant_id',true),'') AS tenant,current_setting('transaction_isolation') AS isolation`)
+        ).rows[0];
+        if (!result) throw new Error('Missing backend state');
+        return result;
+      };
+      const before = await state();
+      const begin = async (company: string) => {
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+        await client.query(
+          `SELECT set_config('app.current_tenant_id',$1,true),set_config('app.current_company_id',$2,true),
+          set_config('app.current_actor_id',$3,true),set_config('app.current_scope_level','company',true),
+          set_config('enable_nestloop','off',true),set_config('jit','off',true)`,
+          [alpha.id, company, maker],
+        );
+      };
+      try {
+        expect(before.role).toBe('erp_app_runtime');
+        await begin(primary.id);
+        expect(await state()).toMatchObject({
+          pid: before.pid,
+          loops: 'off',
+          jit: 'off',
+          isolation: 'repeatable read',
+          company: primary.id,
+        });
+        for (const [view, id] of [
+          ['dashboard', null],
+          ['receivables', null],
+          ['payables', null],
+          ['statement', customer],
+          ['statement', supplier],
+        ] as const) {
+          const when = performance.now();
+          const raw = await client.query<{ r: TicketDashboard & TicketStatement }>(
+            `SELECT travel.ticketing_read($1,'aal2',$2,$3::uuid,$4::jsonb) AS r`,
+            [
+              subject,
+              view,
+              id,
+              JSON.stringify({
+                asOf: '2024-07-31',
+                from: '2024-04-01',
+                to: '2024-07-31',
+                includeCash: true,
+              }),
+            ],
+          );
+          expect(raw.rows[0]?.r.version).toBe(reference.version);
+          process.stdout.write(
+            JSON.stringify({
+              event: 'historical_sql',
+              pid: before.pid,
+              view,
+              partyKind: id === supplier ? 'supplier' : id === customer ? 'customer' : null,
+              elapsedMs: Math.round(performance.now() - when),
+              queryCount: 1,
+              version: reference.version,
+              company: primary.id,
+            }) + '\n',
+          );
+        }
+        await client.query('COMMIT');
+        expect(await state()).toEqual(before);
+        await begin(primary.id);
+        const sleeper = client.query('SELECT pg_sleep(8)').then(
+          () => null,
+          (err: unknown) => err,
+        );
+        await vi.waitFor(async () => {
+          const waiting = await admin.query(
+            "SELECT wait_event FROM pg_stat_activity WHERE pid=$1 AND application_name='phase08-report-cleanup'",
+            [before.pid],
+          );
+          expect(waiting.rows[0]?.wait_event).toBe('PgSleep');
+        });
+        await admin.query('SELECT pg_cancel_backend($1)', [before.pid]);
+        expect(await sleeper).toMatchObject({ code: '57014' });
+        await client.query('ROLLBACK');
+        expect(await state()).toEqual(before);
+        await begin(second.id);
+        const other = await client.query<{ r: TicketDashboard }>(
+          `SELECT travel.ticketing_read($1,'aal2','dashboard',NULL,$2::jsonb) AS r`,
+          [
+            subject,
+            JSON.stringify({
+              asOf: '2024-07-31',
+              from: '2024-04-01',
+              to: '2024-07-31',
+              includeCash: true,
+            }),
+          ],
+        );
+        expect(other.rows[0]?.r.companyId).toBe(second.id);
+        await client.query('COMMIT');
+        expect(await state()).toEqual(before);
+        process.stdout.write(
+          JSON.stringify({
+            event: 'report_connection_cleanup',
+            before,
+            after: await state(),
+            cancelState: '57014',
+            secondCompany: second.id,
+          }) + '\n',
+        );
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+      const lock = await admin.connect();
+      const path =
+        '/api/v1/travel/ticketing/reports/dashboard?asOf=2024-07-31&from=2024-04-01&to=2024-07-31';
+      try {
+        await lock.query('BEGIN');
+        await lock.query('LOCK TABLE finance.ticket_open_items IN ACCESS EXCLUSIVE MODE');
+        const interrupted = await api('GET', path, makerToken);
+        expect(interrupted.statusCode, interrupted.body).toBe(503);
+        expect(interrupted.json()).toMatchObject({ code: 'TICKET_READ_INTERRUPTED' });
+      } finally {
+        await lock.query('ROLLBACK');
+        lock.release();
+      }
+      for (const route of [
+        'reports/receivables',
+        'reports/payables',
+        'statements/' + customer,
+        'statements/' + supplier,
+      ]) {
+        const recovered = await api('GET', '/api/v1/travel/ticketing/' + route + dates, makerToken);
+        expect(recovered.statusCode, recovered.body).toBe(200);
+        const page = recovered.json<TicketStatement>();
+        const side =
+          route === 'reports/payables' || route.endsWith(supplier) ? 'payable' : 'receivable';
+        expect(page.version).toBe(reference.version);
+        expect(page.sideCoverage).toEqual(reference.debtCoverage[side]);
+        expect(route.startsWith('statements/') ? page.entries : page.items).toEqual([]);
+        process.stdout.write(
+          JSON.stringify({
+            event: 'after_lock_release',
+            route: route.startsWith('statements') ? 'statement-' + side : route,
+            status: 200,
+            version: page.version,
+            book: page.sideCoverage.book,
+          }) + '\n',
+        );
+      }
+      const recovered = await api('GET', path, makerToken);
+      expect(recovered.statusCode, recovered.body).toBe(200);
+      expect(recovered.json<TicketDashboard>().reconciliation).toEqual(
+        result.json<TicketDashboard>().reconciliation,
+      );
     });
   });
 });

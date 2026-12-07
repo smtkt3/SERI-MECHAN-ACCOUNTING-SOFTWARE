@@ -1,0 +1,40 @@
+model ChequeEntry {
+  id                  String   @id @default(uuid(7)) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  companyId           String   @map("company_id") @db.Uuid
+  kind                String
+  entryDate           DateTime @map("entry_date") @db.Date
+  financialYearId     String   @map("financial_year_id") @db.Uuid
+  chequeNumber        String   @map("cheque_number") @db.VarChar(40)
+  chequeDate          DateTime @map("cheque_date") @db.Date
+  bankName            String   @map("bank_name") @db.VarChar(200)
+  currency            String   @db.Char(3)
+  amount              Decimal  @db.Decimal(20, 4)
+  cashCheque          Boolean  @map("cash_cheque")
+  creditAccountId     String   @map("credit_account_id") @db.Uuid
+  debitAccountId      String?  @map("debit_account_id") @db.Uuid
+  receivedChequeId    String?  @map("received_cheque_id") @db.Uuid
+  voucherReference    String   @map("voucher_reference") @db.VarChar(64)
+  note                String   @db.VarChar(500)
+  actorId             String   @map("actor_id") @db.Uuid
+  operationId         String   @map("operation_id") @db.Uuid
+  request             Json
+  correlationId       String   @map("correlation_id") @db.VarChar(128)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  company     Company      @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "cheque_company_fk")
+  year        FinancialYear @relation(fields: [tenantId, companyId, financialYearId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "cheque_year_fk")
+  credit      Account      @relation("ChequeCredit", fields: [tenantId, companyId, creditAccountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "cheque_credit_fk")
+  debit       Account?     @relation("ChequeDebit", fields: [tenantId, companyId, debitAccountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "cheque_debit_fk")
+  source      ChequeEntry? @relation("ChequeSource", fields: [tenantId, companyId, receivedChequeId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "cheque_source_fk")
+  deposits    ChequeEntry[] @relation("ChequeSource")
+  actor       User         @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "cheque_entries_actor_id_fkey")
+  denomination Currency    @relation(fields: [currency], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "cheque_entries_currency_fkey")
+
+  // SQL also enforces one deposit per receipt and scoped instrument uniqueness with partial indexes.
+  @@unique([tenantId, companyId, id], map: "cheque_scope_key")
+  @@unique([tenantId, companyId, actorId, operationId], map: "cheque_operation_key")
+  @@index([tenantId, companyId, kind, id(sort: Desc)], map: "cheque_register_idx")
+  @@map("cheque_entries")
+  @@schema("finance")
+}

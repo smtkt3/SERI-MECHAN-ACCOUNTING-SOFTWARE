@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { performance } from 'node:perf_hooks';
 import { join, resolve } from 'node:path';
 import { APPROVED_POSTGRES_SCHEMAS } from '@erp/database';
 import type { Pool } from 'pg';
@@ -81,6 +82,12 @@ export async function rehearsePhase05Upgrade(
     copyFileSync(join(source, name, 'migration.sql'), join(migrations, name, 'migration.sql'));
   }
   function prisma(args: string[], file = config) {
+    const boundary = readdirSync(migrations, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort()
+      .at(-1);
+    const started = performance.now();
     const child = spawnSync(
       process.execPath,
       [resolve(databasePackage, 'node_modules/prisma/build/index.js'), ...args, '--config', file],
@@ -88,16 +95,60 @@ export async function rehearsePhase05Upgrade(
         cwd: databasePackage,
         env: { ...process.env, DIRECT_DATABASE_URL: migratorUrl, PRISMA_HIDE_UPDATE_MESSAGE: '1' },
         encoding: 'utf8',
-        timeout: 35_000,
+        // Includes cold Prisma startup and migration replay on disposable PostgreSQL.
+        timeout: 90_000,
       },
     );
-    if (child.error) throw child.error;
-    return { status: child.status, output: child.stdout + '\n' + child.stderr };
+    const output = [child.stdout, child.stderr]
+      .join('\n')
+      .replace(/postgres(?:ql)?:\/\/[^\s"'`]+/gi, '[redacted database URL]');
+    const childCode =
+      child.error && 'code' in child.error && typeof child.error.code === 'string'
+        ? child.error.code
+        : undefined;
+    process.stdout.write(
+      JSON.stringify({
+        event: 'phase05-prisma-fixture',
+        operation: args.join(' '),
+        boundary,
+        database: url.pathname.slice(1),
+        role: url.username,
+        host: url.hostname,
+        port: url.port,
+        status: child.status,
+        signal: child.signal,
+        childCode,
+        elapsedMs: Math.round(performance.now() - started),
+      }) + '\n',
+    );
+    return { status: child.status, output, error: child.error };
   }
-  function run(args: string[], file = config) {
+  async function run(args: string[], file = config) {
     const result = prisma(args, file);
-    if (result.status !== 0)
-      throw new Error('Disposable Prisma ' + args.join(' ') + ' failed\n' + result.output);
+    if (result.status === 0) return;
+    let databaseState: unknown;
+    try {
+      const identity = (
+        await admin.query<{ database: string; role: string; has_history: boolean }>(
+          "SELECT current_database() AS database, current_user AS role, to_regclass('public._prisma_migrations') IS NOT NULL AS has_history",
+        )
+      ).rows[0];
+      databaseState = { identity, history: identity?.has_history ? await history() : [] };
+    } catch (error) {
+      databaseState = {
+        code: error instanceof Error && 'code' in error ? error.code : undefined,
+        name: error instanceof Error ? error.name : 'UnknownFailure',
+      };
+    }
+    throw new Error(
+      'Disposable Prisma ' +
+        args.join(' ') +
+        ' failed\n' +
+        result.output +
+        '\nDatabase state ' +
+        JSON.stringify(databaseState),
+      { cause: result.error },
+    );
   }
   async function capture() {
     const client = await admin.connect();
@@ -140,7 +191,7 @@ export async function rehearsePhase05Upgrade(
         }),
     );
     names.slice(0, 9).forEach(addMigration);
-    run(['migrate', 'deploy']);
+    await run(['migrate', 'deploy']);
     expect(await history()).toEqual(expected.slice(0, 9));
     await populate();
     const before = await capture();
@@ -169,7 +220,7 @@ export async function rehearsePhase05Upgrade(
     }
 
     addMigration(tenth);
-    run(['migrate', 'deploy']);
+    await run(['migrate', 'deploy']);
     expect(await history()).toEqual(expected.slice(0, 10));
     const intermediate = await capture();
     for (const key of businessTables) expect(intermediate.data[key], key).toEqual(before.data[key]);
@@ -243,14 +294,14 @@ export async function rehearsePhase05Upgrade(
       expect(afterFailure.data[key], key).toEqual(intermediate.data[key]);
     }
     // Resolve the failed row only after proving the exact transaction rollback.
-    run(['migrate', 'resolve', '--rolled-back', eleventh]);
+    await run(['migrate', 'resolve', '--rolled-back', eleventh]);
     expect(await history()).toEqual([
       ...expected.slice(0, 10),
       { ...expected[10], finished: false, rolled_back: true },
     ]);
     names.slice(11).forEach(addMigration);
-    run(['migrate', 'deploy']);
-    run(['migrate', 'status']);
+    await run(['migrate', 'deploy']);
+    await run(['migrate', 'status']);
     const finalHistory = await history();
     expect(finalHistory.filter((row) => !row.rolled_back)).toEqual(expected);
     expect(finalHistory.filter((row) => row.rolled_back)).toEqual([

@@ -1,5 +1,7 @@
 import dotenv from 'dotenv';
 import { parseEnv, type AppEnvConfig } from './env.schema';
+export { parseSabreConnection, sabreEndpoints, type SabreConnection } from './sabre';
+export { parseSabreEnsBinding } from './sabre-ens';
 
 export {
   APP_ENVIRONMENTS,

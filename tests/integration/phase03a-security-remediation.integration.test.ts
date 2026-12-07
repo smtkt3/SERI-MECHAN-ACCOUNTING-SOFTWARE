@@ -22,6 +22,7 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDisposablePostgres } from './disposable-postgres';
+import { captureReleaseGateHttp } from './release-gate-http-diagnostics';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -65,12 +66,13 @@ interface MockSupabaseAdminUser {
 }
 
 describe(
-  'Phase 03A Local Identity, Invitation, Cross-Scope, Concurrency & 15-Table RLS Security Remediations (Sections 6–10)',
+  'Phase 03A Local Identity, Invitation, Cross-Scope, Concurrency & Platform and Audit RLS Security Remediations (Sections 6–10)',
   { concurrent: false },
   () => {
     let container: StartedPostgreSqlContainer | null = null;
     let mockAuthServer: Server | null = null;
     let app: Awaited<ReturnType<typeof createApiApplication>> | null = null;
+    let describeHttp: ReturnType<typeof captureReleaseGateHttp>;
     let adminApp: Awaited<ReturnType<typeof createApiApplication>> | null = null;
     let es256Key: Awaited<ReturnType<typeof generateKeyPair>> | null = null;
     let migratorPool: Pool | null = null;
@@ -259,6 +261,7 @@ describe(
           RATE_LIMIT_MAX: '500',
         },
       });
+      describeHttp = captureReleaseGateHttp(app);
       await app.init();
       await app.getHttpAdapter().getInstance().ready();
 
@@ -300,14 +303,14 @@ describe(
       if (container) await container.stop();
     });
 
-    it('Section 7 & 10: verifies 15-table RLS/privilege catalog, non-superuser SECURITY DEFINER ownership, unknown-provider rejection, and subject-spoofing immunity', async () => {
+    it('Section 7 & 10: verifies the platform and financial-audit RLS/privilege catalog, non-superuser SECURITY DEFINER ownership, unknown-provider rejection, and subject-spoofing immunity', async () => {
       const migrator = getMigratorPool();
       const runtime = getRuntimePool();
       const prisma = getRuntimePrisma();
       const api = getApp();
 
-      // 1. Verify ALL 16 platform/audit tables (14 platform + 2 audit incl. Phase 04 financial_configuration_events):
-      //    15 with ENABLE + FORCE RLS, 1 intentional global read-only (platform.permissions)
+      // All platform tables and both named audit tables must be present. Only the global
+      // permission catalog is intentionally readable without row-level security.
       const rlsRows = await migrator.query<{
         schema_name: string;
         table_name: string;
@@ -322,7 +325,25 @@ describe(
             OR (n.nspname = 'audit' AND c.relname IN ('security_events', 'financial_configuration_events')))
         ORDER BY n.nspname, c.relname
       `);
-      expect(rlsRows.rows).toHaveLength(16);
+      expect(rlsRows.rows.map((row) => row.schema_name + '.' + row.table_name)).toEqual([
+        'audit.financial_configuration_events',
+        'audit.security_events',
+        'platform.branch_memberships',
+        'platform.branches',
+        'platform.companies',
+        'platform.company_memberships',
+        'platform.departments',
+        'platform.external_identities',
+        'platform.permissions',
+        'platform.role_assignments',
+        'platform.role_permissions',
+        'platform.roles',
+        'platform.tenant_memberships',
+        'platform.tenants',
+        'platform.user_invitations',
+        'platform.users',
+        'platform.workspace_events',
+      ]);
 
       for (const row of rlsRows.rows) {
         if (row.schema_name === 'platform' && row.table_name === 'permissions') {
@@ -352,6 +373,10 @@ describe(
         privsByTable.set(p.table_name, set);
       }
       expect(privsByTable.get('external_identities')).toBeUndefined();
+      expect([...(privsByTable.get('workspace_events') ?? [])].sort()).toEqual([
+        'INSERT',
+        'SELECT',
+      ]);
       expect([...(privsByTable.get('users') ?? [])]).toEqual(['SELECT']);
       expect([...(privsByTable.get('permissions') ?? [])]).toEqual(['SELECT']);
       expect([...(privsByTable.get('security_events') ?? [])].sort()).toEqual(['INSERT', 'SELECT']);
@@ -473,7 +498,9 @@ describe(
           'x-actor-id': SYNTHETIC_DEV_USERS.ALPHA_TENANT_ADMIN.userId,
         },
       });
-      expect(spoofResp.statusCode).toBe(200);
+      expect(spoofResp.statusCode, describeHttp('phase03a.subject-identity', [spoofResp])).toBe(
+        200,
+      );
       expect(spoofResp.json().id).toBe(SYNTHETIC_DEV_USERS.ALPHA_KUL_CASHIER.userId);
     });
 
@@ -502,7 +529,10 @@ describe(
           permissionCodes: ['platform.branch.read', 'platform.branch.update'],
         },
       });
-      expect(branchRoleResp.statusCode).toBe(201);
+      expect(
+        branchRoleResp.statusCode,
+        describeHttp('phase03a.branch-role', [branchRoleResp]),
+      ).toBe(201);
       const branchRoleId = branchRoleResp.json().id as string;
 
       const inviterOnlyRoleResp = await api.inject({

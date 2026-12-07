@@ -34,3 +34,6 @@ Thumbs.db
 !.vscode/settings.json
 *.swp
 *.swo
+
+# Local rehearsal evidence and installation records
+/docs/handover/

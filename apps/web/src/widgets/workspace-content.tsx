@@ -1,0 +1,424 @@
+'use client';
+import { permissionKey } from '@/entities/company-queries';
+import dynamic from 'next/dynamic';
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { ticketMasterKindSchema } from '@erp/contracts';
+import { useCompany } from '@/entities/company-session';
+import { companyPath } from '@/entities/workspace';
+import { Notice } from '@/shared/ui';
+import WorkspaceLink from '@/shared/workspace-link';
+import { inboxPermissions } from '@/features/workspace/permissions';
+import { workspaceNavigationItem } from './workspace-navigation';
+
+function LoadingScreen() {
+  return (
+    <div className="route-progress" role="status">
+      Opening page…
+    </div>
+  );
+}
+const Dashboard = dynamic(
+  () => import('@/features/workspace/dashboard').then((module) => module.Dashboard),
+  { loading: LoadingScreen },
+);
+const ExceptionInbox = dynamic(
+  () => import('@/features/workspace/exception-inbox').then((module) => module.ExceptionInbox),
+  {
+    loading: () => (
+      <div className="route-progress" role="status">
+        Opening Exception Inbox…
+      </div>
+    ),
+  },
+);
+const WorkflowList = dynamic(
+  () => import('@/features/journals/workflow-list').then((module) => module.WorkflowList),
+  { loading: LoadingScreen },
+);
+const JournalEditor = dynamic(
+  () => import('@/features/journals/journal-editor').then((module) => module.JournalEditor),
+  { loading: LoadingScreen },
+);
+const ContraVoucherEditor = dynamic(
+  () =>
+    import('@/features/journals/contra-voucher-editor').then(
+      (module) => module.ContraVoucherEditor,
+    ),
+  { loading: LoadingScreen },
+);
+const CashVoucherEditor = dynamic(
+  () =>
+    import('@/features/journals/cash-voucher-editor').then((module) => module.CashVoucherEditor),
+  { loading: LoadingScreen },
+);
+const ReceiveVoucherList = dynamic(
+  () =>
+    import('@/features/journals/receive-voucher-register').then(
+      (module) => module.ReceiveVoucherList,
+    ),
+  { loading: LoadingScreen },
+);
+const CommercialVoucher = dynamic(
+  () =>
+    import('@/features/ticketing/commercial-voucher').then((module) => module.CommercialVoucher),
+  { loading: LoadingScreen },
+);
+const ChequeWorkspace = dynamic(
+  () => import('@/features/cheques/cheque-workspace').then((module) => module.ChequeWorkspace),
+  { loading: LoadingScreen },
+);
+const WorkspaceSettings = dynamic(
+  () => import('@/features/settings/workspace-settings').then((module) => module.WorkspaceSettings),
+  { loading: LoadingScreen },
+);
+const AirlineReview = dynamic(
+  () => import('@/features/finance-review/airline-review').then((module) => module.AirlineReview),
+  { loading: LoadingScreen },
+);
+const BankReview = dynamic(
+  () => import('@/features/finance-review/bank-review').then((module) => module.BankReview),
+  { loading: LoadingScreen },
+);
+const CloseReview = dynamic(
+  () => import('@/features/finance-review/close-review').then((module) => module.CloseReview),
+  { loading: LoadingScreen },
+);
+const WorkflowDetail = dynamic(
+  () => import('@/features/journals/workflow-detail').then((module) => module.WorkflowDetail),
+  { loading: LoadingScreen },
+);
+const PostedDetail = dynamic(
+  () => import('@/features/reports/posted-detail').then((module) => module.PostedDetail),
+  { loading: LoadingScreen },
+);
+const Report = dynamic(() => import('@/features/reports/report').then((module) => module.Report), {
+  loading: LoadingScreen,
+});
+const ManagementReports = dynamic(
+  () => import('@/features/reports/management-reports').then((module) => module.ManagementReports),
+  { loading: LoadingScreen },
+);
+const CashCustomer = dynamic(
+  () => import('@/features/reports/travel-statements').then((module) => module.CashCustomer),
+  { loading: LoadingScreen },
+);
+const PartyStatement = dynamic(
+  () => import('@/features/reports/travel-statements').then((module) => module.PartyStatement),
+  { loading: LoadingScreen },
+);
+const ReportSettings = dynamic(
+  () => import('@/features/reports/report-settings').then((module) => module.ReportSettings),
+  { loading: LoadingScreen },
+);
+const SupplierPaymentList = dynamic(
+  () =>
+    import('@/features/ticketing/supplier-payment').then((module) => module.SupplierPaymentList),
+  { loading: LoadingScreen },
+);
+const SupplierPaymentEditor = dynamic(
+  () =>
+    import('@/features/ticketing/supplier-payment').then((module) => module.SupplierPaymentEditor),
+  { loading: LoadingScreen },
+);
+const SaleRegister = dynamic(
+  () =>
+    import('@/features/ticketing/ticket-sale-register').then(
+      (module) => module.TicketSaleRegisterPage,
+    ),
+  { loading: LoadingScreen },
+);
+const TicketingWorkspace = dynamic(
+  () =>
+    import('@/features/ticketing/ticketing-workspace').then((module) => module.TicketingWorkspace),
+  { loading: LoadingScreen },
+);
+const TicketReports = dynamic(
+  () => import('@/features/ticketing/ticket-reports').then((module) => module.TicketReports),
+  { loading: LoadingScreen },
+);
+const TicketParties = dynamic(
+  () => import('@/features/ticketing/ticket-parties').then((module) => module.TicketParties),
+  { loading: LoadingScreen },
+);
+const TicketMasterCatalog = dynamic(
+  () => import('@/features/ticketing/ticket-masters').then((module) => module.TicketMasterCatalog),
+  { loading: LoadingScreen },
+);
+const MasterAccounts = dynamic(
+  () => import('@/features/master-entry/account-fiscal').then((module) => module.MasterAccounts),
+  { loading: LoadingScreen },
+);
+const MasterFiscalYear = dynamic(
+  () => import('@/features/master-entry/account-fiscal').then((module) => module.MasterFiscalYear),
+  { loading: LoadingScreen },
+);
+const MasterAssetRegister = dynamic(
+  () =>
+    import('@/features/master-entry/asset-register').then((module) => module.MasterAssetRegister),
+  { loading: LoadingScreen },
+);
+const EventsPage = dynamic(
+  () => import('@/features/user-access/events').then((module) => module.EventsPage),
+  { loading: LoadingScreen },
+);
+const RegisterPage = dynamic(
+  () => import('@/features/user-access/register').then((module) => module.RegisterPage),
+  { loading: LoadingScreen },
+);
+const AccessibilityPage = dynamic(
+  () => import('@/features/user-access/accessibility').then((module) => module.AccessibilityPage),
+  { loading: LoadingScreen },
+);
+
+export function WorkspaceContent({
+  segments,
+  verifiedGeneration,
+}: {
+  segments: string[];
+  verifiedGeneration: string;
+}) {
+  const { company, caps, generation } = useCompany();
+  const [tenant, companyId, route = '', id] = segments;
+  const permissions = caps.permissions;
+  const base = companyPath(company);
+  useEffect(() => {
+    if (verifiedGeneration !== generation) window.dispatchEvent(new Event('erp-session-lost'));
+  }, [generation, verifiedGeneration]);
+  const supplierDetail =
+    route === 'payment-vouchers' &&
+    id === 'supplier' &&
+    segments.length === 5 &&
+    /^(?:(?:correct|replace)-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
+      segments[4] ?? '',
+    )
+      ? segments[4]
+      : undefined;
+  const page = workspaceNavigationItem(route, id);
+
+  const requiredPermissions =
+    route === 'payment-vouchers' && id?.startsWith('supplier')
+      ? id === 'supplier-new'
+        ? [
+            'travel.ticketing.pay',
+            'travel.ticketing.read',
+            'travel.ticketing.cost',
+            'travel.master.read',
+          ]
+        : ['travel.ticketing.read', 'travel.ticketing.cost']
+      : id === 'new' && ['contra-vouchers', 'payment-vouchers', 'receive-vouchers'].includes(route)
+        ? ['accounting.ledger.read', 'accounting.journal.create', 'accounting.account.read']
+        : route === 'journals' && id === 'new'
+          ? ['accounting.journal.create']
+          : page?.permissions;
+  if (verifiedGeneration !== generation || tenant !== company.tenantId || companyId !== company.id)
+    return <LoadingScreen />;
+  return (
+    <CompanyScreen
+      key={segments.join('/')}
+      base={base}
+      route={supplierDetail ? 'ticketing' : route}
+      id={supplierDetail ?? id}
+      permissions={permissions}
+      requiredPermissions={requiredPermissions}
+    />
+  );
+}
+function CompanyScreen({
+  base,
+  route,
+  id,
+  requiredPermissions,
+  permissions,
+}: {
+  base: string;
+  route: string;
+  id?: string;
+  requiredPermissions?: readonly string[];
+  permissions: string[];
+}) {
+  const query = useQueryClient();
+  const { generation, profile, scope } = useCompany();
+  if (requiredPermissions?.some((code) => !permissions.includes(code)))
+    return (
+      <Notice title="Access restricted" tone="error">
+        {route === 'user-access'
+          ? 'This page requires user-management permissions for the selected company. Contact your company administrator for access.'
+          : 'Your role cannot open this company screen.'}
+      </Notice>
+    );
+  switch (route) {
+    case 'exceptions':
+      return inboxPermissions.some((code) => permissions.includes(code)) ? (
+        <ExceptionInbox base={base} />
+      ) : (
+        <Notice title="Access restricted" tone="error">
+          This company role cannot open the exception inbox.
+        </Notice>
+      );
+    case '':
+      return permissions.includes('travel.reporting.read') ? (
+        <TicketReports base={base} />
+      ) : (
+        <Dashboard base={base} readinessOnly={false} />
+      );
+    case 'readiness':
+      return <Dashboard base={base} readinessOnly />;
+    case 'journals':
+      return id === 'new' ? (
+        <JournalEditor base={base} />
+      ) : id ? (
+        <WorkflowDetail
+          base={base}
+          id={id}
+          refreshPermissions={async () => {
+            await query.invalidateQueries({
+              queryKey: permissionKey(generation, profile.id, scope),
+              exact: true,
+            });
+          }}
+        />
+      ) : (
+        <WorkflowList base={base} />
+      );
+    case 'payment-vouchers':
+    case 'receive-vouchers':
+    case 'contra-vouchers': {
+      if (route === 'payment-vouchers' && id === 'supplier')
+        return <SupplierPaymentList base={base} />;
+      if (route === 'payment-vouchers' && id === 'supplier-new')
+        return <SupplierPaymentEditor base={base} />;
+      const voucher =
+        route === 'contra-vouchers'
+          ? 'contra'
+          : route === 'payment-vouchers'
+            ? 'payment'
+            : 'receive';
+      return id === 'new' ? (
+        voucher === 'contra' ? (
+          <ContraVoucherEditor base={base} />
+        ) : (
+          <CashVoucherEditor base={base} kind={voucher} />
+        )
+      ) : id ? (
+        <WorkflowDetail
+          base={base}
+          id={id}
+          voucher={voucher}
+          refreshPermissions={async () => {
+            await query.invalidateQueries({
+              queryKey: permissionKey(generation, profile.id, scope),
+              exact: true,
+            });
+          }}
+        />
+      ) : voucher === 'receive' ? (
+        <ReceiveVoucherList base={base} />
+      ) : (
+        <>
+          {voucher === 'payment' &&
+            permissions.includes('travel.ticketing.read') &&
+            permissions.includes('travel.ticketing.cost') && (
+              <WorkspaceLink className="text-link" href={base + '/payment-vouchers/supplier'}>
+                Supplier payments
+              </WorkspaceLink>
+            )}
+          <WorkflowList base={base} voucher={voucher} />
+        </>
+      );
+    }
+    case 'hotel-invoices':
+    case 'incentive-invoices':
+    case 'quotations':
+    case 'tax-invoices':
+      return (
+        <CommercialVoucher
+          key={route}
+          base={base + '/' + route}
+          kind={
+            route === 'hotel-invoices'
+              ? 'hotel'
+              : route === 'incentive-invoices'
+                ? 'incentive'
+                : route === 'quotations'
+                  ? 'quotation'
+                  : 'tax-invoice'
+          }
+          id={id}
+        />
+      );
+    case 'cheque-deposit':
+    case 'cheque-payment':
+    case 'cheque-receive':
+      return (
+        <ChequeWorkspace
+          key={route}
+          kind={
+            route === 'cheque-deposit'
+              ? 'deposit'
+              : route === 'cheque-payment'
+                ? 'payment'
+                : 'receive'
+          }
+        />
+      );
+    case 'airline-review':
+      return <AirlineReview base={base} />;
+    case 'bank-review':
+      return <BankReview base={base} />;
+    case 'close-review':
+      return <CloseReview base={base} />;
+    case 'approvals':
+      return <WorkflowList base={base} approvals />;
+    case 'posted':
+      return id ? <PostedDetail base={base} id={id} /> : <Report base={base} kind="journals" />;
+    case 'ledger':
+      return <Report base={base} kind="account" />;
+    case 'general-statement':
+      return <Report base={base} kind="account" statement />;
+    case 'trial-balance':
+      return <Report base={base} kind="trial-balance" />;
+    case 'balance-sheet':
+    case 'profit-loss':
+    case 'cash-book':
+    case 'receipts-and-payments':
+      return <ManagementReports key={route} base={base} view={route} />;
+    case 'agent-statement':
+    case 'source-statement':
+      return <PartyStatement key={route} base={base} supplier={route === 'source-statement'} />;
+    case 'cash-customer':
+      return <CashCustomer base={base} />;
+    case 'settings':
+      return <WorkspaceSettings base={base} />;
+    case 'report-settings':
+      return <ReportSettings />;
+    case 'ticketing':
+      if (!id && permissions.includes('travel.ticketing.read')) return <SaleRegister base={base} />;
+      return <TicketingWorkspace base={base} id={id} />;
+    case 'ticket-dashboard':
+      return <TicketReports base={base} id={id} />;
+    case 'ticket-parties':
+      return <TicketParties base={base} />;
+    case 'user-access':
+      if (id === 'events') return <EventsPage />;
+      if (id === 'register') return <RegisterPage />;
+      if (id === 'accessibility') return <AccessibilityPage />;
+      return <Notice title="Choose a page from User Accessibility" />;
+    case 'master-entry': {
+      if (id === 'account') return <MasterAccounts />;
+      if (id === 'agent') return <TicketParties key="agents" base={base} agentsOnly />;
+      if (id === 'customer') return <TicketParties key="customers" base={base} customersOnly />;
+      if (id === 'asset') return <MasterAssetRegister />;
+      if (id === 'fiscal-year') return <MasterFiscalYear />;
+      const entry = ticketMasterKindSchema.safeParse(id);
+      if (entry.success) return <TicketMasterCatalog key={entry.data} kind={entry.data} />;
+      return <Notice title="Choose a master entry from the menu" />;
+    }
+    default:
+      return (
+        <Notice title="This accounting page is unavailable" tone="error">
+          <WorkspaceLink href={base}>Open workspace</WorkspaceLink>
+        </Notice>
+      );
+  }
+}

@@ -1,0 +1,29 @@
+.journal-daily-entry {
+  min-width: 0;
+  padding-bottom: 1.5rem;
+}
+.journal-daily-entry .panel-heading {
+  min-height: 38px;
+  padding: 6px 12px;
+}
+.journal-daily-entry :is(.commercial-header, .contra-header) {
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  align-items: start;
+}
+.journal-daily-entry
+  :is(.commercial-header, .contra-header, .contra-line-entry, .commercial-line-entry) {
+  gap: 8px 12px;
+  padding: 10px 12px;
+}
+.journal-daily-entry :is(input:not([type='checkbox']), select) {
+  min-height: 40px;
+  min-width: 0;
+}
+.journal-daily-entry :is(input, select, textarea, button, summary):focus {
+  scroll-margin-block: 85px 28px;
+}
+@media (max-width: 520px) {
+  .journal-daily-entry :is(.commercial-header, .contra-header) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

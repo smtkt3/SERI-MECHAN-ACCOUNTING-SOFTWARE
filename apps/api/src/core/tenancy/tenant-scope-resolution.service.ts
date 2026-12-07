@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { ActiveDatabaseScopeTier, VerifiedJwtIdentity } from '@erp/contracts';
 import { getCurrentCorrelationId } from '@erp/observability';
 import { randomUUID } from 'node:crypto';
@@ -52,6 +52,7 @@ function parseOptionalHeaderUuid(raw: string | undefined, headerName: string): s
  */
 @Injectable()
 export class TenantScopeResolutionService {
+  private readonly logger = new Logger(TenantScopeResolutionService.name);
   constructor(
     private readonly db: DatabaseLifecycleService,
     private readonly securityAudit: SecurityAuditWriterService,
@@ -73,10 +74,52 @@ export class TenantScopeResolutionService {
       });
     }
 
-    const lookupRes = await pool.query<{ payload: unknown }>(
-      `SELECT platform.resolve_user_memberships($1, $2) AS payload`,
-      [verifiedJwt.provider, verifiedJwt.authUserId],
-    );
+    const lookupRes = await pool
+      .query<{ payload: unknown }>(`SELECT platform.resolve_user_memberships($1, $2) AS payload`, [
+        verifiedJwt.provider,
+        verifiedJwt.authUserId,
+      ])
+      .catch((error: unknown) => {
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        // pg-pool rejects a queued checkout with a plain Error and no SQLSTATE.
+        const checkoutTimeout =
+          error instanceof Error && error.message === 'timeout exceeded when trying to connect';
+        if (
+          !checkoutTimeout &&
+          (typeof code !== 'string' ||
+            !(
+              /^(08[A-Z0-9]{3}|57P0[123]|53300|57014)$/.test(code) ||
+              [
+                'ECONNREFUSED',
+                'ECONNRESET',
+                'ETIMEDOUT',
+                'EPIPE',
+                'ENOTFOUND',
+                'EHOSTUNREACH',
+              ].includes(code)
+            ))
+        )
+          throw error;
+        this.logger.warn(
+          {
+            event: 'identity.lookup.unavailable',
+            status: 503,
+            code: 'DATABASE_UNAVAILABLE',
+            databaseCode: checkoutTimeout ? undefined : code,
+            stage: checkoutTimeout ? 'pool.checkout' : 'membership.query',
+            poolWaiting: pool.waitingCount,
+            correlationId,
+            pid: process.pid,
+          },
+          'Membership lookup unavailable',
+        );
+        throw new DomainRuleViolationError({
+          statusCode: 503,
+          code: 'DATABASE_UNAVAILABLE',
+          slug: 'database-unavailable',
+          message: 'Authoritative identity database is unavailable.',
+        });
+      });
 
     const rawPayload = lookupRes.rows[0]?.payload;
     if (rawPayload === null || rawPayload === undefined) {

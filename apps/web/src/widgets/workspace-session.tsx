@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { session } from '@/shared/api';
+import { isEndingWorkspaceSession } from '@/shared/end-workspace-session';
 
 interface SessionState {
   generation: string;
@@ -51,6 +52,7 @@ function ActiveSession({
   useEffect(() => {
     const run = new AbortController();
     function leave() {
+      if (isEndingWorkspaceSession()) return;
       setActive(false);
       void query.cancelQueries();
       query.clear();
@@ -59,7 +61,7 @@ function ActiveSession({
       );
     }
     const check = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (isEndingWorkspaceSession() || document.visibilityState === 'hidden') return;
       void session<{ generation: string }>(generation, undefined, run.signal)
         .then((value) => {
           if (value.generation !== generation) leave();

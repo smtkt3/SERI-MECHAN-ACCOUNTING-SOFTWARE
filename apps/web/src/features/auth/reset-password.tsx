@@ -1,0 +1,85 @@
+'use client';
+import { useEffect, useState, type SubmitEvent } from 'react';
+import { Button } from '@erp/ui/button';
+import { Failure, Notice } from '@/shared/ui';
+import { session } from '@/shared/api';
+
+export function ResetPassword() {
+  const [proof, setProof] = useState<{ tokenHash: string } | { accessToken: string }>();
+  const [busy, setBusy] = useState(false),
+    [done, setDone] = useState(false),
+    [error, setError] = useState<unknown>(),
+    [message, setMessage] = useState('');
+  useEffect(() => {
+    const url = new URL(window.location.href),
+      hash = new URLSearchParams(url.hash.slice(1));
+    const params = hash.has('type') ? hash : url.searchParams;
+    const tokenHash = params.get('token_hash'),
+      accessToken = params.get('access_token');
+    if (params.get('type') === 'recovery') {
+      if (tokenHash) setProof({ tokenHash });
+      else if (accessToken) setProof({ accessToken });
+    }
+    window.history.replaceState(null, '', url.pathname);
+  }, []);
+  async function change(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!proof || busy) return;
+    const form = event.currentTarget,
+      values = new FormData(form),
+      password = values.get('password');
+    if (typeof password !== 'string' || password !== values.get('confirm')) {
+      setMessage('The passwords must match.');
+      return;
+    }
+    setMessage('');
+    setError(undefined);
+    setBusy(true);
+    try {
+      await session('', { action: 'recover', ...proof, password });
+      form.reset();
+      setProof(undefined);
+      setDone(true);
+    } catch (issue) {
+      setError(issue);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="sign-in">
+      <form className="signin-form panel" onSubmit={(event) => void change(event)}>
+        <h1>Reset password</h1>
+        {done ? (
+          <Notice title="Password updated. Sign in with your new password." />
+        ) : proof ? (
+          <>
+            <label>
+              New password
+              <input
+                type="password"
+                name="password"
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
+                required
+              />
+            </label>
+            <label>
+              Confirm new password
+              <input type="password" name="confirm" autoComplete="new-password" required />
+            </label>
+            {message && <p role="alert">{message}</p>}
+            {error !== undefined && error !== null && <Failure error={error} />}
+            <Button type="submit" disabled={busy}>
+              {busy ? 'Updating…' : 'Update password'}
+            </Button>
+          </>
+        ) : (
+          <p>Open the recovery link from your registered email to choose a new password.</p>
+        )}
+        <a href="/sign-in">Sign in</a>
+      </form>
+    </main>
+  );
+}

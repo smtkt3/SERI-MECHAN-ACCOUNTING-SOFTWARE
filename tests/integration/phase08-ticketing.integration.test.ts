@@ -1,15 +1,33 @@
-import { spawn, execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { addFinancialDecimals, compareDecimals, parseFinancialDecimal } from '@erp/financial-math';
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import { captureRequest, captureCheckpoint, capturePlans, runCapacity } from './debug09-capacity';
+import type * as BspWorkerModule from '../../apps/worker/src/bsp-worker.service';
+import type * as ExceptionWorkerModule from '../../apps/worker/src/exception-scan-worker.service';
+import type { BspFeed, BspDetail, BspOverview, BspReviewResult } from '@erp/contracts';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import type {
+  ExceptionDetail,
+  ExceptionExport,
+  ExceptionPage,
+  ExceptionScanResult,
+  IurPage,
+  SabreDetail,
+  SabreEnsQueue,
+  SabreIndex,
   TicketDashboard,
   TicketDetail,
   TicketLookups,
   TicketReceiptDraft,
   TicketSaleDraft,
+  SupplierPaymentDraft,
+  SupplierCorrectionDraft,
+  SupplierPayableItem,
   TicketStatement,
 } from '@erp/contracts';
 
@@ -22,6 +40,7 @@ interface Fixture {
   container: string;
 }
 interface ResponseBody {
+  correlation?: string;
   status: number;
   data: unknown;
 }
@@ -30,6 +49,8 @@ interface Result {
   journalId?: string;
   replayed?: boolean;
 }
+// The owned fixture includes cold child imports, container readiness and a bounded Prisma replay.
+const fixtureSetupTimeoutMs = process.env.ERP_TEST_FINANCE_RULE === '1' ? 300_000 : 180_000;
 const prefix = 'travel/ticketing';
 const year = new Intl.DateTimeFormat('en-MY', {
   year: 'numeric',
@@ -52,14 +73,37 @@ async function json(
   body?: object,
   headers: Record<string, string> = {},
 ): Promise<ResponseBody> {
+  const inboxFixture = process.env.ERP_TEST_EXCEPTIONS === '1';
   const response = await fetch(base + path, {
     method,
-    headers: { ...headers, ...(body && { 'content-type': 'application/json' }) },
+    headers: {
+      ...headers,
+      ...(body && { 'content-type': 'application/json' }),
+      ...(inboxFixture && { connection: 'close' }),
+    },
     body: body && JSON.stringify(body),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(inboxFixture ? 30000 : 15000),
   });
-  const data: unknown = await response.json();
-  return { status: response.status, data };
+  const payload = await response.text();
+  let data: unknown = null;
+  if (payload || (response.status !== 202 && response.status !== 204)) {
+    try {
+      data = JSON.parse(payload) as unknown;
+    } catch (error) {
+      const endpoint = new URL(path, base).pathname;
+      throw new Error(
+        `Expected a JSON response from ${method} ${endpoint} (${String(response.status)})`,
+        { cause: error },
+      );
+    }
+  }
+  return {
+    status: response.status,
+    data,
+    ...(process.env.ERP_TEST_OPERATIONS_CAPACITY === '1' && {
+      correlation: response.headers.get('x-correlation-id') ?? undefined,
+    }),
+  };
 }
 function ok(r: ResponseBody, status = 200) {
   expect(r.status, JSON.stringify(r.data)).toBe(status);
@@ -69,43 +113,101 @@ function expectCode(response: ResponseBody, status: number, code: string) {
   expect(response.status, JSON.stringify(response.data)).toBe(status);
   expect(response.data).toMatchObject({ code });
 }
-function setupLaunch() {
+function ownedFixture(input: string): Fixture {
+  const fixture = JSON.parse(input) as Fixture;
+  if (
+    ![fixture.api, fixture.auth].every((item) => /^http:\/\/127\.0\.0\.1:\d+$/.test(item)) ||
+    !/^[a-f0-9]{64}$/.test(fixture.container) ||
+    ![fixture.tenant, fixture.company, fixture.second].every((id) => /^[a-f0-9-]{36}$/.test(id))
+  ) {
+    throw new Error('Fixture did not bind as a disposable localhost service');
+  }
+  return fixture;
+}
+
+function setupLaunch(): { child?: ChildProcess; parsed: Promise<Fixture> } {
+  const prepared = process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE;
+  if (prepared) {
+    if (process.env.ERP_TEST_EXCEPTIONS !== '1')
+      throw new Error('A prepared fixture is available only for opted-in exception acceptance');
+    return { parsed: Promise.resolve(ownedFixture(readFileSync(prepared, 'utf8'))) };
+  }
   const env = {
     ...process.env,
     ERP_TICKETING_TEST_API_ONLY: '1',
     ERP_BROWSER_CONTROL_KEY: randomBytes(32).toString('hex'),
     ERP_DEMO_PORT: '3757',
   };
+  const childStarted = performance.now();
   const child = spawn(process.execPath, [resolve('tests/browser/local-workspace.mjs')], {
     env,
     cwd: resolve('.'),
     windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
   });
+  const { stdout, stderr } = child;
+  if (!stdout || !stderr) throw Error('Missing fixture output pipes');
   const parsed = new Promise<Fixture>((done, fail) => {
     let output = '',
       errors = '';
-    child.stdout.on('data', (chunk: Buffer) => {
-      output += chunk.toString();
+    let logRemainder = '';
+    stdout.on('data', (chunk: Buffer) => {
+      if (process.env.ERP_TEST_OPERATIONS_CAPACITY === '1') {
+        const lines = (logRemainder + chunk.toString()).split(/\r?\n/);
+        logRemainder = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.startsWith('{') || !line.includes('database.transaction.failed')) continue;
+          const event = JSON.parse(line) as Record<string, unknown>;
+          const metadata = Object.fromEntries(
+            [
+              'event',
+              'correlationId',
+              'pid',
+              'elapsedMs',
+              'databaseCode',
+              'errorClass',
+              'poolTotal',
+              'poolWaiting',
+            ].map((field) => [field, event[field]]),
+          );
+          process.stdout.write('DEBUG09_DATABASE_FAILURE ' + JSON.stringify(metadata) + '\n');
+        }
+      }
+      if (process.env.ERP_TEST_RELEASE_DIAGNOSTICS === '1') {
+        for (const line of chunk.toString().split(/\r?\n/)) {
+          if (line.startsWith('RELEASE_FIXTURE ') && line.endsWith('}')) {
+            process.stdout.write(
+              line.slice(0, -1) +
+                ',"parentElapsedMs":' +
+                String(Math.round(performance.now() - childStarted)) +
+                '}\n',
+            );
+          } else if (line.startsWith('{"event":"disposable-postgres-relay-closed"')) {
+            process.stdout.write(line + '\n');
+          }
+        }
+      }
+      output = (output + chunk.toString()).slice(-8192);
       const result = /Ticketing API fixture (\{[^\r\n]+\})/.exec(output);
       if (!result?.[1]) return;
-      const fixture = JSON.parse(result[1]) as Fixture;
-      if (
-        ![fixture.api, fixture.auth].every((item) => /^http:\/\/127\.0\.0\.1:\d+$/.test(item)) ||
-        !/^[a-f0-9]{64}$/.test(fixture.container)
-      ) {
-        fail(new Error('Fixture did not bind as a disposable localhost service'));
-        return;
+      try {
+        done(ownedFixture(result[1]));
+      } catch (error) {
+        fail(
+          error instanceof Error
+            ? error
+            : new Error('Invalid prepared fixture metadata', { cause: error }),
+        );
       }
-      done(fixture);
     });
-    child.stderr.on('data', (chunk: Buffer) => {
-      errors += chunk.toString();
+    stderr.on('data', (chunk: Buffer) => {
+      errors = (errors + chunk.toString()).slice(-8192);
     });
     child.once('error', fail);
-    child.once('exit', (code) => {
+    child.once('close', (code) => {
       fail(
         new Error(
-          'Disposable ticketing fixture stopped ' + String(code) + ' ' + errors.slice(-1800),
+          'Disposable ticketing fixture stopped ' + String(code) + ' ' + errors.slice(-5500),
         ),
       );
     });
@@ -114,9 +216,10 @@ function setupLaunch() {
 }
 
 describe('Phase 08 ticket sources and open-item controls', () => {
-  let child: ChildProcessWithoutNullStreams | undefined;
+  let child: ChildProcess | undefined;
   let fixture: Fixture;
   let maker: Request, checker: Request, reader: Request, other: Request;
+  let issuingBranch: string | undefined;
   let customer: string, supplier: string, bank: string, cash: string, direct: string;
   async function session(who: string, aal = true): Promise<Request> {
     let credentials = ok(
@@ -148,24 +251,62 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         ),
       ) as typeof credentials;
     }
-    return (route, method, payload, company = fixture.company) =>
-      json(fixture.api, '/api/v1/' + route, method, payload, {
-        authorization: 'Bearer ' + credentials.access_token,
-        'x-tenant-id': fixture.tenant,
-        'x-company-id': company,
-      });
+    return async (route, method = 'GET', payload, company = fixture.company) => {
+      const start = performance.now();
+      try {
+        const reply = await json(fixture.api, '/api/v1/' + route, method, payload, {
+          authorization: 'Bearer ' + credentials.access_token,
+          'x-tenant-id': fixture.tenant,
+          'x-company-id': company,
+        });
+        captureRequest(
+          who,
+          company,
+          route,
+          method,
+          payload,
+          start,
+          reply.status,
+          reply.data,
+          reply.correlation,
+        );
+        return reply;
+      } catch (error) {
+        captureRequest(who, company, route, method, payload, start, 0, {
+          code: error instanceof Error ? error.name : 'TRANSPORT',
+        });
+        throw error;
+      }
+    };
   }
-  beforeAll(async () => {
+  async function startFixture() {
+    const started = performance.now();
+    const stage = (name: string) => {
+      if (process.env.ERP_TEST_RELEASE_DIAGNOSTICS === '1')
+        process.stdout.write(
+          'RELEASE_FIXTURE ' +
+            JSON.stringify({
+              fixture: 'phase08',
+              stage: name,
+              elapsedMs: Math.round(performance.now() - started),
+            }) +
+            '\n',
+        );
+    };
+    stage('start owned ticketing fixture');
     const launched = setupLaunch();
     child = launched.child;
     fixture = await launched.parsed;
+    stage('local auth and restricted API available');
     [maker, checker, reader, other] = await Promise.all([
       session('preparer'),
       session('checker'),
       session('reader', false),
       session('executor'),
     ]);
+    stage('verified sessions available');
     const found = ok(await maker(prefix + '/lookups')) as TicketLookups;
+    issuingBranch = found.branches?.[0]?.id;
     const agent = found.customers.find((p) => p.kind === 'agent'),
       person = found.customers.find((p) => p.kind === 'direct');
     const vendor = found.suppliers[0],
@@ -180,14 +321,17 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       cashAccount.id,
       person.id,
     ];
-  });
-  afterAll(async () => {
+    stage('required account and party mappings available');
+  }
+  async function stopFixture() {
     if (child?.exitCode === null) {
       const exited = once(child, 'exit');
-      child.kill();
+      child.send('stop-owned-fixture');
       await exited;
     }
-  });
+  }
+  beforeAll(startFixture, fixtureSetupTimeoutMs);
+  afterAll(stopFixture);
 
   function sql(command: string, role = 'postgres') {
     return execFileSync(
@@ -223,6 +367,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
   ): TicketSaleDraft {
     return {
       kind: 'sale',
+      ...(issuingBranch && { branchId: issuingBranch }),
       settlement: 'supplier_credit',
       customerId,
       supplierId,
@@ -262,11 +407,22 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       businessDate: day,
       customerId: billed,
       backdateReason,
-      payments: [{ method: 'bank', accountId: bank, currency: 'MYR', amount, valueDate: day }],
+      payments: [
+        {
+          method: 'bank',
+          accountId: bank,
+          currency: 'MYR',
+          amount,
+          valueDate: day,
+          reference: 'SYNTHETIC-BANK-01',
+        },
+      ],
       allocations: items,
     };
   }
-  async function prepare(draft: TicketSaleDraft | TicketReceiptDraft) {
+  async function prepare(
+    draft: TicketSaleDraft | TicketReceiptDraft | SupplierPaymentDraft | SupplierCorrectionDraft,
+  ) {
     return ok(await maker(prefix + '/documents', 'POST', { ...op(), draft }), 201) as Result;
   }
   async function authorise(id: string) {
@@ -294,7 +450,9 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       }),
     );
   }
-  async function post(draft: TicketSaleDraft | TicketReceiptDraft) {
+  async function post(
+    draft: TicketSaleDraft | TicketReceiptDraft | SupplierPaymentDraft | SupplierCorrectionDraft,
+  ) {
     const { id } = await prepare(draft);
     await authorise(id);
     return ok(
@@ -310,7 +468,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
   }
   function accountingCounts() {
     return sql(
-      'SELECT jsonb_build_array((SELECT count(*) FROM accounting.journal_entries),(SELECT sum(last_value) FROM accounting.document_number_counters),(SELECT count(*) FROM finance.ticket_open_items),(SELECT count(*) FROM finance.ticket_receipt_allocations),(SELECT count(*) FROM finance.ticket_receipt_payments),(SELECT count(*) FROM audit.ticketing_events),(SELECT count(*) FROM audit.financial_posting_events),(SELECT count(*) FROM integration.outbox_events),(SELECT count(*) FROM travel.issued_ticket_occurrences));',
+      'SELECT jsonb_build_array((SELECT count(*) FROM accounting.journal_entries),(SELECT sum(last_value) FROM accounting.document_number_counters),(SELECT count(*) FROM finance.ticket_open_items),(SELECT count(*) FROM finance.ticket_receipt_allocations),(SELECT count(*) FROM finance.ticket_receipt_payments),(SELECT count(*) FROM audit.ticketing_events),(SELECT count(*) FROM audit.financial_posting_events),(SELECT count(*) FROM integration.outbox_events),(SELECT count(*) FROM travel.issued_ticket_occurrences),(SELECT count(*) FROM finance.ticket_supplier_allocations),(SELECT count(*) FROM finance.ticket_supplier_corrections),(SELECT string_agg(version::text, chr(44) ORDER BY company_id) FROM finance.ticketing_report_versions),(SELECT string_agg(version::text, chr(44) ORDER BY company_id) FROM accounting.company_ledger_versions));',
     );
   }
   async function postAfterForcedRollback(
@@ -340,6 +498,1924 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     }
     return ok(await maker(document(id) + '/post', 'POST', input)) as Result;
   }
+
+  it.skipIf(process.env.ERP_TEST_BSP_EVIDENCE !== '1')(
+    'receives owned BSP evidence across restart and revision without financial mutation',
+    async () => {
+      const req = createRequire(resolve('package.json'));
+      const fixtureModule = req('./tests/browser/bsp-fixture.mjs') as {
+        ownedSftp: () => Promise<{
+          feed: BspFeed;
+          credentials: { username: string; password: string };
+          put: (name: string, bytes: Buffer, complete?: boolean) => void;
+          fault: (value: string) => void;
+          close: () => Promise<void>;
+        }>;
+      };
+      const server = await fixtureModule.ownedSftp(),
+        feed = server.feed;
+      const { BspWorkerService } = req(
+        './apps/worker/dist/bsp-worker.service.js',
+      ) as typeof BspWorkerModule;
+      const service = () =>
+        new BspWorkerService({ WORKER_MODE: 'active', NODE_ENV: 'test' } as ConstructorParameters<
+          typeof BspWorkerService
+        >[0]);
+      const admin = await session('developer'),
+        worker = await session('bsp-receiver', false);
+      const path = 'integrations/bsp',
+        get = async () => ok(await maker(path)) as BspOverview;
+      const ticket = '0010000040901',
+        sold = await post(sale(ticket, date('10'), customer, supplier, '1200', '1000'));
+      if (!sold.journalId) throw Error('Posted sale missing journal');
+      const journalId = sold.journalId;
+      const tables = [
+        'accounting.journal_entries',
+        'accounting.journal_lines',
+        'accounting.document_number_counters',
+        'accounting.company_ledger_versions',
+        'finance.ticket_open_items',
+        'finance.ticket_receipt_allocations',
+        'finance.ticket_supplier_allocations',
+        'integration.outbox_events',
+      ];
+      const witness = () =>
+        sql(
+          'SELECT jsonb_build_array(' +
+            tables
+              .map(
+                (table) =>
+                  "(SELECT md5(coalesce(string_agg(to_jsonb(r)::text,chr(10) ORDER BY to_jsonb(r)::text),'')) FROM " +
+                  table +
+                  ' r)',
+              )
+              .join(',') +
+            ');',
+        );
+      const payable = () =>
+        sql(
+          "SELECT amount::text FROM finance.ticket_open_items WHERE kind='payable' AND document_id='" +
+            sold.id +
+            "'",
+        );
+      const ap = () =>
+        sql(
+          "SELECT sum(l.base_credit-l.base_debit)::text FROM accounting.journal_lines l JOIN finance.ticket_open_items i ON i.control_account_id=l.account_id AND i.company_id=l.company_id WHERE l.journal_id='" +
+            journalId +
+            "' AND i.document_id='" +
+            sold.id +
+            "' AND i.kind='payable'",
+        );
+      const before = witness();
+      expect(payable()).toBe('1000.0000');
+      expect(ap()).toBe('1000.0000');
+      if (process.env.ERP_TEST_BSP_UPGRADE === '1') {
+        expect(sql('SELECT count(*) FROM public._prisma_migrations')).toBe('38');
+        if (!child?.connected) throw Error('Missing owned upgrade fixture');
+        const reply = once(child, 'message');
+        child.send('deploy-current-migrations');
+        expect((await reply)[0]).toEqual({ upgraded: true });
+        expect(sql('SELECT count(*) FROM public._prisma_migrations')).toBe('41');
+        expect(witness()).toBe(before);
+      }
+      const row = {
+        event: 'SALE-001',
+        ticket,
+        issuer: '001',
+        kind: 'sale',
+        coupon: 'ALL',
+        document: sold.id,
+        date: date('10'),
+        currency: 'MYR',
+        amount: '1000.0000',
+      };
+      const initial = {
+        format: 'synthetic-v1',
+        publisher: feed.publisher,
+        feed: feed.feed,
+        agency: feed.agency,
+        cycle: 'JAN',
+        document: 'STMT-001',
+        periodFrom: date('01'),
+        periodTo: date('31'),
+        revision: 1,
+        count: 1,
+        rows: [row],
+        totals: { MYR: row.amount },
+      };
+      const original = Buffer.from(JSON.stringify(initial));
+      const env = {
+        BSP_RELAY: JSON.stringify({
+          apiOrigin: fixture.api,
+          authOrigin: fixture.auth,
+          publishableKey: 'fixture-local-publishable',
+          email: 'bsp-receiver@workspace.example.invalid',
+          password: (req('./tests/browser/auth-fixture.mjs') as { password: string }).password,
+          tenantId: fixture.tenant,
+          companyId: fixture.company,
+        }),
+        BSP_DESTINATION: JSON.stringify({
+          ...feed,
+          tenantId: fixture.tenant,
+          companyId: fixture.company,
+        }),
+        BSP_SYNTHETIC_COMPANY: fixture.company,
+        [feed.secretRef]: JSON.stringify(server.credentials),
+      };
+      Object.assign(process.env, env);
+      let receivers = [service()];
+      async function until<T>(check: () => Promise<T | undefined>) {
+        for (let i = 0; i < 120; i++) {
+          const value = await check();
+          if (value) return value;
+          await new Promise((done) => setTimeout(done, 160));
+        }
+        throw Error(
+          'Expected BSP state missing: ' +
+            JSON.stringify((await get()).attempts.map((a) => a.status).slice(0, 10)),
+        );
+      }
+      const retry = async () => ok(await maker(path + '/retry', 'POST', {}), 201);
+      const find = (number: number) =>
+        until(async () =>
+          (await get()).revisions.find((r) => r.number === number && r.document === 'STMT-001'),
+        );
+      const upload = (bytes: Buffer, name = 'manual.bsp') =>
+        maker(path + '/manual', 'POST', { version: 1, name, bytes: bytes.toString('base64') });
+      try {
+        if (process.env.ERP_TEST_BSP_RECEIVER_UPGRADE === '1') {
+          await post(receipt([{ itemId: sold.id, amount: '50' }], '50', date('14')));
+          const item = await payableFor(sold.id);
+          const prepared = await prepare(
+            supplierPayment([{ itemId: item, amount: '60' }], '60', date('15')),
+          );
+          await authorise(prepared.id);
+          ok(await maker(document(prepared.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }));
+          const { verifyReceiverUpgrade } = await import('./bsp-receiver-upgrade.js');
+          await verifyReceiverUpgrade(
+            sql,
+            feed,
+            fixture.tenant,
+            fixture.company,
+            async () => {
+              if (!child?.connected) throw Error('Missing owned upgrade fixture');
+              const reply = once(child, 'message');
+              child.send('deploy-current-migrations');
+              expect((await reply)[0]).toEqual({ upgraded: true });
+            },
+            async () => {
+              const { runReceiverProcess } = await import('./bsp-receiver-durability.js');
+              await runReceiverProcess();
+            },
+          );
+          return;
+        }
+        expect(
+          (await worker(path + '/settings', 'PATCH', { version: 0, config: feed })).status,
+        ).toBe(403);
+        expect((await maker(path + '/worker/control')).status).toBe(403);
+        ok(await admin(path + '/settings', 'PATCH', { version: 0, config: feed }));
+        expect(
+          (await admin(path + '/settings', 'PATCH', { version: 0, config: feed })).status,
+        ).toBe(409);
+
+        if (
+          process.env.ERP_TEST_BSP_TRANSPORT === '1' ||
+          process.env.ERP_TEST_BSP_DURABILITY === '1'
+        ) {
+          const { verifyBspReceiver } = await import('./bsp-receiver-durability.js');
+          await verifyBspReceiver({
+            sql,
+            feed,
+            original,
+            server,
+            get,
+            admin,
+            worker,
+            retry,
+            witness,
+          });
+          return;
+        }
+        const legacyMode = process.env.ERP_TEST_BSP_UPGRADE === '39';
+        if (legacyMode) {
+          expect(sql('SELECT count(*) FROM public._prisma_migrations')).toBe('39');
+          const legacy = {
+            ...initial,
+            document: 'LEGACY-CONTROLS',
+            rows: [{ ...row, event: 'LEGACY-EVENT' }],
+            count: 2,
+          };
+          const bytes = Buffer.from(JSON.stringify(legacy));
+          const receipt = ok(await upload(bytes, 'legacy.bsp'), 201) as {
+            digest: string;
+            attempt: string;
+          };
+          const rid = randomUUID(),
+            did = randomUUID(),
+            oldActor = randomUUID();
+          const scope = "'" + fixture.tenant + "','" + fixture.company + "'";
+          sql(
+            "INSERT INTO integration.bsp_revisions(id,tenant_id,company_id,cycle,document,number,canonical,raw_digest,statement,preparer,at) VALUES ('" +
+              rid +
+              "'," +
+              scope +
+              ",'JAN','LEGACY-CONTROLS',1,'" +
+              receipt.digest +
+              "','" +
+              receipt.digest +
+              "',convert_from(decode('" +
+              bytes.toString('base64') +
+              "','base64'),'UTF8')::jsonb,'" +
+              oldActor +
+              "',now()); INSERT INTO integration.bsp_decisions(id,tenant_id,company_id,revision_id,snapshot,actor,decision,reason,at) VALUES ('" +
+              did +
+              "'," +
+              scope +
+              ",'" +
+              rid +
+              "','" +
+              receipt.digest +
+              "','" +
+              oldActor +
+              "','accept','Historical reason','2026-01-01T00:00:00Z')",
+          );
+          if (!child?.connected) throw Error('Missing upgrade fixture');
+          const reply = once(child, 'message');
+          child.send('deploy-current-migrations');
+          expect((await reply)[0]).toEqual({ upgraded: true });
+          const legacyDetail = ok(await checker(path + '/revisions/' + rid)) as BspDetail;
+          expect(legacyDetail.validation).toBe('control-total');
+          expect(legacyDetail.decisions).toMatchObject([
+            {
+              id: did,
+              actor: oldActor,
+              reason: 'Historical reason',
+              decision: 'accept',
+              commandId: null,
+              at: '2026-01-01T00:00:00.000Z',
+              stale: true,
+            },
+          ]);
+          expectCode(
+            await checker(path + '/review', 'POST', {
+              commandId: randomUUID(),
+              revision: rid,
+              snapshot: legacyDetail.snapshot,
+              decision: 'accept',
+              reason: 'Review historic controls',
+            }),
+            409,
+            'BSP_INVALID_STATEMENT',
+          );
+          process.stdout.write(
+            'BSP_LEGACY ' +
+              JSON.stringify({
+                revision: rid,
+                validation: legacyDetail.validation,
+                history: legacyDetail.decisions,
+                rejection: 'BSP_INVALID_STATEMENT',
+                responseStatus: 409,
+                fixture: 'seeded on migration 39',
+              }) +
+              '\n',
+          );
+          expect(witness()).toBe(before);
+        }
+        // Archived release fixtures retain their explicitly versioned boundary.
+        const historicBsp =
+          legacyMode ||
+          process.env.ERP_TEST_BSP_UPGRADE === '1' ||
+          process.env.ERP_TEST_HANDOFF_UPGRADE === '1';
+        expect(sql('SELECT count(*) FROM public._prisma_migrations')).toBe(
+          historicBsp ? '41' : '50',
+        );
+        const dispositions: Record<string, { status: number; disposition: unknown }> = {};
+        for (const [name, invalid, reason] of [
+          ['COUNT', { count: 2 }, 'control-total'],
+          ['SUM', { totals: { MYR: '9999.0000' } }, 'control-total'],
+          ['EVENT', { rows: [row, row], count: 2, totals: { MYR: '2000.0000' } }, 'invalid-layout'],
+          ['REVERSED', { periodFrom: date('28'), periodTo: date('01') }, 'invalid-layout'],
+          ['LONG', { periodTo: '2090-02-01' }, 'invalid-layout'],
+          ['ROW-DATE', { periodFrom: date('11') }, 'invalid-layout'],
+        ] as const) {
+          const statement = { ...initial, document: name, ...invalid };
+          const receipt = ok(
+            await upload(Buffer.from(JSON.stringify(statement)), name + '.bsp'),
+            201,
+          ) as { attempt: string; digest: string };
+          const command = { ...receipt, result: { state: 'parsed', statement } };
+          const response = await worker(path + '/worker/finish', 'POST', command);
+          const disposition = ok(response, 201);
+          expect(disposition).toEqual({ status: 'quarantined', reason, revisionId: null });
+          expect(ok(await worker(path + '/worker/finish', 'POST', command), 201)).toEqual(
+            disposition,
+          );
+          expect((await get()).revisions.some((r) => r.document === name)).toBe(false);
+          dispositions[name] = { status: response.status, disposition };
+        }
+        process.stdout.write('BSP_CONTROLS ' + JSON.stringify(dispositions) + '\n');
+        server.put('statement.bsp', original);
+        for (const receiver of receivers) receiver.onModuleInit();
+        const first = await find(1);
+        const firstDetail = ok(await checker(path + '/revisions/' + first.id)) as BspDetail;
+        expect(firstDetail.matches[0]).toMatchObject({
+          outcome: 'matched',
+          book: '1000.0000',
+          difference: '0.0000',
+        });
+        ok(
+          await checker(path + '/review', 'POST', {
+            commandId: randomUUID(),
+            revision: first.id,
+            snapshot: firstDetail.snapshot,
+            decision: 'accept',
+            reason: 'Verified original cost against posted ticket',
+          }),
+          201,
+        );
+
+        const decision = {
+          commandId: randomUUID(),
+          revision: first.id,
+          snapshot: firstDetail.snapshot,
+          decision: 'flag',
+          reason: '  Reason A  ',
+        };
+        const concurrent = await Promise.all([
+          checker(path + '/review', 'POST', decision),
+          checker(path + '/review', 'POST', decision),
+        ]);
+        const receipts = concurrent.map((r) => ok(r, 201) as BspReviewResult);
+        expect(receipts.map((r) => r.outcome).sort()).toEqual(['recorded', 'replayed']);
+        expect(receipts[0]?.record).toEqual(receipts[1]?.record);
+        expect(receipts[0]?.record.reason).toBe('Reason A');
+        expectCode(
+          await checker(path + '/review', 'POST', { ...decision, reason: 'Reason B' }),
+          409,
+          'BSP_REVIEW_COMMAND_CONFLICT',
+        );
+        const later = [
+          { ...decision, commandId: randomUUID(), reason: 'Reason B' },
+          {
+            ...decision,
+            commandId: randomUUID(),
+            decision: 'accept',
+            reason: 'Reconsidered against source',
+          },
+        ];
+        for (const action of later)
+          expect(
+            (ok(await checker(path + '/review', 'POST', action), 201) as BspReviewResult).outcome,
+          ).toBe('recorded');
+        const history = (ok(await checker(path + '/revisions/' + first.id)) as BspDetail).decisions;
+        expect(history.map((d) => d.reason)).toEqual([
+          'Verified original cost against posted ticket',
+          'Reason A',
+          'Reason B',
+          'Reconsidered against source',
+        ]);
+        process.stdout.write('BSP_HISTORY ' + JSON.stringify({ receipts, history }) + '\n');
+        const claims = ['CLAIM-A', 'CLAIM-B'].map((event) => ({ ...row, event }));
+        ok(
+          await upload(
+            Buffer.from(
+              JSON.stringify({
+                ...initial,
+                document: 'TWO-CLAIMS',
+                rows: claims,
+                count: 2,
+                totals: { MYR: '2000.0000' },
+              }),
+            ),
+          ),
+          201,
+        );
+        const duplicateClaim = await until(async () =>
+          (await get()).revisions.find((r) => r.document === 'TWO-CLAIMS'),
+        );
+        const collision = ok(await checker(path + '/revisions/' + duplicateClaim.id)) as BspDetail;
+        expect(collision.matches.map((m) => m.outcome)).toEqual([
+          'source-coverage-conflict',
+          'source-coverage-conflict',
+        ]);
+
+        expect(collision.coverage).toMatchObject([
+          { events: ['CLAIM-A', 'CLAIM-B'], cost: '1000.0000', claims: { MYR: '2000.0000' } },
+        ]);
+        expectCode(
+          await checker(path + '/review', 'POST', {
+            commandId: randomUUID(),
+            revision: collision.id,
+            snapshot: collision.snapshot,
+            decision: 'accept',
+            reason: 'Inspect both claims',
+          }),
+          409,
+          'BSP_SOURCE_COVERAGE_CONFLICT',
+        );
+        expect(witness()).toBe(before);
+        process.stdout.write(
+          'BSP_COVERAGE ' +
+            JSON.stringify({
+              coverage: collision.coverage,
+              matches: collision.matches,
+              rejection: 'BSP_SOURCE_COVERAGE_CONFLICT',
+            }) +
+            '\n',
+        );
+        const downloaded = ok(await maker(path + '/revisions/' + first.id + '/raw')) as {
+          bytes: string;
+        };
+        expect(Buffer.from(downloaded.bytes, 'base64')).toEqual(original);
+        for (const suffix of ['', '/raw'])
+          expect([403, 404]).toContain(
+            (
+              await maker(
+                path + '/revisions/' + first.id + suffix,
+                'GET',
+                undefined,
+                fixture.second,
+              )
+            ).status,
+          );
+        expect(
+          (
+            await reader(path + '/manual', 'POST', {
+              version: 1,
+              name: 'x.bsp',
+              bytes: original.toString('base64'),
+            })
+          ).status,
+        ).toBe(403);
+        for (const w of receivers) w.onModuleDestroy();
+        receivers = [service(), service()];
+        // Lose the object-to-database acknowledgement on an owned loopback storage write.
+        sql(
+          "CREATE FUNCTION integration.fixture_bsp_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic crash boundary'; END $$; CREATE TRIGGER fixture_bsp_raw_crash BEFORE INSERT ON integration.bsp_raw_objects FOR EACH ROW EXECUTE FUNCTION integration.fixture_bsp_fault()",
+        );
+        const recover = Buffer.from(
+          JSON.stringify({
+            ...initial,
+            document: 'RECOVERY',
+            rows: [{ ...row, event: 'RECOVERY' }],
+          }),
+        );
+        try {
+          expect((await upload(recover, 'recovery.bsp')).status).toBeGreaterThanOrEqual(500);
+        } finally {
+          sql('DROP TRIGGER fixture_bsp_raw_crash ON integration.bsp_raw_objects');
+        }
+        expect(sql("SELECT status FROM integration.bsp_attempts WHERE name='recovery.bsp'")).toBe(
+          'storage-pending',
+        );
+        await worker(path + '/worker/work');
+        const reserved = ok(await worker(path + '/worker/work')) as {
+          attempt: string;
+          digest: string;
+          bytes: string;
+        };
+        expect(Buffer.from(reserved.bytes, 'base64')).toEqual(recover);
+        const finish = {
+          attempt: reserved.attempt,
+          digest: reserved.digest,
+          result: { state: 'parsed', statement: JSON.parse(recover.toString()) },
+        };
+        sql(
+          "CREATE TRIGGER fixture_bsp_accept_crash BEFORE UPDATE ON integration.bsp_attempts FOR EACH ROW WHEN (NEW.status='parsed') EXECUTE FUNCTION integration.fixture_bsp_fault()",
+        );
+        try {
+          expect(
+            (await worker(path + '/worker/finish', 'POST', finish)).status,
+          ).toBeGreaterThanOrEqual(500);
+          expect(
+            sql("SELECT count(*) FROM integration.bsp_revisions WHERE document='RECOVERY'"),
+          ).toBe('0');
+        } finally {
+          sql('DROP TRIGGER fixture_bsp_accept_crash ON integration.bsp_attempts');
+        }
+        ok(await worker(path + '/worker/finish', 'POST', finish), 201);
+        ok(await worker(path + '/worker/finish', 'POST', finish), 201);
+        expect(
+          sql("SELECT count(*) FROM integration.bsp_revisions WHERE document='RECOVERY'"),
+        ).toBe('1');
+        const manual = Buffer.from(JSON.stringify(initial, null, 2));
+        const replay = await Promise.all([upload(original), upload(manual, 'reformatted.bsp')]);
+        for (const r of replay) ok(r, 201);
+        for (const w of receivers) w.onModuleInit();
+        await until(
+          async () =>
+            (await get()).attempts.filter((a) => a.status === 'duplicate').length >= 2 || undefined,
+        );
+        expect((await get()).revisions.filter((r) => r.document === 'STMT-001')).toHaveLength(1);
+        expect(witness()).toBe(before);
+        const changed = {
+          ...initial,
+          revision: 2,
+          rows: [{ ...row, amount: '1050.0000' }],
+          totals: { MYR: '1050.0000' },
+        };
+        server.put('statement.bsp', Buffer.from(JSON.stringify(changed)));
+        await retry();
+        const second = await find(2);
+        const detail = ok(await checker(path + '/revisions/' + second.id)) as BspDetail;
+        expect(detail.previous).toBe(first.id);
+        expect(detail.matches[0]).toMatchObject({
+          outcome: 'amount-difference',
+          difference: '50.0000',
+        });
+        expect(
+          (ok(await checker(path + '/revisions/' + first.id)) as BspDetail).decisions[0]?.stale,
+        ).toBe(true);
+        expect(
+          (
+            await checker(path + '/review', 'POST', {
+              commandId: randomUUID(),
+              revision: first.id,
+              snapshot: firstDetail.snapshot,
+              decision: 'accept',
+              reason: 'Stale review must fail',
+            })
+          ).status,
+        ).toBe(409);
+        ok(
+          await checker(path + '/review', 'POST', {
+            commandId: randomUUID(),
+            revision: second.id,
+            snapshot: detail.snapshot,
+            decision: 'flag',
+            reason: 'Investigate MYR 50 difference',
+          }),
+          201,
+        );
+        for (const [name, input] of Object.entries({
+          unknown: {
+            ...initial,
+            document: 'UNKNOWN',
+            rows: [{ ...row, event: 'NO-SOURCE', ticket: '0010000000999' }],
+          },
+          overlap: { ...changed, document: 'OVERLAP', revision: 1 },
+          invalid: { ...initial, count: 2 },
+          mixed: { ...initial, agency: 'OTHER' },
+        }))
+          ok(await upload(Buffer.from(JSON.stringify(input)), name + '.bsp'), 201);
+        await until(async () => (await get()).revisions.find((r) => r.document === 'OVERLAP'));
+        const unknown = await until(async () =>
+          (await get()).revisions.find((r) => r.document === 'UNKNOWN'),
+        );
+        expect(
+          (ok(await checker(path + '/revisions/' + unknown.id)) as BspDetail).matches[0]?.outcome,
+        ).toBe('unmatched');
+        await until(async () => {
+          const a = (await get()).attempts;
+          return (
+            (a.some((x) => x.status === 'control-total') &&
+              a.some((x) => x.status === 'unverified-scope')) ||
+            undefined
+          );
+        });
+        expect((await get()).attempts.find((a) => a.status === 'unverified-scope')).toMatchObject({
+          name: null,
+          digest: null,
+        });
+        const rejected = ok(
+          await upload(
+            Buffer.from(
+              JSON.stringify({ ...changed, revision: 1, rows: [{ ...row, amount: '1050.0000' }] }),
+            ),
+            'conflict.bsp',
+          ),
+          201,
+        ) as { attempt: string };
+        await until(async () =>
+          (await get()).attempts.find(
+            (a) => a.id === rejected.attempt && a.status === 'conflicting-revision',
+          ),
+        );
+        for (const [name, testRow, totals, outcome] of [
+          [
+            'DATED',
+            { ...row, event: 'WRONG-DATE', date: date('11') },
+            { MYR: row.amount },
+            'date-difference',
+          ],
+          [
+            'FOREIGN',
+            { ...row, event: 'OTHER-CURRENCY', currency: 'USD' },
+            { USD: row.amount },
+            'currency-difference',
+          ],
+        ] as const) {
+          ok(
+            await upload(
+              Buffer.from(JSON.stringify({ ...initial, document: name, rows: [testRow], totals })),
+            ),
+            201,
+          );
+          const revision = await until(async () =>
+            (await get()).revisions.find((r) => r.document === name),
+          );
+          const detail = ok(await checker(path + '/revisions/' + revision.id)) as BspDetail;
+          expect(detail.matches[0]?.outcome).toBe(outcome);
+          expectCode(
+            await checker(path + '/review', 'POST', {
+              commandId: randomUUID(),
+              revision: revision.id,
+              snapshot: detail.snapshot,
+              decision: 'accept',
+              reason: 'Independently checked discrepancy',
+            }),
+            409,
+            'BSP_REVIEW_DIFFERENCES',
+          );
+        }
+        const prepared = await upload(
+          Buffer.from(
+            JSON.stringify({
+              ...initial,
+              document: 'SELF',
+              rows: [{ ...row, event: 'INDEPENDENT' }],
+            }),
+          ),
+          'self.bsp',
+        );
+        ok(prepared, 201);
+        const self = await until(async () =>
+          (await get()).revisions.find((r) => r.document === 'SELF'),
+        );
+        const own = ok(await maker(path + '/revisions/' + self.id)) as BspDetail;
+        expect(
+          (
+            await maker(path + '/review', 'POST', {
+              commandId: randomUUID(),
+              revision: self.id,
+              snapshot: own.snapshot,
+              decision: 'accept',
+              reason: 'Independent reviewer required',
+            })
+          ).status,
+        ).toBe(403);
+        expect(witness()).toBe(before);
+        expect(payable()).toBe('1000.0000');
+        expect(ap()).toBe('1000.0000');
+        process.stdout.write(
+          'BSP_WITNESS ' +
+            JSON.stringify({
+              tables,
+              before: JSON.parse(before),
+              after: JSON.parse(witness()),
+              raw: {
+                source: JSON.parse(
+                  sql(
+                    "SELECT jsonb_build_object('id',id,'journalId',journal_id,'cost',supplier_amount::text,'payableItem',payable_item_id,'currency',currency) FROM travel.ticket_documents WHERE id='" +
+                      sold.id +
+                      "'",
+                  ),
+                ),
+                items: JSON.parse(
+                  sql(
+                    "SELECT jsonb_agg(jsonb_build_object('id',id,'kind',kind,'amount',amount::text,'account',control_account_id)) FROM finance.ticket_open_items WHERE document_id='" +
+                      sold.id +
+                      "'",
+                  ),
+                ),
+                lines: JSON.parse(
+                  sql(
+                    "SELECT jsonb_agg(jsonb_build_object('id',id,'account',account_id,'debit',base_debit::text,'credit',base_credit::text)) FROM accounting.journal_lines WHERE journal_id='" +
+                      journalId +
+                      "'",
+                  ),
+                ),
+              },
+              payable: payable(),
+              journalCredit: ap(),
+              rawSha: createHash('sha256').update(original).digest('hex'),
+              initialMatch: firstDetail.matches[0],
+              correctedMatch: detail.matches[0],
+              attempts: (await get()).attempts.map((a) => a.status),
+            }) +
+            '\n',
+        );
+
+        // Exercise a change to the posted source set after the evidence-only witness above.
+        const lateTicket = '0010000040902';
+        const late = await prepare(
+          sale(lateTicket, date('10'), customer, supplier, '1200', '1000'),
+        );
+        const lateStatement = {
+          ...initial,
+          document: 'LATE-SOURCE',
+          rows: [{ ...row, document: late.id, ticket: lateTicket, event: 'LATE-SALE' }],
+        };
+        ok(await upload(Buffer.from(JSON.stringify(lateStatement)), 'late.bsp'), 201);
+        const lateRevision = await until(async () =>
+          (await get()).revisions.find((r) => r.document === 'LATE-SOURCE'),
+        );
+        const latePath = path + '/revisions/' + lateRevision.id;
+        const missing = ok(await checker(latePath)) as BspDetail;
+        expect(missing.matches[0]?.outcome).toBe('unmatched');
+        const flagged = {
+          commandId: randomUUID(),
+          revision: lateRevision.id,
+          decision: 'flag',
+          reason: 'Awaiting independently posted ticket',
+          snapshot: missing.snapshot,
+        };
+        ok(await checker(path + '/review', 'POST', flagged), 201);
+        await authorise(late.id);
+        ok(await maker(document(late.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }));
+        const afterPosting = witness();
+        const available = ok(await checker(latePath)) as BspDetail;
+        expect(available.matches[0]?.outcome).toBe('matched');
+        expect(available.snapshot).not.toBe(missing.snapshot);
+        expect(available.decisions[0]?.stale).toBe(true);
+        expect(
+          (await checker(path + '/review', 'POST', { ...flagged, commandId: randomUUID() })).status,
+        ).toBe(409);
+        ok(
+          await checker(path + '/review', 'POST', {
+            ...flagged,
+            commandId: randomUUID(),
+            decision: 'accept',
+            reason: 'Confirmed independently posted ticket',
+            snapshot: available.snapshot,
+          }),
+          201,
+        );
+        expect(witness()).toBe(afterPosting);
+        if (process.env.ERP_TEST_HANDOFF_UPGRADE === '1') {
+          expect(
+            sql('SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL'),
+          ).toBe('41');
+          const day = date('14');
+          const intended = receipt([], '50', day).payments;
+          const newSale = ok(
+            await maker(prefix + '/documents', 'POST', {
+              ...op(),
+              draft: sale('0010000040999', day),
+              collectionPlan: { payer: 'Synthetic upgrade payer', payments: intended },
+            }),
+            201,
+          ) as Result;
+          await authorise(newSale.id);
+          ok(await maker(document(newSale.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }));
+          const allocation = receipt([{ itemId: newSale.id, amount: '50' }], '50', day);
+          const collected = ok(
+            await maker(prefix + '/documents', 'POST', {
+              ...op(),
+              draft: allocation,
+              planSource: { saleId: newSale.id, revision: 1 },
+            }),
+            201,
+          ) as Result;
+          await authorise(collected.id);
+          ok(
+            await maker(document(collected.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
+          );
+          const historyTables = [
+            ...tables,
+            'travel.ticket_documents',
+            'travel.ticket_revisions',
+            'audit.ticketing_events',
+            'audit.financial_posting_events',
+            'finance.ticket_receipt_payments',
+            'integration.bsp_revisions',
+            'integration.bsp_decisions',
+          ];
+          const historical = () =>
+            Object.fromEntries(
+              historyTables.map((table) => [
+                table,
+                sql(
+                  "SELECT count(*)||'|'||md5(string_agg(to_jsonb(row)::text,chr(10) ORDER BY to_jsonb(row)::text)) FROM " +
+                    table +
+                    ' row',
+                ),
+              ]),
+            );
+          const history = historical();
+          for (const table of [
+            'integration.bsp_revisions',
+            'integration.bsp_decisions',
+            'finance.ticket_receipt_payments',
+            'finance.ticket_receipt_allocations',
+          ])
+            expect(history[table]).toMatch(/^[1-9]/);
+          if (!child?.connected) throw Error('Missing owned upgrade fixture');
+          const upgraded = once(child, 'message');
+          child.send('deploy-current-migrations');
+          expect((await upgraded)[0]).toEqual({ upgraded: true });
+          expect(
+            sql('SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL'),
+          ).toBe('42');
+          expect(historical()).toEqual(history);
+          expect(ok(await maker(document(collected.id)))).toMatchObject({
+            document: { status: 'posted' },
+            originalCollectionPlan: { payer: 'Synthetic upgrade payer' },
+          });
+          process.stdout.write(
+            'HANDOFF_UPGRADE ' +
+              JSON.stringify({
+                migrations: [41, 42],
+                history,
+                source: newSale.id,
+                collection: collected.id,
+              }) +
+              '\n',
+          );
+          return;
+        }
+        const both = {
+          ...initial,
+          document: 'TWO-TICKETS',
+          count: 2,
+          totals: { MYR: '2000.0000' },
+          rows: [
+            { ...row, event: 'TWO-FIRST' },
+            { ...row, event: 'LATE-SALE', document: late.id, ticket: lateTicket },
+          ],
+        };
+        ok(await upload(Buffer.from(JSON.stringify(both)), 'two-tickets.bsp'), 201);
+        const bothRev = await until(async () =>
+          (await get()).revisions.find((r) => r.document === 'TWO-TICKETS'),
+        );
+        const bothDetail = ok(await checker(path + '/revisions/' + bothRev.id)) as BspDetail;
+        expect(bothDetail.matches.map((m) => m.outcome)).toEqual(['matched', 'matched']);
+        expect(new Set(bothDetail.matches.map((m) => m.sourceId)).size).toBe(2);
+        ok(
+          await checker(path + '/review', 'POST', {
+            commandId: randomUUID(),
+            revision: bothRev.id,
+            snapshot: bothDetail.snapshot,
+            decision: 'accept',
+            reason: 'Two independent whole tickets',
+          }),
+          201,
+        );
+        expect(witness()).toBe(afterPosting);
+        process.stdout.write(
+          'BSP_POSTING_BRACKET ' +
+            JSON.stringify({
+              beforeNewPosting: JSON.parse(before),
+              afterNewPosting: JSON.parse(afterPosting),
+              afterReview: JSON.parse(witness()),
+              twoSources: bothDetail.matches,
+            }) +
+            '\n',
+        );
+        if (process.env.ERP_TEST_EXCEPTIONS === '1') {
+          sql(
+            "INSERT INTO platform.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM platform.roles r CROSS JOIN platform.permissions p WHERE r.code='fixture_inbox_manager' AND p.code='travel.ticketing.supervise_sales' ON CONFLICT DO NOTHING",
+          );
+          const inbox = 'operations/exceptions';
+          const scan = async () => {
+            for (let page = 0; page < 20; page++) {
+              const result = ok(
+                await admin(inbox + '/scan', 'POST', {}),
+                201,
+              ) as ExceptionScanResult;
+              expect(result.state).not.toBe('busy');
+              if (!result.more) return;
+            }
+            throw new Error('Synthetic BSP Inbox scan did not finish');
+          };
+          const list = async (category: string) =>
+            (ok(await admin(inbox + '?category=' + category + '&pageSize=100')) as ExceptionPage)
+              .items;
+          const inboxEvent = 'INBOX-CORRECTION';
+          const sourceId = createHash('sha256').update(inboxEvent).digest('hex');
+          const insight = {
+            ...initial,
+            document: 'INBOX-STATEMENT',
+            rows: [{ ...row, event: inboxEvent, amount: '1050.0000' }],
+            totals: { MYR: '1050.0000' },
+          };
+          const revision = async (number: number) =>
+            until(async () =>
+              (await get()).revisions.find(
+                (r) => r.document === insight.document && r.number === number,
+              ),
+            );
+          const caseFor = async (event: string) =>
+            (await list('reconciliations')).find(
+              (entry) => entry.sourceId === createHash('sha256').update(event).digest('hex'),
+            );
+          const details = async (id: string) =>
+            ok(await checker(path + '/revisions/' + id)) as BspDetail;
+          await scan();
+          const overlappingVariance = await caseFor(row.event);
+          // The identical billing/daily overlap and a conflicting older booking share one event key.
+          expect(overlappingVariance).toMatchObject({
+            amount: '50.0000',
+            sourceCondition: 'active',
+          });
+          expect(
+            (await list('reconciliations')).filter(
+              (item) => item.sourceId === overlappingVariance?.sourceId,
+            ),
+          ).toHaveLength(1);
+          for (const [documentName, event, outcome, title] of [
+            ['UNKNOWN', 'NO-SOURCE', 'unmatched', 'BSP sale without a comparable posted ticket'],
+            ['DATED', 'WRONG-DATE', 'date-difference', 'BSP sale date differs from booked date'],
+            [
+              'FOREIGN',
+              'OTHER-CURRENCY',
+              'currency-difference',
+              'BSP sale currency differs from booked currency',
+            ],
+          ] as const) {
+            const stored = (await get()).revisions.find(
+              (record) => record.document === documentName,
+            );
+            if (!stored) throw new Error('Missing reviewed BSP revision');
+            expect((await details(stored.id)).matches).toEqual(
+              expect.arrayContaining([expect.objectContaining({ event, outcome })]),
+            );
+            expect(await caseFor(event)).toMatchObject({ title, sourceCondition: 'active' });
+          }
+          expect((await details(first.id)).matches[0]?.outcome).toBe('matched');
+          expect(await caseFor('INDEPENDENT')).toBeUndefined();
+          const repeatedClaims = ['WHOLE-CLAIM-A', 'WHOLE-CLAIM-B'];
+          ok(
+            await upload(
+              Buffer.from(
+                JSON.stringify({
+                  ...initial,
+                  document: 'CLAIM-PARITY',
+                  rows: repeatedClaims.map((event) => ({ ...row, event })),
+                  count: 2,
+                  totals: { MYR: '2000.0000' },
+                }),
+              ),
+              'claim-parity.bsp',
+            ),
+            201,
+          );
+          const claimsRevision = await until(async () =>
+            (await get()).revisions.find((record) => record.document === 'CLAIM-PARITY'),
+          );
+          await scan();
+          expect((await details(claimsRevision.id)).matches.map((match) => match.outcome)).toEqual([
+            'source-coverage-conflict',
+            'source-coverage-conflict',
+          ]);
+          for (const event of repeatedClaims) {
+            expect(await caseFor(event)).toMatchObject({
+              title: 'BSP rows claim the same posted ticket',
+              sourceCondition: 'active',
+              amount: null,
+            });
+          }
+          // The owned occurrence table forbids duplicate company/issuer/ticket identities.
+          // Exercise ambiguity in the shared matcher with synthetic input, preserving that constraint.
+          const ambiguousBook = {
+            ticketNumber: row.ticket,
+            issuer: row.issuer,
+            documentId: row.document,
+            date: row.date,
+            currency: row.currency,
+            cost: row.amount,
+          };
+          const literal = (input: unknown) =>
+            "convert_from(decode('" +
+            Buffer.from(JSON.stringify(input)).toString('hex') +
+            "','hex'),'UTF8')::jsonb";
+          expect(
+            sql(
+              'SELECT outcome FROM integration.compare_bsp_sale_rows(' +
+                literal([row]) +
+                ',' +
+                literal([
+                  { ...ambiguousBook, id: randomUUID() },
+                  { ...ambiguousBook, id: randomUUID() },
+                ]) +
+                ')',
+            ),
+          ).toBe('ambiguous');
+          const afterBooks = witness();
+          ok(await upload(Buffer.from(JSON.stringify(insight)), 'inbox-variance.bsp'), 201);
+          const mismatchRevision = await revision(1);
+          expect((await details(mismatchRevision.id)).matches[0]).toMatchObject({
+            outcome: 'amount-difference',
+            book: '1000.0000',
+            amount: '1050.0000',
+            difference: '50.0000',
+          });
+          await scan();
+          await scan();
+          const cases = (await list('reconciliations')).filter(
+            (item) => item.sourceId === sourceId,
+          );
+          expect(cases).toHaveLength(1);
+          const entry = cases[0];
+          if (!entry) throw Error('Missing scoped BSP case');
+          expect(entry).toMatchObject({
+            amount: '50.0000',
+            currency: 'MYR',
+            sourceCondition: 'active',
+          });
+          expect(entry.sourceRevision).toContain(mismatchRevision.id);
+          expect(ok(await admin(inbox + '/' + entry.id))).toMatchObject({
+            expected: '1000.0000',
+            observed: '1050.0000',
+            difference: '50.0000',
+          });
+
+          ok(
+            await upload(
+              Buffer.from(
+                JSON.stringify({
+                  ...insight,
+                  revision: 2,
+                  rows: [{ ...row, event: inboxEvent }],
+                  totals: { MYR: row.amount },
+                }),
+              ),
+              'inbox-corrected.bsp',
+            ),
+            201,
+          );
+          const correctedRevision = await revision(2);
+          expect((await details(correctedRevision.id)).matches[0]?.outcome).toBe('matched');
+          await scan();
+          const updated = ok(await admin(inbox + '/' + entry.id)) as ExceptionDetail;
+          expect(updated).toMatchObject({ amount: '0.0000', sourceCondition: 'cleared' });
+          expect(updated.sourceRevision).toContain(correctedRevision.id);
+          expect(updated.activity.some((event) => event.action === 'source_cleared')).toBe(true);
+
+          const resolved = ok(
+            await admin(inbox + '/' + entry.id, 'PATCH', {
+              action: 'resolve',
+              expectedVersion: updated.version,
+            }),
+          ) as ExceptionDetail;
+          expect(resolved).toMatchObject({ status: 'resolved', disposition: 'verified' });
+          const regressed = { ...insight, revision: 3 };
+          ok(await upload(Buffer.from(JSON.stringify(regressed)), 'inbox-recurred.bsp'), 201);
+          const regressedRevision = await revision(3);
+          await scan();
+          const reopened = ok(await admin(inbox + '/' + entry.id)) as ExceptionDetail;
+          expect(reopened).toMatchObject({
+            status: 'open',
+            sourceCondition: 'active',
+            amount: '50.0000',
+          });
+          expect(reopened.sourceRevision).toContain(regressedRevision.id);
+          expect(reopened.activity.map((event) => event.action)).toEqual(
+            expect.arrayContaining(['source_cleared', 'source_recurred']),
+          );
+
+          ok(
+            await upload(
+              Buffer.from(
+                JSON.stringify({
+                  ...insight,
+                  revision: 4,
+                  rows: [{ ...row, event: 'REPLACEMENT-EVENT' }],
+                  totals: { MYR: row.amount },
+                }),
+              ),
+              'inbox-removed-event.bsp',
+            ),
+            201,
+          );
+          const removed = await revision(4);
+          expect((await details(removed.id)).matches.map((match) => match.event)).toEqual([
+            'REPLACEMENT-EVENT',
+          ]);
+          await scan();
+          expect(ok(await admin(inbox + '/' + entry.id))).toMatchObject({
+            id: entry.id,
+            sourceCondition: 'unavailable',
+          });
+          for (const receiver of receivers) receiver.onModuleDestroy();
+          const receiverId = sql(
+            "UPDATE integration.bsp_receiver_states SET pause_reason='retry-required', next_poll_at=NULL, lease_id=NULL, lease_until=NULL WHERE company_id='" +
+              fixture.company +
+              "' RETURNING id",
+          );
+          expect(receiverId).toMatch(/^[a-f0-9-]{36}$/);
+          await scan();
+          expect(await list('integrations')).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                sourceId: receiverId,
+                title: 'Paused BSP receiver',
+                sourceCondition: 'active',
+              }),
+              expect.objectContaining({ title: 'Quarantined BSP import' }),
+            ]),
+          );
+          const paused = (await list('integrations')).find((item) => item.sourceId === receiverId);
+          if (!paused) throw new Error('Missing persisted receiver pause case');
+          await retry();
+          await scan();
+          expect(ok(await admin(inbox + '/' + paused.id))).toMatchObject({
+            sourceCondition: 'cleared',
+          });
+          const staff = await session('operator-a', false);
+          expect(
+            (ok(await staff(inbox + '?category=integrations')) as ExceptionPage).items,
+          ).toEqual([]);
+          expect(witness()).toBe(afterBooks);
+        }
+        if (process.env.ERP_TEST_RECOVERY === '1') {
+          for (const receiver of receivers) receiver.onModuleDestroy();
+          await post(receipt([{ itemId: sold.id, amount: '50' }], '50', date('14')));
+          const item = await payableFor(sold.id);
+          const payment = await prepare(
+            supplierPayment([{ itemId: item, amount: '60' }], '60', date('15')),
+          );
+          await authorise(payment.id);
+          const operation = op();
+          ok(
+            await maker(document(payment.id) + '/post', 'POST', {
+              ...operation,
+              expectedVersion: 3,
+            }),
+          );
+          ok(
+            await maker(prefix + '/parties', 'POST', {
+              ...op(),
+              kind: 'direct',
+              code: 'RECOVERY-PROFILE',
+              expectedProfileVersion: 0,
+              name: 'Synthetic recovery example',
+              termsDays: 0,
+              creditLimit: null,
+              profile: { note: 'Synthetic recovery verification' },
+            }),
+            201,
+          );
+          if (!child?.connected) throw Error('Missing owned recovery fixture');
+          const { rehearsePrivateRecovery } = await import('./private-backup-rehearsal.js');
+          await rehearsePrivateRecovery(child, fixture, operation.operationId, payment.id);
+        }
+      } finally {
+        for (const w of receivers) w.onModuleDestroy();
+        for (const key of Object.keys(env)) Reflect.deleteProperty(process.env, key);
+        await server.close();
+      }
+    },
+    process.env.ERP_TEST_RECOVERY === '1' ? 240000 : 120000,
+  );
+
+  it.runIf(process.env.ERP_TEST_HANDOFF === '1')(
+    'hands off customer and supplier obligations with exact persisted outcomes',
+    async () => {
+      const [operator, peer, cashier, accounts, supervisor, outside] = await Promise.all([
+        session('operator-a'),
+        session('operator-b'),
+        session('cashier-c'),
+        session('accounts-d'),
+        session('supervisor'),
+        session('outside'),
+      ]);
+      const signed = async (
+        staff: Request,
+        id: string,
+        beforePost?: (request: { operationId: string; expectedVersion: number }) => Promise<void>,
+      ) => {
+        const path = document(id);
+        ok(await staff(path + '/submit', 'POST', { ...op(), expectedVersion: 1 }));
+        ok(await checker(path + '/check', 'POST', { ...op(), expectedVersion: 2 }));
+        const reviewed = ok(await checker(path)) as TicketDetail;
+        ok(
+          await checker(path + '/approve', 'POST', {
+            ...op(),
+            expectedVersion: 2,
+            digest: reviewed.document.reviewDigest,
+            executor: 'approver',
+          }),
+        );
+        const operation = { ...op(), expectedVersion: 3 };
+        if (beforePost) await beforePost(operation);
+        const posted = ok(await checker(path + '/post', 'POST', operation)) as Result;
+        const recovered = ok(await checker(prefix + '/operations/' + operation.operationId));
+        expect(recovered).toMatchObject({ outcome: 'committed', id });
+        expect(posted.journalId).toBeTruthy();
+        return posted;
+      };
+      const entries = (staff: Request, draft: unknown) =>
+        staff(prefix + '/documents', 'POST', { ...op(), draft });
+      const noDetails = (response: ResponseBody) => {
+        expectCode(response, 404, 'TICKET_NOT_FOUND');
+        expect(response.data).not.toHaveProperty('draft');
+      };
+      const day = date('20'),
+        saleDraft = sale('0000000918201', day, customer, supplier, '1200', '1000');
+      const cashLine = {
+        accountId: cash,
+        method: 'cash',
+        currency: 'MYR',
+        amount: '400',
+        valueDate: day,
+      };
+      const bankLine = {
+        accountId: bank,
+        method: 'bank',
+        currency: 'MYR',
+        amount: '300',
+        valueDate: day,
+        reference: 'HANDOFF-300',
+      };
+      const plan = { payer: 'Synthetic handoff payer', payments: [cashLine, bankLine] };
+      const created = ok(
+        await operator(prefix + '/documents', 'POST', {
+          ...op(),
+          draft: saleDraft,
+          collectionPlan: plan,
+        }),
+        201,
+      ) as Result;
+      noDetails(await peer(document(created.id)));
+      const outsideRead = await outside(document(created.id), 'GET', undefined, fixture.second);
+      noDetails(outsideRead);
+      expect(ok(await operator(document(created.id)))).toMatchObject({
+        collectionPlan: { payer: plan.payer },
+      });
+      expect(ok(await supervisor(document(created.id)))).toMatchObject({
+        document: { id: created.id },
+      });
+      const snapshots: unknown[] = [];
+      const stage = async (d: string, expected: [string, string, string, string, string]) => {
+        const day = date(d);
+        const raw = sql(
+          "SELECT concat_ws('|',coalesce(sum(l.base_debit-l.base_credit) FILTER (WHERE a.code='1011'),0)::numeric(20,4),coalesce(sum(l.base_debit-l.base_credit) FILTER (WHERE a.code='1111'),0)::numeric(20,4),coalesce(sum(l.base_debit-l.base_credit) FILTER (WHERE a.code='1211'),0)::numeric(20,4),coalesce(sum(l.base_credit-l.base_debit) FILTER (WHERE a.code='2111'),0)::numeric(20,4)) FROM accounting.journal_lines l JOIN accounting.journal_entries j ON j.id=l.journal_id JOIN accounting.accounts a ON a.id=l.account_id WHERE j.company_id='" +
+            fixture.company +
+            "' AND j.accounting_date<='" +
+            day +
+            "'",
+        );
+        expect(raw.split('|')).toEqual(expected.slice(0, 4).map((v) => v + '.0000'));
+        const dash = ok(
+          await maker(
+            prefix + '/reports/dashboard?asOf=' + day + '&from=' + date('01') + '&to=' + day,
+          ),
+        ) as TicketDashboard;
+        expect(dash.totalBalance).toBe(expected[4] + '.0000');
+        expect(dash.netAfterPayables).toBe('200.0000');
+        captureCheckpoint(sql, day, fixture.company);
+        snapshots.push({ day, raw, total: dash.totalBalance, net: dash.netAfterPayables });
+      };
+      await signed(operator, created.id);
+      await stage('20', ['0', '0', '1200', '1000', '1200']);
+      noDetails(await cashier(document(created.id)));
+      const source = prefix + '/collection-sources/' + created.id;
+      noDetails(await peer(source));
+      expect(ok(await cashier(source))).toMatchObject({
+        id: created.id,
+        canOpenSource: false,
+        plan: { payer: plan.payer },
+      });
+      const split = {
+        ...receipt([{ itemId: created.id, amount: '700' }], '700', date('21')),
+        payer: plan.payer,
+        payments: [cashLine, bankLine],
+      };
+      const convert = () =>
+        cashier(prefix + '/documents', 'POST', {
+          ...op(),
+          draft: split,
+          planSource: { saleId: created.id, revision: 1, expectedOutstanding: '1200' },
+        });
+      const first = ok(await convert(), 201) as Result;
+      ok(await cashier(document(first.id) + '/cancel', 'POST', { ...op(), expectedVersion: 1 }));
+      expect(ok(await operator(document(created.id)))).toMatchObject({
+        collectionPlan: { hasActiveVoucher: false },
+      });
+      const raced = await Promise.all([convert(), convert()]);
+      const success = raced.find((r) => r.status === 201),
+        denial = raced.find((r) => r.status !== 201);
+      if (!success || !denial)
+        throw Error('Concurrent plan conversion must have exactly one winner');
+      expectCode(denial, 409, 'TICKET_PLAN_STALE');
+      const second = success.data as Result;
+      expect(ok(await cashier(document(second.id)))).toMatchObject({
+        originalCollectionPlan: { payer: plan.payer },
+        draft: { payer: plan.payer },
+      });
+      const revoke =
+        " FROM platform.role_permissions rp USING platform.roles r,platform.permissions p WHERE rp.role_id=r.id AND rp.permission_id=p.id AND r.code='fixture_cashier_c' AND p.code='travel.ticketing.collect_company_items'";
+      sql('DELETE' + revoke);
+      noDetails(await cashier(source));
+      expectCode(
+        await cashier(document(second.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+        422,
+        'TICKET_ALLOCATION_INELIGIBLE',
+      );
+      sql(
+        "INSERT INTO platform.role_permissions SELECT r.id,p.id FROM platform.roles r,platform.permissions p WHERE r.code='fixture_cashier_c' AND p.code='travel.ticketing.collect_company_items'",
+      );
+      await signed(cashier, second.id, async (request) => {
+        const counts = accountingCounts();
+        sql('DELETE' + revoke);
+        try {
+          expectCode(
+            await checker(document(second.id) + '/post', 'POST', request),
+            422,
+            'TICKET_ALLOCATION_INELIGIBLE',
+          );
+          expect(accountingCounts()).toBe(counts);
+        } finally {
+          sql(
+            "INSERT INTO platform.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM platform.roles r,platform.permissions p WHERE r.code='fixture_cashier_c' AND p.code='travel.ticketing.collect_company_items'",
+          );
+        }
+        const scope = " WHERE company_id='" + fixture.company + "' AND account_id='" + bank + "'";
+        const originalDate = sql(
+          'SELECT effective_from FROM config.ticketing_cash_accounts' + scope,
+        );
+        sql(
+          "UPDATE config.ticketing_cash_accounts SET effective_from='" + date('22') + "'" + scope,
+        );
+        try {
+          expectCode(
+            await checker(document(second.id) + '/post', 'POST', request),
+            422,
+            'TICKET_RECEIVING_ACCOUNT_INELIGIBLE',
+          );
+          expect(accountingCounts()).toBe(counts);
+        } finally {
+          sql(
+            "UPDATE config.ticketing_cash_accounts SET effective_from='" +
+              originalDate +
+              "'" +
+              scope,
+          );
+        }
+      });
+      await stage('21', ['400', '300', '500', '1000', '1200']);
+      const later = ok(
+        await entries(cashier, receipt([{ itemId: created.id, amount: '500' }], '500', date('22'))),
+        201,
+      ) as Result;
+      await signed(cashier, later.id);
+      await stage('22', ['400', '800', '0', '1000', '1200']);
+      const equity = sql(
+        "SELECT id FROM accounting.accounts WHERE company_id='" +
+          fixture.company +
+          "' AND code='3111'",
+      );
+      const transferId = await manualJournal(equity)(date('23'), bank, cash, '200');
+      const workflow = 'accounting/journal-workflows/' + transferId;
+      const context = await other(workflow + '/approval-context');
+      expectCode(context, 404, 'JOURNAL_WORKFLOW_NOT_FOUND');
+      expect(context.data).not.toHaveProperty('review');
+      const deniedReconciliation = await other(workflow + '/reconcile', 'POST', op());
+      expectCode(deniedReconciliation, 404, 'JOURNAL_WORKFLOW_NOT_FOUND');
+      expect(deniedReconciliation.data).not.toHaveProperty('journalId');
+      await stage('23', ['200', '1000', '0', '1000', '1200']);
+      const ap = ok(
+        await accounts(prefix + '/supplier-items/' + supplier),
+      ) as SupplierPayableItem[];
+      const item = ap.find((x) => x.documentId === created.id);
+      if (!item) throw Error('Assigned supplier item missing');
+      for (const [d, amount, remaining] of [
+        ['24', '400', '600'],
+        ['25', '600', '0'],
+      ] as const) {
+        const payment = ok(
+          await entries(accounts, supplierPayment([{ itemId: item.id, amount }], amount, date(d))),
+          201,
+        ) as Result;
+        await signed(accounts, payment.id);
+        noDetails(await peer(document(payment.id)));
+        await stage(d, ['200', remaining, '0', remaining, d === '24' ? '800' : '200']);
+      }
+      const identities = sql(
+        "SELECT string_agg(d.kind||'='||u.display_name,',' ORDER BY d.id) FROM travel.ticket_documents d JOIN platform.users u ON u.id=d.prepared_by WHERE d.company_id='" +
+          fixture.company +
+          "' AND d.status='posted'",
+      );
+      expect(identities).toContain('sale=Demo operator-a');
+      expect(identities).toContain('receipt=Demo cashier-c');
+      expect(identities).toContain('supplier_payment=Demo accounts-d');
+      const evidence = sql(
+        "SELECT jsonb_agg(jsonb_build_object('source',d.id,'preparer',d.prepared_by,'checker',d.approved_by,'executor',d.executor_id,'journal',j.id,'approval',j.authorization_id,'financialAudit',(SELECT e.id FROM audit.financial_posting_events e WHERE e.journal_id=j.id LIMIT 1),'outbox',(SELECT e.id FROM integration.outbox_events e WHERE e.journal_id=j.id LIMIT 1))) FROM travel.ticket_documents d JOIN accounting.journal_entries j ON j.id=d.journal_id WHERE d.company_id='" +
+          fixture.company +
+          "'",
+      );
+      const rows = JSON.parse(evidence) as Record<string, string>[];
+      expect(rows).toHaveLength(5);
+      for (const row of rows) expect(Object.values(row).every(Boolean)).toBe(true);
+      const amounts = sql(
+        "SELECT concat_ws('|',(SELECT sum(amount) FROM finance.ticket_receipt_allocations WHERE item_id='" +
+          created.id +
+          "'),(SELECT sum(amount) FROM finance.ticket_supplier_allocations WHERE item_id='" +
+          item.id +
+          "'))",
+      );
+      expect(amounts).toBe('1200.0000|1000.0000');
+      const separate = ok(
+        await operator(prefix + '/documents', 'POST', {
+          ...op(),
+          draft: sale('0000000918202', date('26')),
+          collectionPlan: {
+            payer: 'Synthetic later payer',
+            payments: receipt([], '50', date('26')).payments,
+          },
+        }),
+        201,
+      ) as Result;
+      await signed(operator, separate.id);
+      const partial = ok(
+        await entries(cashier, receipt([{ itemId: separate.id, amount: '10' }], '10', date('26'))),
+        201,
+      ) as Result;
+      await signed(cashier, partial.id);
+      const reviewedConversion = {
+        ...op(),
+        draft: receipt([{ itemId: separate.id, amount: '50' }], '50', date('26')),
+        planSource: { saleId: separate.id, revision: 1, expectedOutstanding: '100' },
+      };
+      expectCode(
+        await cashier(prefix + '/documents', 'POST', reviewedConversion),
+        409,
+        'TICKET_PLAN_STALE',
+      );
+      const updated = {
+        ...reviewedConversion,
+        ...op(),
+        planSource: { ...reviewedConversion.planSource, expectedOutstanding: '90' },
+      };
+      const recoveredDraft = ok(
+        await cashier(prefix + '/documents', 'POST', updated),
+        201,
+      ) as Result;
+      expect(ok(await cashier(prefix + '/documents', 'POST', updated), 201)).toMatchObject({
+        id: recoveredDraft.id,
+        replayed: true,
+      });
+      sql('DELETE' + revoke);
+      try {
+        noDetails(await cashier(prefix + '/operations/' + updated.operationId));
+      } finally {
+        sql(
+          "INSERT INTO platform.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM platform.roles r,platform.permissions p WHERE r.code='fixture_cashier_c' AND p.code='travel.ticketing.collect_company_items'",
+        );
+      }
+      const foreignSale = await post(
+        sale('0000000918203', date('27'), customer, supplier, '12', '8'),
+      );
+      const payable = (
+        ok(await maker(prefix + '/supplier-items/' + supplier)) as SupplierPayableItem[]
+      ).find((x) => x.documentId === foreignSale.id);
+      if (!payable) throw Error('Missing second supplier item');
+      const originalPayment = await post(
+        supplierPayment([{ itemId: payable.id, amount: '4' }], '4', date('27')),
+      );
+      const allocation = await allocationFor(originalPayment.id);
+      const adjustment = ok(
+        await entries(
+          accounts,
+          correction(
+            originalPayment.id,
+            [{ allocationId: allocation.id, amount: '2' }],
+            date('28'),
+          ),
+        ),
+        201,
+      ) as Result;
+      await signed(accounts, adjustment.id);
+      noDetails(await peer(document(adjustment.id)));
+      process.stdout.write(
+        'HANDOFF_WITNESS ' +
+          JSON.stringify({
+            snapshots,
+            identities,
+            amounts,
+            rows,
+            cancelled: first.id,
+            replacement: second.id,
+          }) +
+          '\n',
+      );
+    },
+    120000,
+  );
+
+  it.runIf(process.env.ERP_TEST_OPERATIONS_CAPACITY === '1')(
+    'measures local mixed traffic and independently reconciles posted outcomes',
+    async () => {
+      if (
+        !child ||
+        process.env.ERP_TEST_HANDOFF !== '1' ||
+        process.env.ERP_TEST_BSP_EVIDENCE !== '1'
+      )
+        throw Error('Capacity verification requires the handoff and private evidence fixtures.');
+      const [operator, peer, cashier, accounts, supervisor, outside, admin] = await Promise.all(
+        [
+          'operator-a',
+          'operator-b',
+          'cashier-c',
+          'accounts-d',
+          'supervisor',
+          'outside',
+          'developer',
+        ].map((name) => session(name)),
+      );
+      if (!operator || !peer || !cashier || !accounts || !supervisor || !outside || !admin)
+        throw Error('Missing staff roles');
+      const from = date('01'),
+        to = date('31');
+      const range = '?from=' + from + '&to=' + to;
+      const period = range + '&asOf=' + to;
+      const read = (
+        name: string,
+        actor: Request,
+        route: string,
+        method = 'GET',
+        body?: object,
+        company = fixture.company,
+      ) => ({ name, run: async () => ok(await actor(route, method, body, company)) });
+      const fixtureActor = sql(
+        "SELECT prepared_by FROM travel.ticket_documents WHERE prepared_subject IS NOT NULL AND id IN (SELECT document_id FROM finance.ticket_open_items) AND prepared_by IN (SELECT id FROM platform.users WHERE display_name='Demo preparer') LIMIT 1",
+      );
+      if (!fixtureActor) throw Error('This capacity case follows the real staff handoff.');
+      const subject = sql(
+        "SELECT prepared_subject FROM travel.ticket_documents WHERE prepared_by='" +
+          fixtureActor +
+          "' LIMIT 1",
+      );
+      const accepted = async (
+        staff: Request,
+        reviewer: Request,
+        draft:
+          TicketSaleDraft | TicketReceiptDraft | SupplierPaymentDraft | SupplierCorrectionDraft,
+      ) => {
+        const { id } = ok(
+          await staff(prefix + '/documents', 'POST', { ...op(), draft }),
+          201,
+        ) as Result;
+        const base = document(id);
+        ok(await staff(base + '/submit', 'POST', { ...op(), expectedVersion: 1 }));
+        ok(await reviewer(base + '/check', 'POST', { ...op(), expectedVersion: 2 }));
+        const review = ok(await reviewer(base)) as TicketDetail;
+        ok(
+          await reviewer(base + '/approve', 'POST', {
+            ...op(),
+            expectedVersion: 2,
+            digest: review.document.reviewDigest,
+            executor: 'approver',
+          }),
+        );
+        const request = { ...op(), expectedVersion: 3 };
+        return {
+          id,
+          run: async () => {
+            let response: ResponseBody | undefined;
+            try {
+              response = await reviewer(base + '/post', 'POST', request);
+            } finally {
+              const outcome = await reviewer(prefix + '/operations/' + request.operationId);
+              process.stdout.write(
+                'DEBUG09_OUTCOME ' +
+                  JSON.stringify({
+                    id,
+                    kind: draft.kind,
+                    operationId: request.operationId,
+                    response: response?.status ?? 0,
+                    reconciliation: outcome.status,
+                    outcome: outcome.data,
+                  }) +
+                  '\n',
+              );
+              expect(ok(outcome)).toMatchObject({ outcome: 'committed', id });
+            }
+            return ok(response) as Result;
+          },
+        };
+      };
+      const saleFor = (index: number) =>
+        sale(String(1000000890000 + index), date('29'), customer, supplier, '50', '25');
+      const prepareWork = async (index: number) => {
+        const preparer = index % 2 === 0 ? operator : peer,
+          reviewer = index % 2 === 0 ? checker : other;
+        let draft:
+          TicketSaleDraft | TicketReceiptDraft | SupplierPaymentDraft | SupplierCorrectionDraft =
+          saleFor(index);
+        let staff = preparer;
+        if (index % 4 !== 1) {
+          const source = await accepted(preparer, reviewer, draft);
+          await source.run();
+          if (index % 4 === 2) {
+            draft = receipt([{ itemId: source.id, amount: '12' }], '12', date('30'));
+            staff = cashier;
+          } else {
+            const payable = (
+              ok(await accounts(prefix + '/supplier-items/' + supplier)) as SupplierPayableItem[]
+            ).find((x) => x.documentId === source.id);
+            if (!payable) throw Error('Independent payable source missing');
+            draft = supplierPayment([{ itemId: payable.id, amount: '10' }], '10', date('30'));
+            staff = accounts;
+            if (index % 4 === 0) {
+              const paid = await accepted(accounts, reviewer, draft);
+              await paid.run();
+              const paymentDetail = ok(await accounts(document(paid.id))) as TicketDetail;
+              const allocation = paymentDetail.correctable?.[0];
+              if (!allocation)
+                throw Error('Authorized accounts user could not see the new source allocation');
+              draft = correction(
+                paid.id,
+                [{ allocationId: allocation.id, amount: '4' }],
+                date('31'),
+              );
+            }
+          }
+        }
+        const ready = index % 2 === 0 ? await accepted(staff, reviewer, draft) : null;
+        return {
+          name: draft.kind,
+          run: async () => (ready ?? (await accepted(staff, reviewer, draft))).run(),
+        };
+      };
+      const reportingReader = await session('reader');
+      const inSecond =
+        (actor: Request): Request =>
+        (route, method, payload) =>
+          actor(route, method, payload, fixture.second);
+      const secondaryLookups = ok(await inSecond(maker)(prefix + '/lookups')) as TicketLookups;
+      const secondAgent = secondaryLookups.customers.find((p) => p.kind === 'agent'),
+        secondSupplier = secondaryLookups.suppliers[0];
+      if (!secondAgent || !secondSupplier || secondaryLookups.currency !== 'SGD')
+        throw Error('Missing independent second-company settings');
+      const secondarySource = async (index: number) => {
+        const draft = sale(
+          String(1000000990000 + index),
+          date('29'),
+          secondAgent.id,
+          secondSupplier.id,
+          '12',
+          '9',
+        );
+        draft.currency = secondaryLookups.currency;
+        const job = await accepted(inSecond(outside), inSecond(checker), draft);
+        return { name: 'second company sale', run: job.run };
+      };
+      const rows = [
+        read('dashboard', reportingReader, prefix + '/reports/dashboard' + period),
+        read('receivables', maker, prefix + '/reports/receivables' + period),
+        read('payables', maker, prefix + '/reports/payables' + period),
+        read('customer statement', maker, prefix + '/statements/' + customer + period),
+        read('supplier statement', maker, prefix + '/statements/' + supplier + period),
+        read('cash book', maker, 'accounting/ledger/management' + range + '&view=cash-book'),
+        read('account ledger', maker, 'accounting/ledger/account' + range + '&accountId=' + bank),
+        read('trial balance', maker, 'accounting/ledger/trial-balance' + range),
+        read('filtered receipt register', supervisor, prefix + '/sales-register', 'POST', {
+          from,
+          to,
+          status: 'posted',
+        }),
+        read(
+          'second company register',
+          outside,
+          prefix + '/sales-register',
+          'POST',
+          { from, to },
+          fixture.second,
+        ),
+      ];
+      await runCapacity({
+        container: fixture.container,
+        child,
+        sql,
+        reads: rows,
+        prepares: prepareWork,
+        secondCompanyPost: secondarySource,
+        populate: async () => {
+          const equity = sql(
+            "SELECT id FROM accounting.accounts WHERE company_id='" +
+              fixture.company +
+              "' AND code='3111'",
+          );
+          await manualJournal(equity)(
+            String(parseInt(year, 10) - 1) + '-12-20',
+            bank,
+            equity,
+            '300',
+          );
+          for (let i = 0; i < 20; i++) {
+            const draft = saleFor(100 + i);
+            const entry = await accepted(i % 2 ? peer : operator, checker, draft);
+            await entry.run();
+            if (i % 5 === 0) {
+              const recv = await accepted(
+                cashier,
+                checker,
+                receipt([{ itemId: entry.id, amount: '10' }], '10', date('30')),
+              );
+              await recv.run();
+              const p = (
+                ok(await accounts(prefix + '/supplier-items/' + supplier)) as SupplierPayableItem[]
+              ).find((x) => x.documentId === entry.id);
+              if (!p) throw Error('Missing historical payable');
+              await (
+                await accepted(
+                  accounts,
+                  checker,
+                  supplierPayment([{ itemId: p.id, amount: '5' }], '5', date('30')),
+                )
+              ).run();
+            }
+            if (i === 0) {
+              const req = createRequire(resolve('package.json'));
+              const bsp = req('./tests/browser/debug09-capacity-bsp.mjs') as {
+                populateCapacityBsp: (
+                  fixture: Fixture,
+                  admin: Request,
+                  maker: Request,
+                  id: string,
+                  ticket: string,
+                  from: string,
+                  to: string,
+                ) => Promise<void>;
+              };
+              const beforeBsp = accountingCounts();
+              const ticket = draft.lines[0]?.ticketNumber;
+              if (!ticket) throw Error('Missing BSP source ticket');
+              await bsp.populateCapacityBsp(fixture, admin, maker, entry.id, ticket, from, to);
+              expect(accountingCounts()).toBe(beforeBsp);
+            }
+          }
+        },
+        explain: () => {
+          capturePlans(
+            sql,
+            fixture.tenant,
+            fixture.company,
+            fixtureActor,
+            subject,
+            customer,
+            supplier,
+            from,
+            to,
+          );
+        },
+      });
+      for (const company of [fixture.company, fixture.second]) {
+        const financial = sql(`WITH balances AS (
+        SELECT coalesce(sum(base_debit-base_credit) FILTER (WHERE a.code IN ('1011','1111')),0) cash,
+               coalesce(sum(base_debit-base_credit) FILTER (WHERE a.code IN ('1211','1212')),0) ar,
+               coalesce(sum(base_credit-base_debit) FILTER (WHERE a.code='2111'),0) ap
+        FROM accounting.journal_lines l JOIN accounting.journal_entries j ON j.id=l.journal_id
+        JOIN accounting.accounts a ON a.id=l.account_id
+        WHERE j.company_id='${company}' AND j.accounting_date<='${to}')
+        SELECT json_build_object('cashBankBalance',cash::numeric(20,4)::text,'customerReceivables',ar::numeric(20,4)::text,
+          'outstandingPayables',ap::numeric(20,4)::text,'totalBalance',(cash+ar)::numeric(20,4)::text,'netAfterPayables',(cash+ar-ap)::numeric(20,4)::text) FROM balances`);
+        const expected = JSON.parse(financial) as Record<string, string>;
+        const result = ok(
+          await maker(prefix + '/reports/dashboard' + period, 'GET', undefined, company),
+        ) as TicketDashboard;
+        expect(result).toMatchObject(expected);
+        process.stdout.write(
+          'DEBUG09_END_BALANCES ' +
+            JSON.stringify({
+              company,
+              asOf: to,
+              raw: expected,
+              coverage: result.debtCoverage,
+              version: result.version,
+            }) +
+            '\n',
+        );
+      }
+    },
+    600000,
+  );
+
+  it.runIf(process.env.ERP_TEST_HANDOFF_SOURCES === '1')(
+    'hands off eligible cheque, refund and manual import sources to a scoped second clerk',
+    async () => {
+      const clerk = await session('accounts-d');
+      // The fixture's role belongs to this employee in the isolated company only.
+      const grant = (codes: string[]) => {
+        for (const code of codes) {
+          if (!/^[a-z_.]+$/.test(code)) throw Error('Invalid fixture permission code');
+          sql(
+            "INSERT INTO platform.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM platform.roles r,platform.permissions p WHERE r.code='fixture_accounts_d' AND p.code='" +
+              code +
+              "' ON CONFLICT DO NOTHING",
+          );
+        }
+      };
+      grant(['accounting.ledger.read', 'accounting.journal.create', 'travel.ticketing.draft']);
+      const account = (code: string) =>
+        sql(
+          "SELECT id FROM accounting.accounts WHERE company_id='" +
+            fixture.company +
+            "' AND code='" +
+            code +
+            "'",
+        );
+      const day = date('24');
+      const financialYearId = sql(
+        "SELECT id FROM accounting.financial_years WHERE company_id='" +
+          fixture.company +
+          "' AND '" +
+          day +
+          "' BETWEEN start_date AND end_date",
+      );
+      const route = 'finance/cheques';
+      const received = ok(
+        await maker(route, 'POST', {
+          ...op(),
+          kind: 'receive',
+          entryDate: day,
+          financialYearId,
+          chequeNumber: 'STAFF-HANDOFF',
+          chequeDate: day,
+          bankName: 'Synthetic handoff bank',
+          cashCheque: false,
+          creditAccountId: account('1211'),
+          amount: '9.60',
+          note: '',
+        }),
+        201,
+      ) as Result;
+      const filter = { kind: 'receive', search: 'STAFF-HANDOFF' };
+      expect(
+        ok(await clerk(route + '/search', 'POST', { ...filter, eligible: true })),
+      ).toMatchObject({ items: [] });
+      const deposit = {
+        ...op(),
+        kind: 'deposit',
+        entryDate: day,
+        financialYearId,
+        receivedChequeId: received.id,
+        debitAccountId: bank,
+        note: '',
+      };
+      expectCode(await clerk(route, 'POST', deposit), 404, 'CHEQUE_SOURCE');
+      grant(['finance.cheque.deposit_company']);
+      expect(ok(await clerk(route + '/search', 'POST', filter))).toMatchObject({ items: [] });
+      expect(
+        ok(await clerk(route + '/search', 'POST', { ...filter, eligible: true })),
+      ).toMatchObject({ items: [{ id: received.id }] });
+      const deposited = ok(await clerk(route, 'POST', deposit), 201) as Result;
+      expect(ok(await clerk(route, 'POST', deposit), 201)).toMatchObject({
+        id: deposited.id,
+        receivedChequeId: received.id,
+      });
+      expect(
+        ok(await clerk(route + '/search', 'POST', { ...filter, eligible: true })),
+      ).toMatchObject({ items: [] });
+
+      const manual = sale('0090000019001', day);
+      manual.pnr = 'MANUAL';
+      for (const line of manual.lines) line.issuer = '009';
+      const sold = await post(manual);
+      const refund = prefix + '/refunds';
+      const refundSource = refund + '/sources/' + sold.id;
+      const refundCommand = {
+        ...op(),
+        draft: {
+          saleId: sold.id,
+          entryDate: day,
+          tickets: [1],
+          action: 'not_applied',
+          supplier: { date: day },
+          customer: { date: day },
+        },
+      };
+      expectCode(await clerk(refundSource), 404, 'TICKET_NOT_FOUND');
+      expectCode(await clerk(refund, 'POST', refundCommand), 404, 'TICKET_NOT_FOUND');
+      grant(['travel.ticketing.refund_company_sources']);
+      expect(ok(await clerk(refundSource))).toMatchObject({ id: sold.id, pnr: 'MANUAL' });
+      const saved = ok(await clerk(refund, 'POST', refundCommand), 201) as Result;
+      expect(ok(await clerk(refund + '/' + saved.id))).toMatchObject({
+        status: 'draft',
+        draft: { saleId: sold.id },
+      });
+      expectCode(await maker(refund + '/' + saved.id), 404, 'TICKET_NOT_FOUND');
+      const sabre = prefix + '/sabre';
+      const index = ok(await clerk(sabre + '/search', 'POST', {})) as SabreIndex;
+      const connection = index.capabilities.connection;
+      if (!connection) throw Error('Missing synthetic import connection');
+      const observation = ok(
+        await clerk(sabre + '/retrieve', 'POST', {
+          connectionId: connection.id,
+          pcc: connection.pcc,
+          kind: 'booking',
+          reference: 'MANUAL',
+        }),
+      ) as Result;
+      const review = sabre + '/' + observation.id;
+      expect(ok(await clerk(review))).toMatchObject({ candidates: [] });
+      expectCode(
+        await clerk(review + '/link', 'POST', { documentId: sold.id }),
+        404,
+        'TICKET_NOT_FOUND',
+      );
+      grant(['travel.ticketing.link_company_sales']);
+      expect(ok(await clerk(review))).toMatchObject({ candidates: [{ id: sold.id, exact: true }] });
+      expect(ok(await clerk(review + '/link', 'POST', { documentId: sold.id }))).toMatchObject({
+        id: sold.id,
+      });
+      expectCode(await maker(review), 404, 'TICKET_NOT_FOUND');
+      expectCode(await clerk(document(sold.id)), 404, 'TICKET_NOT_FOUND');
+    },
+  );
 
   it('preserves exact idempotent outcomes and rolls back after source and engine writes', async () => {
     const filing = sale('0000000001001');
@@ -378,22 +2454,15 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     );
     expectCode(
       await reader(document(created.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      403,
-      'INSUFFICIENT_PERMISSIONS',
+      404,
+      'TICKET_NOT_FOUND',
     );
-    const restricted = ok(await reader(document(created.id))) as TicketDetail;
-    expect(restricted.draft.kind).toBe('sale');
-    if (restricted.draft.kind === 'sale') {
-      expect(restricted.draft.lines[0]).not.toHaveProperty('cost');
-      expect(restricted.draft.lines[0]).not.toHaveProperty('supplierTax');
-    }
-    expect(restricted.document).not.toHaveProperty('supplierAmount');
-    expect(restricted.review).toBeNull();
+    expectCode(await reader(document(created.id)), 404, 'TICKET_NOT_FOUND');
     await authorise(created.id);
     expectCode(
       await other(document(created.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
-      403,
-      'JOURNAL_EXECUTOR_INELIGIBLE',
+      404,
+      'TICKET_NOT_FOUND',
     );
     const statement = { ...op(), expectedVersion: 3 };
     expect(created.id).toMatch(/^[0-9a-f-]{36}$/);
@@ -419,6 +2488,18 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       ...completed,
       replayed: true,
     });
+    expect(accountingCounts()).toBe(after);
+    const saved = (ok(await maker(document(created.id))) as TicketDetail).document;
+    expectCode(
+      await maker(document(created.id), 'PATCH', {
+        ...op(),
+        expectedVersion: saved.version,
+        draft: { ...filing, pnr: 'EDIT01' },
+      }),
+      409,
+      'WORKFLOW_TRANSITION_INVALID',
+    );
+    expect((ok(await maker(document(created.id))) as TicketDetail).document).toEqual(saved);
     expect(accountingCounts()).toBe(after);
     const repeat = await prepare(filing);
     expectCode(
@@ -455,7 +2536,14 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     );
     first.payments = [
       { method: 'cash', accountId: cash, currency: 'MYR', amount: '20', valueDate: date('12') },
-      { method: 'bank', accountId: bank, currency: 'MYR', amount: '30', valueDate: date('12') },
+      {
+        method: 'bank',
+        accountId: bank,
+        currency: 'MYR',
+        amount: '30',
+        valueDate: date('12'),
+        reference: 'SYNTHETIC-SPLIT-01',
+      },
     ];
     const split = await prepare(first);
     await authorise(split.id);
@@ -496,27 +2584,34 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     const rejected = results.find((r) => r.status === 422);
     expect(rejected?.data).toMatchObject({ code: 'TICKET_OVERALLOCATION' });
     expect((ok(await maker(document(a.id))) as TicketDetail).saleItem?.remaining).toBe('10.0000');
-    const wrong = await prepare(receipt([{ itemId: a.id, amount: '1' }], '1', date('13'), direct));
-    expectCode(
-      await maker(document(wrong.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      422,
-      'TICKET_ALLOCATION_INELIGIBLE',
-    );
-    const excess = await prepare(receipt([{ itemId: b.id, amount: '10' }], '20'));
-    expectCode(
-      await maker(document(excess.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      422,
-      'TICKET_RECEIPT_MUST_BE_FULLY_ALLOCATED',
-    );
-    const exchange = await prepare({
-      ...receipt([{ itemId: b.id, amount: '10' }], '10'),
-      currency: 'USD',
-    });
-    expectCode(
-      await maker(document(exchange.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      422,
-      'TICKET_BASE_CURRENCY_ONLY',
-    );
+    for (const [draft, code] of [
+      [
+        receipt([{ itemId: a.id, amount: '1' }], '1', date('13'), direct),
+        'TICKET_ALLOCATION_INELIGIBLE',
+      ],
+      [receipt([{ itemId: b.id, amount: '10' }], '20'), 'TICKET_RECEIPT_MUST_BE_FULLY_ALLOCATED'],
+      [
+        { ...receipt([{ itemId: b.id, amount: '10' }], '10'), currency: 'USD' },
+        'TICKET_BASE_CURRENCY_ONLY',
+      ],
+      [
+        {
+          ...receipt([{ itemId: b.id, amount: '10' }], '10'),
+          payments: [
+            {
+              method: 'bank',
+              accountId: bank,
+              currency: 'MYR',
+              amount: '10',
+              valueDate: date('12'),
+            },
+          ],
+        },
+        'TICKET_BANK_REFERENCE',
+      ],
+    ] as const) {
+      expectCode(await maker(prefix + '/documents', 'POST', { ...op(), draft }), 422, code);
+    }
     expect(
       (
         await maker(prefix + '/documents', 'POST', {
@@ -662,20 +2757,22 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     expect(report.payables).toHaveLength(15);
     const migration = readFileSync(
       resolve(
-        'packages/database/prisma/migrations/20261130080000_phase08_ticketing_and_collections/migration.sql',
+        'packages/database/prisma/migrations/20261202040000_trade_debt_reconciliation/migration.sql',
       ),
       'utf8',
     );
     const reportSql =
-      /CREATE FUNCTION travel\.ticket_dashboard[\s\S]*?AS \$\$\s*([\s\S]*?)\s*\$\$;/.exec(
+      /CREATE OR REPLACE FUNCTION travel\.ticket_dashboard[\s\S]*?AS \$\$\s*([\s\S]*?)\s*\$\$;/.exec(
         migration,
       )?.[1];
     if (!reportSql) throw Error('Missing report query for local plan inspection');
     const params = { t: '$1', c: '$2', as_of: '$3', first_day: '$4', last_day: '$5' };
-    const prepared = reportSql.replace(
-      /\b(t|c|as_of|first_day|last_day)\b/g,
-      (parameter) => params[parameter as keyof typeof params],
-    );
+    const prepared = reportSql
+      .replaceAll('disclose_cash', 'true')
+      .replace(
+        /\b(t|c|as_of|first_day|last_day)\b/g,
+        (parameter) => params[parameter as keyof typeof params],
+      );
     const reportContext =
       "BEGIN READ ONLY; SET LOCAL ROLE erp_migrator; SET LOCAL app.current_scope_level='company'; SET LOCAL app.journal_gateway='on'; " +
       "SET LOCAL app.current_tenant_id='" +
@@ -742,6 +2839,64 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     }
     const query = '?asOf=' + date('31') + '&from=' + date('01') + '&to=' + date('31');
     const first = ok(await maker(prefix + '/reports/receivables' + query)) as TicketStatement;
+    for (const [route, kind, expectedTotal] of [
+      ['receivables', 'receivable', '1200.0000'],
+      ['payables', 'payable', '954.0000'],
+    ] as const) {
+      let next: string | null = null;
+      const rows: TicketStatement['items'] = [];
+      const versions = new Set<string>();
+      do {
+        const part = ok(
+          await maker(
+            prefix +
+              '/reports/' +
+              route +
+              query +
+              (next ? '&cursor=' + encodeURIComponent(next) : ''),
+          ),
+        ) as TicketStatement;
+        versions.add(part.version);
+        rows.push(...part.items);
+        next = part.nextCursor;
+      } while (next);
+      expect(versions.size).toBe(1);
+      expect(new Set(rows.map((r) => r.id)).size).toBe(rows.length);
+      // Independently identify positive parties from the stored documents and dated allocation tables.
+      const ids = sql(
+        "SELECT string_agg(party_id::text,',' ORDER BY party_id) FROM (SELECT i.party_id FROM finance.ticket_open_items i WHERE i.company_id='" +
+          fixture.company +
+          "' AND i.kind='" +
+          kind +
+          "' AND i.accounting_date<='" +
+          date('31') +
+          "' GROUP BY i.party_id HAVING sum(i.amount)>coalesce((SELECT sum(a.amount) FROM finance.ticket_receipt_allocations a JOIN finance.ticket_open_items o ON o.id=a.item_id WHERE o.party_id=i.party_id AND a.accounting_date<='" +
+          date('31') +
+          "'),0)+coalesce((SELECT sum(a.amount) FROM finance.ticket_supplier_allocations a JOIN finance.ticket_open_items o ON o.id=a.item_id WHERE o.party_id=i.party_id AND a.accounting_date<='" +
+          date('31') +
+          "'),0)) parties",
+      );
+      expect(rows.map((r) => r.id).sort()).toEqual(ids.split(','));
+      const total = rows
+        .reduce((v, r) => addFinancialDecimals(v, r.balance), parseFinancialDecimal('0'))
+        .toFixed(4);
+      expect(total).toBe(expectedTotal);
+      const side = report.debtCoverage[kind];
+      expect(side.ticket).toBe(total);
+      expect(
+        Object.values(side.ageing)
+          .reduce((v, n) => addFinancialDecimals(v, n), parseFinancialDecimal('0'))
+          .toFixed(4),
+      ).toBe(total);
+      for (let n = 1; n < rows.length; n++) {
+        const prev = rows[n - 1],
+          curr = rows[n];
+        if (!prev || !curr) throw Error('Missing rank row');
+        const comparison = compareDecimals(prev.balance, curr.balance);
+        expect(comparison >= 0).toBe(true);
+        if (!comparison) expect(prev.id < curr.id).toBe(true);
+      }
+    }
     if (!first.nextCursor) throw Error('Expected ranked continuation');
     expect(first.items).toHaveLength(50);
     const second = ok(
@@ -779,6 +2934,33 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       409,
       'TICKET_REPORT_STALE',
     );
+    const beforeCatalog = ok(
+      await maker(prefix + '/reports/receivables' + query),
+    ) as TicketStatement;
+    if (!beforeCatalog.nextCursor) throw Error('Expected populated debt cursor');
+    ok(
+      await checker('accounting/accounts', 'POST', {
+        code: 'VOL-AR',
+        name: 'Synthetic debtor control',
+        classification: 'asset',
+        reportingSubcategory: 'current_asset',
+        normalBalance: 'debit',
+        accountSubtype: 'corporate_receivables',
+        isPostingAccount: true,
+      }),
+      201,
+    );
+    expectCode(
+      await maker(
+        prefix +
+          '/reports/receivables' +
+          query +
+          '&cursor=' +
+          encodeURIComponent(beforeCatalog.nextCursor),
+      ),
+      409,
+      'TICKET_REPORT_STALE',
+    );
     process.stdout.write(
       'phase08-ticket-dashboard ' +
         JSON.stringify({
@@ -790,112 +2972,2988 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         }) +
         '\n',
     );
-  });
+  }, 150_000);
 
-  it('uses the direct receivable control and preserves inactive customer history', async () => {
-    const posted = await post(sale('0000098123101', date('17'), direct, supplier, '35', '30'));
-    const before = await dashboard(date('17'));
-    expect(before.receivables.some((p) => p.id === direct && p.balance === '35.0000')).toBe(true);
-    ok(await maker(prefix + '/parties/' + direct + '/disable', 'POST', op()));
-    const notEligible = await maker(prefix + '/documents', 'POST', {
-      ...op(),
-      draft: sale('0000098123102', date('18'), direct, supplier),
+  // The high-volume ranking fixture consumes its API request budget. Give ordinary desk operations a fresh company and server.
+  describe('independent daily desk fixture', () => {
+    beforeAll(async () => {
+      await stopFixture();
+      await startFixture();
+    }, fixtureSetupTimeoutMs);
+    it('uses the direct receivable control and preserves inactive customer history', async () => {
+      const posted = await post(sale('0000098123101', date('17'), direct, supplier, '35', '30'));
+      const before = await dashboard(date('17'));
+      expect(before.receivables.some((p) => p.id === direct && p.balance === '35.0000')).toBe(true);
+      ok(await maker(prefix + '/parties/' + direct + '/disable', 'POST', op()));
+      const notEligible = await maker(prefix + '/documents', 'POST', {
+        ...op(),
+        draft: sale('0000098123102', date('18'), direct, supplier),
+      });
+      expectCode(notEligible, 422, 'TICKET_CUSTOMER_INELIGIBLE');
+      const collected = await post(
+        receipt([{ itemId: posted.id, amount: '35' }], '35', date('19'), direct),
+      );
+      expect(collected.journalId).toBeTruthy();
+      const query = '?asOf=' + date('18') + '&from=' + date('01') + '&to=' + date('18');
+      const statement = ok(
+        await maker(prefix + '/statements/' + direct + query),
+      ) as TicketStatement;
+      expect(statement.party?.balance).toBe('35.0000');
+      expect(statement.entries.map((row) => row.kind)).toEqual(['receivable']);
+      const large = await prepare(
+        sale('0000098123103', date('20'), customer, supplier, '26000', '100'),
+      );
+      expectCode(
+        await maker(document(large.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+        422,
+        'TICKET_CREDIT_LIMIT_EXCEEDED',
+      );
     });
-    expectCode(notEligible, 422, 'TICKET_CUSTOMER_INELIGIBLE');
-    const collected = await post(
-      receipt([{ itemId: posted.id, amount: '35' }], '35', date('19'), direct),
-    );
-    expect(collected.journalId).toBeTruthy();
-    const query = '?asOf=' + date('18') + '&from=' + date('01') + '&to=' + date('18');
-    const statement = ok(await maker(prefix + '/statements/' + direct + query)) as TicketStatement;
-    expect(statement.party?.balance).toBe('35.0000');
-    expect(statement.entries.map((row) => row.kind)).toEqual(['receivable']);
-    const large = await prepare(
-      sale('0000098123103', date('20'), customer, supplier, '26000', '100'),
-    );
-    expectCode(
-      await maker(document(large.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      422,
-      'TICKET_CREDIT_LIMIT_EXCEEDED',
-    );
+
+    it('checks receiving eligibility and retains the paid walk-in bank snapshot', async () => {
+      const day = date('15');
+      const customer = ok(
+        await maker(prefix + '/parties', 'POST', {
+          ...op(),
+          kind: 'direct',
+          code: 'WALKIN-WC01',
+          name: 'Synthetic walk-in paid by bank',
+          termsDays: 0,
+          creditLimit: null,
+        }),
+        201,
+      ) as Result;
+      const sold = await post(sale('0000000870112', day, customer.id, supplier, '99', '40'));
+      const original = receipt([{ itemId: sold.id, amount: '99' }], '99', day, customer.id);
+      const row = original.payments[0];
+      if (!row) throw Error('Missing payment test row');
+      const accountDraft = {
+        code: '118955',
+        name: 'Synthetic scoped bank desk',
+        classification: 'asset',
+        reportingSubcategory: 'current_asset',
+        normalBalance: 'debit',
+        accountSubtype: 'bank_account',
+        isPostingAccount: true,
+      };
+      const foreignChart = ok(
+        await maker('accounting/accounts?search=9001', 'GET', undefined, fixture.second),
+      ) as { items: { id: string; code: string }[] };
+      const foreign = foreignChart.items.find((entry) => entry.code === '9001');
+      if (!foreign) throw Error('Missing second-company bank fixture');
+      const dedicated = ok(await maker('accounting/accounts', 'POST', accountDraft), 201) as {
+        id: string;
+      };
+      ok(
+        await maker(prefix + '/receiving-accounts', 'POST', {
+          ...op(),
+          accountId: dedicated.id,
+          effectiveFrom: day,
+          defaultCash: false,
+        }),
+        201,
+      );
+      row.accountId = dedicated.id;
+      expect(foreign.id).toBeTruthy();
+      const counts = accountingCounts();
+      for (const [payment, code] of [
+        [{ ...row, accountId: foreign.id }, 'TICKET_RECEIVING_ACCOUNT_INELIGIBLE'],
+        [{ ...row, accountId: cash }, 'TICKET_RECEIVING_ACCOUNT_INELIGIBLE'],
+        [{ ...row, currency: 'USD' }, 'TICKET_BASE_CURRENCY_ONLY'],
+      ] as const) {
+        expectCode(
+          await maker(prefix + '/documents', 'POST', {
+            ...op(),
+            draft: { ...original, payments: [payment] },
+          }),
+          422,
+          code,
+        );
+      }
+      expect(accountingCounts()).toBe(counts);
+      const paid = await post(original);
+      const historical = (ok(await maker(document(paid.id))) as TicketDetail).accountLabels?.[
+        dedicated.id
+      ];
+      expect(historical).toBeTruthy();
+      const chart = ok(await checker('accounting/accounts?search=118955')) as {
+        items: { id: string; version: number }[];
+      };
+      const version = chart.items.find((item) => item.id === dedicated.id)?.version;
+      expect(version).toBeDefined();
+      ok(
+        await checker('accounting/accounts/' + dedicated.id + '/deactivate', 'POST', {
+          version,
+          targetStatus: 'inactive',
+          reason: 'Synthetic receiving desk retired',
+        }),
+      );
+      expect(
+        (ok(await maker(document(paid.id))) as TicketDetail).accountLabels?.[dedicated.id],
+      ).toBe(historical);
+      const unpaid = await post(sale('0000000870113', day, customer.id, supplier, '99', '40'));
+      expectCode(
+        await maker(prefix + '/documents', 'POST', {
+          ...op(),
+          draft: { ...original, allocations: [{ itemId: unpaid.id, amount: '99' }] },
+        }),
+        422,
+        'TICKET_RECEIVING_ACCOUNT_INELIGIBLE',
+      );
+    });
+
+    it('isolates master entries, requires MFA to create, and snapshots scoped ticket references', async () => {
+      const path = prefix + '/masters';
+      const route = {
+        ...op(),
+        kind: 'route',
+        code: 'WORK-ROUTE',
+        name: 'Penang to Kuala Lumpur',
+        sector: 'PEN-KUL',
+      };
+      const ordinary = await session('preparer', false);
+      const readOnly = await session('reader', false);
+      expectCode(await ordinary(path, 'POST', route), 403, 'MFA_ASSURANCE_REQUIRED');
+      expectCode(await readOnly(path, 'POST', route), 403, 'INSUFFICIENT_PERMISSIONS');
+      const created = ok(await maker(path, 'POST', route), 201) as Result;
+      expect(ok(await maker(path, 'POST', route), 201)).toEqual({ id: created.id, replayed: true });
+      expect(ok(await maker(path + '/operations/' + route.operationId))).toEqual({
+        outcome: 'committed',
+        id: created.id,
+      });
+      expectCode(
+        await maker(path, 'POST', { ...route, name: 'Changed' }),
+        409,
+        'TICKET_OPERATION_MISMATCH',
+      );
+      expectCode(
+        await maker(path, 'POST', { ...route, ...op() }),
+        409,
+        'TICKET_MASTER_CODE_EXISTS',
+      );
+      expect(ok(await readOnly(path + '?kind=route&search=WORK-ROUTE'))).toMatchObject([
+        { id: created.id, sector: 'PEN-KUL' },
+      ]);
+      expect(ok(await maker(path + '?kind=route', 'GET', undefined, fixture.second))).toEqual([]);
+      const foreign = ok(
+        await maker(
+          path,
+          'POST',
+          {
+            ...op(),
+            kind: 'source',
+            code: 'FOREIGN',
+            name: 'Other company source',
+          },
+          fixture.second,
+        ),
+        201,
+      ) as Result;
+      const source = ok(
+        await maker(path, 'POST', {
+          ...op(),
+          kind: 'source',
+          code: 'SOURCE',
+          name: 'Scoped issuing desk',
+        }),
+        201,
+      ) as Result;
+      const draft = {
+        ...sale('0000098123456'),
+        routeId: created.id,
+        route: 'Incorrect client route',
+        sector: 'Incorrect sector',
+        sourceId: source.id,
+        purchaseSource: 'Incorrect client source',
+      };
+      expectCode(
+        await maker(prefix + '/documents', 'POST', {
+          ...op(),
+          draft: { ...draft, sourceId: foreign.id },
+        }),
+        422,
+        'TICKET_MASTER_UNAVAILABLE',
+      );
+      const saved = await prepare(draft);
+      const result = ok(await maker(document(saved.id))) as TicketDetail;
+      expect(result.draft).toMatchObject({
+        routeId: created.id,
+        route: 'Penang to Kuala Lumpur',
+        sector: 'PEN-KUL',
+        sourceId: source.id,
+        purchaseSource: 'Scoped issuing desk',
+      });
+    });
+
+    it('settles a separate walk-in sale on the issue date and rejects a generic ticket-control payment', async () => {
+      const person = ok(
+        await maker(prefix + '/parties', 'POST', {
+          ...op(),
+          kind: 'direct',
+          code: 'WALK-IN-D01',
+          name: 'Synthetic walk-in',
+          termsDays: 0,
+          creditLimit: null,
+        }),
+        201,
+      ) as Result;
+      const day = date('24');
+      const sold = await post(sale('0000000800101', day, person.id, supplier, '55', '40'));
+      const collection = receipt([{ itemId: sold.id, amount: '55' }], '55', day, person.id);
+      const paid = await post({
+        ...collection,
+        payments: [
+          { method: 'cash', accountId: cash, currency: 'MYR', amount: '55', valueDate: day },
+        ],
+      });
+      if (!sold.journalId || !paid.journalId) throw Error('Missing posted journal links');
+      const balances = sql(`SELECT jsonb_object_agg(code,amount) FROM
+      (SELECT a.code,sum(l.base_debit-l.base_credit)::text amount FROM accounting.journal_lines l
+       JOIN accounting.accounts a ON a.id=l.account_id
+       WHERE l.journal_id IN ('${sold.journalId}','${paid.journalId}') GROUP BY a.code) x`);
+      expect(JSON.parse(balances)).toEqual({
+        '1011': '55.0000',
+        '1212': '0.0000',
+        '2111': '-40.0000',
+        '4111': '-55.0000',
+        '5111': '40.0000',
+      });
+      const payable = sql(
+        `SELECT control_account_id FROM finance.ticket_open_items WHERE document_id='${sold.id}' AND kind='payable'`,
+      );
+      const before = accountingCounts();
+      const rejected = await maker('accounting/journal-workflows', 'POST', {
+        ...op(),
+        draft: {
+          voucherKind: 'payment',
+          businessDate: day,
+          accountingDate: day,
+          backdateReason,
+          description: 'Isolated generic voucher control check',
+          lines: [
+            {
+              accountId: payable,
+              classification: 'liability',
+              direction: 'debit',
+              currency: 'MYR',
+              amount: '40',
+              payee: 'Synthetic supplier',
+            },
+            {
+              accountId: bank,
+              classification: 'asset',
+              direction: 'credit',
+              currency: 'MYR',
+              amount: '40',
+            },
+          ],
+        },
+      });
+      expectCode(rejected, 422, 'PAYMENT_VOUCHER_ACCOUNT_INELIGIBLE');
+      expect(accountingCounts()).toBe(before);
+      const accounts = ok(await checker('accounting/accounts?search=1011')) as {
+        items: { id: string; version: number }[];
+      };
+      const cashAccount = accounts.items.find((account) => account.id === cash);
+      if (!cashAccount) throw Error('Expected the mapped cash account in the chart');
+      const historical = await dashboard(day);
+      const priorCash = historical.cashAccounts.find((entry) => entry.id === cash);
+      expect(priorCash).toBeDefined();
+      ok(
+        await checker('accounting/accounts/' + cash + '/deactivate', 'POST', {
+          version: cashAccount.version,
+          reason: 'Synthetic inactive bank and cash history check',
+          targetStatus: 'inactive',
+        }),
+      );
+      const after = await dashboard(day);
+      expect(after.cashAccounts.find((entry) => entry.id === cash)).toEqual({
+        ...priorCash,
+        active: false,
+      });
+      expect(after.version).not.toBe(historical.version);
+      expect(after.cashBankBalance).toEqual(historical.cashBankBalance);
+    });
   });
 
-  it('isolates master entries, requires MFA to create, and snapshots scoped ticket references', async () => {
-    const path = prefix + '/masters';
-    const route = {
-      ...op(),
-      kind: 'route',
-      code: 'WORK-ROUTE',
-      name: 'Penang to Kuala Lumpur',
-      sector: 'PEN-KUL',
+  it.skipIf(process.env.ERP_TEST_TICKETING_UPGRADE !== '1')(
+    'preserves a populated ticketing upgrade from 33 to the settings boundary at 34',
+    async () => {
+      const count = () =>
+        sql(
+          'SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL',
+        );
+      expect(count()).toBe('33');
+      const sold = await post(sale('0000000800801', date('22'), customer, supplier, '120', '100'));
+      const collected = await post(receipt([{ itemId: sold.id, amount: '70' }], '70', date('23')));
+      const tables = [
+        'travel.ticket_documents',
+        'travel.ticket_revisions',
+        'travel.issued_ticket_occurrences',
+        'accounting.journal_entries',
+        'accounting.journal_lines',
+        'accounting.posting_authorizations',
+        'finance.ticket_open_items',
+        'finance.ticket_receipt_allocations',
+        'finance.ticket_receipt_payments',
+        'accounting.document_number_counters',
+        'audit.ticketing_events',
+        'audit.financial_posting_events',
+        'integration.outbox_events',
+      ];
+      const manifest = () =>
+        sql(
+          tables
+            .map(
+              (table) => `SELECT '${table}',count(*),md5(string_agg(to_jsonb(r)::text,
+      chr(10) ORDER BY to_jsonb(r)::text)) FROM ${table} r`,
+            )
+            .join(' UNION ALL '),
+        );
+      const before = manifest();
+      for (const row of before.split(/\r?\n/)) expect(row).toMatch(/\|[1-9]\d*\|[a-f0-9]{32}$/);
+      expect(child?.connected).toBe(true);
+      if (!child) throw Error('Missing owned fixture IPC');
+      const reply = once(child, 'message');
+      child.send('deploy-current-migrations');
+      expect((await reply)[0]).toEqual({ upgraded: true });
+      const chain = readdirSync(resolve('packages/database/prisma/migrations'), {
+        withFileTypes: true,
+      })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort();
+      expect(
+        sql(
+          'SELECT migration_name FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name',
+        ).split(/\r?\n/),
+      ).toEqual(chain.slice(0, 34));
+      expect(count()).toBe('34');
+      expect(manifest()).toBe(before);
+      for (const row of [sold, collected])
+        expect((ok(await maker(document(row.id))) as TicketDetail).document.journalId).toBe(
+          row.journalId,
+        );
+      expect(await dashboard()).toMatchObject({
+        customerReceivables: '50.0000',
+        outstandingPayables: '100.0000',
+        cashBankBalance: '70.0000',
+      });
+    },
+  );
+
+  it.skipIf(process.env.ERP_TEST_SUPPLIER_UPGRADE !== '1')(
+    'upgrades the populated pre-settlement release and pays its original supplier obligation',
+    async () => {
+      const count = () =>
+        sql(
+          'SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL',
+        );
+      expect(count()).toBe('34');
+      const saleA = await post(sale('0000000882021', date('20'), direct, supplier, '160', '100'));
+      const saleB = await post(sale('0000000882022', date('20'), direct, supplier, '40', '20'));
+      await post(
+        receipt(
+          [
+            { itemId: saleA.id, amount: '80' },
+            { itemId: saleB.id, amount: '40' },
+          ],
+          '120',
+          date('21'),
+          direct,
+        ),
+      );
+      const tables = [
+        'travel.ticket_documents',
+        'travel.ticket_revisions',
+        'finance.ticket_open_items',
+        'finance.ticket_receipt_allocations',
+        'accounting.journal_entries',
+        'accounting.journal_lines',
+        'audit.financial_posting_events',
+        'integration.outbox_events',
+      ];
+      const manifest = () =>
+        tables.map((name) =>
+          sql(
+            'SELECT md5(string_agg((to_jsonb(r) - ' +
+              (name === 'travel.ticket_documents' ? "'supplier_id'" : "'__no_such_column'") +
+              ')::text,chr(10) ORDER BY r.id)) FROM ' +
+              name +
+              ' r',
+          ),
+        );
+      const before = manifest();
+      if (!child?.connected) throw Error('Missing owned fixture IPC');
+      const reply = once(child, 'message');
+      child.send('deploy-current-migrations');
+      expect((await reply)[0]).toEqual({ upgraded: true });
+      expect(count()).toBe('35');
+      expect(manifest()).toEqual(before);
+      expect(sql('SELECT count(*) FROM finance.ticket_supplier_allocations')).toBe('0');
+      expect(
+        sql(
+          "SELECT relrowsecurity AND relforcerowsecurity AND NOT has_table_privilege('erp_app_runtime',oid,'INSERT,UPDATE,DELETE') FROM pg_class WHERE oid='finance.ticket_supplier_allocations'::regclass",
+        ),
+      ).toBe('t');
+      sql(
+        "INSERT INTO platform.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM platform.roles r CROSS JOIN platform.permissions p WHERE r.is_system AND r.code='senior_accountant' AND p.code='travel.ticketing.pay' ON CONFLICT DO NOTHING",
+      );
+      const items = ok(
+        await maker(prefix + '/supplier-items/' + supplier),
+      ) as SupplierPayableItem[];
+      const item = items.find((i) => i.documentId === saleA.id);
+      if (!item) throw Error('Missing pre-upgrade obligation');
+      for (const [day, amount] of [
+        ['24', '40'],
+        ['25', '60'],
+      ] as const) {
+        const prepared = await prepare(
+          supplierPayment([{ itemId: item.id, amount }], amount, date(day)),
+        );
+        await authorise(prepared.id);
+        const request = { ...op(), expectedVersion: 3 };
+        const endpoint = document(prepared.id) + '/post';
+        const paid = ok(await maker(endpoint, 'POST', request)) as Result;
+        expect(ok(await maker(prefix + '/operations/' + request.operationId))).toMatchObject({
+          outcome: 'committed',
+          id: prepared.id,
+          journalId: paid.journalId,
+        });
+        expect(ok(await maker(endpoint, 'POST', request))).toMatchObject({
+          id: prepared.id,
+          journalId: paid.journalId,
+          replayed: true,
+        });
+        expect((ok(await maker(document(paid.id))) as TicketDetail).document.journalId).toBe(
+          paid.journalId,
+        );
+      }
+      expect((await dashboard(date('23'))).outstandingPayables).toBe('120.0000');
+      expect((await dashboard(date('24'))).outstandingPayables).toBe('80.0000');
+      expect((await dashboard(date('25'))).outstandingPayables).toBe('20.0000');
+      expect((await dashboard(date('25'))).customerReceivables).toBe('80.0000');
+    },
+  );
+
+  function supplierPayment(
+    items: { itemId: string; amount: string }[],
+    amount: string,
+    day = date('25'),
+    vendor = supplier,
+  ): SupplierPaymentDraft {
+    return {
+      kind: 'supplier_payment',
+      supplierId: vendor,
+      currency: 'MYR',
+      accountingDate: day,
+      businessDate: day,
+      backdateReason,
+      payments: [
+        {
+          accountId: bank,
+          method: 'bank',
+          amount,
+          currency: 'MYR',
+          valueDate: day,
+          reference: 'SYNTHETIC-SHARED-REFERENCE',
+        },
+      ],
+      allocations: items,
     };
-    const ordinary = await session('preparer', false);
-    const readOnly = await session('reader', false);
-    expectCode(await ordinary(path, 'POST', route), 403, 'MFA_ASSURANCE_REQUIRED');
-    expectCode(await readOnly(path, 'POST', route), 403, 'INSUFFICIENT_PERMISSIONS');
-    const created = ok(await maker(path, 'POST', route), 201) as Result;
-    expect(ok(await maker(path, 'POST', route), 201)).toEqual({ id: created.id, replayed: true });
-    expect(ok(await maker(path + '/operations/' + route.operationId))).toEqual({
+  }
+
+  describe('independent supplier payment fixture', () => {
+    beforeAll(async () => {
+      await stopFixture();
+      await startFixture();
+    }, fixtureSetupTimeoutMs);
+
+    it('settles supplier items under independent approval, exact replay, rollback and competing allocations', async () => {
+      const vendor = (
+        ok(
+          await maker(prefix + '/parties', 'POST', {
+            ...op(),
+            kind: 'supplier',
+            code: 'SETTLE-V',
+            name: 'Synthetic settlement supplier',
+            termsDays: 2,
+            creditLimit: null,
+          }),
+          201,
+        ) as Result
+      ).id;
+      const buyer = (
+        ok(
+          await maker(prefix + '/parties', 'POST', {
+            ...op(),
+            kind: 'direct',
+            code: 'SETTLE-B',
+            name: 'Synthetic settlement buyer',
+            termsDays: 0,
+            creditLimit: null,
+          }),
+          201,
+        ) as Result
+      ).id;
+      const a = await post(sale('0000000882001', date('20'), buyer, vendor, '200', '100'));
+      const b = await post(sale('0000000882002', date('20'), buyer, vendor, '200', '80'));
+      await post(
+        receipt(
+          [
+            { itemId: a.id, amount: '200' },
+            { itemId: b.id, amount: '200' },
+          ],
+          '400',
+          date('21'),
+          buyer,
+        ),
+      );
+      const path = prefix + '/supplier-items/' + vendor;
+      const items = ok(await maker(path)) as SupplierPayableItem[];
+      const x = items.find((i) => i.documentId === a.id)?.id,
+        y = items.find((i) => i.documentId === b.id)?.id;
+      if (!x || !y) throw Error('Missing supplier items');
+      const draft = supplierPayment(
+        [
+          { itemId: x, amount: '40' },
+          { itemId: y, amount: '30' },
+        ],
+        '70',
+        date('25'),
+        vendor,
+      );
+      const created = await prepare(draft);
+      await authorise(created.id);
+      const input = { ...op(), expectedVersion: 3 };
+      const noMfa = await session('preparer', false);
+      expect((await noMfa(document(created.id) + '/post', 'POST', input)).status).toBe(403);
+      expect((await reader(path)).status).toBe(403);
+      const foreignSupplier = await maker(path, 'GET', undefined, fixture.second);
+      expectCode(foreignSupplier, 404, 'TICKET_NOT_FOUND');
+      expect(foreignSupplier.data).not.toHaveProperty('items');
+      const posted = await postAfterForcedRollback(created.id, input);
+      if (!posted.journalId) throw Error('Posted supplier payment has no journal link.');
+      expectCode(
+        await reader('accounting/ledger/journals/' + posted.journalId),
+        403,
+        'TICKET_LEDGER_COST_RESTRICTED',
+      );
+      expect(
+        ok(await reader('accounting/ledger/journals/search?search=' + posted.journalId)),
+      ).toEqual({ items: [] });
+      expectCode(
+        await maker('accounting/journal-workflows/reversals', 'POST', {
+          ...op(),
+          originalJournalId: posted.journalId,
+          draft: { accountingDate: date('26'), reason },
+        }),
+        422,
+        'TICKET_SOURCE_REVERSAL_REQUIRED',
+      );
+      expect(ok(await maker(document(created.id) + '/post', 'POST', input))).toMatchObject({
+        id: created.id,
+        journalId: posted.journalId,
+        replayed: true,
+      });
+      expectCode(
+        await maker(document(created.id) + '/post', 'POST', { ...input, expectedVersion: 4 }),
+        409,
+        'TICKET_OPERATION_MISMATCH',
+      );
+      expect(ok(await maker(prefix + '/operations/' + input.operationId))).toMatchObject({
+        outcome: 'committed',
+        id: created.id,
+        journalId: posted.journalId,
+      });
+      const residual = () =>
+        maker(path).then((r) =>
+          (ok(r) as SupplierPayableItem[]).map((i) => [i.documentId, i.remaining]).sort(),
+        );
+      expect(await residual()).toEqual(
+        [
+          [a.id, '60.0000'],
+          [b.id, '50.0000'],
+        ].sort(),
+      );
+      const historical = async (day: string) =>
+        ok(
+          await maker(
+            prefix +
+              '/statements/' +
+              vendor +
+              '?asOf=' +
+              date(day) +
+              '&from=' +
+              date('01') +
+              '&to=' +
+              date(day),
+          ),
+        ) as TicketStatement;
+      expect((await historical('24')).party?.balance).toBe('180.0000');
+      expect((await historical('25')).party?.balance).toBe('110.0000');
+
+      for (const [invalid, code] of [
+        [
+          supplierPayment([{ itemId: x, amount: '61' }], '61', date('23'), vendor),
+          'TICKET_OVERALLOCATION',
+        ],
+        [
+          supplierPayment([{ itemId: x, amount: '10' }], '10', date('19'), vendor),
+          'TICKET_ALLOCATION_INELIGIBLE',
+        ],
+        [
+          supplierPayment([{ itemId: x, amount: '10' }], '10', date('26'), supplier),
+          'TICKET_ALLOCATION_INELIGIBLE',
+        ],
+        [
+          supplierPayment(
+            [
+              { itemId: x, amount: '10' },
+              { itemId: x, amount: '10' },
+            ],
+            '20',
+            date('26'),
+            vendor,
+          ),
+          'TICKET_DUPLICATE_ALLOCATION',
+        ],
+        [
+          supplierPayment([{ itemId: x, amount: '10' }], '11', date('26'), vendor),
+          'TICKET_RECEIPT_MUST_BE_FULLY_ALLOCATED',
+        ],
+        [{ ...draft, currency: 'USD' }, 'TICKET_BASE_CURRENCY_ONLY'],
+      ] as const) {
+        const candidate = await prepare(invalid);
+        expectCode(
+          await maker(document(candidate.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+          422,
+          code,
+        );
+      }
+      expectCode(
+        await maker(prefix + '/documents', 'POST', {
+          ...op(),
+          draft: { ...draft, allocations: [{ itemId: x, amount: '1.00001' }] },
+        }),
+        422,
+        'VALIDATION_ERROR',
+      );
+      const mappingCandidate = await prepare(draft);
+      const mappingScope =
+        " WHERE company_id='" +
+        fixture.company +
+        "' AND purpose='trade_payables' AND scope_qualifier='default'";
+      sql("UPDATE accounting.control_account_mappings SET status='inactive'" + mappingScope);
+      try {
+        expectCode(
+          await maker(document(mappingCandidate.id) + '/submit', 'POST', {
+            ...op(),
+            expectedVersion: 1,
+          }),
+          422,
+          'TICKET_CONTROL_REMEDIATION_REQUIRED',
+        );
+      } finally {
+        sql("UPDATE accounting.control_account_mappings SET status='active'" + mappingScope);
+      }
+      const withdrawn = await prepare(draft);
+      await authorise(withdrawn.id);
+      const workflow = document(withdrawn.id);
+      ok(await checker(workflow + '/withdraw', 'POST', { ...op(), expectedVersion: 3 }));
+      expectCode(
+        await maker(workflow + '/post', 'POST', { ...op(), expectedVersion: 4 }),
+        403,
+        'JOURNAL_EXECUTOR_INELIGIBLE',
+      );
+      ok(
+        await maker(workflow, 'PATCH', {
+          ...op(),
+          expectedVersion: 4,
+          draft: { ...draft, notes: 'Revised settlement' },
+        }),
+      );
+      ok(await maker(workflow + '/submit', 'POST', { ...op(), expectedVersion: 5 }));
+      ok(await checker(workflow + '/check', 'POST', { ...op(), expectedVersion: 6 }));
+      expectCode(
+        await checker(workflow + '/approve', 'POST', {
+          ...op(),
+          expectedVersion: 6,
+          digest: '0'.repeat(64),
+          executor: 'preparer',
+        }),
+        409,
+        'JOURNAL_REVIEW_STALE',
+      );
+      ok(await maker(workflow + '/cancel', 'POST', { ...op(), expectedVersion: 6 }));
+      const expired = await prepare(draft);
+      await authorise(expired.id);
+      sql(
+        `BEGIN;
+       SET LOCAL app.current_scope_level='company';
+       SET LOCAL app.current_tenant_id='${fixture.tenant}';
+       SET LOCAL app.current_company_id='${fixture.company}';
+       UPDATE travel.ticket_documents SET expires_at=now()-interval '1 second' WHERE id='${expired.id}';
+       COMMIT;`,
+      );
+      expectCode(
+        await maker(document(expired.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
+        409,
+        'WORKFLOW_TRANSITION_INVALID',
+      );
+      const postedView = (ok(await maker(document(created.id))) as TicketDetail).document;
+      expectCode(
+        await maker(document(created.id), 'PATCH', {
+          ...op(),
+          expectedVersion: postedView.version,
+          draft,
+        }),
+        409,
+        'WORKFLOW_TRANSITION_INVALID',
+      );
+      const contenders = await Promise.all([
+        prepare(
+          supplierPayment(
+            [
+              { itemId: x, amount: '60' },
+              { itemId: y, amount: '50' },
+            ],
+            '110',
+            date('26'),
+            vendor,
+          ),
+        ),
+        prepare(
+          supplierPayment(
+            [
+              { itemId: y, amount: '50' },
+              { itemId: x, amount: '60' },
+            ],
+            '110',
+            date('26'),
+            vendor,
+          ),
+        ),
+      ]);
+      for (const w of contenders) await authorise(w.id);
+      const results = await Promise.all(
+        contenders.map((w) =>
+          maker(document(w.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
+        ),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 422]);
+      expect(results.find((r) => r.status === 422)?.data).toMatchObject({
+        code: 'TICKET_OVERALLOCATION',
+      });
+      expect(await residual()).toEqual([]);
+      expect((await historical('26')).party?.balance).toBe('0.0000');
+      expect((await historical('25')).party?.balance).toBe('110.0000');
+    });
+  });
+
+  function correction(
+    payment: string,
+    allocations: SupplierCorrectionDraft['allocations'],
+    day: string,
+    mode: SupplierCorrectionDraft['mode'] = 'partial',
+  ): SupplierCorrectionDraft {
+    return {
+      kind: 'supplier_correction',
+      originalPaymentId: payment,
+      accountingDate: day,
+      backdateReason,
+      reason: 'Synthetic overstatement in payment recording',
+      evidenceReference: 'LOCAL-CORRECTION-REGISTER',
+      mode,
+      allocations,
+    };
+  }
+  async function payableFor(id: string) {
+    const items = ok(await maker(prefix + '/supplier-items/' + supplier)) as SupplierPayableItem[];
+    const item = items.find((i) => i.documentId === id);
+    if (!item) throw Error('Original payable missing');
+    return item.id;
+  }
+  async function allocationFor(id: string) {
+    const detail = ok(await maker(document(id))) as TicketDetail;
+    const a = detail.correctable?.[0];
+    if (!a) throw Error('Missing original allocation');
+    return a;
+  }
+
+  it('bounds original allocations, validates every dated cutoff, and reconciles source corrections', async () => {
+    const sold = await post(sale('0000000882401', date('02'), direct, supplier, '2400', '1000'));
+    await post(receipt([{ itemId: sold.id, amount: '2400' }], '2400', date('03'), direct));
+    const item = await payableFor(sold.id);
+    const p = await prepare(
+      supplierPayment([{ itemId: item, amount: '1000' }], '1000', date('10')),
+    );
+    await authorise(p.id);
+    const first = { ...op(), expectedVersion: 3 };
+    const payment = ok(await maker(document(p.id) + '/post', 'POST', first)) as Result;
+    const a = await allocationFor(p.id),
+      feb = year + '-02-10';
+    const draft = correction(p.id, [{ allocationId: a.id, amount: '1000' }], feb, 'full_remaining');
+    const c = await prepare(draft);
+    await authorise(c.id);
+    const request = { ...op(), expectedVersion: 3 };
+    const noMfa = await session('preparer', false);
+    expect((await noMfa(document(c.id) + '/post', 'POST', request)).status).toBe(403);
+    const restricted = await session('reader', false);
+    expectCode(await restricted(document(c.id)), 404, 'TICKET_NOT_FOUND');
+    const denied = await maker(document(c.id), 'GET', undefined, fixture.second);
+    expectCode(denied, 404, 'TICKET_NOT_FOUND');
+    for (const field of ['document', 'allocations', 'draft', 'amount', 'correctable', 'history'])
+      expect(denied.data).not.toHaveProperty(field);
+    const corrected = await postAfterForcedRollback(c.id, request);
+    expect(ok(await maker(prefix + '/operations/' + request.operationId))).toMatchObject({
       outcome: 'committed',
-      id: created.id,
+      journalId: corrected.journalId,
+    });
+    expect(ok(await maker(document(c.id) + '/post', 'POST', request))).toMatchObject({
+      journalId: corrected.journalId,
+      replayed: true,
     });
     expectCode(
-      await maker(path, 'POST', { ...route, name: 'Changed' }),
+      await maker(document(c.id) + '/post', 'POST', { ...request, expectedVersion: 4 }),
       409,
       'TICKET_OPERATION_MISMATCH',
     );
-    expectCode(await maker(path, 'POST', { ...route, ...op() }), 409, 'TICKET_MASTER_CODE_EXISTS');
-    expect(ok(await readOnly(path + '?kind=route&search=WORK-ROUTE'))).toMatchObject([
-      { id: created.id, sector: 'PEN-KUL' },
-    ]);
-    expect(ok(await maker(path + '?kind=route', 'GET', undefined, fixture.second))).toEqual([]);
-    const foreign = ok(
-      await maker(
-        path,
-        'POST',
-        {
-          ...op(),
-          kind: 'source',
-          code: 'FOREIGN',
-          name: 'Other company source',
-        },
-        fixture.second,
-      ),
-      201,
-    ) as Result;
-    const source = ok(
-      await maker(path, 'POST', {
+    expect(ok(await maker(document(p.id) + '/post', 'POST', first))).toMatchObject({
+      journalId: payment.journalId,
+      replayed: true,
+    });
+    expect((await allocationFor(p.id)).available).toBe('0.0000');
+    const earlier = await prepare(
+      supplierPayment([{ itemId: item, amount: '1000' }], '1000', date('20')),
+    );
+    expectCode(
+      await maker(document(earlier.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+      422,
+      'TICKET_OVERALLOCATION',
+    );
+    expect(
+      sql("SELECT income.amount FROM finance.ticket_open_items income WHERE id='" + item + "'"),
+    ).toBe('1000.0000');
+    const after = year + '-02-11';
+    const next = await post(supplierPayment([{ itemId: item, amount: '1000' }], '1000', after));
+    expect(next.journalId).toBeTruthy();
+    const foreignAllocation = await prepare(
+      correction(next.id, [{ allocationId: a.id, amount: '1' }], after),
+    );
+    expectCode(
+      await maker(document(foreignAllocation.id) + '/submit', 'POST', {
         ...op(),
-        kind: 'source',
-        code: 'SOURCE',
-        name: 'Scoped issuing desk',
+        expectedVersion: 1,
       }),
-      201,
-    ) as Result;
-    const draft = {
-      ...sale('0000098123456'),
-      routeId: created.id,
-      route: 'Incorrect client route',
-      sector: 'Incorrect sector',
-      sourceId: source.id,
-      purchaseSource: 'Incorrect client source',
-    };
+      422,
+      'TICKET_CORRECTION_INVALID',
+    );
+    const grant =
+      "SELECT r.id,p.id FROM platform.roles r CROSS JOIN platform.permissions p WHERE r.code IN ('senior_accountant','finance_controller') AND r.is_system AND p.code='travel.ticketing.correct'";
+    expect(
+      sql(
+        'SELECT count(*) FROM platform.role_permissions WHERE (role_id,permission_id) IN (' +
+          grant +
+          ')',
+      ),
+    ).toBe('2');
+    sql('DELETE FROM platform.role_permissions WHERE (role_id,permission_id) IN (' + grant + ')');
+    try {
+      expect(
+        (
+          await maker(prefix + '/documents', 'POST', {
+            ...op(),
+            draft: correction(
+              next.id,
+              [{ allocationId: (await allocationFor(next.id)).id, amount: '1' }],
+              after,
+            ),
+          })
+        ).status,
+      ).toBe(403);
+    } finally {
+      sql('INSERT INTO platform.role_permissions(role_id,permission_id) ' + grant);
+    }
+    const invalid = await prepare(
+      correction(p.id, [{ allocationId: a.id, amount: '0.01' }], after),
+    );
+    expectCode(
+      await maker(document(invalid.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+      422,
+      'TICKET_CORRECTION_LIMIT',
+    );
     expectCode(
       await maker(prefix + '/documents', 'POST', {
         ...op(),
-        draft: { ...draft, sourceId: foreign.id },
+        draft: { ...draft, originalPaymentId: c.id },
       }),
       422,
-      'TICKET_MASTER_UNAVAILABLE',
+      'TICKET_CORRECTION_INVALID',
     );
-    const saved = await prepare(draft);
-    const result = ok(await maker(document(saved.id))) as TicketDetail;
-    expect(result.draft).toMatchObject({
-      routeId: created.id,
-      route: 'Penang to Kuala Lumpur',
-      sector: 'PEN-KUL',
-      sourceId: source.id,
-      purchaseSource: 'Scoped issuing desk',
+    expectCode(
+      await maker(prefix + '/documents', 'POST', {
+        ...op(),
+        draft: { ...draft, supplierId: supplier },
+      }),
+      422,
+      'VALIDATION_ERROR',
+    );
+    expectCode(
+      await maker(prefix + '/documents', 'POST', {
+        ...op(),
+        draft: { ...draft, allocations: [{ allocationId: a.id, amount: '1.00001' }] },
+      }),
+      422,
+      'VALIDATION_ERROR',
+    );
+    expectCode(
+      await maker(document(c.id), 'PATCH', { ...op(), expectedVersion: 4, draft }),
+      409,
+      'WORKFLOW_TRANSITION_INVALID',
+    );
+  });
+
+  it('corrects explicitly selected allocations, rejects stale full remaining and serialises competing corrections', async () => {
+    const x = await post(sale('0000000882402', date('02'), direct, supplier, '700', '600'));
+    const y = await post(sale('0000000882403', date('02'), direct, supplier, '500', '400'));
+    await post(
+      receipt(
+        [
+          { itemId: x.id, amount: '700' },
+          { itemId: y.id, amount: '500' },
+        ],
+        '1200',
+        date('03'),
+        direct,
+      ),
+    );
+    const xi = await payableFor(x.id),
+      yi = await payableFor(y.id);
+    const paid = await post(
+      supplierPayment(
+        [
+          { itemId: xi, amount: '600' },
+          { itemId: yi, amount: '400' },
+        ],
+        '1000',
+        date('10'),
+      ),
+    );
+    const detail = ok(await maker(document(paid.id))) as TicketDetail;
+    const a = detail.correctable?.find((r) => r.itemId === xi),
+      b = detail.correctable?.find((r) => r.itemId === yi);
+    if (!a || !b) throw Error('Expected both original allocations');
+    const partial = correction(paid.id, [{ allocationId: a.id, amount: '200' }], date('13'));
+    const all = correction(
+      paid.id,
+      [
+        { allocationId: a.id, amount: '600' },
+        { allocationId: b.id, amount: '400' },
+      ],
+      date('15'),
+      'full_remaining',
+    );
+    const stale = await prepare(all);
+    await authorise(stale.id);
+    const firstPartial = await prepare(partial);
+    // The first partial posts; a competing full-remaining command still carries the approved amounts.
+    await authorise(firstPartial.id);
+    await postApproved(firstPartial.id);
+    expectCode(
+      await maker(document(stale.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
+      422,
+      'TICKET_CORRECTION_LIMIT',
+    );
+    const wrongDate = await prepare({ ...partial, accountingDate: date('09') });
+    expectCode(
+      await maker(document(wrongDate.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+      422,
+      'TICKET_CORRECTION_INVALID',
+    );
+    const limits = await allocationFor(paid.id);
+    expect(limits).toBeTruthy();
+    const remaining = correction(
+      paid.id,
+      [
+        { allocationId: a.id, amount: '400' },
+        { allocationId: b.id, amount: '400' },
+      ],
+      date('16'),
+      'full_remaining',
+    );
+    const rivals = await Promise.all([
+      prepare(remaining),
+      prepare({ ...partial, allocations: [{ allocationId: a.id, amount: '400' }] }),
+    ]);
+    for (const entry of rivals) await authorise(entry.id);
+    const results = await Promise.all(
+      rivals.map((entry) =>
+        maker(document(entry.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
+      ),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual([200, 422]);
+    const hist = ok(await maker(document(paid.id))) as TicketDetail;
+    expect(hist.correctable?.find((r) => r.id === a.id)?.available).toBe('0.0000');
+    const failed = await prepare(partial);
+    expectCode(
+      await maker(document(failed.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+      422,
+      'TICKET_CORRECTION_LIMIT',
+    );
+  });
+  it('revalidates correction approvals, dated replacement races and exact remaining capacity', async () => {
+    const sold = await post(sale('0000000882471', date('02'), direct, supplier, '900', '600'));
+    await post(receipt([{ itemId: sold.id, amount: '900' }], '900', date('03'), direct));
+    const item = await payableFor(sold.id);
+    const paid = await post(supplierPayment([{ itemId: item, amount: '600' }], '600', date('10')));
+    const a = await allocationFor(paid.id);
+    const first = correction(paid.id, [{ allocationId: a.id, amount: '200' }], date('13'));
+    const invalid = await prepare({
+      ...first,
+      allocations: [{ allocationId: randomUUID(), amount: '200' }],
     });
+    expectCode(
+      await maker(document(invalid.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+      422,
+      'TICKET_CORRECTION_INVALID',
+    );
+    const candidate = await prepare(first);
+    await authorise(candidate.id);
+    const route = document(candidate.id);
+    ok(await checker(route + '/withdraw', 'POST', { ...op(), expectedVersion: 3 }));
+    expectCode(
+      await maker(route + '/post', 'POST', { ...op(), expectedVersion: 4 }),
+      403,
+      'JOURNAL_EXECUTOR_INELIGIBLE',
+    );
+    ok(
+      await maker(route, 'PATCH', {
+        ...op(),
+        expectedVersion: 4,
+        draft: { ...first, evidenceReference: 'REVISED-SYNTHETIC-REFERENCE' },
+      }),
+    );
+    ok(await maker(route + '/submit', 'POST', { ...op(), expectedVersion: 5 }));
+    ok(await checker(route + '/check', 'POST', { ...op(), expectedVersion: 6 }));
+    expectCode(
+      await checker(route + '/approve', 'POST', {
+        ...op(),
+        expectedVersion: 6,
+        digest: '0'.repeat(64),
+        executor: 'preparer',
+      }),
+      409,
+      'JOURNAL_REVIEW_STALE',
+    );
+    ok(await maker(route + '/cancel', 'POST', { ...op(), expectedVersion: 6 }));
+    const exp = await prepare(first);
+    await authorise(exp.id);
+    sql(
+      "BEGIN; SET LOCAL app.current_scope_level='company'; SET LOCAL app.current_tenant_id='" +
+        fixture.tenant +
+        "'; SET LOCAL app.current_company_id='" +
+        fixture.company +
+        "'; UPDATE travel.ticket_documents SET expires_at=now()-interval '1 second' WHERE id='" +
+        exp.id +
+        "'; COMMIT;",
+    );
+    expectCode(
+      await maker(document(exp.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
+      409,
+      'WORKFLOW_TRANSITION_INVALID',
+    );
+    const ledger =
+      'accounting/ledger/management?view=cash-book&from=' +
+      date('01') +
+      '&to=' +
+      date('31') +
+      '&limit=1';
+    const page = ok(await maker(ledger)) as { nextCursor: string | null };
+    if (!page.nextCursor) throw Error('Expected ledger continuation');
+    const partial = await post(first);
+    if (!partial.journalId) throw Error('Posted correction has no journal');
+    expectCode(
+      await maker(ledger + '&cursor=' + encodeURIComponent(page.nextCursor)),
+      409,
+      'STALE_LEDGER_CURSOR',
+    );
+    expectCode(
+      await (
+        await session('reader', false)
+      )('accounting/ledger/journals/' + partial.journalId),
+      403,
+      'TICKET_LEDGER_COST_RESTRICTED',
+    );
+    expectCode(
+      await maker('accounting/journal-workflows/reversals', 'POST', {
+        ...op(),
+        originalJournalId: partial.journalId,
+        draft: { accountingDate: date('14'), reason },
+      }),
+      422,
+      'TICKET_SOURCE_REVERSAL_REQUIRED',
+    );
+    expect((await allocationFor(paid.id)).available).toBe('400.0000');
+    const remaining = await prepare(
+      correction(paid.id, [{ allocationId: a.id, amount: '400' }], date('16'), 'full_remaining'),
+    );
+    const payment = await prepare(
+      supplierPayment([{ itemId: item, amount: '200' }], '200', date('15')),
+    );
+    for (const doc of [remaining, payment]) await authorise(doc.id);
+    await Promise.all([postApproved(remaining.id), postApproved(payment.id)]);
+    expect((await allocationFor(paid.id)).available).toBe('0.0000');
+    expect(
+      sql(
+        "SELECT array_agg(amount ORDER BY accounting_date)::text FROM finance.ticket_supplier_corrections WHERE allocation_id='" +
+          a.id +
+          "'",
+      ),
+    ).toBe('{200.0000,400.0000}');
+    expect(
+      sql(
+        "SELECT sum(amount) FROM finance.ticket_supplier_allocations WHERE item_id='" + item + "'",
+      ),
+    ).toBe('800.0000');
+    const extra = await prepare(
+      correction(paid.id, [{ allocationId: a.id, amount: '0.01' }], date('17')),
+    );
+    expectCode(
+      await maker(document(extra.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+      422,
+      'TICKET_CORRECTION_LIMIT',
+    );
+  });
+
+  async function postApproved(id: string) {
+    return ok(
+      await maker(document(id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
+    ) as Result;
+  }
+
+  function manualJournal(equity: string, liabilities: string[] = []) {
+    return async (day: string, debit: string, credit: string, amount: string, currency = 'MYR') => {
+      interface State {
+        workflow: { id: string; version: number; revision: number };
+        review: { id: string; digest: string };
+      }
+      const path = 'accounting/journal-workflows';
+      const kind = (id: string) =>
+        id === equity ? 'equity' : liabilities.includes(id) ? 'liability' : 'asset';
+      const created = ok(
+        await maker(path, 'POST', {
+          ...op(),
+          draft: {
+            accountingDate: day,
+            businessDate: day,
+            description: 'Synthetic cash coverage witness',
+            backdateReason,
+            lines: [
+              {
+                accountId: debit,
+                classification: kind(debit),
+                direction: 'debit',
+                currency,
+                amount,
+              },
+              {
+                accountId: credit,
+                classification: kind(credit),
+                direction: 'credit',
+                currency,
+                amount,
+              },
+            ],
+          },
+        }),
+        201,
+      ) as State;
+      const url = path + '/' + created.workflow.id;
+      const act = async (user: Request, action: string, body: object) => {
+        const result = await user(url + '/' + action, 'POST', { ...op(), ...body });
+        expect([200, 201], JSON.stringify(result.data)).toContain(result.status);
+        return result.data as State;
+      };
+      const submit = await act(maker, 'submit', { expectedVersion: created.workflow.version });
+      const review = await act(checker, 'review', { expectedVersion: submit.workflow.version });
+      const approved = await act(checker, 'approve', {
+        expectedVersion: submit.workflow.version,
+        revision: submit.workflow.revision,
+        reviewId: review.review.id,
+        expectedDigest: review.review.digest,
+        executor: 'preparer',
+      });
+      await act(maker, 'post', { expectedVersion: approved.workflow.version });
+      return created.workflow.id;
+    };
+  }
+
+  it.skipIf(process.env.ERP_TEST_DEBT_UPGRADE !== '1')(
+    'reconciles dated AR and AP by original account across the populated reporting upgrade',
+    async () => {
+      const equity = sql(
+        "SELECT id FROM accounting.accounts WHERE company_id='" +
+          fixture.company +
+          "' AND code='3111'",
+      );
+      async function createAccount(
+        code: string,
+        subtype: string,
+        classification: 'asset' | 'liability',
+        control = false,
+      ) {
+        return ok(
+          await checker('accounting/accounts', 'POST', {
+            code,
+            name: 'Synthetic ' + code,
+            classification,
+            reportingSubcategory:
+              classification === 'asset' ? 'current_asset' : 'current_liability',
+            normalBalance: classification === 'asset' ? 'debit' : 'credit',
+            accountSubtype: subtype,
+            isPostingAccount: true,
+            isControlAccount: control,
+          }),
+          201,
+        ) as { id: string; version: number };
+      }
+      const plus = await createAccount('DAR1', 'corporate_receivables', 'asset');
+      const minus = await createAccount('DAR2', 'corporate_receivables', 'asset');
+      const debitVendor = await createAccount('DAP1', 'trade_payables', 'liability');
+      const manual = manualJournal(equity, [debitVendor.id]);
+      const previous = String(parseInt(year, 10) - 1) + '-12-20';
+      await manual(previous, plus.id, minus.id, '100');
+      const sold = await post(sale('0000000960001', date('03'), direct, supplier, '150', '100'));
+      const coll = await post(
+        receipt([{ itemId: sold.id, amount: '50' }], '50', date('04'), direct),
+      );
+      const payable = await payableFor(sold.id);
+      const paid = await post(
+        supplierPayment([{ itemId: payable, amount: '60' }], '60', date('05')),
+      );
+      const allocation = await allocationFor(paid.id);
+      await post(correction(paid.id, [{ allocationId: allocation.id, amount: '25' }], date('06')));
+      await manual(date('07'), debitVendor.id, equity, '40');
+      sql(
+        "UPDATE accounting.accounting_periods SET status='hard_locked',locked_at=now(),locked_by_user_id=(SELECT prepared_by FROM travel.ticket_documents WHERE id='" +
+          sold.id +
+          "') WHERE company_id='" +
+          fixture.company +
+          "' AND code='CBPRE'",
+      );
+      const tableNames = [
+        'accounting.accounts',
+        'accounting.journal_entries',
+        'accounting.journal_lines',
+        'accounting.posting_authorizations',
+        'travel.ticket_documents',
+        'travel.ticket_revisions',
+        'finance.ticket_open_items',
+        'finance.ticket_receipt_allocations',
+        'finance.ticket_receipt_payments',
+        'finance.ticket_supplier_allocations',
+        'finance.ticket_supplier_corrections',
+        'audit.ticketing_events',
+        'audit.financial_posting_events',
+        'integration.outbox_events',
+      ];
+      const digests = () =>
+        Object.fromEntries(
+          tableNames.map((t) => [
+            t,
+            sql('SELECT md5(string_agg(to_jsonb(r)::text,chr(10) ORDER BY id)) FROM ' + t + ' r'),
+          ]),
+        );
+      const original = digests();
+      if (!child?.connected) throw Error('Isolated upgrade requires an IPC fixture');
+      const response = once(child, 'message');
+      child.send('deploy-current-migrations');
+      expect((await response)[0]).toEqual({ upgraded: true });
+      const preserved = digests();
+      expect(preserved).toEqual(original);
+      const originalAR = sql(
+        "SELECT control_account_id FROM finance.ticket_open_items WHERE document_id='" +
+          sold.id +
+          "' AND kind='receivable'",
+      );
+      const originalAP = sql(
+        "SELECT control_account_id FROM finance.ticket_open_items WHERE document_id='" +
+          sold.id +
+          "' AND kind='payable'",
+      );
+      const raw = (id: string, day: string, sign: 1 | -1) =>
+        sql(
+          'SELECT coalesce(sum((l.base_debit-l.base_credit)*' +
+            String(sign) +
+            "),0)::text FROM accounting.journal_lines l JOIN accounting.journal_entries j ON (j.tenant_id,j.company_id,j.id)=(l.tenant_id,l.company_id,l.journal_id) WHERE l.company_id='" +
+            fixture.company +
+            "' AND l.account_id='" +
+            id +
+            "' AND j.accounting_date<='" +
+            day +
+            "'",
+        );
+      const stages = [];
+      for (const [day, ar, ap, apBook] of [
+        ['03', '150.0000', '100.0000', '100.0000'],
+        ['05', '100.0000', '40.0000', '40.0000'],
+        ['06', '100.0000', '65.0000', '65.0000'],
+        ['07', '100.0000', '65.0000', '25.0000'],
+      ] as const) {
+        const r = await dashboard(date(day));
+        const sides = r.debtCoverage;
+        expect(sides.receivable).toMatchObject({
+          book: ar,
+          ticket: ar,
+          numerical: 'difference',
+          difference: '0.0000',
+        });
+        expect(sides.payable).toMatchObject({
+          book: apBook,
+          ticket: ap,
+          numerical: day === '07' ? 'difference' : 'matched',
+        });
+        const rows = r.debtAccounts ?? [];
+        expect(new Set(rows.map((a) => a.id)).size).toBe(rows.length);
+        for (const [id, expected] of [
+          [plus.id, '100.0000'],
+          [minus.id, '-100.0000'],
+        ] as const) {
+          expect(rows.find((a) => a.id === id)).toMatchObject({
+            opening: expected,
+            closing: raw(id, date(day), 1),
+            difference: expected,
+            matched: false,
+          });
+        }
+        for (const [id, expected, sign] of [
+          [originalAR, ar, 1],
+          [originalAP, ap, -1],
+        ] as const) {
+          expect(raw(id, date(day), sign)).toBe(expected);
+          expect(rows.find((a) => a.id === id)).toMatchObject({
+            ticket: expected,
+            closing: expected,
+            matched: true,
+          });
+        }
+        stages.push({
+          day: date(day),
+          expected: { ar, ap, apBook },
+          observed: sides,
+          accounts: rows,
+        });
+      }
+      const query = '?from=' + date('01') + '&to=' + date('06') + '&asOf=' + date('07');
+      const statement = async (id: string) =>
+        ok(await maker(prefix + '/statements/' + id + query)) as TicketStatement;
+      expect(await statement(direct)).toMatchObject({
+        closing: '100.0000',
+        companyNumerical: 'difference',
+      });
+      expect(await statement(supplier)).toMatchObject({
+        closing: '65.0000',
+        companyNumerical: 'difference',
+      });
+      const onSix = ok(
+        await maker(
+          prefix +
+            '/statements/' +
+            supplier +
+            query.replace('asOf=' + date('07'), 'asOf=' + date('06')),
+        ),
+      ) as TicketStatement;
+      expect(onSix).toMatchObject({ companyNumerical: 'matched', complete: true });
+      const wrong = await maker(
+        prefix + '/statements/' + direct + query,
+        'GET',
+        undefined,
+        fixture.second,
+      );
+      expectCode(wrong, 404, 'TICKET_NOT_FOUND');
+      expect(wrong.data).not.toHaveProperty('entries');
+      const denied = ok(await reader(prefix + '/reports/dashboard' + query)) as TicketDashboard;
+      expect(denied.debtAccounts).toBeNull();
+      expect(denied.debtCoverage.receivable.book).toBeNull();
+      expect(denied.reconciliation.arGl).toBeNull();
+      const pending = await prepare(
+        receipt([{ itemId: sold.id, amount: '5' }], '5', date('12'), direct),
+      );
+      await authorise(pending.id);
+      // Hold this fixture's writer after the allocation insert and before transaction commit.
+      // Release immediately after the visible snapshot has been inspected.
+      const barrier = 721906;
+      const lock = spawn(
+        'docker',
+        [
+          'exec',
+          '-i',
+          fixture.container,
+          'psql',
+          '-X',
+          '-Atq',
+          '-U',
+          'postgres',
+          '-d',
+          'erp_phase07_browser',
+        ],
+        { windowsHide: true },
+      );
+      const ready = once(lock.stdout, 'data');
+      lock.stdin.write('SELECT pg_advisory_lock(' + String(barrier) + '); SELECT 1;\n');
+      await ready;
+      const trigger =
+        'CREATE FUNCTION finance.debt_test_barrier() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(' +
+        String(barrier) +
+        '); RETURN NEW; END $$; CREATE TRIGGER debt_test_barrier AFTER INSERT ON finance.ticket_receipt_allocations FOR EACH ROW EXECUTE FUNCTION finance.debt_test_barrier()';
+      sql(trigger);
+      const posting = maker(document(pending.id) + '/post', 'POST', {
+        ...op(),
+        expectedVersion: 3,
+      });
+      const pair = (r: TicketDashboard) => [r.debtCoverage.receivable.book, r.customerReceivables];
+      let during: (string | null)[];
+      let observedWait = false;
+      try {
+        for (let attempt = 0; attempt < 12; attempt++) {
+          observedWait =
+            sql(
+              "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=" +
+                String(barrier) +
+                ' AND NOT granted)',
+            ) === 't';
+          if (observedWait) break;
+          await new Promise<void>((resolve) => setTimeout(resolve, 35));
+        }
+        expect(observedWait).toBe(true);
+        during = pair(await dashboard(date('12')));
+        expect(during).toEqual(['100.0000', '100.0000']);
+      } finally {
+        lock.stdin.end('\\q\n');
+      }
+      const crossing = dashboard(date('12'));
+      ok(await posting);
+      const atRelease = pair(await crossing);
+      expect([
+        ['100.0000', '100.0000'],
+        ['95.0000', '95.0000'],
+      ]).toContainEqual(atRelease);
+      expect(pair(await dashboard(date('12')))).toEqual(['95.0000', '95.0000']);
+      sql(
+        'DROP TRIGGER debt_test_barrier ON finance.ticket_receipt_allocations; DROP FUNCTION finance.debt_test_barrier()',
+      );
+      await manual(date('13'), minus.id, plus.id, '100');
+      const separate = (await dashboard(date('13'))).debtCoverage;
+      expect(separate.receivable.numerical).toBe('matched');
+      expect(separate.payable.numerical).toBe('difference');
+      expect(
+        (
+          ok(
+            await maker(
+              prefix +
+                '/statements/' +
+                direct +
+                '?from=' +
+                date('01') +
+                '&to=' +
+                date('13') +
+                '&asOf=' +
+                date('13'),
+            ),
+          ) as TicketStatement
+        ).complete,
+      ).toBe(true);
+      const ageChecks = [];
+      for (const [days, bucket] of [
+        [-1, 'notDue'],
+        [0, 'dueToday'],
+        [1, 'days1To30'],
+        [30, 'days1To30'],
+        [31, 'days31To60'],
+        [60, 'days31To60'],
+        [61, 'over60'],
+      ] as const) {
+        const cutoff = sql(
+          'SELECT (due_date+' +
+            String(days) +
+            ")::text FROM finance.ticket_open_items WHERE id='" +
+            payable +
+            "'",
+        );
+        const coverage = (await dashboard(cutoff)).debtCoverage.payable;
+        expect(coverage.ticket).toBe('65.0000');
+        for (const [label, value] of Object.entries(coverage.ageing))
+          expect(parseFinancialDecimal(value).toFixed(4)).toBe(
+            label === bucket ? '65.0000' : '0.0000',
+          );
+        ageChecks.push({ cutoff, days, bucket, amount: coverage.ticket });
+      }
+      const oldVersion = (await dashboard(date('07'))).version;
+      ok(
+        await checker('accounting/accounts/' + plus.id + '/deactivate', 'POST', {
+          version: plus.version,
+          reason: 'Retired synthetic debtor account',
+          targetStatus: 'inactive',
+        }),
+      );
+      const inactive = await dashboard(date('07'));
+      expect(inactive.version).not.toBe(oldVersion);
+      expect(inactive.debtAccounts?.find((a) => a.id === plus.id)).toMatchObject({
+        closing: '100.0000',
+        status: 'inactive',
+      });
+      const nextControl = await createAccount('DAR3', 'trade_receivables', 'asset', true);
+      sql(
+        "UPDATE accounting.control_account_mappings SET account_id='" +
+          nextControl.id +
+          "' WHERE company_id='" +
+          fixture.company +
+          "' AND purpose='trade_receivables' AND scope_qualifier='default'",
+      );
+      const shifted = await dashboard(date('07'));
+      expect(shifted.debtAccounts?.find((a) => a.id === originalAR)?.ticket).toBe('100.0000');
+      expect(shifted.debtAccounts?.find((a) => a.id === nextControl.id)?.ticket).toBe('0');
+      // Opposing-purpose subtype on an otherwise valid, unused liability demonstrates a classification conflict.
+      const conflict = await createAccount('DCON', 'trade_receivables', 'liability', true);
+      sql(
+        "UPDATE accounting.control_account_mappings SET account_id='" +
+          conflict.id +
+          "' WHERE company_id='" +
+          fixture.company +
+          "' AND purpose='trade_payables' AND scope_qualifier='default'",
+      );
+      const unresolved = await dashboard(date('07'));
+      expect(unresolved.debtAccounts?.find((a) => a.id === conflict.id)).toMatchObject({
+        side: 'conflict',
+        ticket: null,
+        difference: null,
+      });
+      expect(unresolved.totalBalance).toBeNull();
+      expect(unresolved.debtCoverage.payable.book).toBeNull();
+      expect((await dashboard(date('07'))).debtCoverage.payable.numerical).toBe(
+        'classification_conflict',
+      );
+      // A stored foreign-currency amount and two individually valid large journals retain their exact base totals.
+      await manual(date('08'), equity, minus.id, '10', 'USD');
+      const fx = raw(minus.id, date('08'), 1);
+      expect(fx).toBe('-144.2500');
+      sql(
+        "INSERT INTO config.exchange_rates(id,tenant_id,company_id,source_currency_code,target_currency_code,rate,effective_date,source,status,is_immutable,created_by_user_id,approved_by_user_id,approved_at,updated_at) SELECT '" +
+          randomUUID() +
+          "',tenant_id,company_id,'USD','MYR',5,'" +
+          date('07') +
+          "','debt_fixture','approved',true,created_by_user_id,approved_by_user_id,now(),now() FROM config.exchange_rates WHERE company_id='" +
+          fixture.company +
+          "' LIMIT 1",
+      );
+      expect(
+        (await dashboard(date('08'))).debtAccounts?.find((a) => a.id === minus.id)?.closing,
+      ).toBe(fx);
+      await manual(date('09'), equity, minus.id, '6000000000000000');
+      await manual(date('10'), equity, minus.id, '6000000000000000');
+      const wide = raw(minus.id, date('10'), 1);
+      expect(wide).toBe('-12000000000000144.2500');
+      expect(
+        (await dashboard(date('10'))).debtAccounts?.find((a) => a.id === minus.id)?.closing,
+      ).toBe(wide);
+      expect(
+        sql(
+          "SELECT has_function_privilege('erp_app_runtime','travel.trade_debt_catalog(uuid,uuid,date)','EXECUTE')",
+        ),
+      ).toBe('f');
+      sql(
+        "DELETE FROM platform.role_permissions WHERE role_id IN (SELECT id FROM platform.roles WHERE code IN ('senior_accountant','finance_controller')) AND permission_id IN (SELECT id FROM platform.permissions WHERE code='accounting.ledger.read')",
+      );
+      expect(await dashboard(date('07'))).toMatchObject({
+        debtAccounts: null,
+        netAfterPayables: null,
+        debtCoverage: {
+          receivable: { numerical: 'unavailable', book: null },
+          payable: { book: null, difference: null },
+        },
+      });
+      expect(await statement(direct)).toMatchObject({
+        companyNumerical: 'unavailable',
+        sideCoverage: { book: null },
+      });
+      process.stdout.write(
+        'DEBT_COVERAGE ' +
+          JSON.stringify({
+            original,
+            preserved,
+            stages,
+            wide,
+            fx,
+            during,
+            atRelease,
+            ageChecks,
+            separate,
+            receipt: coll.id,
+            originalAR,
+            originalAP,
+          }) +
+          '\n',
+      );
+    },
+  );
+
+  it.skipIf(process.env.ERP_TEST_CASH_UPGRADE !== '1')(
+    'preserves populated cash history through upgrade and reconciles the full book',
+    async () => {
+      const account = async (
+        code: string,
+        name: string,
+        classification: string,
+        subtype: string,
+        posting = true,
+      ) =>
+        (
+          ok(
+            await checker('accounting/accounts', 'POST', {
+              code,
+              name,
+              classification,
+              reportingSubcategory:
+                classification === 'expense' ? 'operating_expense' : 'current_asset',
+              normalBalance: 'debit',
+              accountSubtype: subtype,
+              isPostingAccount: posting,
+            }),
+            201,
+          ) as { id: string }
+        ).id;
+      const extra = await account('CB02', 'Second bank', 'asset', 'bank_account');
+      const petty = await account('CB03', 'Petty cash', 'asset', 'petty_cash');
+      const group = await account('CB04', 'Bank group', 'asset', 'bank_account', false);
+      const misleading = await account('CB05', 'Cash at bank', 'expense', 'bank_account');
+      const equity = sql(
+        "SELECT id FROM accounting.accounts WHERE company_id='" +
+          fixture.company +
+          "' AND code='3111'",
+      );
+      const prior = String(parseInt(year, 10) - 1) + '-12-20';
+      const manual = manualJournal(equity);
+      await manual(prior, extra, equity, '8000');
+      await manual(date('02'), bank, equity, '8000');
+      const sold = await post(sale('0000000950001', date('03'), direct, supplier, '150', '100'));
+      await post(receipt([{ itemId: sold.id, amount: '150' }], '150', date('04'), direct));
+      const payment = await post(
+        supplierPayment([{ itemId: await payableFor(sold.id), amount: '60' }], '60', date('05')),
+      );
+      const a = await allocationFor(payment.id);
+      await post(correction(payment.id, [{ allocationId: a.id, amount: '25' }], date('06')));
+      sql(
+        "UPDATE accounting.accounting_periods SET status='hard_locked',locked_at=now(),locked_by_user_id=(SELECT prepared_by FROM travel.ticket_documents WHERE id='" +
+          sold.id +
+          "') WHERE company_id='" +
+          fixture.company +
+          "' AND code='CBPRE'",
+      );
+      const tables = [
+        'accounting.accounts',
+        'accounting.journal_entries',
+        'accounting.journal_lines',
+        'travel.ticket_documents',
+        'travel.ticket_revisions',
+        'finance.ticket_open_items',
+        'finance.ticket_receipt_payments',
+        'finance.ticket_receipt_allocations',
+        'finance.ticket_supplier_allocations',
+        'finance.ticket_supplier_corrections',
+        'audit.ticketing_events',
+        'audit.financial_posting_events',
+        'integration.outbox_events',
+      ];
+      const hashes = () =>
+        Object.fromEntries(
+          tables.map((t) => [
+            t,
+            sql('SELECT md5(string_agg(to_jsonb(r)::text,chr(10) ORDER BY id)) FROM ' + t + ' r'),
+          ]),
+        );
+      const before = hashes();
+      expect((await dashboard(date('02'))).cashBankBalance).toBe('8000.0000');
+      if (!child?.connected) throw Error('Missing isolated upgrade fixture');
+      const reply = once(child, 'message');
+      child.send('deploy-current-migrations');
+      expect((await reply)[0]).toEqual({ upgraded: true });
+      const preserved = hashes();
+      expect(preserved).toEqual(before);
+      expect(
+        sql(
+          'SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL',
+        ),
+      ).toBe('37');
+      const asOf = await dashboard(date('02'));
+      expect(asOf.cashBankBalance).toBe('16000.0000');
+      expect(asOf.cashAccounts.find((x) => x.id === extra)).toMatchObject({
+        opening: '8000.0000',
+        debit: '0.0000',
+        balance: '8000.0000',
+        mapped: false,
+      });
+      expect(
+        sql("SELECT has_posted_activity FROM accounting.accounts WHERE id='" + extra + "'"),
+      ).toBe('t');
+      const lockCheck = sql(
+        "DO $probe$ BEGIN UPDATE accounting.accounts SET account_subtype='other' WHERE id='" +
+          extra +
+          "'; RAISE EXCEPTION 'Expected first-posting protection'; EXCEPTION WHEN check_violation THEN IF SQLERRM <> 'POSTED_ACCOUNT_STRUCTURE_IMMUTABLE' THEN RAISE; END IF; END $probe$; SELECT account_subtype FROM accounting.accounts WHERE id='" +
+          extra +
+          "'",
+      );
+      expect(lockCheck).toBe('bank_account');
+      expect(asOf.cashAccounts.map((x) => x.id)).not.toContain(group);
+      expect(asOf.cashAccounts.map((x) => x.id)).not.toContain(misleading);
+      const after = await dashboard(date('06'));
+      expect(after).toMatchObject({
+        cashBankBalance: '16115.0000',
+        customerReceivables: '0',
+        outstandingPayables: '65.0000',
+      });
+      expect(after.cashAccounts.find((x) => x.id === bank)?.correction).toBe('25.0000');
+      await manual(date('08'), petty, extra, '9000');
+      const moved = await dashboard(date('08'));
+      expect(moved.sales).toEqual(after.sales);
+      expect(moved.cashBankBalance).toBe(after.cashBankBalance);
+      expect(moved.cashAccounts.find((x) => x.id === extra)?.balance).toBe('-1000.0000');
+      expect(moved.cashAccounts.find((x) => x.id === petty)?.balance).toBe('9000.0000');
+      await manual(date('09'), extra, equity, '10', 'USD');
+      const fx = await dashboard(date('09'));
+      expect(fx.cashAccounts.find((x) => x.id === extra)?.balance).toBe('-955.7500');
+      sql(
+        "INSERT INTO config.exchange_rates(id,tenant_id,company_id,source_currency_code,target_currency_code,rate,effective_date,source,status,is_immutable,created_by_user_id,approved_by_user_id,approved_at,updated_at) SELECT '" +
+          randomUUID() +
+          "',tenant_id,company_id,'USD','MYR',5,'" +
+          date('08') +
+          "','fixture_later','approved',true,created_by_user_id,approved_by_user_id,now(),now() FROM config.exchange_rates WHERE company_id='" +
+          fixture.company +
+          "' LIMIT 1",
+      );
+      expect((await dashboard(date('09'))).cashBankBalance).toBe(fx.cashBankBalance);
+      const book =
+        'accounting/ledger/management?view=cash-book&from=' +
+        date('01') +
+        '&to=' +
+        date('31') +
+        '&limit=1';
+      const first = ok(await maker(book)) as { nextCursor: string; cashClosing: string };
+      expect(first.cashClosing).toBe('16159.2500');
+      expect(first.nextCursor).toBeTruthy();
+      await account('CB06', 'New cash at counter', 'asset', 'cash_in_hand');
+      expectCode(
+        await maker(book + '&cursor=' + encodeURIComponent(first.nextCursor)),
+        409,
+        'STALE_LEDGER_CURSOR',
+      );
+      expect((await dashboard(date('09'))).version).not.toBe(fx.version);
+      const byDate = await dashboard(date('09'));
+      sql(
+        "UPDATE config.ticketing_cash_accounts SET effective_from='" +
+          date('15') +
+          "' WHERE company_id='" +
+          fixture.company +
+          "'",
+      );
+      const futureMapped = await dashboard(date('09'));
+      expect(futureMapped.cashBankBalance).toBe(byDate.cashBankBalance);
+      expect(futureMapped.cashAccounts.every((row) => !row.mapped)).toBe(true);
+      sql("DELETE FROM config.ticketing_cash_accounts WHERE company_id='" + fixture.company + "'");
+      const unmapped = await dashboard(date('09'));
+      expect(unmapped.cashBankBalance).toBe(fx.cashBankBalance);
+      expect(unmapped.cashAccounts.every((row) => !row.mapped)).toBe(true);
+      expect((ok(await maker(prefix + '/lookups')) as TicketLookups).accounts).toHaveLength(0);
+      await manual(date('10'), extra, equity, '6000000000000000');
+      await manual(date('11'), extra, equity, '6000000000000000');
+      const big = await dashboard(date('11'));
+      expect(big.cashBankBalance).toBe('12000000000016159.2500');
+      const gl = sql(
+        "SELECT sum(l.base_debit-l.base_credit)::text FROM accounting.journal_lines l JOIN accounting.journal_entries j ON j.id=l.journal_id WHERE l.company_id='" +
+          fixture.company +
+          "' AND l.account_id IN ('" +
+          [cash, bank, extra, petty].join("','") +
+          "') AND j.accounting_date<='" +
+          date('11') +
+          "'",
+      );
+      expect(big.cashBankBalance).toBe(gl);
+      expect((ok(await maker(book)) as { cashClosing: string }).cashClosing).toBe(gl);
+      const denied = ok(
+        await (
+          await session('reader', false)
+        )(
+          prefix +
+            '/reports/dashboard?asOf=' +
+            date('11') +
+            '&from=' +
+            date('01') +
+            '&to=' +
+            date('11'),
+        ),
+      ) as TicketDashboard;
+      expect(denied).toMatchObject({
+        cashBankBalance: null,
+        cashAccounts: [],
+        netAfterPayables: null,
+        totalBalance: null,
+      });
+      expect(
+        sql(
+          "SELECT has_function_privilege('erp_app_runtime','travel.ticket_dashboard(uuid,uuid,date,date,date,boolean)','EXECUTE')",
+        ),
+      ).toBe('f');
+      expect(
+        sql(
+          "BEGIN; SET LOCAL app.current_scope_level='branch'; SET LOCAL app.current_tenant_id='" +
+            fixture.tenant +
+            "'; SET LOCAL app.current_company_id='" +
+            fixture.company +
+            "'; SELECT count(*) FROM accounting.cash_book_accounts('" +
+            fixture.tenant +
+            "','" +
+            fixture.company +
+            "'); ROLLBACK;",
+          'erp_app_runtime',
+        ),
+      ).toBe('0');
+      const foreignLedger = await maker(
+        'accounting/ledger/account?accountId=' +
+          extra +
+          '&from=' +
+          date('01') +
+          '&to=' +
+          date('11'),
+        'GET',
+        undefined,
+        fixture.second,
+      );
+      expectCode(foreignLedger, 404, 'ACCOUNT_NOT_FOUND');
+      expect(foreignLedger.data).not.toHaveProperty('totals');
+      sql(
+        "UPDATE accounting.control_account_mappings SET status='inactive' WHERE company_id='" +
+          fixture.company +
+          "' AND purpose='trade_payables'",
+      );
+      const partialCoverage = await dashboard(date('11'));
+      expect(partialCoverage).toMatchObject({
+        cashBankBalance: gl,
+        configured: false,
+        totalBalance: null,
+        netAfterPayables: null,
+      });
+      sql(
+        "DELETE FROM platform.role_permissions WHERE role_id IN (SELECT id FROM platform.roles WHERE code IN ('senior_accountant','finance_controller')) AND permission_id IN (SELECT id FROM platform.permissions WHERE code='accounting.ledger.read')",
+      );
+      expect(await dashboard(date('11'))).toMatchObject({
+        cashAccounts: [],
+        cashBankBalance: null,
+        totalBalance: null,
+        netAfterPayables: null,
+      });
+      expectCode(await maker(book), 403, 'INSUFFICIENT_PERMISSIONS');
+      process.stdout.write(
+        'CASH_COVERAGE ' +
+          JSON.stringify({
+            before,
+            after: preserved,
+            preservedAtUpgrade: true,
+            primary: asOf.cashAccounts,
+            afterCorrection: after.cashBankBalance,
+            afterTransfer: moved.cashBankBalance,
+            afterFx: fx.cashBankBalance,
+            wideAggregate: gl,
+          }) +
+          '\n',
+      );
+    },
+  );
+
+  it.skipIf(process.env.ERP_TEST_CORRECTION_UPGRADE !== '1')(
+    'upgrades the populated supplier payment release and corrects an original allocation',
+    async () => {
+      const count = () =>
+        sql(
+          'SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL',
+        );
+      expect(count()).toBe('35');
+      const saleIds: string[] = [];
+      for (const n of ['0000000882451', '0000000882452', '0000000882453'])
+        saleIds.push((await post(sale(n, date('02'), direct, supplier, '150', '100'))).id);
+      await post(
+        receipt(
+          saleIds.map((itemId) => ({ itemId, amount: '150' })),
+          '450',
+          date('03'),
+          direct,
+        ),
+      );
+      const [fullItem, partialItem] = saleIds;
+      if (!fullItem || !partialItem) throw Error('Expected full and partial historic items');
+      const paid = await post(
+        supplierPayment(
+          [
+            { itemId: await payableFor(fullItem), amount: '100' },
+            { itemId: await payableFor(partialItem), amount: '40' },
+          ],
+          '140',
+          date('04'),
+        ),
+      );
+      const tables = [
+        'travel.ticket_documents',
+        'travel.ticket_revisions',
+        'finance.ticket_open_items',
+        'finance.ticket_supplier_allocations',
+        'finance.ticket_receipt_allocations',
+        'accounting.journal_entries',
+        'accounting.journal_lines',
+        'audit.financial_posting_events',
+        'audit.ticketing_events',
+        'integration.outbox_events',
+      ];
+      const hashes = () =>
+        tables.map((n) =>
+          sql(
+            "SELECT md5(string_agg((to_jsonb(r)-'original_payment_id')::text,chr(10) ORDER BY r.id)) FROM " +
+              n +
+              ' r',
+          ),
+        );
+      const original = hashes();
+      if (!child?.connected) throw Error('Missing owned fixture IPC');
+      const upgraded = once(child, 'message');
+      child.send('deploy-current-migrations');
+      expect((await upgraded)[0]).toEqual({ upgraded: true });
+      expect(count()).toBe('36');
+      expect(
+        sql(
+          "SELECT count(*) FROM pg_constraint WHERE conrelid='finance.ticket_supplier_corrections'::regclass AND contype='f'",
+        ),
+      ).toBe('3');
+      expect(
+        sql(
+          "SELECT count(*) FROM pg_trigger WHERE tgrelid='finance.ticket_supplier_corrections'::regclass AND NOT tgisinternal AND tgname IN ('ticketing_immutable','ticketing_no_truncate')",
+        ),
+      ).toBe('2');
+      expect(
+        sql(
+          "SELECT NOT has_function_privilege('erp_app_runtime','travel.ticket_supplier_capacity(uuid,uuid,uuid,numeric,date)','EXECUTE')",
+        ),
+      ).toBe('t');
+      expect(hashes()).toEqual(original);
+      expect(sql('SELECT count(*) FROM finance.ticket_supplier_corrections')).toBe('0');
+      expect(
+        sql(
+          "SELECT relrowsecurity AND relforcerowsecurity AND NOT has_table_privilege('erp_app_runtime',oid,'INSERT,UPDATE,DELETE') FROM pg_class WHERE oid='finance.ticket_supplier_corrections'::regclass",
+        ),
+      ).toBe('t');
+      sql(
+        "INSERT INTO platform.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM platform.roles r CROSS JOIN platform.permissions p WHERE r.code='senior_accountant' AND r.is_system AND p.code='travel.ticketing.correct' ON CONFLICT DO NOTHING",
+      );
+      const d = ok(await maker(document(paid.id))) as TicketDetail;
+      const a = d.correctable?.find((v) => v.amount === '100.0000');
+      if (!a) throw Error('Missing historic allocation');
+      for (const [day, amt] of [
+        ['06', '25'],
+        ['07', '75'],
+      ] as const)
+        await post(correction(paid.id, [{ allocationId: a.id, amount: amt }], date(day)));
+      expect((await dashboard(date('05'))).outstandingPayables).toBe('160.0000');
+      expect((await dashboard(date('06'))).outstandingPayables).toBe('185.0000');
+      expect((await dashboard(date('07'))).outstandingPayables).toBe('260.0000');
+      expect(
+        sql(
+          'SELECT array_agg(amount ORDER BY accounting_date)::text FROM finance.ticket_supplier_corrections',
+        ),
+      ).toBe('{25.0000,75.0000}');
+    },
+  );
+
+  it.skipIf(process.env.ERP_TEST_SUPPLIER_PERIODS !== '1')(
+    'corrects a closed-period supplier payment only in a permitted following period',
+    async () => {
+      const s = await post(sale('0000000882493', date('01'), direct, supplier, '100', '75'));
+      await post(receipt([{ itemId: s.id, amount: '100' }], '100', date('02'), direct));
+      const paid = await post(
+        supplierPayment([{ itemId: await payableFor(s.id), amount: '75' }], '75', date('03')),
+      );
+      const a = await allocationFor(paid.id);
+      sql(
+        "UPDATE accounting.accounting_periods SET status='hard_locked',locked_at=now(),locked_by_user_id=(SELECT prepared_by FROM travel.ticket_documents WHERE id='" +
+          s.id +
+          "') WHERE company_id='" +
+          fixture.company +
+          "' AND period_number=1",
+      );
+      const within = await prepare(
+        correction(paid.id, [{ allocationId: a.id, amount: '25' }], date('04')),
+      );
+      expectCode(
+        await maker(document(within.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+        422,
+        'POSTING_PERIOD_NOT_OPEN',
+      );
+      expect(
+        (await post(correction(paid.id, [{ allocationId: a.id, amount: '25' }], date('15'))))
+          .journalId,
+      ).toBeTruthy();
+    },
+  );
+
+  it.skipIf(process.env.ERP_TEST_SUPPLIER_PERIODS !== '1')(
+    'pays an earlier locked period obligation only from an open payment period',
+    async () => {
+      const sold = await post(sale('0000000889012', date('02'), direct, supplier, '200', '100'));
+      await post(receipt([{ itemId: sold.id, amount: '200' }], '200', date('03'), direct));
+      const item = (
+        ok(await maker(prefix + '/supplier-items/' + supplier)) as SupplierPayableItem[]
+      ).find((i) => i.documentId === sold.id);
+      if (!item) throw Error('Missing original obligation');
+      sql(
+        "UPDATE accounting.accounting_periods SET status='hard_locked',locked_at=now(),locked_by_user_id=(SELECT prepared_by FROM travel.ticket_documents WHERE id='" +
+          sold.id +
+          "') WHERE company_id='" +
+          fixture.company +
+          "' AND period_number=1;",
+      );
+      const closed = await prepare(
+        supplierPayment([{ itemId: item.id, amount: '100' }], '100', date('04')),
+      );
+      expectCode(
+        await maker(document(closed.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+        422,
+        'POSTING_PERIOD_NOT_OPEN',
+      );
+      const paid = await post(
+        supplierPayment([{ itemId: item.id, amount: '100' }], '100', date('15')),
+      );
+      expect(paid.journalId).toBeTruthy();
+      expect(
+        (ok(await maker(prefix + '/supplier-items/' + supplier)) as SupplierPayableItem[]).some(
+          (i) => i.id === item.id,
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it.skipIf(process.env.ERP_TEST_EXCEPTION_UPGRADE !== '1')(
+    'upgrades populated migration 45 without changing financial records',
+    async () => {
+      const history = () =>
+        sql(
+          "SELECT migration_name || ':' || checksum FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name",
+        ).split(/\r?\n/);
+      const old = history();
+      expect(old).toHaveLength(45);
+      expect(old.at(-1)).toMatch(/^20261205020000_daily_ticket_issuance:/);
+      const sold = await post(
+        sale('0010000998845', date('10'), customer, supplier, '1200', '1000'),
+      );
+      await post(receipt([{ itemId: sold.id, amount: '700' }], '700', date('11')));
+      const tables = [
+        'travel.ticket_documents',
+        'travel.ticket_revisions',
+        'finance.ticket_open_items',
+        'finance.ticket_receipt_allocations',
+        'accounting.journal_entries',
+        'accounting.journal_lines',
+        'audit.financial_posting_events',
+        'integration.outbox_events',
+      ];
+      const snapshot = () =>
+        tables.map((name) =>
+          sql(
+            "SELECT count(*) || ':' || md5(coalesce(string_agg(to_jsonb(r)::text,chr(10) ORDER BY r.id),'')) FROM " +
+              name +
+              ' r',
+          ),
+        );
+      const before = snapshot();
+      expect(before.every((table) => !table.startsWith('0:'))).toBe(true);
+      const preparedUpgrade = process.env.ERP_TEST_PREPARED_EXCEPTION_UPGRADE;
+      if (preparedUpgrade) {
+        if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(preparedUpgrade))
+          throw new Error('Prepared upgrade callback must use loopback');
+        const response = await fetch(preparedUpgrade, {
+          method: 'POST',
+          headers: { 'x-local-fixture-key': process.env.ERP_BROWSER_CONTROL_KEY ?? '' },
+          signal: AbortSignal.timeout(240_000),
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ upgraded: true });
+      } else {
+        if (!child?.connected) throw Error('Missing owned fixture IPC');
+        const reply = once(child, 'message');
+        child.send('deploy-current-migrations');
+        expect((await reply)[0]).toEqual({ upgraded: true });
+      }
+      const all = history();
+      expect(all.slice(0, 45)).toEqual(old);
+      expect(all.slice(45).length).toBeGreaterThan(0);
+      expect(all.some((row) => row.startsWith('20261205030000_exception_management:'))).toBe(true);
+      expect(snapshot()).toEqual(before);
+      const manager = await session('developer');
+      const req = createRequire(resolve('package.json'));
+      const { ExceptionScanWorkerService } = req(
+        resolve('apps/worker/dist/exception-scan-worker.service.js'),
+      ) as typeof ExceptionWorkerModule;
+      const ownedAuth = req(resolve('tests/browser/auth-fixture.mjs')) as { password: string };
+      const worker = new ExceptionScanWorkerService({ WORKER_MODE: 'active', NODE_ENV: 'test' });
+      const previousRelay = process.env.ERP_EXCEPTION_SCAN_RELAY;
+      process.env.ERP_EXCEPTION_SCAN_RELAY = JSON.stringify({
+        apiOrigin: fixture.api,
+        authOrigin: fixture.auth,
+        publishableKey: 'local-fixture-publishable-only',
+        email: 'developer@workspace.example.invalid',
+        password: ownedAuth.password,
+        tenantId: fixture.tenant,
+        companyId: fixture.company,
+        intervalSeconds: 30,
+      });
+      try {
+        worker.onModuleInit();
+        await expect
+          .poll(
+            async () => {
+              const balances = ok(await manager('operations/exceptions?view=all&pageSize=100')) as {
+                items: { amount: string | null; sourceCondition: string }[];
+              };
+              return balances.items.some(
+                (item) =>
+                  item.amount !== null &&
+                  compareDecimals(item.amount, '500') === 0 &&
+                  item.sourceCondition === 'active',
+              );
+            },
+            { timeout: 40000, interval: 1500 },
+          )
+          .toBe(true);
+      } finally {
+        worker.onModuleDestroy();
+        if (previousRelay === undefined) delete process.env.ERP_EXCEPTION_SCAN_RELAY;
+        else process.env.ERP_EXCEPTION_SCAN_RELAY = previousRelay;
+      }
+      expect(snapshot()).toEqual(before);
+      const inbox = 'operations/exceptions';
+      const found = (
+        ok(await manager(inbox + '?category=receivables')) as ExceptionPage
+      ).items.find((item) => item.amount !== null && compareDecimals(item.amount, '500') === 0);
+      if (!found) throw Error('Missing the migrated customer balance case');
+      const path = inbox + '/' + found.id;
+      const future = new Date(Date.now() + 86_400_000).toISOString();
+      let task = ok(
+        await maker(path, 'PATCH', {
+          action: 'claim',
+          expectedVersion: found.version,
+          deadline: future,
+        }),
+      ) as ExceptionDetail;
+      task = ok(
+        await maker(path, 'PATCH', {
+          action: 'snooze',
+          expectedVersion: task.version,
+          snoozedUntil: future,
+          note: 'Waiting for the supporting source record',
+        }),
+      ) as ExceptionDetail;
+      expect(task.activity.some((entry) => entry.action === 'snooze')).toBe(true);
+
+      // Move only the disposable task's timing across expiry. The ordinary
+      // authenticated scan still owns detection, persistence and deduplication.
+      const scope = "tenant_id='" + fixture.tenant + "' AND company_id='" + fixture.company + "'";
+      sql(
+        "UPDATE business.exception_cases SET snoozed_until=now()-interval '1 second', " +
+          "deadline=now()-interval '1 day' WHERE " +
+          scope +
+          " AND id='" +
+          found.id +
+          "'",
+      );
+      const reminders = () =>
+        sql(
+          "SELECT kind || ':' || count(*) FROM business.exception_reminders WHERE " +
+            scope +
+            " AND case_id='" +
+            found.id +
+            "' GROUP BY kind ORDER BY kind",
+        ).split(/\r?\n/);
+      const scan = async () => ok(await manager(inbox + '/scan', 'POST', {}), 201);
+      await scan();
+      const firstReminders = reminders();
+      expect(firstReminders).toEqual(
+        expect.arrayContaining(['snooze_expired:1', 'task_overdue:1']),
+      );
+      await scan();
+      expect(reminders()).toEqual(firstReminders);
+      const summary = ok(await maker(inbox + '/summary')) as {
+        reminders: { type: string; count: number }[];
+      };
+      expect(summary.reminders).toEqual(
+        expect.arrayContaining([
+          { type: 'snooze_expired', count: 1 },
+          { type: 'task_overdue', count: 1 },
+        ]),
+      );
+
+      task = ok(await maker(path)) as ExceptionDetail;
+      const requested = ok(
+        await maker(path, 'PATCH', {
+          action: 'request_verification',
+          expectedVersion: task.version,
+        }),
+      ) as ExceptionDetail;
+      expectCode(
+        await manager(path, 'PATCH', { action: 'resolve', expectedVersion: requested.version }),
+        409,
+        'EXCEPTION_SOURCE_ACTIVE',
+      );
+      expect(ok(await manager(path))).toMatchObject({
+        status: 'awaiting_verification',
+        sourceCondition: 'active',
+        disposition: null,
+        version: requested.version,
+      });
+      await scan();
+      expect(reminders()).toContain('verification_due:1');
+      await scan();
+      expect(reminders()).toContain('verification_due:1');
+      expect(snapshot()).toEqual(before);
+    },
+  );
+
+  it.runIf(
+    process.env.ERP_TEST_EXCEPTIONS === '1' && process.env.ERP_TEST_EXCEPTION_DISPOSITION === '1',
+  )(
+    'revalidates acceptance against committed evidence and separates closure dispositions',
+    async () => {
+      const inbox = 'operations/exceptions';
+      const manager = await session('developer');
+      const withoutMfa = await session('developer', false);
+      const riskSale = await post(
+        sale('0010000998871', date('10'), customer, supplier, '1200', '80'),
+      );
+      const clearedSale = await post(
+        sale('0010000998872', date('10'), customer, supplier, '240', '80'),
+      );
+      const cancelledSale = await post(
+        sale('0010000998873', date('10'), customer, supplier, '360', '80'),
+      );
+      const evidenceTables = [
+        'accounting.journal_entries',
+        'accounting.journal_lines',
+        'accounting.document_number_counters',
+        'accounting.company_ledger_versions',
+        'accounting.posting_authorizations',
+        'finance.ticket_open_items',
+        'finance.ticket_receipt_allocations',
+        'finance.ticket_supplier_allocations',
+        'finance.ticket_supplier_corrections',
+        'audit.financial_posting_events',
+        'integration.outbox_events',
+      ];
+      const books = () =>
+        sql(
+          'SELECT jsonb_build_array(' +
+            evidenceTables
+              .map(
+                (table) =>
+                  "(SELECT count(*)||':'||md5(coalesce(string_agg(to_jsonb(row)::text,chr(10) ORDER BY to_jsonb(row)::text),'')) FROM " +
+                  table +
+                  ' row)',
+              )
+              .join(',') +
+            ')',
+        );
+      const documentNumber = async (sold: Result) => {
+        const { document: posted } = ok(await maker(document(sold.id))) as TicketDetail;
+        if (!posted.documentNumber) throw Error('Expected the posted document number');
+        return posted.documentNumber;
+      };
+      const riskNumber = await documentNumber(riskSale);
+      const clearedNumber = await documentNumber(clearedSale);
+      const cancelledNumber = await documentNumber(cancelledSale);
+      const beforeScan = books();
+      let scan: ExceptionScanResult | undefined;
+      for (let page = 0; page < 128; page++) {
+        scan = ok(await manager(inbox + '/scan', 'POST', {}), 201) as ExceptionScanResult;
+        if (!scan.more) break;
+      }
+      expect(scan?.more).toBe(false);
+      expect(books()).toBe(beforeScan);
+
+      const find = async (number: string) => {
+        const { items } = ok(
+          await maker(inbox + '?category=receivables&search=' + encodeURIComponent(number)),
+        ) as ExceptionPage;
+        expect(items).toHaveLength(1);
+        const entry = items[0];
+        if (!entry) throw Error('Expected an authorized posted sale exception');
+        return entry;
+      };
+      const riskCase = await find(riskNumber);
+      const clearedCase = await find(clearedNumber);
+      const cancelledCase = await find(cancelledNumber);
+      expect(riskCase).toMatchObject({
+        sourceReference: riskNumber,
+        sourcePath: '/ticketing/' + riskSale.id,
+        sourceLinkKind: 'record',
+        disposition: null,
+        reassignmentRequired: false,
+      });
+      expect(riskCase.sourceId).toBe(riskSale.id);
+
+      const riskPath = inbox + '/' + riskCase.id;
+      const claim = ok(
+        await checker(riskPath, 'PATCH', { action: 'claim', expectedVersion: riskCase.version }),
+      ) as ExceptionDetail;
+      const review = ok(
+        await checker(riskPath, 'PATCH', {
+          action: 'request_verification',
+          expectedVersion: claim.version,
+        }),
+      ) as ExceptionDetail;
+      expect(review).toMatchObject({
+        evidenceKind: 'customer_debt',
+        expected: '1200.0000',
+        observed: '0.0000',
+        difference: '1200.0000',
+      });
+      const decision = {
+        action: 'accept_risk',
+        expectedVersion: review.version,
+        note: 'Finance approved a documented collection exception',
+      };
+      if (!review.assigneeId) throw Error('Expected an assigned reviewer');
+      const scopedReviewerGrant =
+        'SELECT a.id FROM platform.role_assignments a JOIN platform.roles r ON r.id=a.role_id ' +
+        "WHERE r.code='finance_controller' AND a.status='active' AND a.tenant_id='" +
+        fixture.tenant +
+        "' AND a.company_id='" +
+        fixture.company +
+        "' AND a.user_id='" +
+        review.assigneeId +
+        "'";
+      const reviewerGrantId = sql(scopedReviewerGrant);
+      expect(reviewerGrantId).toMatch(/^[a-f0-9-]{36}$/);
+      sql(
+        "UPDATE platform.role_assignments SET status='revoked',revoked_at=now() WHERE id='" +
+          reviewerGrantId +
+          "'",
+      );
+      try {
+        expectCode(await checker(riskPath), 404, 'EXCEPTION_NOT_FOUND');
+        expect(ok(await manager(riskPath))).toMatchObject({
+          reassignmentRequired: true,
+          assigneeName: null,
+        });
+        expect(
+          ok(
+            await manager(
+              inbox +
+                '?view=unassigned&category=receivables&search=' +
+                encodeURIComponent(riskNumber),
+            ),
+          ),
+        ).toMatchObject({
+          total: 1,
+          items: [{ id: riskCase.id, reassignmentRequired: true }],
+        });
+        expectCode(await checker(riskPath, 'PATCH', decision), 404, 'EXCEPTION_NOT_FOUND');
+      } finally {
+        sql(
+          "UPDATE platform.role_assignments SET status='active',revoked_at=NULL WHERE id='" +
+            reviewerGrantId +
+            "'",
+        );
+      }
+      expectCode(await checker(riskPath, 'PATCH', decision), 409, 'EXCEPTION_INVALID_TRANSITION');
+      expectCode(await withoutMfa(riskPath, 'PATCH', decision), 403, 'MFA_ASSURANCE_REQUIRED');
+      expect(books()).toBe(beforeScan);
+
+      await post(receipt([{ itemId: riskSale.id, amount: '700' }], '700'));
+      const afterPartial = books();
+      expectCode(await manager(riskPath, 'PATCH', decision), 409, 'EXCEPTION_RISK_CHANGED');
+      const renewed = ok(await manager(riskPath)) as ExceptionDetail;
+      expect(renewed).toMatchObject({
+        status: 'awaiting_verification',
+        disposition: null,
+        sourceCondition: 'active',
+        expected: '1200.0000',
+        observed: '700.0000',
+        difference: '500.0000',
+      });
+      expect(renewed.version).toBeGreaterThan(review.version);
+      expect(renewed.activity.some((event) => event.action === 'accept_risk')).toBe(false);
+      expectCode(await manager(riskPath, 'PATCH', decision), 409, 'EXCEPTION_VERSION_CHANGED');
+      const accepted = ok(
+        await manager(riskPath, 'PATCH', { ...decision, expectedVersion: renewed.version }),
+      ) as ExceptionDetail;
+      expect(accepted).toMatchObject({
+        status: 'resolved',
+        disposition: 'accepted_risk',
+        sourceCondition: 'active',
+        difference: '500.0000',
+      });
+      expect(accepted.activity).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ action: 'accept_risk', note: decision.note }),
+        ]),
+      );
+      expect(books()).toBe(afterPartial);
+
+      const activeCase = async (entry: typeof riskCase) => {
+        const path = inbox + '/' + entry.id;
+        const assigned = ok(
+          await maker(path, 'PATCH', { action: 'claim', expectedVersion: entry.version }),
+        ) as ExceptionDetail;
+        return ok(
+          await maker(path, 'PATCH', {
+            action: 'request_verification',
+            expectedVersion: assigned.version,
+          }),
+        ) as ExceptionDetail;
+      };
+      const verifiedWork = await activeCase(clearedCase);
+      await post(receipt([{ itemId: clearedSale.id, amount: '240' }], '240'));
+      await post(receipt([{ itemId: cancelledSale.id, amount: '360' }], '360'));
+      const afterCollection = books();
+      const verified = ok(
+        await manager(inbox + '/' + clearedCase.id, 'PATCH', {
+          action: 'resolve',
+          expectedVersion: verifiedWork.version,
+        }),
+      ) as ExceptionDetail;
+      expect(verified).toMatchObject({ disposition: 'verified', sourceCondition: 'cleared' });
+      for (let page = 0; page < 128; page++) {
+        scan = ok(await manager(inbox + '/scan', 'POST', {}), 201) as ExceptionScanResult;
+        if (!scan.more) break;
+      }
+      expect(scan?.more).toBe(false);
+      const checkedCancelled = ok(await manager(inbox + '/' + cancelledCase.id)) as ExceptionDetail;
+      expect(checkedCancelled.sourceCondition).toBe('cleared');
+      expect(
+        ok(
+          await manager(inbox + '/' + cancelledCase.id, 'PATCH', {
+            action: 'cancel',
+            expectedVersion: checkedCancelled.version,
+            note: 'Close the duplicate administrative follow up',
+          }),
+        ),
+      ).toMatchObject({ disposition: 'cancelled', sourceCondition: 'cleared' });
+
+      expect(ok(await manager(inbox + '/summary'))).toMatchObject({
+        resolvedToday: 1,
+        acceptedRiskToday: 1,
+        cancelledToday: 1,
+      });
+      for (const [disposition, entry, condition] of [
+        ['verified', clearedCase, 'cleared'],
+        ['accepted_risk', riskCase, 'active'],
+        ['cancelled', cancelledCase, 'cleared'],
+      ] as const) {
+        const filter = '?view=resolved&closedToday=true&disposition=' + disposition;
+        expect(ok(await manager(inbox + filter))).toMatchObject({
+          total: 1,
+          items: [
+            expect.objectContaining({ id: entry.id, disposition, sourceCondition: condition }),
+          ],
+        });
+      }
+      expect(ok(await manager(inbox + '?resolvedToday=true'))).toMatchObject({
+        total: 1,
+        items: [expect.objectContaining({ id: clearedCase.id, disposition: 'verified' })],
+      });
+      const csvFilter = '?view=resolved&disposition=accepted_risk&search=Accepted%20risk';
+      const { csv, count } = ok(await manager(inbox + '/export' + csvFilter)) as ExceptionExport;
+      expect(count).toBe(1);
+      for (const cell of [
+        'Closure disposition',
+        'Source document reference',
+        riskNumber,
+        'Accepted risk',
+        'Active source requiring follow-up',
+      ]) {
+        expect(csv).toContain('"' + cell + '"');
+      }
+      expect((await checker(inbox + '/export' + csvFilter)).status).toBe(403);
+      expectCode(
+        await manager(riskPath, 'GET', undefined, fixture.second),
+        404,
+        'EXCEPTION_NOT_FOUND',
+      );
+      expect(books()).toBe(afterCollection);
+    },
+  );
+
+  it.runIf(process.env.ERP_TEST_EXCEPTIONS === '1' && process.env.ERP_TEST_SABRE_ENS === '1')(
+    'tracks verified Sabre ENS issuance until an authorized original sale link',
+    async () => {
+      const ens = prefix + '/sabre/ens';
+      const inbox = 'operations/exceptions';
+      const manager = await session('developer');
+      const saleDraft = sale('0090000019511', date('16'), direct, supplier, '100', '80');
+      saleDraft.pnr = 'ENDIR1';
+      const line = saleDraft.lines[0];
+      if (!line) throw Error('Expected issued ticket line');
+      line.issuer = '009';
+      const sold = await post(saleDraft);
+      const financialSnapshot = accountingCounts();
+      const list = async (staff: Request, company?: string) =>
+        (
+          ok(
+            await staff(inbox + '?category=ticketing&pageSize=100', 'GET', undefined, company),
+          ) as ExceptionPage
+        ).items.filter((item) => item.sourceType === 'sabre-ens');
+      const scan = async () =>
+        ok(await maker(inbox + '/scan', 'POST', {}), 201) as ExceptionScanResult;
+      await scan();
+      expect(await list(maker)).toEqual([]);
+
+      const notification = {
+        messageId: 'inbox-ens-' + randomUUID(),
+        subscriptionId: '01937000-0000-7000-8005-000000000101',
+        subscriberPcc: 'T9ST',
+        ownerPcc: 'T9ST',
+        references: ['ENDIR1'],
+      };
+      expectCode(
+        await maker(ens + '/notify', 'POST', { ...notification, ownerPcc: 'FAKE' }),
+        403,
+        'SABRE_ENS_SCOPE_DENIED',
+      );
+      expect((await manager(ens + '/notify', 'POST', notification)).status).toBe(403);
+      expect((await maker(ens + '/notify', 'POST', notification, fixture.second)).status).toBe(403);
+      for (const delivery of [
+        notification,
+        notification,
+        { ...notification, messageId: 'inbox-ens-' + randomUUID() },
+        { ...notification, messageId: 'inbox-ens-' + randomUUID(), references: ['DENIED'] },
+      ]) {
+        ok(await maker(ens + '/notify', 'POST', delivery), 202);
+      }
+      for (let index = 0; index < 3; index++) {
+        ok(await maker(ens + '/process', 'POST', {}));
+      }
+      const readQueue = async () => ok(await maker(ens + '/status')) as SabreEnsQueue;
+      await expect.poll(async () => (await readQueue()).failed).toBe(1);
+      const queue = await readQueue();
+      expect(queue.items.filter((item) => item.reference === 'ENDIR1')).toHaveLength(1);
+      const observed = queue.items.find((item) => item.reference === 'ENDIR1');
+      if (!observed) throw Error('Expected the locally verified issuance observation');
+      expect(observed.customer).toMatchObject({ id: direct, kind: 'direct' });
+      expect(
+        sql(`
+        SELECT string_agg(status || ':' || total,',' ORDER BY status)
+        FROM (SELECT status,count(*) AS total FROM integration.sabre_ens_events
+              WHERE company_id='${fixture.company}' AND pcc='T9ST' GROUP BY status) events
+      `),
+      ).toBe('confirmed:1,duplicate:1,failed:1');
+
+      const scanned = await Promise.all([scan(), scan()]);
+      expect(scanned.some((page) => page.state !== 'busy')).toBe(true);
+      const entries = await list(maker);
+      expect(entries).toHaveLength(1);
+      expect(await list(manager)).toEqual([]);
+      expect(await list(manager, fixture.second)).toEqual([]);
+      const item = entries[0];
+      if (!item) throw Error('Expected an ENS exception');
+      expect(item).toMatchObject({ sourceCondition: 'active', sourcePath: '/ticketing/sabre' });
+      expect(item.sourceRevision).toContain(observed.observationId);
+      expect(JSON.stringify(item)).not.toContain('ENDIR1');
+      expect((await manager(inbox + '/' + item.id)).status).toBe(404);
+      expect((await manager(inbox + '/' + item.id, 'GET', undefined, fixture.second)).status).toBe(
+        404,
+      );
+      const failures = (
+        ok(await maker(inbox + '?category=integrations&pageSize=100')) as ExceptionPage
+      ).items;
+      expect(failures.filter((entry) => entry.sourceType === 'sabre-ens')).toEqual([
+        expect.objectContaining({
+          title: 'Sabre ENS processing failed',
+          sourceCondition: 'active',
+        }),
+      ]);
+      const comparison = ok(
+        await maker(prefix + '/sabre/' + observed.observationId),
+      ) as SabreDetail;
+      expect(comparison.linkedSaleId).toBeNull();
+      expect(comparison.candidates).toContainEqual(
+        expect.objectContaining({ id: sold.id, exact: true, status: 'posted' }),
+      );
+      expect(accountingCounts()).toBe(financialSnapshot);
+
+      const eventId = item.sourceId;
+      expect(eventId).toMatch(/^[a-f0-9-]{36}$/);
+      const validation = sql(
+        "SELECT evidence FROM integration.sabre_ens_events WHERE id='" + eventId + "'",
+      );
+      expect(validation).toMatch(/^[a-f0-9]{64}$/);
+      try {
+        // Simulate a provider observation losing its usable issuance evidence.
+        sql(
+          "UPDATE integration.sabre_ens_events SET status='unticketed',observation_id=NULL,evidence=NULL WHERE id='" +
+            eventId +
+            "'",
+        );
+        await scan();
+        expect(ok(await maker(inbox + '/' + item.id))).toMatchObject({
+          sourceCondition: 'unavailable',
+          status: 'open',
+        });
+      } finally {
+        sql(
+          "UPDATE integration.sabre_ens_events SET status='confirmed',observation_id='" +
+            observed.observationId +
+            "',evidence='" +
+            validation +
+            "' WHERE id='" +
+            eventId +
+            "'",
+        );
+      }
+
+      ok(
+        await maker(prefix + '/sabre/' + observed.observationId + '/link', 'POST', {
+          documentId: sold.id,
+        }),
+      );
+      await scan();
+      const checked = ok(await maker(inbox + '/' + item.id)) as ExceptionDetail;
+      expect(checked).toMatchObject({
+        sourceCondition: 'cleared',
+        status: 'awaiting_verification',
+      });
+      expect(checked.activity.some((event) => event.action === 'source_cleared')).toBe(true);
+      expect(accountingCounts()).toBe(financialSnapshot);
+    },
+  );
+
+  it.runIf(process.env.ERP_TEST_EXCEPTIONS === '1' && process.env.ERP_TEST_SABRE_IUR === '1')(
+    'tracks authorized IUR billing selection and a posted sale independently',
+    async () => {
+      const iur = prefix + '/iur';
+      const inbox = 'operations/exceptions';
+      const manager = await session('developer');
+      const received = async () => ok(await maker(iur)) as IurPage;
+      await expect.poll(async () => (await received()).items.length).toBe(6);
+      const archived = await received();
+      const known = archived.items.filter((item) => item.record.reference === 'IUR001');
+      expect(known).toHaveLength(1);
+      expect(known[0]?.customer).toMatchObject({ kind: 'direct', id: direct });
+      const unresolved = archived.items.find((item) => item.record.reference === 'IUR003');
+      const issued = unresolved?.record.tickets[0];
+      if (!unresolved || !issued)
+        throw Error('Expected a synthetic IUR needing billed-party identification');
+      expect(unresolved).toMatchObject({ customer: null, saleId: null });
+      expectCode(
+        await maker(iur + '/receive', 'POST', { ...unresolved.record, pcc: 'FAKE' }),
+        403,
+        'SABRE_SCOPE_DENIED',
+      );
+      expect((await manager(iur + '/receive', 'POST', unresolved.record)).status).toBe(403);
+      expect(
+        (await maker(iur + '/receive', 'POST', unresolved.record, fixture.second)).status,
+      ).toBe(403);
+      expect(ok(await maker(iur + '/receive', 'POST', unresolved.record))).toMatchObject({
+        id: unresolved.id,
+      });
+      expect((await received()).items).toHaveLength(6);
+      expect((ok(await manager(iur)) as IurPage).items).toEqual([]);
+      expect(ok(await manager(iur, 'GET', undefined, fixture.second))).toMatchObject({
+        enabled: false,
+        items: [],
+      });
+
+      const list = async (staff: Request) =>
+        (ok(await staff(inbox + '?category=ticketing&pageSize=100')) as ExceptionPage).items.filter(
+          (item) => item.sourceType === 'sabre-iur',
+        );
+      const scan = async () =>
+        ok(await maker(inbox + '/scan', 'POST', {}), 201) as ExceptionScanResult;
+      await scan();
+      const row = (await list(maker)).find((item) => item.sourceId === unresolved.id);
+      if (!row) throw Error('Expected the authorized IUR exception');
+      expect(row).toMatchObject({
+        sourceCondition: 'active',
+        title: 'IUR sale needs billed-party identification',
+      });
+      expect(await list(manager)).toEqual([]);
+      expect((await manager(inbox + '/' + row.id)).status).toBe(404);
+
+      const draft = sale('001' + issued.serial, date('16'), direct, supplier, '100', '80');
+      draft.pnr = 'IUR003';
+      const draftLine = draft.lines[0];
+      if (!draftLine) throw Error('Expected an IUR ticket line');
+      Object.assign(draftLine, {
+        passenger: issued.passenger,
+        carrier: issued.carrier,
+        category: issued.category,
+      });
+      const saved = ok(
+        await maker(iur + '/' + unresolved.id + '/draft', 'POST', {
+          ...op(),
+          originalIssueConfirmed: true,
+          draft,
+        }),
+      ) as Result;
+      expect(ok(await maker(iur + '/' + unresolved.id))).toMatchObject({ saleId: saved.id });
+      expect(ok(await maker(document(saved.id)))).toMatchObject({ document: { status: 'draft' } });
+      const unpostedSnapshot = accountingCounts();
+      await scan();
+      expect(ok(await maker(inbox + '/' + row.id))).toMatchObject({
+        sourceCondition: 'active',
+        title: 'IUR file awaiting a sale',
+      });
+      expect(accountingCounts()).toBe(unpostedSnapshot);
+
+      await authorise(saved.id);
+      ok(await maker(document(saved.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }));
+      const postedSnapshot = accountingCounts();
+      expect(postedSnapshot).not.toBe(unpostedSnapshot);
+      await scan();
+      expect(ok(await maker(inbox + '/' + row.id))).toMatchObject({
+        sourceCondition: 'cleared',
+        status: 'awaiting_verification',
+      });
+      expect(accountingCounts()).toBe(postedSnapshot);
+    },
+  );
+
+  it('summarises posted ticket issues by airline, billed agent and recorded issuing staff', async () => {
+    const issueDay = year + '-02-23',
+      providerDay = year + '-02-22',
+      path = prefix + '/reports/ticket-issuance?date=';
+    const party = async (kind: 'agent' | 'direct') =>
+      (
+        ok(
+          await maker(prefix + '/parties', 'POST', {
+            ...op(),
+            kind,
+            code: kind === 'agent' ? 'ISSUE-AGENT' : 'ISSUE-DIRECT',
+            name: kind === 'agent' ? 'Issuance test agent' : 'Issuance test direct customer',
+            termsDays: 0,
+            creditLimit: null,
+          }),
+          201,
+        ) as Result
+      ).id;
+    const billedAgent = await party('agent'),
+      directCustomer = await party('direct');
+    const first = sale('0010000122401', date('20'), billedAgent, supplier, '12', '10');
+    const sampleLine = first.lines[0];
+    if (!sampleLine) throw Error('Missing fixture ticket line');
+    first.businessDate = issueDay;
+    first.issuedByStaff = 'Alice   Tan';
+    first.lines.push({
+      ...sampleLine,
+      carrier: 'OD',
+      ticketNumber: '0020000122402',
+      issuer: '002',
+    });
+    const linked = await post(first);
+    await post({
+      ...sale('0030000122403', date('20'), directCustomer, supplier, '12', '10'),
+      businessDate: issueDay,
+      issuedByStaff: 'alice tan',
+    });
+    await post({
+      ...sale('0040000122404', date('20'), directCustomer, supplier, '12', '10'),
+      businessDate: issueDay,
+      salesperson: 'A salesperson with no recorded issuing role',
+    });
+    await prepare({
+      ...sale('0050000122405', date('20'), billedAgent, supplier, '12', '10'),
+      businessDate: issueDay,
+      issuedByStaff: 'Draft operator',
+    });
+
+    // Attach a disposable original-issue match to one of the posted tickets.
+    sql(`
+      WITH source AS (
+        SELECT * FROM travel.ticket_documents WHERE id = '${linked.id}'
+      ), observation AS (
+        INSERT INTO integration.sabre_observations(
+          id, tenant_id, company_id, connection_id, environment, pcc, credential_version, reference,
+          kind, service, actor_id, correlation, auth_verified, booking
+        )
+        SELECT gen_random_uuid(), tenant_id, company_id, gen_random_uuid(), 'PROD', 'T9ST',
+          'fixture', 'DEMO', 'booking', 'getBooking', prepared_by, 'issuance-fixture', true, '{}'::jsonb
+        FROM source RETURNING *
+      )
+      INSERT INTO integration.sabre_sale_claims(
+        id, tenant_id, company_id, observation_id, sale_id, number, issued_on, issuing_pcc,
+        actor_id, correlation, selection
+      )
+      SELECT gen_random_uuid(), source.tenant_id, source.company_id, observation.id, source.id,
+        '0010000122401', '${providerDay}'::date, observation.pcc, source.prepared_by,
+        'issuance-fixture', '{}'::jsonb
+      FROM source CROSS JOIN observation;
+    `);
+
+    const companyBranches = (company: string): unknown =>
+      JSON.parse(sql(`
+        SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'code',code,'name',name) ORDER BY code,id),'[]')
+        FROM platform.branches WHERE tenant_id='${fixture.tenant}' AND company_id='${company}'
+      `));
+    const state = accountingCounts();
+    // The local read-only password session deliberately expires after 18 seconds.
+    const issuanceReader = await session('reader', false);
+    expect(ok(await issuanceReader(path + issueDay))).toEqual({
+      branches: companyBranches(fixture.company),
+      date: issueDay,
+      total: 3,
+      airlines: [
+        { code: 'MH', count: 2 },
+        { code: 'OD', count: 1 },
+      ],
+      agents: [
+        {
+          id: billedAgent,
+          kind: 'agent',
+          label: 'ISSUE-AGENT · Issuance test agent',
+          total: 1,
+          airlines: [{ code: 'OD', count: 1 }],
+        },
+        {
+          id: null,
+          kind: 'direct',
+          label: 'Direct customers',
+          total: 2,
+          airlines: [{ code: 'MH', count: 2 }],
+        },
+      ],
+      staff: [
+        {
+          label: 'Alice Tan',
+          total: 2,
+          airlines: [
+            { code: 'MH', count: 1 },
+            { code: 'OD', count: 1 },
+          ],
+        },
+        { label: null, total: 1, airlines: [{ code: 'MH', count: 1 }] },
+      ],
+    });
+    expect(ok(await issuanceReader(path + providerDay))).toMatchObject({
+      date: providerDay,
+      total: 1,
+      airlines: [{ code: 'MH', count: 1 }],
+      staff: [{ label: 'Alice Tan', total: 1, airlines: [{ code: 'MH', count: 1 }] }],
+    });
+    expect(ok(await maker(path + issueDay, 'GET', undefined, fixture.second))).toEqual({
+      branches: companyBranches(fixture.second),
+      date: issueDay,
+      total: 0,
+      airlines: [],
+      agents: [],
+      staff: [],
+    });
+    if (process.env.ERP_TEST_DISCLOSURE !== '1') {
+      const administrator = await session('administrator');
+      expectCode(await administrator(path + issueDay), 403, 'INSUFFICIENT_PERMISSIONS');
+    }
+    expectCode(await issuanceReader(path + '2026-02-30'), 422, 'VALIDATION_ERROR');
+    expect((await issuanceReader(path + issueDay, 'GET', undefined, randomUUID())).status).toBe(
+      403,
+    );
+    expect(
+      JSON.parse(
+        sql(`
+          SELECT jsonb_build_array(
+            has_function_privilege('erp_app_runtime', 'travel.ticket_issuance_summary(text,date,text)', 'EXECUTE'),
+            has_function_privilege('anon', 'travel.ticket_issuance_summary(text,date,text)', 'EXECUTE'),
+            has_function_privilege('authenticated', 'travel.ticket_issuance_summary(text,date,text)', 'EXECUTE'),
+            has_table_privilege('erp_app_runtime', 'travel.issued_ticket_occurrences', 'SELECT')
+          )
+        `),
+      ),
+    ).toEqual([true, false, false, false]);
+    expect(accountingCounts()).toBe(state);
+  });
+
+  it('reconciles dashboard sales trends and ranked shares with posted ticket documents', async () => {
+    const cutoff = date('19');
+    const booking = sale('0010000836409', cutoff, customer, supplier, '123.45', '102.35');
+    const first = booking.lines[0];
+    if (!first) throw Error('Missing first test ticket');
+    booking.lines.push({ ...first, ticketNumber: '0010000836410', carrier: 'OD', sell: '175.50' });
+    await post({ ...booking, issuedByStaff: 'Sales desk' });
+    const before = accountingCounts();
+    const report = await dashboard(cutoff);
+    const periods = report.salesInsights;
+    if (!periods) throw Error('Missing dashboard sales periods');
+    for (const period of [periods.weekly, periods.monthly, periods.yearly]) {
+      const expected = sql(`
+        SELECT json_build_object('amount', coalesce(sum(amount),0)::text,
+          'tickets',coalesce(sum(ticket_count),0)) FROM travel.ticket_documents
+        WHERE (tenant_id,company_id,status,kind)=('${fixture.tenant}','${fixture.company}','posted','sale')
+          AND accounting_date BETWEEN '${period.from}' AND '${cutoff}'
+      `);
+      expect(period).toMatchObject(JSON.parse(expected) as { amount: string; tickets: number });
+      expect(period.buckets.reduce((total, bucket) => total + bucket.tickets, 0)).toBe(
+        period.tickets,
+      );
+      for (const slices of [period.staff, period.airlines]) {
+        expect(slices.reduce((total, row) => total + row.tickets, 0)).toBe(period.tickets);
+        expect(slices.at(-1)?.through).toBe('100.0000');
+      }
+      expect(period.to).toBe(cutoff);
+    }
+    expect(periods.weekly.buckets.length).toBeLessThanOrEqual(7);
+    expect(periods.monthly.buckets).toHaveLength(19);
+    expect(periods.yearly.buckets).toHaveLength(1);
+    expect(periods.yearly.amount).toBe(report.sales.amount);
+    expect(accountingCounts()).toBe(before);
+  });
+
+  it.skipIf(process.env.ERP_TEST_FINANCE_RULE !== '1')('reviews the company refund proposal without ticket costs, policy edits or ledger postings', async () => {
+    const prepare = await session('policy-preparer');
+    const review = await session('policy-reviewer');
+    const rule = prefix + '/refunds/rule';
+    const financeRule = rule + '/finance-review';
+    const ledger = accountingCounts();
+    const { version } = ok(await prepare(financeRule)) as { version: number };
+    const proposal = {
+      penaltyBearer: 'per_contract', agencyFee: 'documented', fixedFee: null,
+      creditHandling: 'outstanding_first', effectiveFrom: null,
+      supplierEvidence: 'Retain airline evidence.', customerEvidence: 'Document each deduction.',
+      partialAndFull: 'Check unused coupons.', taxAndFx: 'Pending finance review.',
+      approvals: 'Independent review required.', correction: 'Link the original claim.',
+    };
+    const payload = { expectedVersion: version, operationId: randomUUID(), proposal };
+    const lowAssurance = await session('policy-preparer', false);
+    expect((await lowAssurance(rule, 'PATCH', payload)).status).toBe(403);
+    const saved = ok(await prepare(rule, 'PATCH', payload));
+    expect(saved).toEqual({ version: version + 1, proposal });
+    expect(ok(await prepare(rule, 'PATCH', payload))).toEqual(saved);
+    expect(ok(await review(financeRule))).toEqual(saved);
+    expect((await review(rule, 'PATCH', payload)).status).toBe(403);
+    expect((await review(rule)).status).toBe(403);
+    expect((await review(prefix + '/refunds/options')).status).toBe(403);
+    expect((await prepare(prefix + '/refunds/options')).status).toBe(403);
+    expect((await review(financeRule, 'GET', undefined, fixture.second)).status).toBe(403);
+    const restrictedOfficer = await session('policy-only-officer');
+    expect(ok(await restrictedOfficer(financeRule))).toEqual(saved);
+    expect((await restrictedOfficer(rule, 'PATCH', payload)).status).toBe(403);
+    expect((await restrictedOfficer(prefix + '/refunds/options')).status).toBe(403);
+    expect((await restrictedOfficer('accounting/ledger/journals?from=2026-01-01&to=2026-12-31')).status).toBe(403);
+    expect((await reader(financeRule)).status).toBe(403);
+    expect(accountingCounts()).toBe(ledger);
+  });
+
+  it('returns unavailable readiness during a disposable database outage and recovers scoped reads', async () => {
+    const health = (probe: string) => json(fixture.api, '/api/v1/health/' + probe);
+    expect((await health('live')).status).toBe(200);
+    expect((await health('ready')).status).toBe(200);
+    execFileSync('docker', ['pause', fixture.container]);
+    try {
+      expect((await health('ready')).status).toBe(503);
+      expect((await health('live')).status).toBe(200);
+    } finally {
+      execFileSync('docker', ['unpause', fixture.container]);
+    }
+    expect((await health('ready')).status).toBe(200);
+    expect((await maker(prefix + '/lookups')).status).toBe(200);
   });
 });

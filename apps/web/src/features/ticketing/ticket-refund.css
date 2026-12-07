@@ -1,0 +1,154 @@
+/* Keep the refund register and comparison on their existing layouts. */
+.ticket-refund-editor {
+  gap: 8px;
+  min-width: 0;
+}
+
+.ticket-refund-editor .refund-draft-form {
+  gap: 8px;
+  min-width: 0;
+}
+
+.ticket-refund-editor .page-heading {
+  margin-block-end: 0;
+}
+
+.ticket-refund-editor .panel-heading {
+  padding: 6px 12px;
+  min-height: 34px;
+}
+
+.ticket-refund-editor .refund-fields,
+.ticket-refund-editor .refund-search {
+  padding: 6px 12px;
+  gap: 6px 10px;
+}
+
+.ticket-refund-editor .refund-meta {
+  grid-template-columns: repeat(2, minmax(0, 12rem)) auto;
+  padding-block-start: 8px;
+}
+
+.ticket-refund-editor .refund-receipt-entry {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+
+.ticket-refund-editor .refund-receipt-entry:not(:has(.refund-search)) {
+  grid-template-columns: minmax(0, 25rem);
+}
+
+.ticket-refund-editor .refund-search {
+  align-items: end;
+  flex-wrap: nowrap;
+}
+
+.ticket-refund-editor .refund-search label {
+  flex: 1 1 0;
+}
+
+.ticket-refund-editor .refund-receipt-choice {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ticket-refund-editor .refund-receipt-summary {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding-block-end: 8px;
+}
+
+.ticket-refund-editor .refund-receipt-context {
+  border-top: 1px solid var(--border);
+}
+
+.ticket-refund-editor .refund-receipt-context summary {
+  padding: 6px 12px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+
+.ticket-refund-editor .refund-receipt-context .refund-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+}
+
+.ticket-refund-editor :is(.refund-fields, .refund-search) label {
+  gap: 2px;
+  font-size: 0.8rem;
+}
+
+.ticket-refund-editor :is(.refund-fields, .refund-search) :is(input, select, textarea),
+.ticket-refund-editor .refund-search .button {
+  min-height: 34px;
+}
+
+.ticket-refund-editor .refund-fields textarea {
+  max-width: 100%;
+  resize: vertical;
+}
+
+.ticket-refund-editor .refund-ticket-layout {
+  gap: 0;
+}
+
+.ticket-refund-editor .refund-ticket-layout .table-region {
+  max-height: 180px;
+  overflow: auto;
+}
+
+.ticket-refund-editor .refund-ticket-layout :is(th, td) {
+  padding-block: 6px;
+}
+
+.ticket-refund-editor .refund-ticket-layout input[type='checkbox'] {
+  min-height: auto;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+.ticket-refund-editor .refund-ticket-summary .refund-fields {
+  padding-block-start: 8px;
+}
+
+.ticket-refund-editor .refund-totals {
+  gap: 6px;
+  padding: 0 12px 8px;
+}
+
+.ticket-refund-editor .refund-totals div {
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.ticket-refund-editor .refund-totals dd {
+  margin-block-start: 2px;
+}
+
+.ticket-refund-editor .refund-legs {
+  gap: 8px 12px;
+}
+
+@media (max-width: 1100px) {
+  .ticket-refund-editor .refund-receipt-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 740px) {
+  .ticket-refund-editor .refund-receipt-entry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ticket-refund-editor .refund-meta,
+  .ticket-refund-editor .refund-receipt-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ticket-refund-editor .refund-calculation {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 8px 12px;
+}

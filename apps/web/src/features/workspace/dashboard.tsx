@@ -1,8 +1,14 @@
 'use client';
+import { DateInput } from '@/shared/date-input';
+import WorkspaceLink from '@/shared/workspace-link';
+import { useState } from 'react';
 import { ArrowRight, ClipboardCheck, FilePlus2 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import type { LedgerManagementReport } from '@erp/contracts';
+import { localDay, summaryMoney } from '@/shared/format';
 import type { Readiness } from '@/entities/workspace';
+import { ExceptionDashboardSummary } from './exception-summary';
 import { Failure, Notice, Panel, PageHeading, Status } from '@/shared/ui';
 
 const checks: Record<string, string> = {
@@ -12,10 +18,16 @@ const checks: Record<string, string> = {
   REQUIRED_CONTROL_ACCOUNTS: 'Configure and verify the required control accounts',
 };
 export function Dashboard({ base, readinessOnly }: { base: string; readinessOnly: boolean }) {
-  const { company, caps } = useCompany();
+  const { company, caps, timezone } = useCompany();
   const permitted = caps.permissions.includes('accounting.configuration.read');
   const journal = caps.permissions.includes('accounting.journal.create');
   const ledger = caps.permissions.includes('accounting.ledger.read');
+  const [today, setDay] = useState(() => localDay(timezone));
+  const cash = useCompanyQuery<LedgerManagementReport>(
+    'accounting/ledger/management',
+    { view: 'cash-book', from: today, to: today, limit: '1' },
+    ledger && !readinessOnly,
+  );
   const approvals = caps.permissions.includes('accounting.journal.approve');
   const query = useCompanyQuery<Readiness>('accounting/configuration/readiness', {}, permitted);
   const blockers = query.data?.checks.filter(
@@ -29,13 +41,49 @@ export function Dashboard({ base, readinessOnly }: { base: string; readinessOnly
         actions={
           !readinessOnly && journal ? (
             <Button asChild>
-              <a href={base + '/journals/new'}>
+              <WorkspaceLink href={base + '/journals/new'}>
                 <FilePlus2 size={16} /> New journal
-              </a>
+              </WorkspaceLink>
             </Button>
           ) : undefined
         }
       />
+      {!readinessOnly && <ExceptionDashboardSummary base={base} />}
+      {ledger && !readinessOnly && (
+        <Panel title="Cash & Bank Balance">
+          <label>
+            Balance as of
+            <DateInput
+              type="date"
+              value={today}
+              onChange={(e) => {
+                if (e.target.value) setDay(e.target.value);
+              }}
+            />
+          </label>
+          {cash.error ? (
+            <Failure error={cash.error} />
+          ) : cash.data?.cashClosing !== undefined ? (
+            <>
+              <strong>
+                {company.baseCurrency} {summaryMoney(cash.data.cashClosing, company.baseCurrency)}
+              </strong>{' '}
+              · {today}
+              <p>
+                <WorkspaceLink
+                  className="text-link"
+                  href={base + '/cash-book?from=' + today + '&to=' + today}
+                >
+                  View account balances and journals
+                </WorkspaceLink>
+              </p>
+            </>
+          ) : (
+            <Notice title="Loading cash balances" />
+          )}
+          <p>Ticket receivables and supplier payables require travel reporting access.</p>
+        </Panel>
+      )}
       {permitted ? (
         query.error ? (
           <Failure error={query.error} />
@@ -94,34 +142,34 @@ export function Dashboard({ base, readinessOnly }: { base: string; readinessOnly
             <ul className="list-actions">
               {journal && (
                 <li>
-                  <a href={base + '/journals/new'}>
+                  <WorkspaceLink href={base + '/journals/new'}>
                     Prepare a journal <ArrowRight size={15} />
-                  </a>
+                  </WorkspaceLink>
                 </li>
               )}
               {approvals && (
                 <li>
-                  <a href={base + '/approvals'}>
+                  <WorkspaceLink href={base + '/approvals'}>
                     Review submitted journals <ArrowRight size={15} />
-                  </a>
+                  </WorkspaceLink>
                 </li>
               )}
               {ledger && (
                 <>
                   <li>
-                    <a href={base + '/posted'}>
+                    <WorkspaceLink href={base + '/posted'}>
                       Find a posted journal <ArrowRight size={15} />
-                    </a>
+                    </WorkspaceLink>
                   </li>
                   <li>
-                    <a href={base + '/ledger'}>
+                    <WorkspaceLink href={base + '/ledger'}>
                       Open General Ledger <ArrowRight size={15} />
-                    </a>
+                    </WorkspaceLink>
                   </li>
                   <li>
-                    <a href={base + '/trial-balance'}>
+                    <WorkspaceLink href={base + '/trial-balance'}>
                       Open trial balance <ArrowRight size={15} />
-                    </a>
+                    </WorkspaceLink>
                   </li>
                 </>
               )}

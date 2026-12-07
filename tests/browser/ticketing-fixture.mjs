@@ -31,8 +31,19 @@ export async function configureTicketingFixture(admin, tenant, company, start) {
   ]) {
     const id = randomUUID();
     await admin.query(
-      'INSERT INTO accounting.accounts(id,tenant_id,company_id,code,name,classification,reporting_subcategory,normal_balance,is_posting_account,is_control_account,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,true,$9,now())',
-      [id, tenant, company, code, name, classification, subgroup, normal, control],
+      'INSERT INTO accounting.accounts(id,tenant_id,company_id,code,name,classification,reporting_subcategory,normal_balance,is_posting_account,is_control_account,account_subtype,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,true,$9,$10,now())',
+      [
+        id,
+        tenant,
+        company,
+        code,
+        name,
+        classification,
+        subgroup,
+        normal,
+        control,
+        key === 'cash' ? 'cash_in_hand' : key === 'bank' ? 'bank_account' : null,
+      ],
     );
     ids[key] = id;
   }
@@ -53,11 +64,20 @@ export async function configureTicketingFixture(admin, tenant, company, start) {
     );
   }
   await admin.query(
-    'INSERT INTO platform.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM platform.roles r CROSS JOIN platform.permissions p WHERE r.is_system AND ((r.code IN ($1,$2) AND (p.code LIKE $3 OR p.code LIKE $4 OR p.code=$5)) OR (r.code=$6 AND p.code IN ($7,$8,$9))) ON CONFLICT DO NOTHING',
+    'INSERT INTO platform.role_permissions(role_id,permission_id) SELECT r.id,p.id FROM platform.roles r CROSS JOIN platform.permissions p WHERE r.is_system AND ((r.code IN ($1,$2) AND (p.code=ANY($3::text[]) OR p.code LIKE $4 OR p.code=$5)) OR (r.code=$6 AND p.code IN ($7,$8,$9))) ON CONFLICT DO NOTHING',
     [
       'senior_accountant',
       'finance_controller',
-      'travel.ticketing.%',
+      [
+        'travel.ticketing.read',
+        'travel.ticketing.draft',
+        'travel.ticketing.collect',
+        'travel.ticketing.pay',
+        'travel.ticketing.correct',
+        'travel.ticketing.approve',
+        'travel.ticketing.post',
+        'travel.ticketing.cost',
+      ],
       'travel.master.%',
       'travel.reporting.read',
       'external_auditor',
@@ -77,6 +97,10 @@ export async function configureTicketingFixture(admin, tenant, company, start) {
     );
   }
   return {
+    ...(process.env.ERP_TEST_REFUND_POSTING === '1' && process.env.ERP_TEST_REFUND_POLICY_SETTINGS !== '1' && { ticketRefundV1: {
+      recognition: 'evidenced_base_currency_settlement', taxTreatment: 'no_separate_tax_adjustment',
+      approvalReference: 'Disposable two-branch rehearsal only', feeAccountId: ids.revenue, penaltyRecoveryAccountId: ids.revenue,
+    }}),
     ticketingV1: {
       recognition: 'principal_gross',
       taxTreatment: 'supplier_document_inclusive',

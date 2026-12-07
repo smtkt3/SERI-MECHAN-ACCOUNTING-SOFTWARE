@@ -1,7 +1,9 @@
-import { execSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { promisify } from 'node:util';
 import {
   APPROVED_POSTGRES_SCHEMAS,
   BranchStatus,
@@ -18,7 +20,7 @@ import {
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startDisposablePostgres } from './disposable-postgres';
+import { describeDisposablePrismaFailure, startDisposablePostgres } from './disposable-postgres';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -45,16 +47,53 @@ function buildRoleConnectionUrl(
   return parsed.toString();
 }
 
-function runPrismaCommand(args: string, directDatabaseUrl: string): string {
-  return execSync(`pnpm exec prisma ${args} --config ./prisma.config.ts`, {
-    cwd: DATABASE_PKG_DIR,
-    env: {
-      ...process.env,
-      DIRECT_DATABASE_URL: directDatabaseUrl,
-    },
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+const runPrisma = promisify(execFile);
+
+function recordFixtureStage(stage: string, started: number, result: string) {
+  if (process.env.ERP_TEST_RELEASE_DIAGNOSTICS !== '1') return;
+  process.stdout.write(
+    JSON.stringify({
+      event: 'phase02-fixture',
+      stage,
+      result,
+      elapsedMs: Math.round(performance.now() - started),
+    }) + '\n',
+  );
+}
+
+async function runPrismaCommand(
+  args: string[],
+  directDatabaseUrl: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const started = performance.now();
+  const operation = args.join(' ');
+  try {
+    const { stdout } = await runPrisma(
+      process.execPath,
+      [
+        resolve(DATABASE_PKG_DIR, 'node_modules/prisma/build/index.js'),
+        ...args,
+        '--config',
+        './prisma.config.ts',
+      ],
+      {
+        cwd: DATABASE_PKG_DIR,
+        env: { ...process.env, DIRECT_DATABASE_URL: directDatabaseUrl },
+        encoding: 'utf8',
+        timeout: 60_000,
+        signal,
+      },
+    );
+    recordFixtureStage(operation, started, 'completed');
+    return stdout;
+  } catch (error) {
+    recordFixtureStage(operation, started, 'failed');
+    const diagnostic = describeDisposablePrismaFailure(error);
+    throw new Error('Phase 02 local Prisma ' + operation + ' failed. ' + diagnostic, {
+      cause: error,
+    });
+  }
 }
 
 describe(
@@ -122,6 +161,7 @@ describe(
 
       // 1. Run authoritative 3-role bootstrap as local admin (`postgres`)
       const initRolesSql = readFileSync(INIT_ROLES_SQL_PATH, 'utf8');
+      const bootstrapStarted = performance.now();
       await adminPool.query(initRolesSql);
 
       // Provision a simulated unauthorised Data API role (mirroring Supabase `anon`) to verify zero ERP exposure
@@ -140,8 +180,10 @@ describe(
       runtimeUrl = buildRoleConnectionUrl(adminUrl, 'erp_app_runtime', 'local_dev_runtime_only');
       const probeUrl = buildRoleConnectionUrl(adminUrl, 'erp_unauth_probe', 'local_probe_only');
 
+      recordFixtureStage('role bootstrap', bootstrapStarted, 'completed');
+
       // 2. Apply full Prisma migration history STRICTLY as restricted non-superuser `erp_migrator`
-      runPrismaCommand('migrate deploy', migratorUrl);
+      await runPrismaCommand(['migrate', 'deploy'], migratorUrl);
 
       migratorPool = createManagedPgPool({
         connectionString: migratorUrl,
@@ -179,8 +221,10 @@ describe(
       prismaClient = createPrismaClient(runtimePool);
 
       // 3. Seed synthetic tenants, companies, and branches strictly via controlled migrator bootstrap proc (Phase 03 Section 22)
+      const seedStarted = performance.now();
       await seedDevelopmentDatabase(migratorUrl, 'test');
-    });
+      recordFixtureStage('synthetic seed', seedStarted, 'completed');
+    }, 120_000);
 
     afterAll(async () => {
       if (prismaClient) {
@@ -206,17 +250,20 @@ describe(
       }
     });
 
-    it('verifies clean migration replay, idempotency, zero schema drift, 12 schema ownership, and restricted non-superuser role attributes', async () => {
+    it('verifies clean migration replay, idempotency, zero schema drift, 12 schema ownership, and restricted non-superuser role attributes', async ({
+      signal,
+    }) => {
       // Idempotent second deploy and status check strictly as non-superuser `erp_migrator`
-      const secondDeploy = runPrismaCommand('migrate deploy', migratorUrl);
+      const secondDeploy = await runPrismaCommand(['migrate', 'deploy'], migratorUrl, signal);
       expect(secondDeploy).toContain('No pending migrations to apply');
 
-      const statusOutput = runPrismaCommand('migrate status', migratorUrl);
+      const statusOutput = await runPrismaCommand(['migrate', 'status'], migratorUrl, signal);
       expect(statusOutput).toContain('Database schema is up to date');
 
-      const diffOutput = runPrismaCommand(
-        'migrate diff --from-config-datasource --to-schema ./prisma --exit-code',
+      const diffOutput = await runPrismaCommand(
+        ['migrate', 'diff', '--from-config-datasource', '--to-schema', './prisma', '--exit-code'],
         migratorUrl,
+        signal,
       );
       expect(diffOutput).toContain('No difference detected');
 

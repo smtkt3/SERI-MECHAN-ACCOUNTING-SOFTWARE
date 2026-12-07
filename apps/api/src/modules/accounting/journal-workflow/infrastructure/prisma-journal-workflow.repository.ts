@@ -1,9 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { postingCommandSchema, verifyJournalEffects } from '@erp/accounting-engine';
 import type {
+  ContraAccount,
+  ContraAccountQuery,
   JournalApprovalContext,
   JournalReviewSnapshot,
   JournalWorkflowSummary,
+  ReceiveVoucherOptions,
+  ReceiveVoucherQuery,
+  ReceiveVoucherRegister,
+  ReceiveVoucherRow,
 } from '@erp/contracts';
 import { Prisma } from '@erp/database';
 import { DatabaseLifecycleService } from '../../../../core/database/database-lifecycle.service';
@@ -18,12 +24,115 @@ import type {
   WorkflowTransition,
 } from '../application/journal-workflow.port';
 
-const summaryFields = Prisma.sql`id, kind, status, version, revision,
-  original_journal_id AS "originalJournalId", posted_journal_id AS "postedJournalId"`;
+const workflowTables = Prisma.sql`
+  FROM accounting.journal_workflows w JOIN accounting.journal_workflow_revisions r
+    ON (r.tenant_id,r.company_id,r.workflow_id,r.revision)=(w.tenant_id,w.company_id,w.id,w.revision)
+  LEFT JOIN accounting.journal_entries j
+    ON (j.tenant_id,j.company_id,j.id)=(w.tenant_id,w.company_id,w.posted_journal_id)`;
+const workflowWithRevision = Prisma.sql`
+  SELECT w.id,w.kind,w.status,w.version,w.revision,
+    w.original_journal_id AS "originalJournalId",w.posted_journal_id AS "postedJournalId",
+    coalesce(r.draft->>'description',r.draft->>'reason') AS description,
+    r.draft->>'accountingDate' AS "accountingDate",
+    r.draft->>'voucherKind' AS "voucherKind", j.journal_number AS "journalNumber"
+  ${workflowTables}`;
+
+function receiveScope(scope: ResolvedCompanyAccountingContext) {
+  return Prisma.sql`WHERE (w.tenant_id,w.company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
+    AND accounting.journal_workflow_visible(w.id,${scope.actorSubject}) AND r.draft->>'voucherKind'='receive'`;
+}
 
 @Injectable()
 export class PrismaJournalWorkflowRepository implements JournalWorkflowRepository {
   constructor(private readonly db: DatabaseLifecycleService) {}
+
+  async receiveRegister(scope: ResolvedCompanyAccountingContext, query: ReceiveVoucherQuery) {
+    const limit = query.limit ?? 25;
+    const [result] = await this.scoped(scope, (tx) =>
+      tx.$queryRaw<{ total: number; items: ReceiveVoucherRow[] }[]>(Prisma.sql`
+        WITH filtered AS NOT MATERIALIZED (
+          SELECT w.id,w.status,w.tenant_id,w.company_id,j.journal_number,r.draft,r.prepared_by_id
+          ${workflowTables}
+          ${receiveScope(scope)}
+          ${query.from ? Prisma.sql`AND r.draft->>'accountingDate'>=${query.from}` : Prisma.empty}
+          ${query.to ? Prisma.sql`AND r.draft->>'accountingDate'<=${query.to}` : Prisma.empty}
+          ${query.receiveTo ? Prisma.sql`AND r.draft->'lines' @> ${JSON.stringify([{ direction: 'debit', accountId: query.receiveTo }])}::jsonb` : Prisma.empty}
+          ${query.creditAccount ? Prisma.sql`AND r.draft->'lines' @> ${JSON.stringify([{ direction: 'credit', accountId: query.creditAccount }])}::jsonb` : Prisma.empty}
+          ${query.preparer ? Prisma.sql`AND r.prepared_by_id=${query.preparer}::uuid` : Prisma.empty}
+          ${query.cancelled ? Prisma.sql`AND (w.status='cancelled')=${query.cancelled === 'yes'}` : Prisma.empty}
+          ${query.search ? Prisma.sql`AND strpos(lower(concat_ws(' ',w.id,j.journal_number,r.draft->>'description')),lower(${query.search}))>0` : Prisma.empty}
+        ), page AS (
+          SELECT * FROM filtered
+          ${query.cursor ? Prisma.sql`WHERE id<${query.cursor}::uuid` : Prisma.empty}
+          ORDER BY id DESC LIMIT ${limit + 1}
+        ), rows AS (
+          SELECT p.id,p.status,p.journal_number AS number,p.draft->>'accountingDate' AS date,
+            p.draft->>'description' AS description, u.display_name AS preparer,
+            a."debitAccount",a."creditAccounts",a.amount,a.currency
+          FROM page p
+          LEFT JOIN platform.users u ON u.id=p.prepared_by_id
+          CROSS JOIN LATERAL (
+            SELECT max(account_label) FILTER (WHERE line->>'direction'='debit') AS "debitAccount",
+              string_agg(DISTINCT account_label, ', ' ORDER BY account_label)
+                FILTER (WHERE line->>'direction'='credit') AS "creditAccounts",
+              max((line->>'amount')::numeric(20,4)::text) FILTER (WHERE line->>'direction'='debit') AS amount,
+              max(line->>'currency') AS currency
+            FROM jsonb_array_elements(p.draft->'lines') AS x(line)
+            LEFT JOIN accounting.accounts a ON (a.tenant_id,a.company_id,a.id)=(p.tenant_id,p.company_id,(line->>'accountId')::uuid)
+            CROSS JOIN LATERAL (SELECT coalesce(a.code||' · '||a.name,line->>'accountId') AS account_label) AS label
+          ) a
+        )
+        SELECT (SELECT count(*)::int FROM filtered) AS total,
+          coalesce(jsonb_agg(to_jsonb(rows) ORDER BY id DESC),'[]') AS items FROM rows
+      `),
+    );
+    if (!result) throw new Error('Receive voucher register returned no result.');
+    return {
+      items: result.items.slice(0, limit),
+      total: result.total,
+      nextCursor: result.items.length > limit ? (result.items[limit - 1]?.id ?? null) : null,
+    } satisfies ReceiveVoucherRegister;
+  }
+
+  async receiveOptions(scope: ResolvedCompanyAccountingContext) {
+    const [result] = await this.scoped(scope, (tx) =>
+      tx.$queryRaw<ReceiveVoucherOptions[]>(Prisma.sql`
+        WITH receipts AS (
+          SELECT r.draft,r.prepared_by_id ${workflowTables} ${receiveScope(scope)}
+        ), accounts AS (
+          SELECT DISTINCT line->>'direction' AS side,a.id,a.code,a.name
+          FROM receipts CROSS JOIN LATERAL jsonb_array_elements(draft->'lines') AS x(line)
+          JOIN accounting.accounts a ON (a.tenant_id,a.company_id,a.id)=
+            (${scope.tenantId}::uuid,${scope.companyId}::uuid,(line->>'accountId')::uuid)
+        ), preparers AS (
+          SELECT DISTINCT u.id,u.display_name AS name FROM receipts
+          JOIN platform.users u ON u.id=prepared_by_id
+        )
+        SELECT coalesce((SELECT jsonb_agg(to_jsonb(a)-'side' ORDER BY code,id)
+            FROM accounts a WHERE side='debit'),'[]') AS "debitAccounts",
+          coalesce((SELECT jsonb_agg(to_jsonb(a)-'side' ORDER BY code,id)
+            FROM accounts a WHERE side='credit'),'[]') AS "creditAccounts",
+          coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY name,id) FROM preparers p),'[]') AS preparers
+      `),
+    );
+    if (!result) throw new Error('Receive voucher filter options returned no result.');
+    return result;
+  }
+
+  async contraAccounts(scope: ResolvedCompanyAccountingContext, query: ContraAccountQuery) {
+    const search = query.search?.replace(/[\\%_]/g, '\\$&');
+    const items = await this.scoped(scope, (tx) =>
+      tx.$queryRaw<ContraAccount[]>(Prisma.sql`
+        SELECT a.id,a.code,a.name FROM accounting.accounts a
+        JOIN platform.companies c ON (c.tenant_id,c.id)=(a.tenant_id,a.company_id)
+        WHERE a.tenant_id=${scope.tenantId}::uuid AND a.company_id=${scope.companyId}::uuid
+        AND accounting.contra_account_eligible(a,c.base_currency)
+        ${search ? Prisma.sql`AND (a.code ILIKE ${'%' + search + '%'} OR a.name ILIKE ${'%' + search + '%'})` : Prisma.empty}
+        ORDER BY a.code,a.id LIMIT 50
+      `),
+    );
+    return { items };
+  }
 
   async approvalContext(scope: ResolvedCompanyAccountingContext, id: string) {
     try {
@@ -66,15 +175,12 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
     const limit = page.limit ?? 30;
     const rows = await this.scoped(scope, (tx) =>
       tx.$queryRaw<JournalWorkflowSummary[]>(
-        Prisma.sql`SELECT w.id,w.kind,w.status,w.version,w.revision,
-          w.original_journal_id AS "originalJournalId",w.posted_journal_id AS "postedJournalId",
-          coalesce(r.draft->>'description',r.draft->>'reason') AS description,
-          r.draft->>'accountingDate' AS "accountingDate"
-        FROM accounting.journal_workflows w JOIN accounting.journal_workflow_revisions r
-        ON (r.tenant_id,r.company_id,r.workflow_id,r.revision)=(w.tenant_id,w.company_id,w.id,w.revision)
+        Prisma.sql`${workflowWithRevision}
         WHERE w.tenant_id=${scope.tenantId}::uuid AND w.company_id=${scope.companyId}::uuid
+        AND accounting.journal_workflow_visible(w.id,${scope.actorSubject})
         ${page.cursor ? Prisma.sql`AND w.id < ${page.cursor}::uuid` : Prisma.empty}
         ${page.status ? Prisma.sql`AND w.status = ${page.status}` : Prisma.empty}
+        ${page.voucherKind ? Prisma.sql`AND coalesce(r.draft->>'voucherKind','journal') = ${page.voucherKind}` : Prisma.empty}
         ORDER BY w.id DESC LIMIT ${limit + 1}`,
       ),
     );
@@ -87,8 +193,8 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
   async find(scope: ResolvedCompanyAccountingContext, id: string) {
     const [row] = await this.scoped(scope, (tx) =>
       tx.$queryRaw<JournalWorkflowSummary[]>(
-        Prisma.sql`SELECT ${summaryFields} FROM accounting.journal_workflows
-        WHERE (tenant_id,company_id,id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid)`,
+        Prisma.sql`${workflowWithRevision}
+        WHERE (w.tenant_id,w.company_id,w.id)=(${scope.tenantId}::uuid, ${scope.companyId}::uuid,${id}::uuid) AND accounting.journal_workflow_visible(w.id,${scope.actorSubject})`,
       ),
     );
     return row ?? null;
@@ -100,7 +206,7 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
         Prisma.sql`SELECT revision, draft, prepared_by_id AS "preparedById",
           to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
         FROM accounting.journal_workflow_revisions
-        WHERE (tenant_id,company_id,workflow_id,revision)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid,${revision})`,
+        WHERE (tenant_id,company_id,workflow_id,revision)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid,${revision}) AND accounting.journal_workflow_visible(${id}::uuid,${scope.actorSubject})`,
       ),
     );
     return row ?? null;
@@ -113,7 +219,7 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
           s.request_hash AS "requestHash", s.effect_hash AS "effectHash", s.effect, s.issues
         FROM accounting.journal_workflow_reviews s JOIN accounting.journal_workflow_revisions v
         ON (v.tenant_id,v.company_id,v.workflow_id,v.revision)=(s.tenant_id,s.company_id,s.workflow_id,s.revision)
-        WHERE (s.tenant_id,s.company_id,s.workflow_id,s.id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid,${reviewId}::uuid)`,
+        WHERE (s.tenant_id,s.company_id,s.workflow_id,s.id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid,${reviewId}::uuid) AND accounting.journal_workflow_visible(${id}::uuid,${scope.actorSubject})`,
       ),
     );
     return row ?? null;
@@ -127,7 +233,7 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
           correlation_id AS "correlationId", review_id AS "reviewId",
           to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "occurredAt"
         FROM audit.journal_workflow_events
-        WHERE (tenant_id,company_id,workflow_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid)
+        WHERE accounting.journal_workflow_visible(${id}::uuid,${scope.actorSubject}) AND (tenant_id,company_id,workflow_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${id}::uuid)
         ${page.cursor ? Prisma.sql`AND id > ${page.cursor}::uuid` : Prisma.empty}
         ORDER BY id LIMIT ${limit + 1}`,
       ),

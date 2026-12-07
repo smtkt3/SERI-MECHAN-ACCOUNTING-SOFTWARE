@@ -86,6 +86,15 @@ enum PermissionSensitivity {
 }
 
 model User {
+  ticketRefundRuleDrafts TicketRefundRuleDraft[]
+  ownedOperationalExceptions      ExceptionCase[] @relation("OperationalExceptionOwner")
+  createdOperationalExceptions    ExceptionCase[] @relation("OperationalExceptionCreator")
+  modifiedOperationalExceptions   ExceptionCase[] @relation("OperationalExceptionModifier")
+  requestedExceptionVerifications ExceptionCase[] @relation("OperationalExceptionRequester")
+  operationalExceptionActivities   ExceptionActivity[]
+  operationalExceptionScans        ExceptionScan[]
+  operationalExceptionPolicies     ExceptionPolicySetting[]
+  ticketRefunds TicketRefundRevision[]
   id              String     @id @default(uuid(7)) @db.Uuid
   displayName     String     @map("display_name") @db.VarChar(200)
   primaryEmail    String?    @map("primary_email") @db.VarChar(320)
@@ -121,6 +130,12 @@ model User {
   preparedTicketDocuments TicketDocument[]    @relation("ticket_documents_prepared_byTousers")
   ticketingEvents         TicketingEvent[]
   ticketMasterEntries     TicketMasterEntry[]
+  commercialVoucherRevisions CommercialVoucherRevision[]
+  chequeEntries             ChequeEntry[]
+  assetRegister             AssetRegisterRevision[]
+  ticketMasterChanges       TicketMasterChange[]
+  sabreObservations      SabreObservation[]
+  sabreSaleClaims        SabreSaleClaim[]
 
   @@index([status], map: "idx_users_status")
   @@map("users")
@@ -168,6 +183,7 @@ model TenantMembership {
 }
 
 model CompanyMembership {
+  assignedOperationalExceptions ExceptionCase[]
   id                 String           @id @default(uuid(7)) @db.Uuid
   tenantId           String           @map("tenant_id") @db.Uuid
   companyId          String           @map("company_id") @db.Uuid
@@ -281,6 +297,7 @@ model RoleAssignment {
   companyId        String?              @map("company_id") @db.Uuid
   branchId         String?              @map("branch_id") @db.Uuid
   status           RoleAssignmentStatus @default(active)
+  expiresAt        DateTime?            @map("expires_at") @db.Timestamptz(6)
   assignedByUserId String?              @map("assigned_by_user_id") @db.Uuid
   revokedByUserId  String?              @map("revoked_by_user_id") @db.Uuid
   revokedAt        DateTime?            @map("revoked_at") @db.Timestamptz(6)

@@ -7,10 +7,14 @@ import { ApiConfigService } from './config/api-config.service';
 import { CoreModule } from './core/core.module';
 import { AccountingModule } from './modules/accounting/accounting.module';
 import { AuditModule } from './modules/audit/audit.module';
+import { BankingCashModule } from './modules/banking-cash/banking-cash.module';
 import { HealthModule } from './modules/health/health.module';
 import { IdentityModule } from './modules/identity/identity.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { TicketingModule } from './modules/ticketing/ticketing.module';
+import { FixedAssetsModule } from './modules/fixed-assets/fixed-assets.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { OperationalExceptionsModule } from './modules/operations-exceptions/operations-exceptions.module';
 
 @Module({})
 export class AppModule {
@@ -41,7 +45,11 @@ export class AppModule {
         IdentityModule,
         AuditModule,
         AccountingModule,
+        BankingCashModule,
         TicketingModule,
+        FixedAssetsModule,
+        IntegrationsModule,
+        OperationalExceptionsModule,
       ],
     };
   }

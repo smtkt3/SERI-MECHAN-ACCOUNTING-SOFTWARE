@@ -1,0 +1,73 @@
+name: seri-mechan-staging
+services:
+  api:
+    image: ${ERP_STAGING_API_IMAGE:?Set ERP_STAGING_API_IMAGE}
+    env_file:
+      - ${ERP_STAGING_API_ENV_FILE:?Set ERP_STAGING_API_ENV_FILE}
+    environment:
+      NODE_ENV: staging
+      HOST: 127.0.0.1
+      PORT: '3001'
+      DATABASE_SSL_ROOT_CERT_PATH: /run/secrets/staging_db_ca
+      SUPABASE_URL: ${ERP_STAGING_AUTH_ORIGIN:?Set ERP_STAGING_AUTH_ORIGIN}
+      SUPABASE_AUTH_ISSUER: ${ERP_STAGING_AUTH_ORIGIN:?Set ERP_STAGING_AUTH_ORIGIN}/auth/v1
+      SUPABASE_AUTH_JWKS_URL: ${ERP_STAGING_AUTH_ORIGIN:?Set ERP_STAGING_AUTH_ORIGIN}/auth/v1/.well-known/jwks.json
+      SUPABASE_PUBLISHABLE_KEY: ${ERP_STAGING_AUTH_PUBLISHABLE_KEY:?Set ERP_STAGING_AUTH_PUBLISHABLE_KEY}
+      CORS_ALLOWED_ORIGINS: ${ERP_STAGING_WEB_ORIGIN:?Set ERP_STAGING_WEB_ORIGIN}
+      MFA_ENFORCEMENT_MODE: enforced
+      INVITATION_DELIVERY_MODE: supabase_admin
+      SWAGGER_ENABLED: 'false'
+      TRUST_PROXY: 'false'
+      LOG_PRETTY: 'false'
+    secrets:
+      - staging_db_ca
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/api/v1/health/ready', {signal: AbortSignal.timeout(4000)}).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 4
+
+  web:
+    image: ${ERP_STAGING_WEB_IMAGE:?Set ERP_STAGING_WEB_IMAGE}
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    environment:
+      HOSTNAME: 127.0.0.1
+      PORT: '3000'
+      ERP_WEB_ORIGIN: ${ERP_STAGING_WEB_ORIGIN:?Set ERP_STAGING_WEB_ORIGIN}
+      ERP_WEB_API_ORIGIN: http://127.0.0.1:3001
+      ERP_WEB_AUTH_ORIGIN: ${ERP_STAGING_AUTH_ORIGIN:?Set ERP_STAGING_AUTH_ORIGIN}
+      ERP_WEB_AUTH_PUBLISHABLE_KEY: ${ERP_STAGING_AUTH_PUBLISHABLE_KEY:?Set ERP_STAGING_AUTH_PUBLISHABLE_KEY}
+      ERP_WEB_USERNAME_DOMAIN: ${ERP_STAGING_USERNAME_DOMAIN:?Set ERP_STAGING_USERNAME_DOMAIN}
+      ERP_WEB_SYNTHETIC: '0'
+    restart: unless-stopped
+
+  tunnel:
+    image: ${ERP_STAGING_TUNNEL_IMAGE:?Set ERP_STAGING_TUNNEL_IMAGE}
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+      web:
+        condition: service_healthy
+        restart: true
+    command: [tunnel, --no-autoupdate, run, --token-file, /run/secrets/staging_tunnel_token]
+    secrets:
+      - staging_tunnel_token
+    restart: unless-stopped
+
+secrets:
+  staging_db_ca:
+    file: ${ERP_STAGING_DB_CA_FILE:?Set ERP_STAGING_DB_CA_FILE}
+  staging_tunnel_token:
+    file: ${ERP_STAGING_TUNNEL_TOKEN_FILE:?Set ERP_STAGING_TUNNEL_TOKEN_FILE}

@@ -1,3 +1,4 @@
+import type { ApproveRefundPolicy, SubmitRefundPolicy, RefundPolicySettings } from '@erp/contracts';
 import type {
   ApproveFinancialConfigurationRequest,
   CompanyFinancialProfileDto,
@@ -13,6 +14,7 @@ import type { ResolvedCompanyAccountingContext } from '../../shared/application/
 export const FINANCIAL_CONFIGURATION_REPOSITORY = Symbol('FINANCIAL_CONFIGURATION_REPOSITORY');
 
 export interface FinancialConfigurationRepositoryPort {
+  refundSettings(ctx: ResolvedCompanyAccountingContext): Promise<RefundPolicySettings>;
   getOrInitializeProfile(
     ctx: ResolvedCompanyAccountingContext,
   ): Promise<CompanyFinancialProfileDto>;
@@ -23,10 +25,12 @@ export interface FinancialConfigurationRepositoryPort {
   submitForApproval(
     ctx: ResolvedCompanyAccountingContext,
     input: SubmitFinancialConfigurationRequest,
+    refund?: SubmitRefundPolicy,
   ): Promise<CompanyFinancialProfileDto>;
   approveConfiguration(
     ctx: ResolvedCompanyAccountingContext,
     input: ApproveFinancialConfigurationRequest,
+    refund?: ApproveRefundPolicy,
   ): Promise<CompanyFinancialProfileDto>;
   evaluateReadiness(
     ctx: ResolvedCompanyAccountingContext,

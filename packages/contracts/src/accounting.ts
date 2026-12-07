@@ -609,6 +609,7 @@ export type DeactivateAccountRequest = z.infer<typeof DeactivateAccountRequestSc
 
 export const AccountListQuerySchema = OffsetPaginationQuerySchema.extend({
   classification: AccountClassificationSchema.optional(),
+  reportingSubcategory: AccountReportingSubcategorySchema.optional(),
   status: AccountStatusSchema.optional(),
   isPostingAccount: z
     .enum(['true', 'false'])

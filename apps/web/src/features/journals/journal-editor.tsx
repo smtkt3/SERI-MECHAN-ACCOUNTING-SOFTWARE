@@ -1,9 +1,22 @@
 'use client';
+import { DecimalInput } from '@/shared/decimal-input';
+import './daily-entry.css';
+import { DateInput } from '@/shared/date-input';
+import { ReadableChoice } from '@/shared/readable-choice';
+import { useDebouncedValue } from '@/shared/use-debounced-value';
+import { useRouter } from 'next/navigation';
+import WorkspaceLink from '@/shared/workspace-link';
 import { useEffect, useRef, useState } from 'react';
 import { useFieldArray, useForm, useWatch, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { addFinancialDecimals, decimalsEqual, formatFixedDecimal } from '@erp/financial-math';
+import {
+  addFinancialDecimals,
+  formatFixedDecimal,
+  parseFinancialDecimal,
+  subtractFinancialDecimals,
+  type FinancialDecimalValue,
+} from '@erp/financial-math';
 import {
   journalDraftSchema,
   type AccountDto,
@@ -14,12 +27,13 @@ import {
   type OffsetPaginatedResult,
 } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
-import { Plus, Save, Trash2 } from 'lucide-react';
+import { List, Plus, Save, Trash2 } from 'lucide-react';
 import { ApiError, erp } from '@/shared/api';
 import { exact } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { workflowPath } from '@/entities/workspace';
+import { VoucherIdentity } from './voucher-fields';
 
 const tags = [
   ['costCentreId', 'cost_centre', 'Cost centre'],
@@ -100,9 +114,11 @@ interface EditorProps {
   draft?: JournalDraft;
   onSaved?: () => Promise<unknown>;
   onDirty?: (dirty: boolean) => void;
+  onReload?: () => Promise<{ version: number; draft: JournalDraft }>;
 }
 
-export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: EditorProps) {
+export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReload }: EditorProps) {
+  const router = useRouter();
   const { company, caps, generation, scope, dirty } = useCompany();
   const form = useForm<Fields>({
     defaultValues: defaults(company.baseCurrency, draft),
@@ -110,7 +126,6 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
     mode: 'onSubmit',
   });
   const { fields, append, remove } = useFieldArray({ control: form.control, name: 'lines' });
-  const rows = useWatch({ control: form.control, name: 'lines' });
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   useEffect(() => {
@@ -122,6 +137,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
   }, [form.formState.isDirty, onDirty]);
   const [version, setVersion] = useState(workflow?.version);
   const [saved, setSaved] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [error, setError] = useState<unknown>();
   const [issues, setIssues] = useState<{ path: string; message: string }[]>([]);
   const operation = useRef<{ body: string; id: string } | null>(null);
@@ -147,19 +163,29 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
       ...(currency.data?.items.map((item) => item.currencyCode) ?? []),
     ]),
   ];
-  const totals = new Map<string, { debit: string; credit: string }>();
-  for (const row of rows) {
-    if (!/^(?:0|[1-9]\d{0,15})(?:\.\d{1,4})?$/.test(row.amount)) continue;
-    const total = totals.get(row.currency) ?? { debit: '0.0000', credit: '0.0000' };
-    total[row.direction] = formatFixedDecimal(
-      addFinancialDecimals(total[row.direction], row.amount),
-      4,
-    );
-    totals.set(row.currency, total);
+  async function reloadRevision() {
+    if (!onReload || reloading) return;
+    if (
+      form.formState.isDirty &&
+      !window.confirm('Replace unsaved entries with the latest saved revision?')
+    )
+      return;
+    setReloading(true);
+    try {
+      const latest = await onReload();
+      form.reset(defaults(company.baseCurrency, latest.draft));
+      setVersion(latest.version);
+      setIssues([]);
+      setError(undefined);
+      operation.current = null;
+      dirty(false);
+      onDirty?.(false);
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      setReloading(false);
+    }
   }
-  const balanced =
-    totals.size > 0 &&
-    [...totals.values()].every((value) => decimalsEqual(value.debit, value.credit));
   const submit = form.handleSubmit(async (values) => {
     setError(undefined);
     setIssues([]);
@@ -207,7 +233,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
       dirty(false);
       setSaved(true);
       if (workflow) await onSaved?.();
-      else window.location.assign(base + '/journals/' + response.workflow.id + '?saved=1');
+      else router.push(base + '/journals/' + response.workflow.id + '?saved=1');
     } catch (issue) {
       setError(issue);
     }
@@ -220,7 +246,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
     );
   return (
     <form
-      className="stack"
+      className="stack journal-daily-entry"
       onSubmit={(event) => void submit(event)}
       noValidate
       onKeyDown={(event) => {
@@ -232,12 +258,18 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
     >
       {!workflow && (
         <PageHeading
-          title="New journal"
-          subtitle={'Draft in ' + company.legalName}
+          title="Journal Voucher"
           actions={
-            <Button type="submit" disabled={form.formState.isSubmitting}>
-              <Save size={15} /> Save draft
-            </Button>
+            <>
+              <Button asChild variant="outline">
+                <WorkspaceLink href={base + '/journals'}>
+                  <List size={16} /> Data List
+                </WorkspaceLink>
+              </Button>
+              <Button type="submit" disabled={form.formState.isSubmitting}>
+                <Save size={15} /> Save draft
+              </Button>
+            </>
           }
         />
       )}
@@ -248,8 +280,9 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
           <button
             className="text-link"
             type="button"
+            disabled={!onReload || reloading}
             onClick={() => {
-              window.location.reload();
+              void reloadRevision();
             }}
           >
             reload the latest revision
@@ -271,7 +304,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
         )}
       </div>
       <Panel
-        title="Journal header"
+        title="Voucher details"
         aside={
           <Status
             value={
@@ -286,14 +319,23 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
           />
         }
       >
-        <div className="panel-body fields">
+        <div className="panel-body commercial-header">
+          <VoucherIdentity workflow={workflow} date={form.watch('accountingDate')} />
           <label>
             Business date
-            <input type="date" {...form.register('businessDate')} />
+            <DateInput
+              type="date"
+              {...form.register('businessDate')}
+              value={form.watch('businessDate')}
+            />
           </label>
           <label>
             Accounting date
-            <input type="date" {...form.register('accountingDate')} />
+            <DateInput
+              type="date"
+              {...form.register('accountingDate')}
+              value={form.watch('accountingDate')}
+            />
           </label>
           <label>
             Branch
@@ -344,7 +386,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
                 <tr key={field.id}>
                   <td>{index + 1}</td>
                   <td>
-                    <AccountPicker form={form} index={index} value={rows[index]?.accountId ?? ''} />
+                    <AccountPicker form={form} index={index} />
                   </td>
                   <td>
                     <input
@@ -419,20 +461,16 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
                       {...form.register(lineField(index, 'currency'))}
                     >
                       {[
-                        ...new Set([
-                          ...currencyOptions,
-                          rows[index]?.currency ?? company.baseCurrency,
-                        ]),
+                        ...new Set([...currencyOptions, field.currency || company.baseCurrency]),
                       ].map((code) => (
                         <option key={code}>{code}</option>
                       ))}
                     </select>
                   </td>
                   <td>
-                    <input
+                    <DecimalInput
                       className="amount"
                       aria-label={'Line ' + String(index + 1) + ' amount'}
-                      inputMode="decimal"
                       placeholder="0.0000"
                       {...form.register(lineField(index, 'amount'))}
                     />
@@ -446,6 +484,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
                   </td>
                   <td>
                     <Button
+                      type="button"
                       aria-label={'Remove line ' + String(index + 1)}
                       variant="ghost"
                       onClick={() => {
@@ -466,6 +505,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
         <div className="workflow-tools">
           <Button
             id="add-journal-line"
+            type="button"
             variant="outline"
             disabled={fields.length >= 250}
             onClick={() => {
@@ -476,22 +516,10 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
           >
             <Plus size={15} /> Add line
           </Button>
-          <div className="journal-entry-totals" aria-live="polite">
-            {[...totals].map(([code, total]) => (
-              <div key={code} className="amount">
-                <span>{code}</span>
-                <span>Debit {exact(total.debit)}</span>
-                <span>Credit {exact(total.credit)}</span>
-              </div>
-            ))}
-            <small className="muted">
-              Entry preview · {balanced ? 'Balanced by currency' : 'Incomplete or unbalanced'}.
-              Submission uses server-resolved effects.
-            </small>
-          </div>
+          <JournalTotals form={form} />
         </div>
       </Panel>
-      <div className="actions">
+      <div className="actions contra-actions">
         <Button type="submit" disabled={form.formState.isSubmitting}>
           <Save size={15} /> {form.formState.isSubmitting ? 'Saving…' : 'Save draft'}
         </Button>
@@ -501,25 +529,43 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty }: Edito
   );
 }
 
-function AccountPicker({
-  form,
-  index,
-  value,
-}: {
-  form: UseFormReturn<Fields>;
-  index: number;
-  value: string;
-}) {
+function JournalTotals({ form }: { form: UseFormReturn<Fields> }) {
+  const rows = useWatch({ control: form.control, name: 'lines' });
+  const zero = parseFinancialDecimal('0');
+  const totals = new Map<string, { debit: FinancialDecimalValue; credit: FinancialDecimalValue }>();
+  for (const row of rows) {
+    if (!/^(?:0|[1-9]\d{0,15})(?:\.\d{1,4})?$/.test(row.amount)) continue;
+    const total = totals.get(row.currency) ?? { debit: zero, credit: zero };
+    total[row.direction] = addFinancialDecimals(total[row.direction], row.amount);
+    totals.set(row.currency, total);
+  }
+  const balanced =
+    totals.size > 0 && [...totals.values()].every((value) => value.debit.eq(value.credit));
+
+  return (
+    <div className="journal-entry-totals" aria-live="polite">
+      {[...totals].map(([code, total]) => (
+        <div key={code} className="amount">
+          <span>{code}</span>
+          <span>Debit {exact(formatFixedDecimal(total.debit, 4))}</span>
+          <span>Credit {exact(formatFixedDecimal(total.credit, 4))}</span>
+          <span>
+            Difference {exact(subtractFinancialDecimals(total.debit, total.credit).toFixed())}
+          </span>
+        </div>
+      ))}
+      <small className="muted">
+        Entry preview · {balanced ? 'Balanced by currency' : 'Incomplete or unbalanced'}. Submission
+        uses server-resolved effects.
+      </small>
+    </div>
+  );
+}
+
+function AccountPicker({ form, index }: { form: UseFormReturn<Fields>; index: number }) {
+  const value = useWatch({ control: form.control, name: lineField(index, 'accountId') });
   const [search, setSearch] = useState('');
-  const [pending, setPending] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setPending(search.trim());
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [search]);
+  const pending = useDebouncedValue(search.trim(), 250);
   const { caps } = useCompany();
   const accounts = useCompanyQuery<OffsetPaginatedResult<AccountDto>>(
     'accounting/accounts',
@@ -547,31 +593,33 @@ function AccountPicker({
         placeholder="Search code or name"
         maxLength={100}
       />
-      <select
-        aria-label={'Line ' + String(index + 1) + ' account'}
-        {...field}
-        value={value}
-        onChange={(event) => {
-          const account = options.find((item) => item.id === event.target.value);
-          setSelected(account);
-          void onChange(event);
-          if (account)
-            form.setValue(lineField(index, 'classification'), account.classification, {
-              shouldDirty: true,
-            });
-        }}
-      >
-        <option value="">Choose account</option>
-        {value && !options.some((item) => item.id === value) && (
-          <option value={value}>Previously selected account</option>
-        )}
-        {options.map((item) => (
-          <option key={item.id} value={item.id} disabled={item.isControlAccount}>
-            {item.code} · {item.name}
-            {item.isControlAccount ? ' (subledger only)' : ''}
-          </option>
-        ))}
-      </select>
+      <ReadableChoice>
+        <select
+          aria-label={'Line ' + String(index + 1) + ' account'}
+          {...field}
+          value={value}
+          onChange={(event) => {
+            const account = options.find((item) => item.id === event.target.value);
+            setSelected(account);
+            void onChange(event);
+            if (account)
+              form.setValue(lineField(index, 'classification'), account.classification, {
+                shouldDirty: true,
+              });
+          }}
+        >
+          <option value="">Choose account</option>
+          {value && !options.some((item) => item.id === value) && (
+            <option value={value}>Previously selected account</option>
+          )}
+          {options.map((item) => (
+            <option key={item.id} value={item.id} disabled={item.isControlAccount}>
+              {item.code} · {item.name}
+              {item.isControlAccount ? ' (subledger only)' : ''}
+            </option>
+          ))}
+        </select>
+      </ReadableChoice>
       {accounts.error && <Failure error={accounts.error} />}
       {choices.some((item) => item.isControlAccount) && (
         <small className="muted">Subledger accounts require an originating transaction.</small>

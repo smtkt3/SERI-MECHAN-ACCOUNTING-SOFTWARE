@@ -1,5 +1,28 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { TicketDraft, TicketReportQuery } from '@erp/contracts';
+import {
+  commercialRecordSchema,
+  commercialRegisterSchema,
+  ticketCompareDatabaseSchema,
+  ticketCompareSourcesSchema,
+  ticketRefundCompareDatabaseSchema,
+  ticketRefundOptionsSchema, refundRuleDraftSchema,
+  ticketRefundPageSchema,
+  ticketRefundRecordSchema,
+  ticketRefundSourceSchema,
+  ticketRefundSourcesSchema,
+  ticketSaleRegisterSchema,
+  ticketIssuanceSummarySchema,
+  cashCustomerReportSchema,
+  ticketReportDefaultsSchema,
+  type CashCustomerQuery,
+  type TicketCompareDates,
+  type TicketCompareQuery,
+  type TicketDraft,
+  type TicketIssuanceQuery,
+  type TicketPartyInput,
+  type TicketReportQuery,
+  type TicketSaleRegisterQuery,
+} from '@erp/contracts';
 import type { PermissionCode } from '@erp/permissions';
 import { z } from 'zod';
 import { DomainRuleViolationError } from '../../../common/errors/domain.exception';
@@ -7,8 +30,11 @@ import type { AuthenticatedRequestContext } from '../../../core/tenancy/authenti
 import { requireJournalCompany } from '../../accounting';
 import {
   TICKET_REPOSITORY,
+  type CommercialVoucherMode,
+  type TicketCompareMode,
   type TicketMasterMode,
   type TicketRead,
+  type TicketRefundAction,
   type TicketWrite,
   type TicketingRepository,
 } from './ticketing.port';
@@ -37,6 +63,132 @@ function invalidCursor(): never {
 export class TicketingService {
   constructor(@Inject(TICKET_REPOSITORY) private readonly repo: TicketingRepository) {}
 
+  async commercialVoucher(
+    ctx: AuthenticatedRequestContext,
+    mode: CommercialVoucherMode,
+    input: object,
+  ) {
+    requireJournalCompany(ctx, 'travel.ticketing.read');
+    const scope = requireJournalCompany(ctx, 'travel.ticketing.cost');
+    if (mode === 'save') requireJournalCompany(ctx, 'travel.ticketing.draft');
+    const value = await this.repo.commercialVoucher(scope, mode, input);
+    if (mode === 'list') return commercialRegisterSchema.parse(value);
+    if (!value) {
+      throw new DomainRuleViolationError({
+        code: 'TICKET_NOT_FOUND',
+        statusCode: 404,
+        message: 'The voucher is unavailable in this company.',
+      });
+    }
+    return commercialRecordSchema.parse(value);
+  }
+  async financeRefundRule(ctx: AuthenticatedRequestContext) {
+    requireJournalCompany(ctx, 'accounting.configuration.read');
+    const permission = ctx.effectivePermissions.has('accounting.posting_config.manage')
+      ? 'accounting.posting_config.manage'
+      : ctx.effectivePermissions.has('accounting.refund_policy.approve')
+        ? 'accounting.refund_policy.approve'
+        : 'accounting.configuration.approve';
+    const scope = requireJournalCompany(ctx, permission);
+    return refundRuleDraftSchema.parse(await this.repo.refund(scope, 'rule', null, {}));
+  }
+
+  async refund(
+    ctx: AuthenticatedRequestContext,
+    action: TicketRefundAction,
+    id: string | null,
+    input: object = {},
+  ) {
+    if (action === 'save-rule') {
+      const scope = requireJournalCompany(ctx, 'accounting.posting_config.manage', true);
+      if (!ctx.effectivePermissions.has('accounting.configuration.read')) {
+        requireJournalCompany(ctx, 'travel.ticketing.read');
+        requireJournalCompany(ctx, 'travel.ticketing.cost');
+      }
+      return refundRuleDraftSchema.parse(await this.repo.refund(scope, action, null, input));
+    }
+    requireJournalCompany(ctx, 'travel.ticketing.read');
+    const scope = requireJournalCompany(ctx, 'travel.ticketing.cost');
+    if (action === 'save' || action === 'discard')
+      requireJournalCompany(ctx, 'travel.ticketing.draft');
+    if (action === 'submit' || action === 'withdraw') requireJournalCompany(ctx, 'travel.ticketing.draft');
+    if (action === 'approve') requireJournalCompany(ctx, 'travel.ticketing.approve', true);
+    if (action === 'post') {
+      requireJournalCompany(ctx, 'travel.ticketing.post', true);
+      requireJournalCompany(ctx, 'accounting.journal.post', true);
+    }
+    const result = await this.repo.refund(scope, action, id, input);
+    if (action === 'rule') return refundRuleDraftSchema.parse(result);
+    switch (action) {
+      case 'list':
+        return ticketRefundPageSchema.parse(result);
+      case 'detail':
+        return ticketRefundRecordSchema.parse(result);
+      case 'sources':
+        return ticketRefundSourcesSchema.parse(result);
+      case 'source':
+        if (!result)
+          throw new DomainRuleViolationError({
+            code: 'TICKET_NOT_FOUND',
+            statusCode: 404,
+            message: 'The posted receipt is unavailable.',
+          });
+        return ticketRefundSourceSchema.parse(result);
+      case 'options':
+        return ticketRefundOptionsSchema.parse(result);
+      case 'operation':
+        return z
+          .discriminatedUnion('outcome', [
+            z.object({ outcome: z.literal('committed'), id: z.uuid(), journalId: z.uuid().optional() }),
+            z.object({ outcome: z.literal('absent') }),
+          ])
+          .parse(result);
+      default:
+        return z.object({ id: z.uuid(), journalId: z.uuid().optional() }).parse(result);
+    }
+  }
+
+  configureReceivingAccount(ctx: AuthenticatedRequestContext, input: object) {
+    const scope = requireJournalCompany(ctx, 'accounting.posting_config.manage', true);
+    return this.repo.write(scope, 'receiving-account', null, input);
+  }
+
+  async salesRegister(ctx: AuthenticatedRequestContext, query: TicketSaleRegisterQuery) {
+    const scope = requireJournalCompany(ctx, 'travel.ticketing.read');
+    if (query.phone) requireJournalCompany(ctx, 'travel.master.read');
+    return ticketSaleRegisterSchema.parse(await this.repo.salesRegister(scope, query));
+  }
+
+  async cashCustomers(ctx: AuthenticatedRequestContext, query: CashCustomerQuery) {
+    const scope = requireJournalCompany(ctx, 'travel.reporting.read');
+    return cashCustomerReportSchema.parse(await this.repo.cashCustomers(scope, query));
+  }
+
+  async reportDefaults(ctx: AuthenticatedRequestContext) {
+    return ticketReportDefaultsSchema.parse(
+      await this.repo.reportDefaults(requireJournalCompany(ctx, 'accounting.configuration.read')),
+    );
+  }
+
+  async compare(
+    ctx: AuthenticatedRequestContext,
+    mode: TicketCompareMode,
+    query: TicketCompareQuery,
+  ) {
+    const scope = requireJournalCompany(ctx, 'travel.ticketing.read');
+    requireJournalCompany(ctx, 'travel.ticketing.cost');
+    const result = await this.repo.compare(scope, mode, query);
+    return mode === 'sources'
+      ? ticketCompareSourcesSchema.parse(result)
+      : ticketCompareDatabaseSchema.parse(result);
+  }
+
+  async compareRefunds(ctx: AuthenticatedRequestContext, dates: TicketCompareDates) {
+    requireJournalCompany(ctx, 'travel.ticketing.read');
+    const scope = requireJournalCompany(ctx, 'travel.ticketing.cost');
+    return ticketRefundCompareDatabaseSchema.parse(await this.repo.compareRefunds(scope, dates));
+  }
+
   master(ctx: AuthenticatedRequestContext, mode: TicketMasterMode, input: object) {
     const manage = mode !== 'list';
     const scope = requireJournalCompany(
@@ -45,6 +197,26 @@ export class TicketingService {
       manage,
     );
     return this.repo.master(scope, mode, input);
+  }
+
+  saveParty(ctx: AuthenticatedRequestContext, id: string | null, input: TicketPartyInput) {
+    const scope = requireJournalCompany(ctx, 'travel.master.manage', true);
+    if (
+      (input.profile === undefined) !== (input.expectedProfileVersion === undefined) ||
+      (input.profile && input.kind === 'supplier') ||
+      (!id && input.expectedProfileVersion !== undefined && input.expectedProfileVersion !== 0)
+    )
+      throw new DomainRuleViolationError({
+        statusCode: 422,
+        code: 'PARTY_PROFILE_INVALID',
+        slug: 'party-profile-invalid',
+        message: 'Check the party type and private profile version.',
+      });
+    return this.repo.writeParty(scope, id, input);
+  }
+
+  partyProfile(ctx: AuthenticatedRequestContext, id: string) {
+    return this.repo.readPartyProfile(requireJournalCompany(ctx, 'travel.master.manage', true), id);
   }
 
   write(
@@ -61,18 +233,27 @@ export class TicketingService {
           ? 'travel.ticketing.post'
           : action.startsWith('party-')
             ? 'travel.master.manage'
-            : draft?.kind === 'sale'
-              ? 'travel.ticketing.draft'
-              : draft?.kind === 'receipt'
-                ? 'travel.ticketing.collect'
-                : 'travel.ticketing.read';
+            : draft?.kind === 'supplier_correction'
+              ? 'travel.ticketing.correct'
+              : draft?.kind === 'supplier_payment'
+                ? 'travel.ticketing.pay'
+                : draft?.kind === 'sale'
+                  ? 'travel.ticketing.draft'
+                  : draft?.kind === 'receipt'
+                    ? 'travel.ticketing.collect'
+                    : 'travel.ticketing.read';
     const scope = requireJournalCompany(
       ctx,
       permission,
       action === 'approve' || action === 'post' || action.startsWith('party-'),
     );
     if (action === 'post') requireJournalCompany(ctx, 'accounting.journal.post', true);
-    if (draft?.kind === 'sale') requireJournalCompany(ctx, 'travel.ticketing.cost');
+    if (
+      draft?.kind === 'sale' ||
+      draft?.kind === 'supplier_payment' ||
+      draft?.kind === 'supplier_correction'
+    )
+      requireJournalCompany(ctx, 'travel.ticketing.cost');
     return this.repo.write(scope, action, id, input);
   }
 
@@ -80,10 +261,17 @@ export class TicketingService {
     const permission =
       view === 'lookups'
         ? 'travel.master.read'
-        : view === 'open-items'
-          ? 'travel.ticketing.collect'
-          : 'travel.ticketing.read';
+        : view === 'supplier-items'
+          ? 'travel.ticketing.pay'
+          : view === 'open-items' || view === 'collection-source' || view === 'collection-sources'
+            ? 'travel.ticketing.collect'
+            : 'travel.ticketing.read';
     return this.repo.read(requireJournalCompany(ctx, permission), view, id, input);
+  }
+
+  async ticketIssuance(ctx: AuthenticatedRequestContext, input: TicketIssuanceQuery) {
+    const scope = requireJournalCompany(ctx, 'travel.reporting.read');
+    return ticketIssuanceSummarySchema.parse(await this.repo.ticketIssuance(scope, input));
   }
 
   async report(
@@ -118,7 +306,11 @@ export class TicketingService {
       )
         invalidCursor();
     }
-    const result = await this.repo.read(scope, view, id, { ...dates, ...(after && { after }) });
+    const result = await this.repo.read(scope, view, id, {
+      ...dates,
+      includeCash: ctx.effectivePermissions.has('accounting.ledger.read'),
+      ...(after && { after }),
+    });
     if (view === 'dashboard') return result;
     const { next, ...report } = pageShape.parse(result);
     return {

@@ -1,0 +1,714 @@
+'use client';
+import { DateInput } from '@/shared/date-input';
+
+import { useDebouncedValue } from '@/shared/use-debounced-value';
+
+import { useState, type SubmitEvent } from 'react';
+import {
+  AccountClassificationSchema,
+  AccountReportingSubcategorySchema,
+  CreateAccountRequestSchema,
+  CreateFinancialYearRequestSchema,
+  UpdateAccountRequestSchema,
+  type TicketLookups,
+  type AccountDto,
+  type AccountClassification,
+  type AccountReportingSubcategory,
+  type FinancialYearDto,
+  type AccountingPeriodDto,
+  type OffsetPaginatedResult,
+} from '@erp/contracts';
+import { Button } from '@erp/ui/button';
+import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { accountingDay, localDay } from '@/shared/format';
+import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
+import { label, PrintRegister, RegisterTable, useMasterSave } from './controls';
+
+const accounts = 'accounting/accounts';
+const years = 'accounting/financial-years';
+const subgroups: Record<AccountClassification, AccountReportingSubcategory[]> = {
+  asset: ['current_asset', 'non_current_asset'],
+  liability: ['current_liability', 'non_current_liability'],
+  equity: ['share_capital_reserves', 'retained_earnings'],
+  income: ['operating_revenue', 'other_income'],
+  expense: ['direct_cost', 'operating_expense', 'finance_cost', 'other_expense', 'tax_expense'],
+};
+
+export function MasterAccounts() {
+  const { caps, company, timezone } = useCompany();
+  const canMap = caps.permissions.includes('accounting.posting_config.manage');
+  const mapping = useCompanyQuery<TicketLookups>(
+    'travel/ticketing/lookups',
+    {},
+    canMap && caps.permissions.includes('travel.master.read'),
+  );
+  const [mappingAccount, setMappingAccount] = useState<AccountDto>();
+  const mapped = mapping.data?.accounts.find((a) => a.id === mappingAccount?.id);
+  const create = caps.permissions.includes('accounting.account.create');
+  const update = caps.permissions.includes('accounting.account.update');
+  const [deactivating, setDeactivating] = useState<AccountDto>();
+  const [form, setForm] = useState<AccountDto | 'new'>();
+  const [group, setGroup] = useState<AccountClassification>('asset');
+  const [filters, setFilters] = useState({
+    search: '',
+    classification: '',
+    reportingSubcategory: '',
+  });
+  const [page, setPage] = useState(1);
+  const [issue, setIssue] = useState('');
+  const mutation = useMasterSave();
+  const nameQuery = useDebouncedValue(filters.search.trim());
+  const list = useCompanyQuery<OffsetPaginatedResult<AccountDto>>(accounts, {
+    page: String(page),
+    limit: '50',
+    ...Object.fromEntries(
+      Object.entries({ ...filters, search: nameQuery }).filter(([, value]) => value),
+    ),
+  });
+  const selected = form === 'new' ? undefined : form;
+
+  async function save(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = new FormData(event.currentTarget);
+    const common = {
+      name: input.get('name'),
+      description: input.get('description'),
+      reportingSubcategory: input.get('subgroup'),
+    };
+    const parsed = selected
+      ? UpdateAccountRequestSchema.safeParse({
+          ...common,
+          version: selected.version,
+          reason: input.get('reason'),
+        })
+      : CreateAccountRequestSchema.safeParse({
+          ...common,
+          code: input.get('code'),
+          classification: group,
+          normalBalance: input.get('balance'),
+          accountSubtype: input.get('subtype') === '' ? null : input.get('subtype'),
+          isPostingAccount: input.get('posting') === 'on',
+        });
+    setIssue(parsed.success ? '' : (parsed.error.issues[0]?.message ?? 'Check account details.'));
+    if (
+      parsed.success &&
+      (await mutation.save(
+        selected ? accounts + '/' + selected.id : accounts,
+        parsed.data,
+        selected ? 'PATCH' : 'POST',
+      ))
+    )
+      setForm(undefined);
+  }
+
+  return (
+    <div className="stack master-entry">
+      <PageHeading
+        title="Account"
+        subtitle={company.legalName}
+        actions={
+          create && (
+            <Button
+              onClick={() => {
+                setGroup('asset');
+                setIssue('');
+                setForm('new');
+              }}
+            >
+              New account
+            </Button>
+          )
+        }
+      />
+      {mutation.feedback}
+      {deactivating && (
+        <Panel title={'Deactivate account · ' + deactivating.code}>
+          <form
+            className="ticket-fields"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const reason = new FormData(e.currentTarget).get('reason');
+              void (async () => {
+                if (
+                  await mutation.save(accounts + '/' + deactivating.id + '/deactivate', {
+                    reason,
+                    version: deactivating.version,
+                    targetStatus: 'inactive',
+                  })
+                )
+                  setDeactivating(undefined);
+              })();
+            }}
+          >
+            <label>
+              Reason for deactivation
+              <input name="reason" required minLength={5} maxLength={500} />
+            </label>
+            <Button type="submit" disabled={mutation.working}>
+              Confirm deactivation
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setDeactivating(undefined);
+              }}
+            >
+              Cancel
+            </Button>
+          </form>
+        </Panel>
+      )}
+      {mappingAccount && (
+        <Panel title={'Receiving account · ' + mappingAccount.code + ' · ' + mappingAccount.name}>
+          <form
+            key={mappingAccount.id + String(mapped?.mappingFrom)}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const fields = new FormData(e.currentTarget);
+              void (async () => {
+                if (
+                  await mutation.save('travel/ticketing/receiving-accounts', {
+                    operationId: crypto.randomUUID(),
+                    accountId: mappingAccount.id,
+                    effectiveFrom: mapped?.mappingFrom ?? fields.get('effectiveFrom'),
+                    defaultCash: fields.get('defaultCash') === 'on',
+                  })
+                )
+                  setMappingAccount(undefined);
+              })();
+            }}
+          >
+            <div className="ticket-fields">
+              <label>
+                Effective from
+                <DateInput
+                  name="effectiveFrom"
+                  type="date"
+                  required
+                  readOnly={Boolean(mapped)}
+                  defaultValue={mapped?.mappingFrom ?? localDay(timezone)}
+                />
+              </label>
+              {mappingAccount.accountSubtype !== 'bank_account' && (
+                <label>
+                  <input name="defaultCash" type="checkbox" defaultChecked={mapped?.defaultCash} />{' '}
+                  Default for Pay by cash
+                </label>
+              )}
+              <Button type="submit" disabled={mutation.working}>
+                Save receiving account
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setMappingAccount(undefined);
+                }}
+              >
+                Close
+              </Button>
+            </div>
+          </form>
+        </Panel>
+      )}
+      {issue && (
+        <Notice title="Check the account details" tone="error">
+          {issue}
+        </Notice>
+      )}
+      {form && (
+        <div className="master-entry-controls">
+          <Panel title={selected ? 'Edit account' : 'New account'}>
+            <form key={selected?.id ?? 'new'} onSubmit={(event) => void save(event)}>
+              <div className="ticket-fields">
+                <label>
+                  Account code
+                  <input
+                    name="code"
+                    required
+                    maxLength={40}
+                    defaultValue={selected?.code}
+                    readOnly={Boolean(selected)}
+                  />
+                </label>
+                <label>
+                  Account name
+                  <input name="name" required maxLength={200} defaultValue={selected?.name} />
+                </label>
+                <label>
+                  Group
+                  <select
+                    value={group}
+                    disabled={Boolean(selected)}
+                    onChange={(event) => {
+                      setGroup(AccountClassificationSchema.parse(event.target.value));
+                    }}
+                  >
+                    {AccountClassificationSchema.options.map((value) => (
+                      <option key={value} value={value}>
+                        {label(value)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Sub group
+                  <select
+                    key={group}
+                    name="subgroup"
+                    defaultValue={selected?.reportingSubcategory}
+                    required
+                  >
+                    {subgroups[group].map((value) => (
+                      <option key={value} value={value}>
+                        {label(value)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!selected && (
+                  <>
+                    <label>
+                      Normal balance
+                      <select
+                        name="balance"
+                        key={group}
+                        defaultValue={group === 'asset' || group === 'expense' ? 'debit' : 'credit'}
+                      >
+                        <option value="debit">Debit</option>
+                        <option value="credit">Credit</option>
+                      </select>
+                    </label>
+                    {group === 'asset' && (
+                      <label>
+                        Asset account type
+                        <select name="subtype">
+                          <option value="">General</option>
+                          <option value="cash_in_hand">Cash</option>
+                          <option value="bank_account">Bank</option>
+                          <option value="fixed_asset">Fixed asset</option>
+                        </select>
+                      </label>
+                    )}
+                    <label className="master-check">
+                      <input type="checkbox" name="posting" defaultChecked /> Posting account
+                    </label>
+                  </>
+                )}
+                <label>
+                  Description
+                  <textarea
+                    name="description"
+                    maxLength={500}
+                    defaultValue={selected?.description ?? ''}
+                  />
+                </label>
+                {selected && (
+                  <label>
+                    Reason for change
+                    <input required minLength={5} maxLength={500} name="reason" />
+                  </label>
+                )}
+              </div>
+              <div className="ticket-action-row">
+                <Button disabled={mutation.working} type="submit">
+                  Save account
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={mutation.working}
+                  onClick={() => {
+                    setForm(undefined);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </Panel>
+        </div>
+      )}
+      <Panel title="Chart of accounts" aside={<PrintRegister />}>
+        <div className="ticket-fields master-entry-controls">
+          <label>
+            Search by account code or name
+            <input
+              type="search"
+              maxLength={100}
+              value={filters.search}
+              onChange={(event) => {
+                setFilters({ ...filters, search: event.target.value });
+                setPage(1);
+              }}
+            />
+          </label>
+          <label>
+            Filter by group
+            <select
+              value={filters.classification}
+              onChange={(event) => {
+                setFilters({
+                  ...filters,
+                  classification: event.target.value,
+                  reportingSubcategory: '',
+                });
+                setPage(1);
+              }}
+            >
+              <option value="">All groups</option>
+              {AccountClassificationSchema.options.map((value) => (
+                <option key={value} value={value}>
+                  {label(value)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Filter by sub group
+            <select
+              value={filters.reportingSubcategory}
+              onChange={(event) => {
+                setFilters({ ...filters, reportingSubcategory: event.target.value });
+                setPage(1);
+              }}
+            >
+              <option value="">All sub groups</option>
+              {(filters.classification
+                ? subgroups[AccountClassificationSchema.parse(filters.classification)]
+                : AccountReportingSubcategorySchema.options
+              ).map((value) => (
+                <option key={value} value={value}>
+                  {label(value)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {list.error && <Failure error={list.error} />}
+        {list.isPending && <Notice title="Loading accounts" />}
+        {list.data?.items.length === 0 && (
+          <p className="ticket-inset muted">No matching accounts.</p>
+        )}
+        {!!list.data?.items.length && (
+          <RegisterTable
+            title="Chart of accounts"
+            headings={['Account code', 'Account name', 'Group', 'Sub group', 'Status', 'Actions']}
+          >
+            {list.data.items.map((row) => (
+              <tr key={row.id}>
+                <td>{row.code}</td>
+                <td>{row.name}</td>
+                <td>{label(row.classification)}</td>
+                <td>{label(row.reportingSubcategory)}</td>
+                <td>{row.status}</td>
+                <td>
+                  {caps.permissions.includes('accounting.account.deactivate') &&
+                    row.status === 'active' && (
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          setDeactivating(row);
+                        }}
+                      >
+                        Deactivate {row.code}
+                      </Button>
+                    )}
+                  {canMap &&
+                    row.status === 'active' &&
+                    row.isPostingAccount &&
+                    !row.isControlAccount &&
+                    row.classification === 'asset' &&
+                    row.normalBalance === 'debit' &&
+                    ['cash_in_hand', 'petty_cash', 'bank_account'].includes(
+                      row.accountSubtype ?? '',
+                    ) &&
+                    (!row.currencyCode || row.currencyCode === company.baseCurrency) && (
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setMappingAccount(row);
+                        }}
+                      >
+                        Configure receiving {row.code}
+                      </Button>
+                    )}
+                  {update && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        setGroup(row.classification);
+                        setIssue('');
+                        setForm(row);
+                      }}
+                    >
+                      Edit {row.code}
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </RegisterTable>
+        )}
+        {list.data && (
+          <div className="ticket-action-row master-entry-controls">
+            <Button
+              variant="outline"
+              disabled={page <= 1}
+              onClick={() => {
+                setPage(page - 1);
+              }}
+            >
+              Previous
+            </Button>
+            <span>{list.data.pagination.total} accounts</span>
+            <Button
+              variant="outline"
+              disabled={page >= list.data.pagination.totalPages}
+              onClick={() => {
+                setPage(page + 1);
+              }}
+            >
+              Next
+            </Button>
+          </div>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+function monthEnd(month: string) {
+  const [year, index] = month.split('-');
+  if (!year || !index || !/^\d{4}-\d{2}$/.test(month)) return '';
+  return new Date(Date.UTC(Number(year), Number(index), 0)).toISOString().slice(0, 10);
+}
+
+export function MasterFiscalYear() {
+  const { caps, company } = useCompany();
+  const [open, setOpen] = useState(false);
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [search, setSearch] = useState('');
+  const [year, setYear] = useState<FinancialYearDto>();
+  const [issue, setIssue] = useState('');
+  const list = useCompanyQuery<{ items: FinancialYearDto[] }>(years);
+  const periodsPath = year ? years + '/' + year.id + '/periods' : years;
+  const periods = useCompanyQuery<{ items: AccountingPeriodDto[] }>(periodsPath, {}, Boolean(year));
+  const mutation = useMasterSave();
+  const canView = caps.permissions.includes('accounting.period.read');
+  const canCreate = caps.permissions.includes('accounting.financial_year.manage');
+  const canGenerate = caps.permissions.includes('accounting.period.manage');
+
+  async function save(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = new FormData(event.currentTarget);
+    const parsed = CreateFinancialYearRequestSchema.safeParse({
+      code: input.get('code'),
+      name: input.get('name'),
+      startDate: start + '-01',
+      endDate: monthEnd(end),
+      isInitialTransitionYear: input.get('transition') === 'on',
+      notes: input.get('notes'),
+    });
+    setIssue(
+      parsed.success ? '' : (parsed.error.issues[0]?.message ?? 'Check the fiscal year dates.'),
+    );
+    if (parsed.success && (await mutation.save(years, parsed.data))) {
+      setOpen(false);
+      setStart('');
+      setEnd('');
+    }
+  }
+
+  return (
+    <div className="stack master-entry">
+      <PageHeading
+        title="Fiscal Year"
+        subtitle={company.legalName}
+        actions={
+          canCreate && (
+            <Button
+              onClick={() => {
+                setIssue('');
+                setOpen(true);
+              }}
+            >
+              New fiscal year
+            </Button>
+          )
+        }
+      />
+      {mutation.feedback}
+      {issue && (
+        <Notice title="Check the fiscal year" tone="error">
+          {issue}
+        </Notice>
+      )}
+      {open && (
+        <div className="master-entry-controls">
+          <Panel title="New fiscal year">
+            <form onSubmit={(event) => void save(event)}>
+              <div className="ticket-fields">
+                <label>
+                  Fiscal year code
+                  <input name="code" required maxLength={40} />
+                </label>
+                <label>
+                  Fiscal year name
+                  <input name="name" required maxLength={120} />
+                </label>
+                <label>
+                  From month
+                  <input
+                    type="month"
+                    required
+                    value={start}
+                    onChange={(event) => {
+                      setStart(event.target.value);
+                    }}
+                  />
+                </label>
+                <label>
+                  To month
+                  <input
+                    type="month"
+                    required
+                    min={start || undefined}
+                    value={end}
+                    onChange={(event) => {
+                      setEnd(event.target.value);
+                    }}
+                  />
+                </label>
+                <label>
+                  Notes
+                  <textarea name="notes" maxLength={500} />
+                </label>
+                <label className="master-check">
+                  <input type="checkbox" name="transition" /> Initial transition year
+                </label>
+              </div>
+              <div className="ticket-action-row">
+                <Button type="submit" disabled={mutation.working}>
+                  Save fiscal year
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={mutation.working}
+                  onClick={() => {
+                    setOpen(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </Panel>
+        </div>
+      )}
+      <Panel title="Fiscal year data list" aside={<PrintRegister />}>
+        <div className="ticket-fields master-entry-controls">
+          <label>
+            Search fiscal years
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+              }}
+            />
+          </label>
+        </div>
+        {list.error && <Failure error={list.error} />}
+        {list.isPending && <Notice title="Loading fiscal years" />}
+        {list.data && (
+          <RegisterTable
+            title="Fiscal year data list"
+            headings={['Code', 'Fiscal year', 'Start', 'End', 'Status', 'Actions']}
+          >
+            {list.data.items
+              .filter((item) =>
+                (item.code + ' ' + item.name).toLowerCase().includes(search.trim().toLowerCase()),
+              )
+              .map((item) => (
+                <tr key={item.id}>
+                  <td>{item.code}</td>
+                  <td>{item.name}</td>
+                  <td>{item.startDate ? accountingDay(item.startDate) : 'Unavailable'}</td>
+                  <td>{item.endDate ? accountingDay(item.endDate) : 'Unavailable'}</td>
+                  <td>{item.status}</td>
+                  <td>
+                    {canView && (
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          setYear(item);
+                        }}
+                      >
+                        View periods
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+          </RegisterTable>
+        )}
+      </Panel>
+      {year && (
+        <Panel
+          title={year.name + ' accounting periods'}
+          aside={
+            <div className="actions">
+              {canGenerate &&
+                periods.data?.items.length === 0 &&
+                (year.status === 'draft' || year.status === 'open') && (
+                  <Button
+                    disabled={mutation.working}
+                    onClick={() =>
+                      void mutation.save(years + '/' + year.id + '/generate-periods', {
+                        initialStatus: 'draft',
+                      })
+                    }
+                  >
+                    Generate draft periods
+                  </Button>
+                )}
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setYear(undefined);
+                }}
+              >
+                Close periods
+              </Button>
+            </div>
+          }
+        >
+          {periods.error && <Failure error={periods.error} />}
+          {periods.data?.items.length === 0 && (
+            <p className="ticket-inset muted">No accounting periods generated.</p>
+          )}
+          {!!periods.data?.items.length && (
+            <RegisterTable
+              title="Accounting periods"
+              headings={['Code', 'Period', 'Start', 'End', 'Status']}
+            >
+              {periods.data.items.map((item) => (
+                <tr key={item.id}>
+                  <td>{item.code}</td>
+                  <td>{item.name}</td>
+                  <td>{item.startDate ? accountingDay(item.startDate) : 'Unavailable'}</td>
+                  <td>{item.endDate ? accountingDay(item.endDate) : 'Unavailable'}</td>
+                  <td>{item.status}</td>
+                </tr>
+              ))}
+            </RegisterTable>
+          )}
+        </Panel>
+      )}
+    </div>
+  );
+}

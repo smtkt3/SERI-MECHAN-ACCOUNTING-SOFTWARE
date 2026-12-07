@@ -1,4 +1,7 @@
 'use client';
+import { DateInput } from '@/shared/date-input';
+import { useRouter } from 'next/navigation';
+import WorkspaceLink from '@/shared/workspace-link';
 import { useState } from 'react';
 import { ArrowLeft, RotateCcw } from 'lucide-react';
 import { Button } from '@erp/ui/button';
@@ -25,6 +28,7 @@ interface Detail {
   reversedById?: string | null;
 }
 export function PostedDetail({ base, id }: { base: string; id: string }) {
+  const router = useRouter();
   const { generation, scope, timezone, caps, dirty } = useCompany();
   const item = useCompanyQuery<Detail>(ledgerPath + '/journals/' + id);
   const data = item.data;
@@ -51,6 +55,15 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
   if (item.error) return <Failure error={item.error} />;
   if (!data) return <Notice title="Loading posted journal" />;
   const { journal, lines } = data;
+  const supplierSource =
+    journal.sourceDocumentType === 'supplier_payment' ||
+    journal.sourceDocumentType === 'supplier_correction';
+  const showTicketSource =
+    journal.sourceModule === 'travel_ticketing' &&
+    caps.permissions.includes('travel.ticketing.read') &&
+    (supplierSource
+      ? caps.permissions.includes('travel.ticketing.cost')
+      : ['ticket_sale', 'receipt_voucher'].includes(journal.sourceDocumentType ?? ''));
   const canReverse =
     !journal.reversesId &&
     !data.reversedById &&
@@ -77,7 +90,7 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
         },
       );
       dirty(false);
-      window.location.assign(base + '/journals/' + result.workflow.id);
+      router.push(base + '/journals/' + result.workflow.id);
     } catch (issue) {
       setError(issue);
     } finally {
@@ -87,9 +100,9 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
   return (
     <div className="stack">
       <div className="actions">
-        <a href={base + '/posted'} className="text-link">
+        <WorkspaceLink href={base + '/posted'} className="text-link">
           <ArrowLeft size={15} style={{ display: 'inline' }} /> Posted journals
-        </a>
+        </WorkspaceLink>
       </div>
       <PageHeading
         title={journal.journalNumber}
@@ -131,20 +144,32 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
         </dl>
       </Panel>
       {provenance.error && <Failure error={provenance.error} />}
+      {showTicketSource && (
+        <WorkspaceLink
+          className="text-link"
+          href={
+            base +
+            (supplierSource ? '/payment-vouchers/supplier/' : '/ticketing/') +
+            journal.sourceDocumentId
+          }
+        >
+          Open source document
+        </WorkspaceLink>
+      )}
       {workflowId && (
-        <a className="text-link" href={base + '/journals/' + workflowId}>
+        <WorkspaceLink className="text-link" href={base + '/journals/' + workflowId}>
           Open journal workflow and approval history
-        </a>
+        </WorkspaceLink>
       )}
       {journal.reversesId && (
-        <a className="text-link" href={base + '/posted/' + journal.reversesId}>
+        <WorkspaceLink className="text-link" href={base + '/posted/' + journal.reversesId}>
           Open original journal
-        </a>
+        </WorkspaceLink>
       )}
       {data.reversedById && (
-        <a className="text-link" href={base + '/posted/' + data.reversedById}>
+        <WorkspaceLink className="text-link" href={base + '/posted/' + data.reversedById}>
           Open reversal journal
-        </a>
+        </WorkspaceLink>
       )}
       <Panel
         title="Immutable journal lines"
@@ -222,7 +247,7 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
             {validation && <Notice title={validation} tone="error" />}
             <label>
               Proposed accounting date
-              <input
+              <DateInput
                 required
                 type="date"
                 value={date}

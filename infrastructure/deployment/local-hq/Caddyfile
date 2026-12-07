@@ -1,0 +1,38 @@
+{
+    admin off
+    default_sni 127.0.0.1
+    skip_install_trust
+    auto_https disable_redirects
+}
+https://127.0.0.1:54871 {
+    tls internal
+    @oldWebOrigin {
+        header Host {$HQ_PREVIOUS_WEB_HOST}
+        not path /auth/v1/* /api/v1/*
+    }
+    redir @oldWebOrigin https://127.0.0.1:4866{uri} 307
+    @jwks path /auth/v1/.well-known/jwks.json
+    handle @jwks {
+        uri strip_prefix /auth/v1
+        reverse_proxy 127.0.0.1:9999
+    }
+    handle_path /auth/v1/* {
+        @public header apikey {$HQ_PUBLISHABLE}
+        @service header apikey {$HQ_SERVICE_KEY}
+        handle @public {
+            reverse_proxy 127.0.0.1:9999
+        }
+        handle @service {
+            reverse_proxy 127.0.0.1:9999
+        }
+        handle {
+            respond 401
+        }
+    }
+    handle /api/v1/* {
+        reverse_proxy 127.0.0.1:54869
+    }
+    handle {
+        reverse_proxy 127.0.0.1:54870
+    }
+}

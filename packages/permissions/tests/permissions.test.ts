@@ -32,9 +32,25 @@ const USER_THIRD = '01937000-0000-7300-8000-000000000003';
 
 describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties', () => {
   it('maintains a unique, version-controlled registry distinguishing implemented vs reserved permissions', () => {
-    expect(PERMISSION_REGISTRY).toHaveLength(76);
-    expect(getImplementedPermissions()).toHaveLength(64);
+    expect(PERMISSION_REGISTRY).toHaveLength(92);
+    expect(getImplementedPermissions()).toHaveLength(80);
+    expect(getPermissionDefinition('accounting.refund_policy.approve')).toMatchObject({
+      scopeLevel: 'company',
+      sensitivity: 'critical',
+      status: 'implemented',
+      requiresMfa: true,
+      requiresSod: true,
+    });
+    expect(SYSTEM_ROLE_TEMPLATES.some((role) =>
+      role.permissions.includes('accounting.refund_policy.approve'),
+    )).toBe(false);
     expect(getReservedPermissions()).toHaveLength(12);
+    expect(getPermissionDefinition('travel.ticketing.pay')).toMatchObject({
+      scopeLevel: 'company',
+      status: 'implemented',
+      requiresSod: true,
+      requiresMfa: false,
+    });
 
     const uniqueCodes = new Set(PERMISSION_REGISTRY.map((p) => p.code));
     expect(uniqueCodes.size).toBe(PERMISSION_REGISTRY.length);
@@ -82,6 +98,37 @@ describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties',
     expect(getSystemRoleTemplate('approving_officer')?.permissions).not.toContain(
       'accounting.configuration.manage',
     );
+  });
+
+  it('registers the exact Exception Inbox capabilities without granting them to system roles', () => {
+    const capabilities = [
+      ['operations.exceptions.assign', 'high', true],
+      ['operations.exceptions.configure', 'high', true],
+      ['operations.exceptions.export', 'high', false],
+      ['operations.exceptions.read', 'medium', false],
+      ['operations.exceptions.scan', 'medium', false],
+      ['operations.exceptions.verify', 'high', true],
+      ['operations.exceptions.work', 'medium', false],
+    ] as const;
+
+    expect(
+      PERMISSION_REGISTRY.filter((permission) =>
+        permission.code.startsWith('operations.exceptions.'),
+      )
+        .map((permission) => permission.code)
+        .sort(),
+    ).toEqual(capabilities.map(([code]) => code));
+    for (const [code, sensitivity, requiresMfa] of capabilities) {
+      expect(getPermissionDefinition(code)).toMatchObject({
+        module: 'operations',
+        scopeLevel: 'company',
+        sensitivity,
+        requiresMfa,
+        requiresSod: false,
+        status: 'implemented',
+      });
+      expect(SYSTEM_ROLE_TEMPLATES.some((role) => role.permissions.includes(code))).toBe(false);
+    }
   });
 
   it('defines all 15 reconciled protected system role templates with valid registered permissions and strict SoD separation', () => {

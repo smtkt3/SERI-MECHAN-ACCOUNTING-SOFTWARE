@@ -1,8 +1,9 @@
-import { execSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { createApiApplication, LocalInvitationEmailAdapter } from '@erp/api';
 import {
   BRANCH_ID_HEADER,
@@ -23,7 +24,7 @@ import { LOG_REDACT_PATHS } from '@erp/observability';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startDisposablePostgres } from './disposable-postgres';
+import { describeDisposablePrismaFailure, startDisposablePostgres } from './disposable-postgres';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INIT_ROLES_SQL_PATH = resolve(REPO_ROOT, 'infrastructure/docker/postgres/init-roles.sql');
@@ -53,13 +54,19 @@ function buildRoleConnectionUrl(base: string, username: string, password: string
   return parsed.toString();
 }
 
-function runPrismaCommand(args: string, directDatabaseUrl: string): string {
-  return execSync(`pnpm exec prisma ${args} --config ./prisma.config.ts`, {
-    cwd: DATABASE_PKG_DIR,
-    env: { ...process.env, DIRECT_DATABASE_URL: directDatabaseUrl },
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+const runPrisma = promisify(execFile);
+
+function recordFixtureStage(stage: string, started: number): void {
+  if (process.env.ERP_TEST_RELEASE_DIAGNOSTICS === '1')
+    process.stdout.write(
+      'RELEASE_FIXTURE ' +
+        JSON.stringify({
+          fixture: 'phase03',
+          stage,
+          elapsedMs: Math.round(performance.now() - started),
+        }) +
+        '\n',
+    );
 }
 
 describe(
@@ -106,6 +113,8 @@ describe(
     };
 
     beforeAll(async () => {
+      const started = performance.now();
+      recordFixtureStage('JWKS initialization', started);
       // 1. Start local cryptographic JWKS server (zero auth bypasses!)
       es256Key = await generateKeyPair('ES256');
       rogueKey = await generateKeyPair('ES256');
@@ -135,7 +144,9 @@ describe(
       const jwksUrl = `http://127.0.0.1:${String(jwksAddr.port)}/auth/v1/.well-known/jwks.json`;
 
       // 2. Start isolated PostgreSQL 17 Testcontainer, apply 3-role init, migrate as `erp_migrator`, bootstrap synthetic fixtures
+      recordFixtureStage('start disposable PostgreSQL', started);
       container = await startDisposablePostgres('travel_erp_phase03_e2e');
+      recordFixtureStage('bootstrap database roles', started);
 
       const adminUrl = container.getConnectionUri();
       const adminPool = createManagedPgPool({
@@ -162,9 +173,32 @@ describe(
         'local_dev_runtime_only',
       );
 
-      runPrismaCommand('migrate deploy', migratorUrl);
+      recordFixtureStage('Prisma deploy as migrator', started);
+      try {
+        await runPrisma(
+          process.execPath,
+          [
+            resolve(DATABASE_PKG_DIR, 'node_modules/prisma/build/index.js'),
+            'migrate',
+            'deploy',
+            '--config',
+            './prisma.config.ts',
+          ],
+          {
+            cwd: DATABASE_PKG_DIR,
+            env: { ...process.env, DIRECT_DATABASE_URL: migratorUrl },
+            timeout: 60_000,
+          },
+        );
+      } catch (error) {
+        const diagnostic = describeDisposablePrismaFailure(error);
+        throw new Error('Phase 03 local Prisma deploy failed. ' + diagnostic, { cause: error });
+      }
+      recordFixtureStage('seed database', started);
       await seedDevelopmentDatabase(migratorUrl, 'test');
+      recordFixtureStage('seed identity and membership', started);
       await bootstrapDevelopmentIam(migratorUrl, 'test');
+      recordFixtureStage('initialize restricted API', started);
 
       // 3. Boot real NestJS 12 + Fastify 5 API connected strictly as `erp_app_runtime`
       app = await createApiApplication({
@@ -179,12 +213,14 @@ describe(
           MFA_ENFORCEMENT_MODE: 'enforced',
           SWAGGER_ENABLED: 'true',
           CORS_ALLOWED_ORIGINS: 'http://localhost:3000',
-          RATE_LIMIT_MAX: '200',
+          // The route inventory checks every registered method on one fixture client.
+          RATE_LIMIT_MAX: '1000',
           RATE_LIMIT_WINDOW_MS: '60000',
         },
       });
       await app.init();
       await app.getHttpAdapter().getInstance().ready();
+      recordFixtureStage('ready', started);
     });
 
     afterAll(async () => {
@@ -196,57 +232,11 @@ describe(
           });
         });
       }
-      if (container) await container.stop();
-    });
-
-    it('audits EVERY registered OpenAPI business route to prove ZERO accidentally unprotected endpoints exist (Section 32)', async () => {
-      const api = getApp();
-
-      // Verify live public health endpoints succeed without authentication
-      const liveResp = await api.inject({ method: 'GET', url: '/api/v1/health/live' });
-      expect(liveResp.statusCode).toBe(200);
-
-      const readyResp = await api.inject({ method: 'GET', url: '/api/v1/health/ready' });
-      expect(readyResp.statusCode).toBe(200);
-      expect(readyResp.json().checks.database.status).toBe('up');
-
-      // Enumerate ALL registered routes from OpenAPI specification
-      const specResp = await api.inject({ method: 'GET', url: '/api/docs-json' });
-      expect(specResp.statusCode).toBe(200);
-      const spec = specResp.json<{
-        paths: Record<string, Record<string, unknown>>;
-      }>();
-
-      const publicAllowlist = new Set(['/api/v1/health/live', '/api/v1/health/ready']);
-      let auditedBusinessRoutes = 0;
-
-      for (const [pathTemplate, methodsObj] of Object.entries(spec.paths)) {
-        if (publicAllowlist.has(pathTemplate)) {
-          continue;
-        }
-        const concretePath = pathTemplate.replaceAll(
-          /\{[^}]+\}/g,
-          '01937000-0000-7000-8001-000000000001',
-        );
-        for (const method of Object.keys(methodsObj)) {
-          const upper = method.toUpperCase() as 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
-          const unauthResp = await api.inject({
-            method: upper,
-            url: concretePath,
-            ...(upper === 'POST' || upper === 'PATCH' ? { payload: {} } : {}),
-          });
-          expect(
-            unauthResp.statusCode,
-            `Route ${upper} ${pathTemplate} MUST reject unauthenticated requests with 401`,
-          ).toBe(401);
-          expect(String(unauthResp.headers['content-type'])).toContain(PROBLEM_MEDIA_TYPE);
-          expect(ProblemDetailsSchema.safeParse(unauthResp.json()).success).toBe(true);
-          auditedBusinessRoutes += 1;
-        }
+      if (container) {
+        const started = performance.now();
+        await container.stop();
+        recordFixtureStage('cleanup completed', started);
       }
-
-      // Confirm substantial coverage of Phase 03 endpoints
-      expect(auditedBusinessRoutes).toBeGreaterThanOrEqual(30);
     });
 
     it('rejects invalid/expired/rogue/wrong-issuer JWTs with RFC 9457 Problem Details, correlation IDs, and redaction policy (Section 32)', async () => {
@@ -912,6 +902,58 @@ describe(
         payload: { code: 'POST-REV-DEPT', name: 'Must Be Denied' },
       });
       expect(afterRevoke.statusCode).toBe(403);
+    });
+    // The anonymous route inventory consumes the audit writer's failure budget in this shared fixture.
+    it('audits EVERY registered OpenAPI business route to prove ZERO accidentally unprotected endpoints exist (Section 32)', async () => {
+      const api = getApp();
+
+      // Verify live public health endpoints succeed without authentication
+      const liveResp = await api.inject({ method: 'GET', url: '/api/v1/health/live' });
+      expect(liveResp.statusCode).toBe(200);
+
+      const readyResp = await api.inject({ method: 'GET', url: '/api/v1/health/ready' });
+      expect(readyResp.statusCode).toBe(200);
+      expect(readyResp.json().checks.database.status).toBe('up');
+
+      // Enumerate ALL registered routes from OpenAPI specification
+      const specResp = await api.inject({ method: 'GET', url: '/api/docs-json' });
+      expect(specResp.statusCode).toBe(200);
+      const spec = specResp.json<{
+        paths: Record<string, Record<string, unknown>>;
+      }>();
+
+      const publicAllowlist = new Set(['/api/v1/health/live', '/api/v1/health/ready']);
+      let auditedBusinessRoutes = 0;
+
+      for (const [pathTemplate, methodsObj] of Object.entries(spec.paths)) {
+        if (publicAllowlist.has(pathTemplate)) {
+          continue;
+        }
+        const concretePath = pathTemplate.replaceAll(
+          /\{[^}]+\}/g,
+          '01937000-0000-7000-8001-000000000001',
+        );
+        for (const method of Object.keys(methodsObj)) {
+          const upper = method.toUpperCase() as 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+          const unauthResp = await api.inject({
+            // Keep the route inventory on its own loopback client rate-limit bucket.
+            remoteAddress: '127.0.0.2',
+            method: upper,
+            url: concretePath,
+            ...(upper === 'POST' || upper === 'PATCH' ? { payload: {} } : {}),
+          });
+          expect(
+            unauthResp.statusCode,
+            `Route ${upper} ${pathTemplate} MUST reject unauthenticated requests with 401`,
+          ).toBe(401);
+          expect(String(unauthResp.headers['content-type'])).toContain(PROBLEM_MEDIA_TYPE);
+          expect(ProblemDetailsSchema.safeParse(unauthResp.json()).success).toBe(true);
+          auditedBusinessRoutes += 1;
+        }
+      }
+
+      // Confirm substantial coverage of Phase 03 endpoints
+      expect(auditedBusinessRoutes).toBeGreaterThanOrEqual(30);
     });
   },
 );

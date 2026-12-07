@@ -1,7 +1,17 @@
 'use client';
-import { useRef, useState } from 'react';
+import { DateInput } from '@/shared/date-input';
+import WorkspaceLink from '@/shared/workspace-link';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import { ArrowRight, Check, ClipboardCheck, RefreshCw, Send, ShieldCheck } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  ClipboardCheck,
+  List,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+} from 'lucide-react';
 import type {
   AccountDto,
   JournalApprovalContext,
@@ -22,6 +32,8 @@ import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { Grid } from '@/shared/table';
 import { Authenticator } from '@/features/auth/authenticator';
 import { JournalEditor } from './journal-editor';
+import { ContraVoucherEditor } from './contra-voucher-editor';
+import { CashVoucherEditor } from './cash-voucher-editor';
 
 interface History {
   id: string;
@@ -81,6 +93,11 @@ const issueLabels: Record<string, string> = {
   CONTROL_ACCOUNT_ORIGIN_REQUIRED:
     'A subledger-controlled account requires its originating transaction.',
   REVERSAL_ACCOUNT_REMEDIATION_REQUIRED: 'An account on the original journal requires remediation.',
+  CONTRA_ACCOUNT_INELIGIBLE: 'A selected account is no longer eligible for a contra voucher.',
+  PAYMENT_VOUCHER_ACCOUNT_INELIGIBLE:
+    'A selected account is no longer eligible for a payment voucher.',
+  RECEIVE_VOUCHER_ACCOUNT_INELIGIBLE:
+    'A selected account is no longer eligible for a receive voucher.',
 };
 const receiptKey = (identity: string, company: string, id: string) =>
   'erp-unresolved:' + identity + ':' + company + ':' + id;
@@ -88,10 +105,12 @@ const receiptKey = (identity: string, company: string, id: string) =>
 export function WorkflowDetail({
   base,
   id,
+  voucher,
   refreshPermissions,
 }: {
   base: string;
   id: string;
+  voucher?: 'contra' | 'payment' | 'receive';
   refreshPermissions: () => Promise<void>;
 }) {
   const { generation, profile, company, caps, scope, timezone } = useCompany();
@@ -134,6 +153,9 @@ export function WorkflowDetail({
     setUnresolved(sessionStorage.getItem(key) !== null);
   }
   const workflow = details.data?.workflow;
+  const isContra = workflow?.voucherKind === 'contra';
+  const isPayment = workflow?.voucherKind === 'payment';
+  const isReceive = workflow?.voucherKind === 'receive';
   const revision = details.data?.currentRevision;
   const who = approval.data;
   const owns = revision?.preparedById === profile.id;
@@ -142,6 +164,7 @@ export function WorkflowDetail({
   const canEdit =
     owns &&
     has('accounting.journal.create') &&
+    (!(isContra || isPayment || isReceive) || has('accounting.account.read')) &&
     ['draft', 'rejected'].includes(workflow?.status ?? '');
   const isChecker = !owns && has('accounting.journal.approve');
   const isExecutor = who?.executor?.id === profile.id && has('accounting.journal.post');
@@ -243,7 +266,19 @@ export function WorkflowDetail({
   }
   if (details.error || approval.error) return <Failure error={details.error ?? approval.error} />;
   if (!workflow || !revision || !who) return <Notice title="Loading journal" />;
-  const manual = 'lines' in revision.draft;
+  if (voucher && voucher !== workflow.voucherKind)
+    return <Notice title="Voucher unavailable" tone="error" />;
+  const voucherTitle = isContra
+    ? 'Contra Voucher'
+    : isPayment
+      ? 'Payment Voucher'
+      : isReceive
+        ? 'Receive Voucher'
+        : null;
+  const register =
+    base + (workflow.voucherKind ? '/' + workflow.voucherKind + '-vouchers' : '/journals');
+  const currentDraft = revision.draft;
+  const manual = 'lines' in currentDraft;
   const label =
     (manual
       ? (revision.draft as JournalDraft).description
@@ -262,15 +297,24 @@ export function WorkflowDetail({
   return (
     <div className="stack">
       <PageHeading
-        title={label}
+        title={voucherTitle ?? label}
         subtitle={
-          (workflow.kind === 'reverse' ? 'Reversal request' : 'Journal workflow') +
+          (voucherTitle
+            ? label
+            : workflow.kind === 'reverse'
+              ? 'Reversal request'
+              : 'Journal Voucher') +
           ' · Revision ' +
           String(workflow.revision)
         }
         actions={
           <>
             <Status value={workflow.status} />
+            <Button asChild variant="outline">
+              <WorkspaceLink href={register}>
+                <List size={15} /> Data List
+              </WorkspaceLink>
+            </Button>
             <Button variant="outline" onClick={() => void reload()}>
               <RefreshCw size={15} /> Refresh
             </Button>
@@ -317,9 +361,10 @@ export function WorkflowDetail({
           You prepared this journal. A different authorised user must approve it.
         </Notice>
       )}
-      <Panel title="Journal context">
+      <Panel title={voucherTitle ? 'Voucher status' : 'Journal context'}>
         <dl className="summary-grid">
           {[
+            ['Voucher no.', workflow.journalNumber ?? 'Assigned on posting'],
             ['Preparer', who.preparer.name],
             ['Approver', who.approver?.name ?? 'Pending'],
             ['Nominated executor', who.executor?.name ?? 'Pending'],
@@ -341,23 +386,49 @@ export function WorkflowDetail({
       </Panel>
       {postedLink && (
         <Button asChild>
-          <a href={postedLink}>
+          <WorkspaceLink href={postedLink}>
             Open posted journal <ArrowRight size={16} />
-          </a>
+          </WorkspaceLink>
         </Button>
       )}
       {workflow.originalJournalId && (
-        <a className="text-link" href={base + '/posted/' + workflow.originalJournalId}>
+        <WorkspaceLink className="text-link" href={base + '/posted/' + workflow.originalJournalId}>
           Open original journal
-        </a>
+        </WorkspaceLink>
       )}
       {canEdit &&
         !held &&
-        (manual ? (
+        ((isPayment || isReceive) && manual ? (
+          <CashVoucherEditor
+            key={workflow.revision}
+            base={base}
+            kind={isReceive ? 'receive' : 'payment'}
+            workflow={workflow}
+            draft={currentDraft}
+            onSaved={reload}
+            onDirty={setUnsaved}
+          />
+        ) : isContra && manual ? (
+          <ContraVoucherEditor
+            key={workflow.revision}
+            base={base}
+            workflow={workflow}
+            draft={currentDraft}
+            onSaved={reload}
+            onDirty={setUnsaved}
+          />
+        ) : manual ? (
           <JournalEditor
             base={base}
             workflow={workflow}
             draft={revision.draft as JournalDraft}
+            onReload={async () => {
+              const latest = await details.refetch({ throwOnError: true });
+              const draft = latest.data?.currentRevision.draft;
+              if (!latest.data || !draft || !('lines' in draft))
+                throw new Error('Journal revision is unavailable');
+              return { version: latest.data.workflow.version, draft };
+            }}
             onSaved={reload}
             onDirty={setUnsaved}
           />
@@ -384,7 +455,12 @@ export function WorkflowDetail({
             }}
           />
         ))}
-      {!canEdit && manual && <DraftLines draft={revision.draft as JournalDraft} />}
+      {!canEdit && manual && (
+        <DraftLines
+          draft={revision.draft as JournalDraft}
+          title={voucherTitle ? 'Voucher lines' : 'Submitted journal lines'}
+        />
+      )}
       {canReview && (
         <div className="actions">
           <Button
@@ -686,6 +762,16 @@ function DraftLines({
               ),
             },
             { key: 'side', label: 'Side', render: (item) => item.direction },
+            ...(draft.voucherKind === 'payment' || draft.voucherKind === 'receive'
+              ? [
+                  {
+                    key: 'payee',
+                    label: draft.voucherKind === 'receive' ? 'Received from' : 'Payee',
+                    render: (item: JournalDraft['lines'][number]) =>
+                      item.payer ?? item.payee ?? '—',
+                  },
+                ]
+              : []),
             { key: 'currency', label: 'Currency', render: (item) => item.currency },
             { key: 'amount', label: 'Amount', amount: true, render: (item) => exact(item.amount) },
             { key: 'desc', label: 'Description', render: (item) => item.description ?? '—' },
@@ -823,6 +909,12 @@ function ReversalEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const { dirty } = useCompany();
+  useEffect(
+    () => () => {
+      dirty(false);
+    },
+    [dirty],
+  );
   return (
     <Panel title="Reversal draft">
       <form
@@ -845,7 +937,7 @@ function ReversalEditor({
         {Boolean(error) && <Failure error={error} />}
         <label>
           Proposed accounting date
-          <input
+          <DateInput
             type="date"
             required
             value={date}

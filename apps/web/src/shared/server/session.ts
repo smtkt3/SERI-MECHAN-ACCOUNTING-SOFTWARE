@@ -1,4 +1,5 @@
 import 'server-only';
+import { AuthDependencyFailure } from './request-trace';
 import { randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { createClient, type Session } from '@supabase/supabase-js';
@@ -13,6 +14,7 @@ interface Entry {
   subject: string;
   end: number;
   queue: Promise<void>;
+  verifying?: { queue: Promise<void>; result: Promise<ActiveSession | null> };
 }
 const processState = globalThis as typeof globalThis & {
   erpWorkspaceSessions?: Map<string, Entry>;
@@ -71,15 +73,61 @@ async function exclusive<T>(entry: Entry, job: () => Promise<T>): Promise<T> {
   }
 }
 
+export async function completeRecovery(
+  input: ({ tokenHash: string } | { accessToken: string }) & { password: string },
+) {
+  const settings = webSettings();
+  const token =
+    'tokenHash' in input
+      ? (await authClient().auth.verifyOtp({ token_hash: input.tokenHash, type: 'recovery' })).data
+          .session?.access_token
+      : input.accessToken;
+  if (!token) return false;
+  if ('accessToken' in input) {
+    const verified = await authClient().auth.getUser(token);
+    if (verified.error || !verified.data.user.id) return false;
+    const payload = token.split('.')[1];
+    if (!payload) return false;
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      amr?: { method?: string }[];
+    };
+    if (!claims.amr?.some((factor) => factor.method === 'otp' || factor.method === 'recovery'))
+      return false;
+  }
+  const result = await fetch(new URL('/auth/v1/user', settings.auth), {
+    method: 'PUT',
+    headers: {
+      apikey: settings.key,
+      authorization: 'Bearer ' + token,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ password: input.password }),
+    redirect: 'error',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!result.ok) {
+    await result.body?.cancel();
+    return false;
+  }
+  const identity = (await result.json()) as { id?: string };
+  if (!identity.id) throw new Error('Invalid password recovery response.');
+  for (const [key, entry] of sessions) {
+    if (entry.subject === identity.id) sessions.delete(key);
+  }
+  await authClient().auth.admin.signOut(token, 'global');
+  return true;
+}
+
 export async function signIn(email: string, password: string) {
   const auth = authClient().auth;
   const { data, error } = await auth.signInWithPassword({ email, password });
   if (error && (!error.status || error.status >= 500))
-    throw new Error('Authentication unavailable');
+    throw new AuthDependencyFailure('password', error.status);
   if (error) return null;
   const identity = await auth.getUser(data.session.access_token);
   if (identity.error && (!identity.error.status || identity.error.status >= 500))
-    throw new Error('Authentication unavailable');
+    throw new AuthDependencyFailure('user', identity.error.status);
   if (identity.error) return null;
   const now = Date.now();
   for (const [key, entry] of sessions) {
@@ -88,7 +136,7 @@ export async function signIn(email: string, password: string) {
   const jar = await cookies();
   const old = jar.get(name())?.value;
   if (old) sessions.delete(old);
-  if (sessions.size >= sessionLimit) return null;
+  if (sessions.size >= sessionLimit) throw new AuthDependencyFailure('capacity');
   const handle = random();
   const generation = random();
   sessions.set(handle, {
@@ -105,14 +153,31 @@ export async function signIn(email: string, password: string) {
 export async function currentSession(): Promise<ActiveSession | null> {
   const handle = (await cookies()).get(name())?.value;
   const entry = handle ? sessions.get(handle) : undefined;
-  if (!handle || !entry) return null;
+  if (!handle || !entry || !activeEntry(handle, entry)) return null;
+  // Concurrent reads may share the same in-flight provider check. An intervening MFA
+  // or refresh operation changes the queue and requires a new verification.
+  let check = entry.verifying;
+  if (check?.queue !== entry.queue) {
+    const result = verifyEntry(handle, entry);
+    check = { queue: entry.queue, result };
+    entry.verifying = check;
+  }
+  try {
+    const verified = await check.result;
+    return verified && isCurrentSession(verified) ? verified : null;
+  } finally {
+    if (entry.verifying === check) delete entry.verifying;
+  }
+}
+
+function verifyEntry(handle: string, entry: Entry) {
   return exclusive(entry, async () => {
     if (!activeEntry(handle, entry)) return null;
     const auth = authClient().auth;
     if ((entry.auth.expires_at ?? 0) <= Math.floor(Date.now() / 1000) + 20) {
       const refreshed = await auth.refreshSession({ refresh_token: entry.auth.refresh_token });
       if (refreshed.error && (!refreshed.error.status || refreshed.error.status >= 500))
-        throw new Error('Authentication unavailable');
+        throw new AuthDependencyFailure('refresh', refreshed.error.status);
       if (!refreshed.data.session) {
         sessions.delete(handle);
         return null;
@@ -123,7 +188,7 @@ export async function currentSession(): Promise<ActiveSession | null> {
     }
     const verified = await auth.getUser(entry.auth.access_token);
     if (verified.error && (!verified.error.status || verified.error.status >= 500))
-      throw new Error('Authentication unavailable');
+      throw new AuthDependencyFailure('user', verified.error.status);
     if (verified.data.user?.id !== entry.subject) {
       sessions.delete(handle);
       return null;

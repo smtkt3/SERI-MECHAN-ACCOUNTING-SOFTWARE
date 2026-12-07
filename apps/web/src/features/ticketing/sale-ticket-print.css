@@ -1,0 +1,53 @@
+.sale-ticket-print-copy {
+  display: none;
+}
+
+@media print {
+  body:has(> .sale-ticket-print-copy) > :not(.sale-ticket-print-copy) {
+    display: none !important;
+  }
+
+  body > .sale-ticket-print-copy {
+    display: block !important;
+    max-width: 180mm;
+    margin: 0 auto;
+    color: #171c24;
+    font:
+      11pt/1.45 Arial,
+      sans-serif;
+  }
+
+  .sale-ticket-print-copy header {
+    padding-bottom: 4mm;
+    border-bottom: 1px solid currentColor;
+  }
+
+  .sale-ticket-print-copy h1 {
+    margin: 1mm 0 3mm;
+    font-size: 20pt;
+  }
+
+  .sale-ticket-print-copy p {
+    margin: 1mm 0;
+  }
+
+  .sale-ticket-print-copy dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4mm 8mm;
+    margin: 5mm 0 0;
+  }
+
+  .sale-ticket-print-copy dl div {
+    break-inside: avoid;
+    overflow-wrap: anywhere;
+  }
+
+  .sale-ticket-print-copy dt {
+    font-weight: 700;
+  }
+
+  .sale-ticket-print-copy dd {
+    margin: 0;
+  }
+}

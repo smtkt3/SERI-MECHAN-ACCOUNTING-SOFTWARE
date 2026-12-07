@@ -1,0 +1,61 @@
+/* The native select owns keyboard, touch, focus, form validation and option navigation. */
+.readable-choice {
+  display: grid;
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+.readable-choice .choice-face {
+  display: none;
+}
+.readable-choice[data-ready] > select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100% !important;
+  opacity: 0;
+  cursor: pointer;
+}
+.readable-choice[data-ready] .choice-face {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  gap: 6px;
+  border: 1px solid var(--border-strong, #a2b3c7);
+  border-radius: 5px;
+  background: var(--surface, white);
+  color: var(--foreground, #182a3e);
+  padding: 6px 9px;
+  pointer-events: none;
+  font: inherit;
+  font-weight: 450;
+  line-height: 1.25;
+}
+.readable-choice .choice-face > span {
+  overflow-wrap: anywhere;
+}
+.readable-choice .choice-face > svg {
+  flex: none;
+}
+.readable-choice > select:focus-visible + .choice-face {
+  outline: 2px solid var(--primary, #275fa4);
+  outline-offset: 2px;
+}
+.readable-choice > select:disabled + .choice-face {
+  background: var(--surface-subtle, #f4f6f8);
+  color: var(--muted-foreground, #52627b);
+}
+@media (forced-colors: active) {
+  .readable-choice[data-ready] > select {
+    position: static;
+    opacity: 1;
+  }
+  .readable-choice[data-ready] .choice-face {
+    display: none;
+  }
+}
+
+.readable-choice .choice-face > span::before {
+  content: attr(data-caption);
+}

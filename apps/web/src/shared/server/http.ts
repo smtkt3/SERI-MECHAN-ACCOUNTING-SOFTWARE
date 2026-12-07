@@ -1,9 +1,12 @@
 import 'server-only';
 import { webSettings } from './settings';
 
-export function problem(status: number, code: string) {
+import { recordFailure, requestId } from './request-trace';
+
+export function problem(status: number, code: string, error?: unknown) {
+  recordFailure(status, code, error);
   return Response.json(
-    { status, code },
+    { status, code, correlationId: requestId() },
     { status, headers: { 'Cache-Control': 'private, no-store' } },
   );
 }

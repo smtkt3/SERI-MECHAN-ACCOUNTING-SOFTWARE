@@ -1,14 +1,87 @@
 'use client';
-import { useState } from 'react';
+import { DateInput } from '@/shared/date-input';
+import WorkspaceLink from '@/shared/workspace-link';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
-import { ArrowRight, Filter, Printer, RefreshCw } from 'lucide-react';
+import {
+  ArrowRight,
+  Filter,
+  RefreshCw,
+  Landmark,
+  Users,
+  WalletCards,
+  X,
+  Scale,
+  Ticket,
+  Banknote,
+  ListChecks,
+  Inbox,
+  type LucideIcon,
+} from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import type { TicketDashboard, TicketBalanceRow, TicketStatement } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { ApiError } from '@/shared/api';
-import { accountingDay, exact, localDay } from '@/shared/format';
+import { accountingDay, exact, localDay, summaryMoney } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
+import { DebtExport, DebtReconciliation } from './debt-reconciliation';
+import { CashBreakdown } from './cash-breakdown';
+import { DashboardSalesCharts } from './dashboard-sales-insights';
 import { ticketPath } from './ticketing-data';
+import { ExceptionDashboardSummary } from '@/features/workspace/exception-summary';
+import { exceptionPermission } from '@/features/workspace/exception-shared';
+
+const DashboardTicketSummary = dynamic(
+  () => import('./dashboard-ticket-summary').then((module) => module.DashboardTicketSummary),
+  { loading: () => <Notice title="Loading ticket summary" /> },
+);
+
+const DashboardDueList = dynamic(
+  () => import('./dashboard-due-list').then((module) => module.DashboardDueList),
+  { loading: () => <Notice title="Loading due list" /> },
+);
+
+function DashboardReportDialog({
+  title,
+  close,
+  children,
+}: {
+  title: string;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="native-dialog dashboard-report-dialog"
+      aria-labelledby="dashboard-report-title"
+      onClose={close}
+    >
+      <header className="dashboard-report-header">
+        <h2 id="dashboard-report-title">{title}</h2>
+        <Button type="button" variant="outline" onClick={() => dialog.current?.close()}>
+          <X size={16} aria-hidden="true" /> Close
+        </Button>
+      </header>
+      <div className="dashboard-report-body">{children}</div>
+    </dialog>
+  );
+}
+
+function MetricSymbol({ icon: Icon }: { icon: LucideIcon }) {
+  return (
+    <span className="metric-symbol">
+      <Icon size={17} aria-hidden="true" />
+    </span>
+  );
+}
 
 interface Dates {
   asOf: string;
@@ -50,12 +123,12 @@ function BalanceRows({
           {rows.map((row) => (
             <tr key={row.id}>
               <td>
-                <a
+                <WorkspaceLink
                   className="text-link"
                   href={base + '/ticket-dashboard/' + row.id + queryString(dates)}
                 >
                   {row.name}
-                </a>
+                </WorkspaceLink>
                 <br />
                 <small className="muted">{row.code}</small>
               </td>
@@ -80,6 +153,8 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
   const [dates, setDates] = useState(fields);
   const [cursors, setCursors] = useState<string[]>([]);
   const [afterPayables, setAfterPayables] = useState(false);
+  const [showCash, setShowCash] = useState(false);
+  const [openReport, setOpenReport] = useState<'tickets' | 'due' | null>(null);
   const allowed = caps.permissions.includes('travel.reporting.read');
   const dashboard = useCompanyQuery<TicketDashboard>(
     ticketPath + '/reports/dashboard',
@@ -100,8 +175,8 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
       </Notice>
     );
   const state = id ? statement : dashboard;
-  const data = dashboard.data;
-  const page = statement.data;
+  const data = !dashboard.error ? dashboard.data : undefined;
+  const page = !statement.error ? statement.data : undefined;
   const currency = data?.currency ?? page?.currency ?? company.baseCurrency;
   const title =
     id === 'receivables'
@@ -111,42 +186,107 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
         : id
           ? 'Counterparty statement'
           : 'Dashboard';
-  const amount = (value: string) => (data?.configured ? exact(value) : '—');
+  const amount = (value: string | null) =>
+    !data?.configured
+      ? 'Incomplete'
+      : value === null
+        ? data.cashBankBalance === null
+          ? 'Restricted'
+          : 'Unavailable'
+        : summaryMoney(value, currency);
   return (
-    <div className="stack">
+    <div className={id ? 'stack ticket-paged-report balance-report' : 'stack balance-report'}>
       {id && (
-        <a className="text-link" href={base + '/ticket-dashboard' + queryString(dates)}>
+        <WorkspaceLink className="text-link" href={base + '/ticket-dashboard' + queryString(dates)}>
           ← Dashboard
-        </a>
+        </WorkspaceLink>
       )}
       <PageHeading
         title={title}
         subtitle={company.legalName + ' · ' + currency}
         actions={
-          id && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                window.print();
-              }}
-            >
-              <Printer size={16} /> Print
-            </Button>
+          !id && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setOpenReport('tickets');
+                }}
+              >
+                <Ticket size={16} aria-hidden="true" /> Ticket Summary
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setOpenReport('due');
+                }}
+              >
+                <ListChecks size={16} aria-hidden="true" /> Due List
+              </Button>
+              {caps.permissions.includes('accounting.journal.approve') && (
+                <Button asChild variant="outline">
+                  <WorkspaceLink href={base + '/approvals'}>
+                    <ListChecks size={16} /> Review approvals
+                  </WorkspaceLink>
+                </Button>
+              )}
+              {caps.permissions.includes(exceptionPermission) && (
+                <Button asChild variant="outline">
+                  <WorkspaceLink href={base + '/exceptions'}>
+                    <Inbox size={16} /> Review exceptions
+                  </WorkspaceLink>
+                </Button>
+              )}
+            </>
           )
         }
       />
+      {!id && <ExceptionDashboardSummary base={base} />}
+      {!id && openReport && (
+        <DashboardReportDialog
+          title={openReport === 'tickets' ? 'Ticket Summary' : 'Due List'}
+          close={() => {
+            setOpenReport(null);
+          }}
+        >
+          {openReport === 'tickets' ? (
+            <DashboardTicketSummary today={today} />
+          ) : dashboard.error ? (
+            <Failure error={dashboard.error} />
+          ) : data ? (
+            <DashboardDueList
+              key={data.companyId + data.version + data.asOf}
+              base={base}
+              data={data}
+            />
+          ) : (
+            <Notice title="Loading due list" />
+          )}
+        </DashboardReportDialog>
+      )}
       <Panel title="Reporting dates">
         <form
           className="report-filters"
           onSubmit={(event) => {
             event.preventDefault();
+            if (
+              fields.from === dates.from &&
+              fields.to === dates.to &&
+              fields.asOf === dates.asOf &&
+              !cursors.length
+            )
+              void state.refetch();
             setDates(fields);
             setCursors([]);
           }}
         >
           <label>
             Balance as of
-            <input
+            <DateInput
               type="date"
               required
               value={fields.asOf}
@@ -157,7 +297,7 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
           </label>
           <label>
             Activity from
-            <input
+            <DateInput
               type="date"
               required
               value={fields.from}
@@ -168,7 +308,7 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
           </label>
           <label>
             Activity to
-            <input
+            <DateInput
               type="date"
               required
               value={fields.to}
@@ -182,6 +322,11 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
           </Button>
         </form>
       </Panel>
+      {state.isFetching && !state.isPending && !state.error && (
+        <div role="status" className="route-progress">
+          Updating report for the selected dates…
+        </div>
+      )}
       {state.isPending && <Notice title="Loading balances" />}
       {state.error &&
         (state.error instanceof ApiError && state.error.code === 'TICKET_REPORT_STALE' ? (
@@ -202,46 +347,87 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
         ))}
       {!id && data && (
         <>
+          {Object.values(data.debtCoverage).some(
+            (s) => s.numerical === 'classification_conflict',
+          ) && (
+            <Notice title="Control classification requires review" tone="warning">
+              One or more accounts have incompatible control purposes.
+            </Notice>
+          )}
           {!data.configured && (
             <Notice title="Reporting configuration incomplete" tone="warning">
               {data.missing.join(', ')}
             </Notice>
           )}
-          {data.configured && !data.complete && (
-            <Notice title="Control reconciliation difference" tone="warning">
-              The subledger does not explain the complete GL balance. Rankings show recorded
-              documents and are incomplete.
+          {Object.values(data.debtCoverage).some((s) => s.numerical === 'unavailable') && (
+            <Notice
+              title={
+                data.debtAccounts === null
+                  ? 'Ledger reconciliation restricted'
+                  : 'Ledger reconciliation unavailable'
+              }
+              tone="warning"
+            >
+              An account comparison is unavailable for this view.
             </Notice>
           )}
-          <div className="ticket-metrics">
-            <Panel title="Cash & Bank Balance">
+          {Object.values(data.debtCoverage).some((s) => s.numerical === 'difference') && (
+            <Notice title="Control reconciliation difference" tone="warning">
+              Review the customer and supplier account differences below.
+            </Notice>
+          )}
+          {data.salesInsights && (
+            <DashboardSalesCharts insights={data.salesInsights} currency={currency} />
+          )}
+          <div className="metric-section-heading">
+            <h2>Financial overview</h2>
+            <small>
+              {currency} · As of {accountingDay(data.asOf)}
+            </small>
+          </div>
+          <div className="ticket-metrics financial-overview">
+            <Panel title="Cash & Bank Balance" aside={<MetricSymbol icon={Landmark} />}>
               <div className="ticket-metric" data-testid="ticket-cash">
-                {amount(data.cashBankBalance)}
-              </div>
-              <div className="ticket-breakdown">
-                {data.cashAccounts.map((a) => (
-                  <div key={a.id}>
-                    <span>{a.name}</span>
-                    <b>{exact(a.balance)}</b>
-                  </div>
-                ))}
-              </div>
-            </Panel>
-            <Panel title="Customer Receivables">
-              <div className="ticket-metric" data-testid="ticket-ar">
-                {amount(data.customerReceivables)}
+                {data.cashBankBalance === null
+                  ? 'Restricted'
+                  : summaryMoney(data.cashBankBalance, currency)}
               </div>
               <div className="ticket-inset muted">
-                Eligible unpaid customer and B2B agent documents.
+                Company cash, petty cash and bank posting accounts through{' '}
+                {accountingDay(data.asOf)}.
+              </div>
+              {data.cashBankBalance !== null && (
+                <Button
+                  variant="outline"
+                  aria-expanded={showCash}
+                  onClick={() => {
+                    setShowCash(!showCash);
+                  }}
+                >
+                  {showCash ? 'Hide account breakdown' : 'View account breakdown'}
+                </Button>
+              )}
+            </Panel>
+            <Panel title="Customer Receivables" aside={<MetricSymbol icon={Users} />}>
+              <div className="ticket-metric" data-testid="ticket-ar">
+                {summaryMoney(data.customerReceivables, currency)}
+              </div>
+              <div className="ticket-inset muted">
+                Identified ticket debt of billed customers and external B2B agents.
               </div>
             </Panel>
-            <Panel title="Outstanding Payables">
+            <Panel title="Outstanding Payables" aside={<MetricSymbol icon={WalletCards} />}>
               <div className="ticket-metric" data-testid="ticket-ap">
-                {amount(data.outstandingPayables)}
+                {summaryMoney(data.outstandingPayables, currency)}
               </div>
-              <div className="ticket-inset muted">Recorded ticket supplier obligations.</div>
+              <div className="ticket-inset muted">
+                Identified outstanding ticket supplier items.
+              </div>
             </Panel>
-            <Panel title={afterPayables ? 'Net After Payables' : 'Total Balance'}>
+            <Panel
+              title={afterPayables ? 'Net After Payables' : 'Total Balance'}
+              aside={<MetricSymbol icon={Scale} />}
+            >
               <div className="ticket-metric" data-testid="ticket-total">
                 {amount(afterPayables ? data.netAfterPayables : data.totalBalance)}
               </div>
@@ -267,22 +453,30 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
               </div>
               <div className="ticket-inset muted">
                 {afterPayables
-                  ? 'Cash & bank + customer receivables − outstanding payables'
-                  : 'Cash & bank + customer receivables'}
+                  ? 'Company cash & bank + ticket receivables − ticket supplier payables'
+                  : 'Company cash & bank + ticket receivables'}
               </div>
             </Panel>
-            <Panel title="Total Ticket Sales">
+          </div>
+          <div className="metric-section-heading">
+            <h2>Transaction activity</h2>
+            <small>
+              {currency} · {accountingDay(data.from)} – {accountingDay(data.to)}
+            </small>
+          </div>
+          <div className="ticket-metrics activity-metrics">
+            <Panel title="Total Ticket Sales" aside={<MetricSymbol icon={Ticket} />}>
               <div className="ticket-metric" data-testid="ticket-selling">
-                {exact(data.sales.amount)}
+                {summaryMoney(data.sales.amount, currency)}
               </div>
               <div className="ticket-inset">
                 <strong data-testid="ticket-count">{data.sales.count}</strong> issued tickets ·
                 Activity dates
               </div>
             </Panel>
-            <Panel title="Cash collection activity">
+            <Panel title="Cash collection activity" aside={<MetricSymbol icon={Banknote} />}>
               <div className="ticket-metric" data-testid="ticket-collected">
-                {exact(data.collections.amount)}
+                {summaryMoney(data.collections.amount, currency)}
               </div>
               <div className="ticket-inset">
                 <strong>{data.collections.count}</strong> posted cash and bank vouchers · Activity
@@ -290,47 +484,28 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
               </div>
             </Panel>
           </div>
-          <Panel
-            title="Control reconciliation"
-            aside={<span className="muted">GL minus recorded open items</span>}
-          >
-            <div className="table-region" tabIndex={0} aria-label="Control reconciliation rows">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Control</th>
-                    <th className="amount">GL balance</th>
-                    <th className="amount">Subledger balance</th>
-                    <th className="amount">Difference</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>Customer receivables</td>
-                    <td className="amount">{exact(data.reconciliation.arGl)}</td>
-                    <td className="amount">{exact(data.customerReceivables)}</td>
-                    <td className="amount">{exact(data.reconciliation.arDifference)}</td>
-                  </tr>
-                  <tr>
-                    <td>Supplier payables</td>
-                    <td className="amount">{exact(data.reconciliation.apGl)}</td>
-                    <td className="amount">{exact(data.outstandingPayables)}</td>
-                    <td className="amount">{exact(data.reconciliation.apDifference)}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </Panel>
+          {showCash && data.cashBankBalance !== null && (
+            <CashBreakdown
+              key={data.companyId + data.version + data.from + data.asOf}
+              data={data}
+              base={base}
+              company={company.legalName}
+            />
+          )}
+          <p>
+            Rankings show positive outstanding ticket items for identified parties. Unattributed
+            balances and valuation accounts are shown in the ledger reconciliation.
+          </p>
           <div className="split ticket-ranks">
             <Panel
               title="Top 100 Receivables"
               aside={
-                <a
+                <WorkspaceLink
                   className="text-link"
                   href={base + '/ticket-dashboard/receivables' + queryString(dates)}
                 >
                   View all <ArrowRight size={13} />
-                </a>
+                </WorkspaceLink>
               }
             >
               <BalanceRows
@@ -344,12 +519,12 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
             <Panel
               title="Top 15 Payables"
               aside={
-                <a
+                <WorkspaceLink
                   className="text-link"
                   href={base + '/ticket-dashboard/payables' + queryString(dates)}
                 >
                   View all <ArrowRight size={13} />
-                </a>
+                </WorkspaceLink>
               }
             >
               <BalanceRows
@@ -361,68 +536,64 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
               />
             </Panel>
           </div>
-          <Panel
-            title="Due List"
-            aside={<span className="muted">Earliest 50 due on or before balance date</span>}
-          >
-            {!data.due.length ? (
-              <div className="ticket-inset muted">No open documents due as of this date.</div>
-            ) : (
-              <div className="table-region" tabIndex={0} aria-label="Due documents">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Document</th>
-                      <th>Counterparty</th>
-                      <th>Type</th>
-                      <th>Due date</th>
-                      <th className="amount">Remaining · {currency}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.due.map((row) => (
-                      <tr key={row.itemId}>
-                        <td>
-                          <a className="text-link" href={base + '/ticketing/' + row.documentId}>
-                            {row.documentNumber}
-                          </a>
-                        </td>
-                        <td>{row.name}</td>
-                        <td>{row.kind}</td>
-                        <td>{accountingDay(row.dueDate)}</td>
-                        <td className="amount">{exact(row.remaining)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Panel>
           <p className="muted">Management measures · {data.inclusion}</p>
+          <DebtReconciliation
+            key={data.companyId + data.version + data.from + data.asOf}
+            data={data}
+            base={base}
+            onFailure={() => void dashboard.refetch()}
+          />
         </>
       )}
       {id && page && (
         <>
+          <DebtExport
+            key={page.companyId + page.version + page.asOf + page.from + page.to + id}
+            report={page}
+            path={ticketPath + reportView}
+            onFailure={() => void statement.refetch()}
+          />
+          <p className="muted">
+            This report covers identified ticket items. The company's opening balances and balances
+            from other sources still require verification. Identified ticket balance across this
+            side is {currency} {exact(page.sideCoverage.ticket)}.
+          </p>
           {!page.complete && (
             <Notice title="Statement coverage incomplete" tone="warning">
-              Recorded source documents do not explain the full control balance or a required
-              mapping is missing.
+              This statement contains dated ticket-source activity. Company ledger reconciliation
+              for this side is {page.companyNumerical.replaceAll('_', ' ')}. A missing default
+              mapping can also limit company coverage.
             </Notice>
           )}
           {page.party ? (
             <Panel title={page.party.name} aside={<span className="muted">{page.party.code}</span>}>
               <div className="ticket-customer-strip">
                 <span>
-                  Opening <b>{exact(page.opening ?? '0')}</b>
+                  Opening{' '}
+                  <b>{typeof page.opening === 'string' ? exact(page.opening) : 'Unavailable'}</b>
                 </span>
                 <span>
-                  Activity debit <b>{exact(page.activityDebit ?? '0')}</b>
+                  Activity debit{' '}
+                  <b>
+                    {typeof page.activityDebit === 'string'
+                      ? exact(page.activityDebit)
+                      : 'Unavailable'}
+                  </b>
                 </span>
                 <span>
-                  Activity credit <b>{exact(page.activityCredit ?? '0')}</b>
+                  Activity credit{' '}
+                  <b>
+                    {typeof page.activityCredit === 'string'
+                      ? exact(page.activityCredit)
+                      : 'Unavailable'}
+                  </b>
                 </span>
                 <span>
-                  Balance as of {accountingDay(page.asOf)}{' '}
+                  Interval closing{' '}
+                  <b>{typeof page.closing === 'string' ? exact(page.closing) : 'Unavailable'}</b>
+                </span>
+                <span>
+                  Ticket balance as of {accountingDay(page.asOf)}{' '}
                   <b>
                     {currency} {exact(page.party.balance)}
                   </b>
@@ -450,9 +621,12 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
                         <tr key={row.id}>
                           <td>{accountingDay(row.date)}</td>
                           <td>
-                            <a className="text-link" href={base + '/ticketing/' + row.documentId}>
+                            <WorkspaceLink
+                              className="text-link"
+                              href={base + '/ticketing/' + row.documentId}
+                            >
                               {row.documentNumber}
-                            </a>
+                            </WorkspaceLink>
                           </td>
                           <td>{row.kind}</td>
                           <td>{accountingDay(row.dueDate)}</td>

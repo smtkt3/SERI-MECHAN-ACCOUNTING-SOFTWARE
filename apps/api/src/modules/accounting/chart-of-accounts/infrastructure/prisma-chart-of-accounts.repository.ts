@@ -118,6 +118,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
         tenantId: ctx.tenantId,
         companyId: ctx.companyId,
         ...(query.classification ? { classification: query.classification } : {}),
+        ...(query.reportingSubcategory ? { reportingSubcategory: query.reportingSubcategory } : {}),
         ...(query.status ? { status: query.status } : {}),
         ...(query.isPostingAccount !== undefined
           ? { isPostingAccount: query.isPostingAccount }

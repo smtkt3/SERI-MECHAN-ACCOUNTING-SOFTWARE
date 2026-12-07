@@ -6,6 +6,8 @@ import { SecurityAuditWriterService } from '../../../core/security/security-audi
 import type { AuthenticatedRequestContext } from '../../../core/tenancy/authenticated-context';
 import {
   IDENTITY_REPOSITORY,
+  STAFF_RECOVERY,
+  type StaffRecoveryPort,
   type GlobalUserStatusResult,
   type IdentityRepositoryPort,
 } from './identity-repository.port';
@@ -17,7 +19,71 @@ export class UserManagementService {
     private readonly repo: IdentityRepositoryPort,
     private readonly authz: AuthorizationPolicyService,
     private readonly securityAudit: SecurityAuditWriterService,
+    @Inject(STAFF_RECOVERY) private readonly recovery: StaffRecoveryPort,
   ) {}
+
+  async requestPasswordReset(ctx: AuthenticatedRequestContext, userId: string, origin: string) {
+    this.authz.assertAuthorized(ctx, {
+      permission: 'identity.user.invite',
+      minScope: 'company',
+      isWrite: true,
+      requireMfa: true,
+    });
+    if (
+      ctx.scopeLevel !== 'company' ||
+      !ctx.companyId ||
+      ctx.branchId ||
+      !ctx.roleCodes.some((role) =>
+        ['platform_super_admin', 'tenant_admin', 'company_admin'].includes(role),
+      )
+    )
+      throw new DomainRuleViolationError({
+        statusCode: 403,
+        slug: 'admin-required',
+        code: 'INSUFFICIENT_PERMISSIONS',
+        message: 'Company administrator access is required.',
+      });
+    const [user, access] = await Promise.all([
+      this.repo.findUserById(ctx, userId),
+      this.repo.findCompanyUserAccess(ctx, userId),
+    ]);
+    if (
+      user?.status !== 'active' ||
+      user.tenantMembershipStatus !== 'active' ||
+      !user.primaryEmail ||
+      access?.membershipStatus !== 'active'
+    )
+      throw new DomainRuleViolationError({
+        statusCode: 404,
+        slug: 'staff-unavailable',
+        code: 'RESOURCE_NOT_FOUND',
+        message: 'Active staff account unavailable in this company.',
+      });
+    const event = {
+      tenantId: ctx.tenantId,
+      companyId: ctx.companyId,
+      actorUserId: ctx.userId,
+      targetType: 'user',
+      targetId: userId,
+      correlationId: ctx.correlationId,
+    };
+    await this.securityAudit.recordStandalone({
+      ...event,
+      action: 'staff.password_reset.requested',
+      outcome: 'success',
+    });
+    try {
+      await this.recovery.sendRecovery(user.primaryEmail, origin);
+    } catch (error) {
+      await this.securityAudit.recordStandalone({
+        ...event,
+        action: 'staff.password_reset.delivery',
+        outcome: 'failure',
+      });
+      throw error;
+    }
+    return { requested: true };
+  }
 
   async listUsers(
     ctx: AuthenticatedRequestContext,
@@ -40,6 +106,29 @@ export class UserManagementService {
       });
     }
     return user;
+  }
+
+  async getCompanyUserAccess(ctx: AuthenticatedRequestContext, userId: string) {
+    this.authz.assertAuthorized(ctx, { permission: 'identity.user.read', minScope: 'company' });
+    this.authz.assertAuthorized(ctx, { permission: 'identity.role.read', minScope: 'company' });
+    if (ctx.scopeLevel !== 'company' || !ctx.companyId || ctx.branchId) {
+      throw new DomainRuleViolationError({
+        statusCode: 403,
+        slug: 'insufficient-scope',
+        code: 'INSUFFICIENT_SCOPE',
+        message: 'Choose a legal company to review company role assignments.',
+      });
+    }
+    const access = await this.repo.findCompanyUserAccess(ctx, userId);
+    if (!access) {
+      throw new DomainRuleViolationError({
+        statusCode: 404,
+        slug: 'user-not-found',
+        code: 'RESOURCE_NOT_FOUND',
+        message: 'This user is unavailable in the selected company.',
+      });
+    }
+    return access;
   }
 
   /**

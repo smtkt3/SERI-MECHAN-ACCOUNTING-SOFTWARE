@@ -1,0 +1,103 @@
+model SabreObservation {
+  id               String           @id @default(uuid(7)) @db.Uuid
+  tenantId         String           @map("tenant_id") @db.Uuid
+  companyId        String           @map("company_id") @db.Uuid
+  connectionId     String           @map("connection_id") @db.Uuid
+  branchId         String?          @map("branch_id") @db.Uuid
+  environment      String
+  pcc              String           @db.VarChar(4)
+  credentialVersion String         @map("credential_version") @db.VarChar(40)
+  reference        String           @db.VarChar(70)
+  kind             String
+  service          String
+  mappingVersion   String           @default("get-booking-v1.33-r1") @map("mapping_version") @db.VarChar(40)
+  fetchedAt        DateTime         @default(dbgenerated("clock_timestamp()")) @map("fetched_at") @db.Timestamptz(6)
+  actorId          String           @map("actor_id") @db.Uuid
+  correlation      String           @db.VarChar(128)
+  digest           String?          @db.VarChar(64)
+  error            String?          @db.VarChar(64)
+  providerCode     String?          @map("provider_code") @db.VarChar(64)
+  authVerified     Boolean          @map("auth_verified")
+  booking          Json?
+  redactedResponse Json?            @map("redacted_response")
+  company          Company          @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  branch           Branch?          @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor            User             @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  claims           SabreSaleClaim[]
+  ensEvents        SabreEnsEvent[]
+
+  @@unique([tenantId, companyId, id])
+  @@index([tenantId, companyId, connectionId, environment, pcc, id(sort: Desc)], map: "sabre_observations_connection_idx")
+  @@map("sabre_observations")
+  @@schema("integration")
+}
+
+model SabreIurFile {
+  id String @id @default(uuid(7)) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  pcc String @db.VarChar(4)
+  environment String
+  digest String @db.VarChar(64)
+  receivedAt DateTime @map("received_at") @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  record Json
+  saleId String? @map("sale_id") @db.Uuid
+  company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:Restrict)
+  sale TicketDocument? @relation(fields:[tenantId,companyId,saleId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
+  @@unique([tenantId,companyId,pcc,environment,digest],map:"sabre_iur_files_tenant_id_company_id_pcc_environment_digest_key")
+  @@index([tenantId,companyId,pcc,environment,id(sort: Desc)],map:"sabre_iur_company_idx")
+  @@index([tenantId,companyId,saleId],map:"sabre_iur_sale_idx")
+  @@map("sabre_iur_files")
+  @@schema("integration")
+}
+
+model SabreEnsEvent {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  companyId      String           @map("company_id") @db.Uuid
+  connectionId   String           @map("connection_id") @db.Uuid
+  branchId       String?          @map("branch_id") @db.Uuid
+  subscriptionId String           @map("subscription_id") @db.Uuid
+  messageId      String           @map("message_id") @db.VarChar(160)
+  reference      String           @db.VarChar(6)
+  environment    String
+  pcc            String           @db.VarChar(4)
+  status         String           @default("pending")
+  attempts       Int              @default(0)
+  receivedAt     DateTime         @map("received_at") @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  dueAt          DateTime         @map("due_at") @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  evidence       String?          @db.VarChar(64)
+  observationId  String?          @map("observation_id") @db.Uuid
+  company        Company          @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  branch         Branch?          @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  observation    SabreObservation? @relation(fields: [tenantId, companyId, observationId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, connectionId, subscriptionId, messageId, reference], map: "sabre_ens_delivery_key")
+  @@unique([tenantId, companyId, connectionId, environment, pcc, reference, evidence], map: "sabre_ens_evidence_uq")
+  @@index([tenantId, companyId, connectionId, status, dueAt], map: "sabre_ens_due_idx")
+  @@map("sabre_ens_events")
+  @@schema("integration")
+}
+
+model SabreSaleClaim {
+  id            String           @id @default(uuid(7)) @db.Uuid
+  tenantId      String           @map("tenant_id") @db.Uuid
+  companyId     String           @map("company_id") @db.Uuid
+  observationId String          @map("observation_id") @db.Uuid
+  saleId        String           @map("sale_id") @db.Uuid
+  number        String           @db.VarChar(13)
+  issuedOn      DateTime         @map("issued_on") @db.Date
+  issuingPcc    String           @map("issuing_pcc") @db.VarChar(4)
+  actorId       String           @map("actor_id") @db.Uuid
+  correlation   String           @db.VarChar(128)
+  linkedAt      DateTime         @default(dbgenerated("clock_timestamp()")) @map("linked_at") @db.Timestamptz(6)
+  selection     Json
+  observation   SabreObservation @relation(fields: [tenantId, companyId, observationId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  sale          TicketDocument   @relation(fields: [tenantId, companyId, saleId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor         User             @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, number])
+  @@index([tenantId, companyId, saleId], map: "sabre_claims_sale_idx")
+  @@map("sabre_sale_claims")
+  @@schema("integration")
+}

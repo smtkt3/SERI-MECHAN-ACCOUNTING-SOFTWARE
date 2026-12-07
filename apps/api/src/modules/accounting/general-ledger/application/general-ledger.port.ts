@@ -1,6 +1,9 @@
 import type {
   AccountLedgerQuery,
   LedgerDateRange,
+  LedgerManagementQuery,
+  LedgerManagementReport,
+  TrialBalanceQuery,
   JournalRegister,
   AccountLedgerReport,
   TrialBalanceReport,
@@ -12,6 +15,7 @@ import type { ResolvedCompanyAccountingContext } from '../../shared/application/
 export const GENERAL_LEDGER_REPOSITORY = Symbol('GENERAL_LEDGER_REPOSITORY');
 
 export interface GeneralLedgerRepository {
+  searchJournals(scope: ResolvedCompanyAccountingContext, search: string): Promise<PostedJournal[]>;
   journals(
     scope: ResolvedCompanyAccountingContext,
     query: LedgerDateRange,
@@ -30,6 +34,10 @@ export interface GeneralLedgerRepository {
   ): Promise<AccountLedgerReport | null>;
   trialBalance(
     scope: ResolvedCompanyAccountingContext,
-    query: LedgerDateRange,
+    query: TrialBalanceQuery,
   ): Promise<TrialBalanceReport>;
+  management(
+    scope: ResolvedCompanyAccountingContext,
+    query: LedgerManagementQuery,
+  ): Promise<LedgerManagementReport>;
 }

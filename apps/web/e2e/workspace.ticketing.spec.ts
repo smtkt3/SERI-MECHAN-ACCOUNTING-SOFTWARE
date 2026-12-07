@@ -1,12 +1,93 @@
+import { addFinancialDecimals, parseFinancialDecimal } from '@erp/financial-math';
 import { randomUUID } from 'node:crypto';
-import { test, expect, type Browser, type APIResponse } from '@playwright/test';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { exerciseRefundPolicy } from './refund-policy-review';
+import { test, expect, type Browser, type APIResponse, type Page } from '@playwright/test';
+import { ticketSaleDraftSchema, type RefundRuleDraft } from '@erp/contracts';
 import type {
+  BspDetail,
+  BspOverview,
+  BspReviewResult,
+  SabreIndex,
+  IurPage,
+  SabreObservation,
+  TicketCompareDatabase,
   TicketDashboard,
+  ExceptionPage,
+  ExceptionDetail,
+  ExceptionAction,
+  ExceptionExport,
+  ExceptionScanResult,
+  ExceptionSummary,
+  TicketStatement,
   TicketDetail,
   TicketLookups,
   TicketReceiptDraft,
+  SupplierPayableItem,
+  SupplierPaymentDraft,
+  SupplierCorrectionDraft,
+  TicketRefundCompareDatabase,
+  TicketRefundDraft,
+  TicketRefundSource,
+  TicketRefundOptions,
+  TicketRefundPage,
+  TicketRefundRecord,
   TicketSaleDraft,
+  TicketSaleRegister,
+  TicketMasterEntry,
+  AccountLedgerReport,
+  TrialBalanceReport,
+  LedgerManagementReport,
+  PartyProfileRecord,
+  AccountDto,
+  ExchangeRateDto,
+  OffsetPaginatedResult,
+  WorkspaceEvent,
+  UserSummaryDto,
+  RoleDto,
 } from '@erp/contracts';
+
+function ticketSourcePdf(ticket: string) {
+  const cover = 'BT /F1 11 Tf 50 750 Td (Statement cover) Tj ET\n';
+  const table =
+    [
+      'BT /F1 11 Tf 50 750 Td (Ticket Number) Tj ET',
+      'BT /F1 11 Tf 320 750 Td (Cost Price) Tj ET',
+      'BT /F1 11 Tf 50 730 Td (' + ticket + ') Tj ET',
+      'BT /F1 11 Tf 320 730 Td (80.0200) Tj ET',
+    ].join('\n') + '\n';
+  const stream = (content: string) =>
+    '<< /Length ' + String(content.length) + ' >>\nstream\n' + content + 'endstream';
+  const page = (content: number) =>
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents ' +
+    String(content) +
+    ' 0 R >>';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    page(6),
+    page(7),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    stream(cover),
+    stream(table),
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += String(index + 1) + ' 0 obj\n' + object + '\nendobj\n';
+    return String(offset).padStart(10, '0') + ' 00000 n \n';
+  });
+  return Buffer.from(
+    pdf +
+      'xref\n0 8\n0000000000 65535 f \n' +
+      offsets.join('') +
+      'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n' +
+      String(pdf.length) +
+      '\n%%EOF\n',
+    'ascii',
+  );
+}
 
 const origin = process.env.ERP_BROWSER_HTTPS_PORT
   ? 'https://127.0.0.1:' + process.env.ERP_BROWSER_HTTPS_PORT
@@ -19,6 +100,433 @@ const year = new Intl.DateTimeFormat('en-MY', {
 }).format(new Date());
 const jan = (day: string) => year + '-01-' + day;
 const backdateReason = 'Synthetic acceptance accounting evidence';
+
+test('Receipt filters stay in place as their fields open and close', async ({ browser }, info) => {
+  const { page, base, context } = await actor(browser, 'developer');
+  try {
+    await page.goto(base + '/ticketing');
+    await expect(page.getByRole('heading', { name: 'Receipt', exact: true })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Sale receipts', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Applied filters')).toContainText(
+      /Entry date \u00b7 .+ \u2013 .+/,
+    );
+    const options = page.getByRole('group', { name: 'Optional filters' });
+    const fields = page.getByRole('group', { name: 'Filter values', includeHidden: true });
+    const carrier = options.getByRole('checkbox', { name: 'Filter by Carrier' });
+    const customer = options.getByRole('checkbox', { name: 'Filter by Agent / customer' });
+    const carrierValue = page.getByLabel('Carrier', { exact: true });
+    const positions = () =>
+      options.getByRole('checkbox').evaluateAll((inputs) =>
+        inputs.map((input) => {
+          const bounds = input.getBoundingClientRect();
+          return [
+            bounds.x + window.scrollX,
+            bounds.y + window.scrollY,
+            bounds.width,
+            bounds.height,
+          ];
+        }),
+      );
+
+    for (const width of [1440, 820, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(fields).toBeHidden();
+      const before = await positions();
+      await carrier.focus();
+      await page.keyboard.press('Space');
+      await expect(carrier).toBeChecked();
+      await expect(carrier).toBeFocused();
+      await customer.check();
+      await expect(carrierValue).toBeVisible();
+      await expect(page.getByLabel('Agent / customer', { exact: true })).toBeVisible();
+      expect(await positions()).toEqual(before);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      if (width !== 820) {
+        await page.screenshot({
+          path: info.outputPath('receipt-filters-' + String(width) + '.png'),
+        });
+      }
+      await customer.uncheck();
+      await carrier.uncheck();
+    }
+
+    await carrier.check();
+    await carrierValue.fill('MH');
+    await carrier.uncheck();
+    await carrier.check();
+    await expect(carrierValue).toHaveValue('MH');
+    await carrier.uncheck();
+    await options.getByRole('checkbox', { name: 'Filter by PNR' }).check();
+    const pnr = page.getByLabel('PNR', { exact: true });
+    await pnr.fill('VISUI12');
+    const submitted = page.waitForResponse(
+      (response) =>
+        response.url().includes('/sales-register') &&
+        response.request().method() === 'POST' &&
+        response.request().postData()?.includes('VISUI12') === true,
+    );
+    await pnr.press('Enter');
+    const result = await submitted;
+    expect(result.status()).toBe(200);
+    expect(result.request().postDataJSON()).toMatchObject({ pnr: 'VISUI12' });
+    expect(result.request().postDataJSON()).not.toHaveProperty('carrier');
+    expect(result.request().postDataJSON()).not.toHaveProperty('customerId');
+    await expect(page.getByLabel('Applied filters')).toContainText('PNR \u00b7 VISUI12');
+    await expect(page.getByText('No receipts match these filters')).toBeVisible();
+    await page.getByRole('button', { name: 'Reset filters', exact: true }).click();
+    await expect(fields).toBeHidden();
+    await expect(page.getByLabel('Applied filters')).not.toContainText('VISUI12');
+  } finally {
+    await context.close();
+  }
+});
+
+test('finance review compares airline billing and split bank receipts, then exports close and MyInvois evidence', async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const [maker, checker, reader] = await Promise.all([
+    actor(browser, 'preparer'),
+    actor(browser, 'checker'),
+    actor(browser, 'reader'),
+  ]);
+  try {
+    await Promise.all([maker.stepUp(), checker.stepUp()]);
+    const { customer, supplier, bank } = await lookups(maker);
+    const date = jan('20');
+    const ticket = '0000000992001';
+    const saleResult = await postTicket(
+      maker,
+      checker,
+      sale(customer.id, supplier.id, date, ticket, '200', '120'),
+    );
+    await postTicket(maker, checker, voucher(customer.id, bank.id, date, saleResult.id, '40'));
+    await postTicket(maker, checker, voucher(customer.id, bank.id, date, saleResult.id, '60'));
+    const ledger = await value<AccountLedgerReport>(
+      await maker.api(`accounting/ledger/account?accountId=${bank.id}&from=${date}&to=${date}`),
+    );
+    expect(ledger.items).toHaveLength(2);
+
+    const { page, base } = maker;
+    page.setDefaultTimeout(15_000);
+    await page.goto(base + '/airline-review');
+    await page.getByLabel('From', { exact: true }).fill(date);
+    await page.getByLabel('To', { exact: true }).fill(date);
+    await page.getByRole('button', { name: 'Load ERP records' }).click();
+    await page.getByLabel('ERP purchase source').selectOption('Synthetic booking desk');
+    const airlineFile = {
+      name: 'bsp.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(
+        [
+          'reference,date,kind,ticket,carrier,currency,amount,expected_commission,billed_commission,expected_override,billed_override,dispute_deadline,evidence',
+          `BSP-1,${date},sale,${ticket},001,MYR,125,10,8,5,0,,Billing page 4 and contract`,
+          `ADM-1,${date},debit_memo,,001,MYR,60,,,,,${jan('28')},ADM notice 1`,
+        ].join('\n'),
+      ),
+    };
+    await page.getByLabel('Airline billing CSV').setInputFiles(airlineFile);
+    const airlineGrid = page.getByRole('table', { name: 'Airline billing review' });
+    await expect(airlineGrid).toContainText('5 variance');
+    await expect(airlineGrid).toContainText('Commission 2');
+    await expect(airlineGrid).toContainText('Override 5');
+    await expect(airlineGrid).toContainText(jan('28'));
+    await page.getByLabel('Memo status').selectOption('resolved');
+    await page.getByLabel('Dispute or resolution evidence').fill('Carrier resolution ref 1');
+    await expect(page.getByText('2 billing lines · 1 open exceptions')).toBeVisible();
+    const airlineDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export evidence', exact: true }).click();
+    const airlineExport = await airlineDownload;
+    await page.getByLabel('Memo status').selectOption('open');
+    await expect(page.getByText('2 billing lines · 2 open exceptions')).toBeVisible();
+    await page.getByLabel('Restore debit memo evidence').setInputFiles(await airlineExport.path());
+    await expect(page.getByText('2 billing lines · 1 open exceptions')).toBeVisible();
+
+    await expect(page.getByRole('link', { name: 'Open BSPlink settings' })).toHaveAttribute(
+      'href',
+      base + '/settings#bsplink',
+    );
+    const bspUpload = page.getByLabel('BSPlink report file');
+    const readReport = page.getByRole('button', { name: 'Read report columns' });
+    const amountColumn = page.getByRole('combobox', {
+      name: 'Billing amount to compare',
+      exact: true,
+    });
+    await bspUpload.setInputFiles(join(__dirname, 'fixtures/ticket-compare.xlsx'));
+    await readReport.click();
+    await expect(amountColumn).toHaveValue('');
+    await amountColumn.selectOption({ label: '2 · Net Cost' });
+    await expect(page.getByRole('table', { name: 'Report mapping preview' })).toContainText(
+      '80.0200',
+    );
+
+    await bspUpload.setInputFiles({
+      name: 'agent-billing.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(
+        [
+          'Agent Billing Details',
+          'Document Type,Document Number,Airline Code,Issue Date,Currency,Net Cost',
+          `TKTT,${ticket},001,20/01/${year},MYR,120.0200`,
+          `ACMM,MEMO-101,001,20/01/${year},MYR,5.0000`,
+          'Totals,,,,,125.0200',
+        ].join('\n'),
+      ),
+    });
+    await readReport.click();
+    await expect(page.getByLabel('Header row')).toHaveValue('2');
+    await page.getByLabel('Last data row').fill('4');
+    await page.getByRole('combobox', { name: 'Text date format' }).selectOption('day-first');
+    await expect(amountColumn).toHaveValue('');
+    await amountColumn.selectOption({ label: '6 · Net Cost' });
+    await page.getByRole('button', { name: 'Use report for reconciliation' }).click();
+    await expect(page.getByText('agent-billing.csv · 1 mapped transactions')).toBeVisible();
+    await expect(airlineGrid).toContainText('0.02 variance');
+    await expect(page.getByText('row 4 · ACMM · MEMO-101')).toBeVisible();
+    await expect(page.getByText('1 billing lines · 2 open exceptions')).toBeVisible();
+
+    await reader.page.goto(reader.base + '/airline-review');
+    await expect(reader.page.getByText('Access restricted', { exact: true })).toBeVisible();
+
+    await page.goto(base + '/bank-review');
+    await page.getByLabel('From', { exact: true }).fill(date);
+    await page.getByLabel('To', { exact: true }).fill(date);
+    await page.getByRole('combobox', { name: 'Bank account', exact: true }).selectOption(bank.id);
+    await page.getByLabel('Bank statement CSV').setInputFiles({
+      name: 'bank.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(
+        [
+          'reference,date,currency,amount,ledger_references,evidence',
+          `BANK-1,${date},MYR,100,,Statement line 1`,
+          `BANK-2,${date},MYR,7,,Statement line 2`,
+        ].join('\n'),
+      ),
+    });
+    await page.getByText('Gateway payout matching (optional)').click();
+    await page.getByLabel('Gateway payout CSV (optional)').setInputFiles({
+      name: 'payout.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(
+        [
+          'reference,payout_reference,date,currency,kind,amount,bank_reference,evidence',
+          `CAP-1,PAY-1,${date},MYR,capture,120,,Batch row 1`,
+          `REF-1,PAY-1,${date},MYR,refund,-10,,Batch row 2`,
+          `FEE-1,PAY-1,${date},MYR,fee,-10,,Batch row 3`,
+          `OUT-1,PAY-1,${date},MYR,payout,100,BANK-1,Batch row 4`,
+        ].join('\n'),
+      ),
+    });
+    await expect(page.getByText('payout.csv · 4 rows')).toBeVisible();
+    await page.getByRole('button', { name: 'Find matches' }).click();
+    await expect(page.getByRole('table', { name: 'Bank match review' })).toContainText(
+      'Unique split deposit on the same date',
+    );
+    await expect(page.getByRole('table', { name: 'Gateway payouts' })).toContainText(
+      'Gateway breakdown agrees',
+    );
+    await expect(page.getByRole('table', { name: 'Bank match review' })).toContainText(
+      'No corresponding posted bank entry',
+    );
+    await page.getByRole('checkbox', { name: 'Confirm BANK-1' }).check();
+    await page.getByRole('checkbox', { name: 'Confirm PAY-1' }).check();
+    const bankDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export evidence' }).click();
+    const bankExport = await bankDownload;
+    const bankExportPath = await bankExport.path();
+    const stored = JSON.parse(await readFile(bankExportPath, 'utf8')) as {
+      payload: { outstanding: number };
+    };
+    expect(stored.payload.outstanding).toBe(1);
+
+    await page.goto(base + '/close-review');
+    await page.getByLabel('Fiscal year').selectOption({ label: 'Browser fixture financial year' });
+    await page
+      .getByRole('combobox', { name: 'Accounting period', exact: true })
+      .selectOption({ label: 'Browser fixture period · open' });
+    await expect(
+      page.getByText(/Opening, period and closing debits and credits agree/),
+    ).toBeVisible();
+    await page.getByLabel('Add bank or airline review exports').setInputFiles({
+      name: bankExport.suggestedFilename(),
+      mimeType: 'application/json',
+      buffer: await readFile(bankExportPath),
+    });
+    await expect(page.getByText(/bank-review.*1 open items/)).toBeVisible();
+    const closeDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export close evidence pack' }).click();
+    const pack = JSON.parse(await readFile(await (await closeDownload).path(), 'utf8')) as {
+      payload: { attestation: unknown; unverifiedItems: number };
+    };
+    expect(pack.payload.attestation).toBeNull();
+    expect(pack.payload.unverifiedItems).toBe(1);
+    for (const [label, reference] of [
+      ['Statement coverage', 'Synthetic bank coverage list'],
+      ['Outstanding reconciliations', 'Finance timing item review 01'],
+      ['MyInvois validation and corrections', 'Synthetic review reporting reference'],
+      ['Independent finance sign-off', 'Synthetic independent approval reference'],
+    ] as const) {
+      await page.getByLabel(label).fill(reference);
+    }
+    await page.getByRole('checkbox', { name: 'Attest to the referenced close review' }).check();
+    const signedDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export close evidence pack' }).click();
+    const signedPack = JSON.parse(await readFile(await (await signedDownload).path(), 'utf8')) as {
+      payload: { attestation: { ledgerVersion: string }; accountingPeriod: { status: string } };
+    };
+    expect(signedPack.payload.attestation.ledgerVersion).toBe(ledger.ledgerVersion);
+    expect(signedPack.payload.accountingPeriod.status).toBe('open');
+
+    const invoice = await value<Outcome>(
+      await maker.api(trade + '/vouchers', 'POST', {
+        operationId: randomUUID(),
+        draft: {
+          kind: 'tax-invoice',
+          entryDate: date,
+          status: 'ready_for_review',
+          passengerName: 'Synthetic traveller',
+          discount: '0',
+          taxAmount: '0',
+          advanceAmount: '0',
+          lines: [{ description: 'Synthetic service', quantity: '1', unitAmount: '100' }],
+        },
+      }),
+    );
+    await page.goto(base + '/tax-invoices/' + invoice.id);
+    await expect(page.getByRole('link', { name: 'Open MyInvois settings' })).toHaveAttribute(
+      'href',
+      base + '/settings#myinvois',
+    );
+    const logStatus = async (state: string, document: string, submission: string) => {
+      await page.getByLabel('Reported portal status').selectOption(state);
+      await page.getByLabel('Submission ID').fill(submission);
+      await page
+        .getByLabel(state === 'correction' ? 'Correction document UUID' : 'Document UUID', {
+          exact: true,
+        })
+        .fill(document);
+      await page.getByLabel('Portal evidence reference').fill('Synthetic portal reference');
+      if (state === 'correction') {
+        await page.getByLabel('Correction type').selectOption('credit_note');
+        await page.getByLabel('Reason', { exact: true }).fill('Synthetic billing correction');
+      }
+      await page.getByRole('button', { name: 'Record portal evidence' }).click();
+    };
+    await logStatus('submitted', '', 'SUBMIT-1234568');
+    await logStatus('valid', 'DOC-12345678', 'WRONG-111111');
+    await expect(page.getByText('Portal evidence could not be recorded')).toBeVisible();
+    await logStatus('valid', 'DOC-12345678', 'SUBMIT-1234568');
+    await logStatus('correction', 'REPLACEMENT-1234', 'SUBMIT-1234569');
+    const history = page.getByRole('table', { name: 'Reported MyInvois history' });
+    await expect(history).toContainText('Validated correction');
+    await expect(history).toContainText('Original DOC-12345678');
+    const portalDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export evidence', exact: true }).click();
+    const portalExport = await portalDownload;
+    await page.reload();
+    await page
+      .getByLabel('Restore exported portal evidence')
+      .setInputFiles(await portalExport.path());
+    await expect(history).toContainText('REPLACEMENT-1234');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  } finally {
+    await Promise.all([maker.context.close(), checker.context.close(), reader.context.close()]);
+  }
+});
+test('Settings centralizes provider access and saves the MyInvois environment per legal company', async ({
+  browser,
+}) => {
+  const [developer, finance] = await Promise.all([
+    actor(browser, 'developer'),
+    actor(browser, 'checker'),
+  ]);
+  const path = 'integrations/portal-settings';
+  try {
+    const { page, base } = developer;
+    const change = { version: 0, myInvoisEnvironment: 'production' };
+    expect((await developer.api(path, 'PATCH', change)).status()).toBe(403);
+    expect((await finance.api(path, 'PATCH', change)).status()).toBe(403);
+
+    await page
+      .getByRole('navigation', { name: 'Accounting navigation' })
+      .getByRole('link', { name: 'Settings', exact: true })
+      .click();
+    await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sign in to BSPlink via IATA' })).toHaveAttribute(
+      'href',
+      'https://portal.iata.org/',
+    );
+    await expect(page.getByRole('link', { name: 'Sign in to Sabre Central' })).toHaveAttribute(
+      'href',
+      'https://central.sabre.com/marketplace',
+    );
+    const environment = page.getByRole('combobox', { name: 'MyInvois environment' });
+    await expect(environment).toHaveValue('sandbox');
+    await environment.selectOption('production');
+    const save = page.getByRole('button', { name: 'Save environment' });
+    await save.click();
+    const mfa = page.getByRole('dialog', { name: 'Verify your authenticator' });
+    await mfa.getByLabel('Verification code').fill('417825');
+    await mfa.getByRole('button', { name: 'Verify', exact: true }).click();
+    await expect(mfa).toBeHidden();
+    await save.click();
+    await expect(
+      page.getByRole('link', { name: 'Sign in to MyInvois Production' }),
+    ).toHaveAttribute('href', 'https://myinvois.hasil.gov.my/');
+    await page.reload();
+    await expect(environment).toHaveValue('production');
+    expect((await developer.api(path, 'PATCH', change)).status()).toBe(409);
+
+    const second = await page
+      .getByLabel('Legal company')
+      .locator('option')
+      .evaluateAll(
+        (options, current) =>
+          options
+            .map((option) => (option as HTMLOptionElement).value)
+            .find((option) => Boolean(option && option !== current)),
+        base,
+      );
+    if (!second) throw new Error('The other legal company fixture is missing.');
+    await page.goto(second + '/settings');
+    await expect(environment).toHaveValue('sandbox');
+    await expect(page.getByRole('link', { name: 'Sign in to MyInvois Sandbox' })).toHaveAttribute(
+      'href',
+      'https://preprod.myinvois.hasil.gov.my/',
+    );
+
+    const invoice = await value<Outcome>(
+      await developer.api(trade + '/vouchers', 'POST', {
+        operationId: randomUUID(),
+        draft: {
+          kind: 'tax-invoice',
+          entryDate: jan('21'),
+          status: 'ready_for_review',
+          passengerName: 'Synthetic settings check',
+          discount: '0',
+          taxAmount: '0',
+          advanceAmount: '0',
+          lines: [{ description: 'Synthetic service', quantity: '1', unitAmount: '100' }],
+        },
+      }),
+    );
+    await page.goto(base + '/tax-invoices/' + invoice.id);
+    await expect(page.getByText('Portal environment Production')).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'MyInvois environment' })).toHaveCount(0);
+
+    await finance.page.goto(finance.base + '/settings');
+    await expect(
+      finance.page.getByRole('combobox', { name: 'MyInvois environment' }),
+    ).toBeDisabled();
+    await value(await developer.api(path, 'PATCH', { version: 1, myInvoisEnvironment: 'sandbox' }));
+  } finally {
+    await Promise.all([developer.context.close(), finance.context.close()]);
+  }
+});
+
 interface Outcome {
   id: string;
   journalId?: string;
@@ -31,17 +539,27 @@ async function value<T>(response: Pick<APIResponse, 'ok' | 'text' | 'json'>): Pr
   expect(response.ok(), await response.text()).toBe(true);
   return (await response.json()) as T;
 }
-async function actor(browser: Browser, who: string) {
+async function actor(browser: Browser, who: string, recoverUnavailableWorkspace = false) {
   const context = await browser.newContext({
     baseURL: origin,
     viewport: { width: 1440, height: 960 },
   });
   const page = await context.newPage();
   await page.goto('/sign-in');
-  await page.getByLabel('Email address').fill(who + '@workspace.example.invalid');
+  await page.getByLabel('Username or email address', { exact: true }).fill(who + '@workspace.example.invalid');
   await page.getByLabel('Password').fill('Local-accounting-demo-only!');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByLabel('Legal company')).not.toHaveValue('');
+  const legalCompany = page.getByLabel('Legal company');
+  if (recoverUnavailableWorkspace) {
+    const unavailable = page.getByText('Service unavailable', { exact: true });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(legalCompany.or(unavailable).first()).toBeVisible({ timeout: 25_000 });
+      if (!(await unavailable.isVisible())) break;
+      await page.reload();
+    }
+  }
+  await expect(legalCompany).not.toHaveValue('');
+  await page.waitForURL(/\/workspace\/[a-f0-9-]{36}\/[a-f0-9-]{36}\/?$/i);
   const base = new URL(page.url()).pathname;
   const [, , tenant, company] = base.split('/');
   if (!tenant || !company) throw new Error('No scoped demo company');
@@ -73,7 +591,365 @@ async function actor(browser: Browser, who: string) {
   return { context, page, base, api, stepUp, company };
 }
 type Actor = Awaited<ReturnType<typeof actor>>;
-async function approveTicket(maker: Actor, checker: Actor, id: string, revision = 1) {
+
+test('finance prepares a draft calendar and the officer reviews the refund rules in Settings', async ({ browser }) => {
+  test.skip(process.env.ERP_TEST_FINANCE_RULE !== '1', 'Requires the isolated finance staff fixture');
+  test.setTimeout(180_000);
+  const preparer = await actor(browser, 'policy-preparer', true);
+  try {
+    await preparer.stepUp();
+    const years = 'accounting/financial-years';
+    const calendar = await value<{ id: string; status: string }>(await preparer.api(years, 'POST', {
+      code: 'FY2026', name: 'Financial Year 2026', startDate: '2026-01-01', endDate: '2026-12-31',
+      isInitialTransitionYear: false,
+    }));
+    expect(calendar.status).toBe('draft');
+    const periodsPath = years + '/' + calendar.id;
+    await value(await preparer.api(periodsPath + '/generate-periods', 'POST', {
+      strategy: 'monthly', initialStatus: 'draft', includeAdjustmentPeriod: false,
+    }));
+    const periods = await value<{ items: { status: string }[] }>(await preparer.api(periodsPath + '/periods'));
+    expect(periods.items).toHaveLength(12);
+    expect(periods.items.every((period) => period.status === 'draft')).toBe(true);
+
+    await preparer.page.goto(preparer.base + '/settings#refund-rules');
+    const editor = preparer.page.locator('#refund-rules');
+    await editor.getByLabel('Who bears the airline penalty?').selectOption('per_contract');
+    await editor.getByLabel('Agency service fee').selectOption('documented');
+    await editor.getByLabel('Partial and full refunds').fill('Check remaining coupons before any partial or full refund.');
+    await editor.getByRole('button', { name: 'Save proposal' }).click();
+    await expect(editor.getByText('Refund rule proposal saved')).toBeVisible();
+
+    const checker = await actor(browser, 'policy-only-officer', true);
+    try {
+      expect(checker.company).toBe(preparer.company);
+      await checker.page.goto(checker.base + '/settings#refund-rules');
+      const reviewed = checker.page.locator('#refund-rules');
+      await expect(reviewed.getByText('Draft revision 1')).toBeVisible();
+      await expect(reviewed.getByLabel('Who bears the airline penalty?')).toHaveValue('per_contract');
+      await expect(reviewed.getByLabel('Partial and full refunds')).toBeDisabled();
+      await expect(reviewed.getByRole('button', { name: 'Save proposal' })).toHaveCount(0);
+      expect((await checker.api('travel/ticketing/refunds/options')).status()).toBe(403);
+      expect((await checker.api('accounting/ledger/journals?from=2026-01-01&to=2026-12-31')).status()).toBe(403);
+    } finally {
+      await checker.context.close();
+    }
+  } finally {
+    await preparer.context.close();
+  }
+});
+
+test('BSP feed Settings and durable review are scoped and available from the workspace', async ({
+  browser,
+}, info) => {
+  test.skip(
+    process.env.ERP_TEST_BSP_EVIDENCE !== '1',
+    'Requires owned evidence storage and worker',
+  );
+  const admin = await actor(browser, 'developer');
+  try {
+    await admin.stepUp();
+    const { page, base } = admin;
+    await page.goto(base + '/settings#bsplink');
+    const panel = page
+      .locator('.panel')
+      .filter({ has: page.getByRole('heading', { name: 'BSP file receiver' }) });
+    await expect(panel.getByText('Not configured', { exact: true })).toBeVisible();
+    const values = {
+      Publisher: 'LOCAL',
+      'Feed identifier': 'TEST',
+      'Agency identifier': 'SYNTHETIC',
+      'Ticket source key': 'legacy:Isolated booking desk',
+      'Approved host': '127.0.0.1',
+      'Filename suffix': '.bsp',
+      'Trusted SHA256 host fingerprint': 'SHA256:' + 'A'.repeat(43),
+      'Authentication secret reference': 'BSP_SFTP_FIXTURE',
+    };
+    for (const [label, value] of Object.entries(values))
+      await panel.getByLabel(label, { exact: true }).fill(value);
+    await panel.getByLabel('Parser version').selectOption('synthetic-v1');
+    await panel.getByRole('button', { name: 'Save feed settings' }).click();
+    await expect(panel.getByText('Feed settings saved.')).toBeVisible();
+    await panel.screenshot({ path: info.outputPath('bsp-settings.png') });
+    await page.goto(base + '/airline-review');
+    const evidence = page
+      .locator('.panel')
+      .filter({ has: page.getByRole('heading', { name: 'Received BSP evidence' }) });
+    const row = {
+      event: 'EXAMPLE',
+      kind: 'sale',
+      issuer: '001',
+      ticket: '0010000000000',
+      coupon: 'ALL',
+      document: 'UNKNOWN',
+      date: jan('10'),
+      currency: 'MYR',
+      amount: '1000.0000',
+    };
+    await evidence.getByLabel('Upload original BSP evidence').setInputFiles({
+      name: 'owned.bsp',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(
+        JSON.stringify({
+          format: 'synthetic-v1',
+          publisher: 'LOCAL',
+          feed: 'TEST',
+          agency: 'SYNTHETIC',
+          cycle: 'JAN',
+          document: 'DEMO',
+          revision: 1,
+          periodFrom: jan('01'),
+          periodTo: jan('31'),
+          rows: [row],
+          count: 1,
+          totals: { MYR: row.amount },
+        }),
+      ),
+    });
+    await expect(evidence.getByText('Original received for validation.')).toBeVisible();
+    await expect(async () => {
+      await evidence.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await expect(evidence.getByRole('button', { name: 'Inspect' })).toBeVisible({ timeout: 700 });
+    }).toPass({ timeout: 16000 });
+    await evidence.getByRole('button', { name: 'Inspect' }).click();
+    await expect(evidence.getByRole('cell', { name: 'unmatched' })).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 1150 });
+    await evidence.evaluate((el) => {
+      el.scrollIntoView({ block: 'center' });
+    });
+    await evidence.screenshot({ path: info.outputPath('bsp-review.png') });
+  } finally {
+    await admin.context.close();
+  }
+});
+
+test('BSP review refreshes sources, persists deliberate commands and recovers from stale evidence', async ({
+  browser,
+}, info) => {
+  test.skip(
+    process.env.ERP_TEST_BSP_EVIDENCE !== '1',
+    'Requires the local BSP storage and worker fixture',
+  );
+  const admin = await actor(browser, 'developer'),
+    maker = await actor(browser, 'preparer'),
+    reviewer = await actor(browser, 'checker');
+  const path = 'integrations/bsp';
+  const page = reviewer.page;
+  const panel = page
+    .locator('.panel')
+    .filter({ has: page.getByRole('heading', { name: 'Received BSP evidence' }) });
+  const button = (name: string) => panel.getByRole('button', { name, exact: true });
+  const action = async (name: string, reason: string) => {
+    await panel.getByLabel('Review reason').fill(reason);
+    await button(name).click();
+  };
+  try {
+    for (const person of [admin, maker, reviewer]) await person.stepUp();
+    await value(
+      await admin.api(path + '/settings', 'PATCH', {
+        version: 0,
+        config: {
+          publisher: 'LOCAL',
+          feed: 'TEST',
+          agency: 'SYNTHETIC',
+          source: 'legacy:Synthetic booking desk',
+          host: '127.0.0.1',
+          port: 22,
+          directory: '/',
+          suffix: '.bsp',
+          fingerprint: 'SHA256:' + 'A'.repeat(43),
+          secretRef: 'BSP_SFTP_FIXTURE',
+          authMode: 'password',
+          parser: 'synthetic-v1',
+          completion: 'unverified',
+          encryption: 'none',
+          pollSeconds: 15,
+          overlapDays: 7,
+          enabled: false,
+        },
+      }),
+    );
+    const { customer, supplier } = await lookups(maker);
+    const ticket = '0010000040962',
+      draft = await draftTicket(
+        maker,
+        sale(customer.id, supplier.id, jan('10'), ticket, '1200', '1000'),
+      );
+    const upload = async (revision: number) => {
+      const row = {
+        event: 'BROWSER-SALE',
+        kind: 'sale',
+        ticket,
+        issuer: '001',
+        coupon: 'ALL',
+        document: draft.id,
+        date: jan('10'),
+        currency: 'MYR',
+        amount: '1000.0000',
+      };
+      const bytes = Buffer.from(
+        JSON.stringify({
+          format: 'synthetic-v1',
+          publisher: 'LOCAL',
+          feed: 'TEST',
+          agency: 'SYNTHETIC',
+          cycle: 'JAN',
+          document: 'BROWSER',
+          revision,
+          periodFrom: jan('01'),
+          periodTo: jan('31'),
+          rows: [row],
+          count: 1,
+          totals: { MYR: row.amount },
+        }),
+      );
+      await value(
+        await maker.api(path + '/manual', 'POST', {
+          version: 1,
+          name: 'browser.bsp',
+          bytes: bytes.toString('base64'),
+        }),
+      );
+      await expect
+        .poll(
+          async () =>
+            (await value<BspOverview>(await maker.api(path))).revisions.some(
+              (r) => r.number === revision,
+            ),
+          { timeout: 12000 },
+        )
+        .toBe(true);
+    };
+    await upload(1);
+    await page.goto(reviewer.base + '/airline-review');
+    await button('Inspect').click();
+    await expect(panel.getByRole('cell', { name: 'unmatched', exact: true })).toBeVisible();
+    await page.route(
+      '**/api/erp/integrations/bsp/review?*',
+      async (route) => {
+        const response = await route.fetch();
+        expect(response.status()).toBe(201);
+        await route.abort('failed');
+      },
+      { times: 1 },
+    );
+    await action('Flag for investigation', 'Missing posted source');
+    await expect(button('Flag for investigation')).toBeEnabled();
+    await button('Flag for investigation').click();
+    await expect(panel.getByRole('status')).toContainText('Previously recorded review confirmed');
+    await action('Flag for investigation', 'Second investigation reason');
+    await expect(panel.getByRole('status')).toContainText(
+      'Review recorded · Second investigation reason',
+    );
+    const rev = (await value<BspOverview>(await maker.api(path))).revisions[0];
+    if (!rev) throw Error('Missing test revision');
+    const detailPath = path + '/revisions/' + rev.id;
+    const getDetail = async () => value<BspDetail>(await reviewer.api(detailPath));
+    const original = await getDetail();
+    const command = {
+      commandId: randomUUID(),
+      revision: rev.id,
+      snapshot: original.snapshot,
+      decision: 'flag',
+      reason: 'Concurrent browser review',
+    };
+    const responses = await Promise.all([
+      reviewer.api(path + '/review', 'POST', command),
+      reviewer.api(path + '/review', 'POST', command),
+    ]);
+    const commands = await Promise.all(responses.map((r) => value<BspReviewResult>(r)));
+    expect(commands.map((r) => r.outcome).sort()).toEqual(['recorded', 'replayed']);
+    expect(commands[0]?.record).toEqual(commands[1]?.record);
+    const conflict = await reviewer.api(path + '/review', 'POST', {
+      ...command,
+      reason: 'Changed during replay',
+    });
+    expect(conflict.status()).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: 'BSP_REVIEW_COMMAND_CONFLICT' });
+    const detailRoute = '**/api/erp/' + detailPath + '?*';
+    await page.route(detailRoute, async (route) => {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({ code: 'ERP_UNAVAILABLE' }),
+      });
+    });
+    await button('Refresh').click();
+    await expect(panel.getByText(/Current revision/)).toHaveCount(0);
+    await expect(button('Accept match')).toHaveCount(0);
+    await expect(panel.getByText('Service unavailable', { exact: true }).first()).toBeVisible();
+    await page.unroute(detailRoute);
+    await button('Refresh').click();
+    await expect(panel.getByRole('cell', { name: 'unmatched', exact: true })).toBeVisible();
+    const v = await approveTicket(maker, reviewer, draft.id);
+    await value(
+      await maker.api(trade + '/documents/' + draft.id + '/post', 'POST', {
+        operationId: randomUUID(),
+        expectedVersion: v,
+      }),
+    );
+    await button('Refresh').click();
+    await expect(panel.getByRole('cell', { name: 'matched', exact: true })).toBeVisible();
+    await expect(panel.getByText(/Second investigation reason.*Stale/)).toBeVisible();
+    for (const [name, reason] of [
+      ['Accept match', 'Ticket now posted'],
+      ['Flag for investigation', 'Investigate once more'],
+      ['Accept match', 'Reconsidered and confirmed'],
+    ] as const) {
+      await action(name, reason);
+      await expect(panel.getByRole('status')).toContainText('Review recorded · ' + reason);
+    }
+    const history = (await getDetail()).decisions;
+    expect(history.map((d) => d.reason)).toEqual([
+      'Missing posted source',
+      'Second investigation reason',
+      'Concurrent browser review',
+      'Ticket now posted',
+      'Investigate once more',
+      'Reconsidered and confirmed',
+    ]);
+    await panel.screenshot({ path: info.outputPath('review-history.png') });
+    await upload(2);
+    const stale = page.waitForResponse(
+      (r) => r.url().includes('/integrations/bsp/review?') && r.status() === 409,
+    );
+    await action('Accept match', 'Check old revision');
+    expect(await (await stale).json()).toMatchObject({ code: 'BSP_REVIEW_STALE' });
+    await expect(panel.getByText(/Superseded ·/)).toBeVisible();
+    await expect(button('Accept match')).toHaveCount(0);
+    await panel
+      .locator('p')
+      .filter({ hasText: 'JAN · BROWSER · revision 2' })
+      .getByRole('button', { name: 'Inspect' })
+      .click();
+    await expect(panel.getByText(/Current revision ·/)).toBeVisible();
+    await upload(3);
+    await button('Refresh').click();
+    await expect(panel.getByText(/Superseded ·/)).toBeVisible();
+    await panel.screenshot({ path: info.outputPath('superseded-review.png') });
+    await writeFile(
+      info.outputPath('review-browser.json'),
+      JSON.stringify({
+        commands,
+        history,
+        lateSource: 'matched',
+        failedDetailRefresh: 'actions hidden',
+        conflict: 409,
+        selectedAfterRefresh: 'superseded',
+      }),
+    );
+  } finally {
+    await Promise.all([admin.context.close(), maker.context.close(), reviewer.context.close()]);
+  }
+});
+
+async function approveTicket(
+  maker: Actor,
+  checker: Actor,
+  id: string,
+  revision = 1,
+  executor: 'preparer' | 'approver' = 'preparer',
+) {
   await value(
     await maker.api(trade + '/documents/' + id + '/submit', 'POST', {
       operationId: randomUUID(),
@@ -93,21 +969,46 @@ async function approveTicket(maker: Actor, checker: Actor, id: string, revision 
       operationId: randomUUID(),
       expectedVersion: revision + 1,
       digest: review.document.reviewDigest,
-      executor: 'preparer',
+      executor,
     }),
   );
   return revision + 2;
 }
-async function draftTicket(maker: Actor, draft: TicketReceiptDraft | TicketSaleDraft) {
+type PostingDraft =
+  TicketReceiptDraft | TicketSaleDraft | SupplierPaymentDraft | SupplierCorrectionDraft;
+async function draftTicket(maker: Actor, draft: PostingDraft) {
   return value<Outcome>(
     await maker.api(trade + '/documents', 'POST', { operationId: randomUUID(), draft }),
   );
 }
-async function postTicket(
-  maker: Actor,
-  checker: Actor,
-  draft: TicketReceiptDraft | TicketSaleDraft,
-) {
+async function ticketWitness(maker: Actor, sourceId: string) {
+  const port = parseInt(process.env.ERP_DEMO_PORT ?? '3417', 10) + 1;
+  const response = await maker.context.request.post(
+    'http://127.0.0.1:' + String(port) + '/ticket-witness/' + sourceId,
+    { headers: { 'x-local-fixture-key': process.env.ERP_BROWSER_CONTROL_KEY ?? '' } },
+  );
+  expect(response.status()).toBe(200);
+  return (await response.json()) as {
+    allocated: { item: string; amount: string }[] | null;
+    journals: {
+      code: string;
+      debit: string;
+      credit: string;
+      approval: string;
+      audit: string;
+      outbox: string;
+    }[];
+    items: {
+      id: string;
+      number: string;
+      party: string;
+      date: string;
+      kind: string;
+      amount: string;
+    }[];
+  };
+}
+async function postTicket(maker: Actor, checker: Actor, draft: PostingDraft) {
   const { id } = await draftTicket(maker, draft);
   const version = await approveTicket(maker, checker, id);
   const result = await value<Outcome>(
@@ -130,6 +1031,7 @@ function sale(
 ): TicketSaleDraft {
   return {
     kind: 'sale',
+    branchId: '01937000-0000-7000-8002-000000000001',
     customerId,
     supplierId,
     settlement: 'supplier_credit',
@@ -170,7 +1072,16 @@ function voucher(
     accountingDate: day,
     currency: 'MYR',
     backdateReason,
-    payments: [{ method: 'bank', accountId, valueDate: day, currency: 'MYR', amount }],
+    payments: [
+      {
+        method: 'bank',
+        accountId,
+        valueDate: day,
+        currency: 'MYR',
+        amount,
+        reference: 'SYN-BANK-' + day,
+      },
+    ],
     allocations: [{ itemId, amount }],
   };
 }
@@ -256,6 +1167,34 @@ async function reports(maker: Actor, asOf: string, from = jan('01')) {
   );
 }
 
+async function openSaleAccountingDetails(page: Page) {
+  const details = page.locator('details').filter({
+    has: page.getByText('Accounting details', { exact: true }),
+  });
+  const summary = details.locator('summary');
+  const supplier = details.getByLabel('Supplier', { exact: true });
+  await expect(summary).toBeVisible();
+  if (!(await supplier.isVisible())) await summary.click();
+  await expect(supplier).toBeVisible();
+}
+
+async function openTicketAccountingDetails(page: Page, row: number) {
+  const toggle = page.getByRole('button', {
+    name: 'Accounting details for ticket ' + String(row),
+    exact: true,
+  });
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}
+
+async function openReceiptVoucherOptions(page: Page) {
+  const options = page.getByText('More options', { exact: true });
+  await expect(options).toBeVisible();
+  if (!(await options.evaluate((summary) => summary.closest('details')?.open)))
+    await options.click();
+}
+
 async function finishUi(maker: Actor, checker: Actor, loseResponse = false) {
   await maker.page.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(
@@ -314,34 +1253,306 @@ async function finishUi(maker: Actor, checker: Actor, loseResponse = false) {
     const receipt = await value<TicketDetail>(await maker.api(trade + '/documents/' + receiptId));
     expect(receipt.document.journalId).toBe(committed?.journalId);
   }
-  await expect(maker.page.getByRole('heading', { name: /^(TS|RV)-DEMO-J/ })).toBeVisible();
+  await expect(maker.page.getByRole('heading', { name: /^(TS|RV|SP|SC)-DEMO-J/ })).toBeVisible();
   return url;
 }
+
+test('the operations workspace traces a saved sale and surfaces supplier exceptions', async ({
+  browser,
+}) => {
+  test.setTimeout(135_000);
+  const maker = await actor(browser, 'preparer');
+  const checker = await actor(browser, 'checker');
+  const auditor = await actor(browser, 'reader');
+  const page = maker.page;
+  const serial = '001' + randomUUID().replace(/\D/g, '').slice(0, 10).padEnd(10, '0');
+  const day = jan('20');
+  try {
+    const { customer, supplier } = await lookups(maker);
+    await maker.stepUp();
+    await checker.stepUp();
+    await page.goto(maker.base + '/ticketing/new-sale');
+    await page.getByLabel('Issuing branch').selectOption('01937000-0000-7000-8002-000000000001');
+    const additional = page
+      .locator('details')
+      .filter({ has: page.getByText('Accounting details', { exact: true }) });
+    await expect(additional.locator('summary')).toBeVisible();
+    await expect(additional.getByLabel('Backdate reason')).toBeHidden();
+    await additional.locator('summary').click();
+    await additional.getByLabel('Backdate reason').fill('short');
+    await additional.locator('summary').click();
+    await page.getByRole('button', { name: 'Check details', exact: true }).click();
+    await expect(additional.getByLabel('Backdate reason')).toBeVisible();
+    await expect(additional.getByLabel('Backdate reason')).toHaveValue('short');
+    await page.getByLabel('Billed customer').selectOption(customer.id);
+    await page.getByLabel('Supplier', { exact: true }).selectOption(supplier.id);
+    await page.getByLabel('Accounting date', { exact: true }).fill(day);
+    await page.getByLabel('Business date', { exact: true }).fill(day);
+    await page.getByLabel('Travel date').fill(jan('28'));
+    await page.getByLabel('Backdate reason').fill(backdateReason);
+    await page.getByLabel('PNR', { exact: true }).fill('OPS' + serial.slice(-3));
+    await page.getByLabel('Sector', { exact: true }).fill('KUL-BKI');
+    await page.getByLabel('Purchase source', { exact: true }).fill('Synthetic reconciliation desk');
+    await page.getByLabel('Settlement reference').fill('OPS-' + serial);
+    await page.getByRole('button', { name: 'Paste ticket rows' }).click();
+    const paste = page.getByLabel('Spreadsheet rows');
+    const pasted = ['Synthetic Passenger', 'Adult', '001', 'MH', 'MH333', serial, '100', '80', '0'];
+    await paste.fill([...pasted.slice(0, 8), '81'].join('\t'));
+    await page.getByRole('button', { name: 'Validate and add rows' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Check pasted rows' })).toContainText(
+      'Row 1 — Supplier tax exceeds',
+    );
+    await paste.fill(pasted.join('\t'));
+    await page.getByRole('button', { name: 'Validate and add rows' }).click();
+    await expect(page.getByLabel('Ticket number 1', { exact: true })).toHaveValue(serial);
+    await page.getByLabel('Selling amount 1').press('Control+Enter');
+    await page.waitForURL(/\/ticketing\/[a-f0-9-]{36}$/);
+    const draftUrl = page.url();
+    const draftId = new URL(draftUrl).pathname.split('/').at(-1);
+    if (!draftId) throw new Error('Expected a saved ticket draft.');
+    await page.goto(maker.base + '/ticketing?status=draft&preparer=me');
+    await expect(page.getByText('My saved ticket drafts', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('link', { name: 'Draft ' + draftId.slice(-6), exact: true }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Pin receipt number' }).click();
+    await page.getByRole('button', { name: 'Save current view' }).click();
+    await page.reload();
+    await page.getByRole('button', { name: 'Load saved view' }).click();
+    await expect(page.getByRole('button', { name: 'Pin receipt number' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    const version = await approveTicket(maker, checker, draftId);
+    const posted = await value<Outcome>(
+      await maker.api(trade + '/documents/' + draftId + '/post', 'POST', {
+        operationId: randomUUID(),
+        expectedVersion: version,
+      }),
+    );
+    if (!posted.journalId) throw new Error('Expected posted journal evidence.');
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('dialog', { name: 'Search records' });
+    await search.getByLabel('Transaction reference').fill(serial);
+    await search.getByRole('button', { name: 'Search', exact: true }).click();
+    await search.getByRole('button', { name: /Ticket sale/ }).click();
+    const passport = page.getByRole('dialog', { name: 'Transaction Passport' });
+    await expect(passport.getByText(serial, { exact: true })).toBeVisible();
+    await expect(passport.getByRole('table', { name: 'Posted journal lines' })).toBeVisible();
+    await expect(passport.getByText('Outstanding', { exact: true })).toBeVisible();
+    await passport.getByRole('button', { name: 'Search results' }).click();
+    await search.getByLabel('Transaction reference').fill(posted.journalId);
+    await search.getByRole('button', { name: 'Search', exact: true }).click();
+    await expect(search.getByRole('button', { name: /Posted journal/ })).toBeVisible();
+    const restricted = await value<{ items: unknown[] }>(
+      await auditor.api('accounting/ledger/journals/search?search=' + posted.journalId),
+    );
+    expect(restricted.items).toHaveLength(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('link', { name: 'Exception Inbox', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Exception Inbox' })).toBeVisible();
+    await page.getByText('Compare a supplier file', { exact: true }).click();
+    await page.getByLabel('Accounting date from').fill(day);
+    await page.getByLabel('Accounting date to').fill(day);
+    await page.getByRole('button', { name: 'Load posted tickets' }).click();
+    await page.getByRole('radio', { name: 'Paste rows' }).check();
+    await page.getByLabel('Ticket rows').fill(serial + '\t81.01');
+    await page.getByRole('button', { name: 'Load pasted rows' }).click();
+    await page.getByRole('button', { name: 'Compare tickets' }).click();
+    const exception = page
+      .getByRole('table', { name: 'Local comparison findings' })
+      .getByRole('row')
+      .filter({ hasText: serial });
+    await expect(exception).toContainText('Supplier cost differs');
+    await expect(exception.getByRole('link', { name: 'Open sale receipt' })).toHaveAttribute(
+      'href',
+      maker.base + '/ticketing/' + draftId,
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog', { name: 'Search records' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+  } finally {
+    await maker.context.close();
+    await checker.context.close();
+    await auditor.context.close();
+  }
+});
 
 test('ticket sale, split voucher, later collection and reconciled dashboard', async ({
   browser,
 }, testInfo) => {
   const maker = await actor(browser, 'preparer'),
     checker = await actor(browser, 'checker');
-  const { customer, supplier, bank, cash } = await lookups(maker);
+  if (process.env.ERP_TEST_SUPPLIER_CORRECTION) {
+    for (const actor of [maker, checker]) {
+      actor.page.on('response', (response) => {
+        const path = new URL(response.url()).pathname;
+        if (!path.startsWith('/api/erp/') || response.status() < 400) return;
+        const correlation = response.headers()['x-correlation-id'];
+        testInfo.annotations.push({
+          type: 'bff-response',
+          description: [
+            response.request().method(),
+            path,
+            response.status(),
+            correlation && /^[a-f0-9-]{36}$/i.test(correlation) ? correlation : 'unavailable',
+          ].join(' '),
+        });
+      });
+    }
+  }
+  const { customer, supplier, bank, cash, data } = await lookups(maker);
+  const direct = data.customers.find((party) => party.kind === 'direct' && party.active);
+  if (!direct) throw new Error('Missing active synthetic walk-in customer');
+  test.setTimeout(240_000);
   await maker.stepUp();
   await checker.stepUp();
+  const verifyBdt = process.env.ERP_TEST_RECEIPT_BDT === '1';
+  if (verifyBdt) {
+    const exchangeRates = 'accounting/exchange-rates';
+    await value(
+      await maker.api('accounting/currencies', 'PUT', {
+        currencyCode: 'BDT',
+        isTransactionEnabled: false,
+        isSettlementEnabled: false,
+        isReportingEnabled: true,
+        reason: 'Synthetic receipt BDT reporting regression',
+      }),
+    );
+    const draftRate = await value<ExchangeRateDto>(
+      await maker.api(exchangeRates, 'POST', {
+        sourceCurrencyCode: 'MYR',
+        targetCurrencyCode: 'BDT',
+        effectiveDate: jan('15'),
+        rate: '31.875',
+        source: 'synthetic_receipt',
+      }),
+    );
+    const approvedRate = await value<ExchangeRateDto>(
+      await checker.api(exchangeRates + '/' + draftRate.id + '/approve', 'POST', {
+        version: draftRate.version,
+        reason: 'Independently approve the synthetic receipt rate',
+      }),
+    );
+    expect(approvedRate).toMatchObject({ status: 'approved', effectiveDate: jan('15') });
+    const pendingRate = await value<ExchangeRateDto>(
+      await maker.api(exchangeRates, 'POST', {
+        sourceCurrencyCode: 'MYR',
+        targetCurrencyCode: 'BDT',
+        effectiveDate: jan('19'),
+        rate: '36.5',
+        source: 'synthetic_receipt',
+      }),
+    );
+    expect(pendingRate.status).toBe('draft');
+  }
+  await value(
+    await maker.api(trade + '/receiving-accounts', 'POST', {
+      operationId: randomUUID(),
+      accountId: cash.id,
+      effectiveFrom: cash.effectiveFrom ?? jan('01'),
+      defaultCash: true,
+    }),
+  );
   await maker.page.goto(maker.base);
   const nav = maker.page.getByRole('navigation', { name: 'Accounting navigation' });
   await expect(nav.getByRole('link').first()).toHaveText('Dashboard');
   await expect(nav.getByRole('link', { name: /dashboard/i })).toHaveCount(1);
   await expect(maker.page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
-  await nav.getByText('Master Entry', { exact: true }).click();
-  await expect(nav.getByRole('link', { name: 'Route Info' })).toBeHidden();
-  await nav.getByText('Master Entry', { exact: true }).click();
-  await expect(nav.locator('.master-navigation a')).toHaveText([
-    'Account',
-    'Agent Info',
-    'Carriers Info',
-    'Route Info',
-    'Sectors Info',
-    'Sources Info',
-  ]);
+  const menus = [
+    [
+      'Ticketing',
+      ['Compare', 'Receipt', 'Receipt Voucher', 'Refund', 'Refund Compare', 'Sabre Imports'],
+    ],
+    [
+      'Voucher',
+      [
+        'Contra Voucher',
+        'Hotel Invoice',
+        'Incentive Invoice',
+        'Journal Voucher',
+        'Payment Voucher',
+        'Quotation',
+        'Receive Voucher',
+        'Tax Invoice',
+      ],
+    ],
+    ['Cheque', ['Cheque Deposit', 'Cheque Payment', 'Cheque Receive']],
+    [
+      'Reports',
+      [
+        'General Statement',
+        'Agent Statement',
+        'Balance Sheet',
+        'Cash Book',
+        'Cash Customer',
+        'Profit & Loss Statement',
+        'Receipts and Payments',
+        'Source Statement',
+        'Posted journals',
+        'General Ledger',
+        'Trial Balance',
+      ],
+    ],
+    [
+      'Finance review',
+      [
+        'Approvals',
+        'Accounting readiness',
+        'BSP and airline reconciliation',
+        'Bank and gateway matching',
+        'Month-end close',
+      ],
+    ],
+    [
+      'Master Entry',
+      [
+        'Account',
+        'Agent Info',
+        'Asset Info',
+        'Carriers Info',
+        'Customer Info',
+        'Fiscal Year',
+        'Hotel Info',
+        'Route Info',
+        'Sectors Info',
+        'Sources Info',
+      ],
+    ],
+    ['User Accessibility', ['Events', 'Register', 'Accessibility']],
+  ] as const;
+  await expect(nav.locator('summary')).toHaveText(menus.map(([title]) => title));
+  await expect(nav.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+  for (const [index, [, entries]] of menus.entries()) {
+    const menu = nav.locator('details').nth(index);
+    const summary = menu.locator('summary');
+    await summary.press('Enter');
+    await expect(menu).toHaveAttribute('open', '');
+    await expect(menu.locator('li')).toHaveText([...entries]);
+    await summary.press('Enter');
+    await expect(menu.locator('ul')).toBeHidden();
+  }
+  await nav.locator('summary').getByText('Ticketing', { exact: true }).click();
+  await expect(nav.getByRole('link', { name: 'Refund', exact: true })).toHaveAttribute(
+    'href',
+    maker.base + '/ticketing/refund',
+  );
+  await expect(nav.getByRole('link', { name: 'Refund Compare', exact: true })).toHaveAttribute(
+    'href',
+    maker.base + '/ticketing/refund-compare',
+  );
+  await expect(nav.getByRole('link', { name: 'Receipt Voucher', exact: true })).toHaveAttribute(
+    'href',
+    maker.base + '/ticketing/new-receipt',
+  );
+  await maker.page
+    .locator('#workspace-navigation')
+    .screenshot({ path: testInfo.outputPath('workspace-navigation.png') });
+  await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
   await nav.getByRole('link', { name: 'Agent Info' }).click();
   await maker.page.getByRole('button', { name: 'Add agent' }).click();
   await maker.page.getByLabel('Code', { exact: true }).fill('MASTER-AGENT');
@@ -352,13 +1563,34 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await maker.page.getByRole('button', { name: 'Add source' }).click();
   await maker.page.getByLabel('Source code').fill('MASTER-SOURCE');
   await maker.page.getByLabel('Source name').fill('Synthetic issuing desk');
+  await maker.page.getByRole('combobox', { name: 'Account', exact: true }).selectOption(bank.id);
   await maker.page.getByRole('button', { name: 'Save source' }).click();
   await expect(maker.page.getByText('Synthetic issuing desk', { exact: true })).toBeVisible();
+  await nav.getByRole('link', { name: 'Sectors Info' }).click();
+  await maker.page.getByRole('button', { name: 'Add sector' }).click();
+  await maker.page.getByLabel('Sector code').fill('MASTER-SEC');
+  await maker.page.getByLabel('Sector name').fill('KUL-BKI');
+  await maker.page.getByRole('button', { name: 'Save sector' }).click();
+  await expect(maker.page.getByRole('row').filter({ hasText: 'MASTER-SEC' })).toBeVisible();
+  await nav.getByRole('link', { name: 'Carriers Info' }).click();
+  await maker.page.getByRole('button', { name: 'Add carrier' }).click();
+  await maker.page.getByLabel('Carrier code').fill('ZX');
+  await maker.page.getByLabel('Carrier name', { exact: true }).fill('Synthetic Air');
+  await maker.page.getByRole('button', { name: 'Save carrier' }).click();
+  await expect(maker.page.getByRole('row').filter({ hasText: 'ZX' })).toBeVisible();
   await nav.getByRole('link', { name: 'Route Info' }).click();
   await maker.page.getByRole('button', { name: 'Add route' }).click();
   await maker.page.getByLabel('Route code').fill('MASTER-ROUTE');
   await maker.page.getByLabel('Route name').fill('Kuala Lumpur to Kota Kinabalu');
-  await maker.page.getByLabel('Sector', { exact: true }).fill('KUL-BKI');
+  await maker.page
+    .getByRole('combobox', { name: 'Sector', exact: true })
+    .selectOption({ label: 'MASTER-SEC · KUL-BKI' });
+  await maker.page
+    .getByRole('combobox', { name: 'Carrier', exact: true })
+    .selectOption({ label: 'ZX · Synthetic Air' });
+  await maker.page.getByLabel('Cost price', { exact: true }).fill('490');
+  await maker.page.getByLabel('Sell price', { exact: true }).fill('610');
+  await maker.page.getByLabel('Reference tax amount', { exact: true }).fill('12');
   await maker.page.getByRole('button', { name: 'Save route' }).click();
   await expect(
     maker.page.getByText('Kuala Lumpur to Kota Kinabalu', { exact: true }),
@@ -373,26 +1605,197 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   );
   const agent = refreshed.customers.find((party) => party.code === 'MASTER-AGENT');
   if (!agent) throw new Error('The saved master agent is unavailable in ticket lookups');
-  await opening(maker, checker, bank.id);
-  const earlier = await postTicket(
-    maker,
-    checker,
-    sale(customer.id, supplier.id, jan('03'), '0000000900001'),
-  );
-  await postTicket(maker, checker, voucher(customer.id, bank.id, jan('04'), earlier.id, '2000'));
+  const exactZero = expect.stringMatching(/^0(?:\.0+)?$/);
+  const emptyOpening = process.env.ERP_TEST_EMPTY_OPENING === '1';
+  async function captureStage(day: string, sourceId: string) {
+    if (!emptyOpening || !agent || process.env.ERP_TEST_STAGE_WITNESS !== '1') return;
+    const oracle: Record<string, string[]> = {
+      '20': ['0', '0', '1200', '1000', '1200', '200'],
+      '21': ['400', '300', '500', '1000', '1200', '200'],
+      '22': ['400', '800', '0', '1000', '1200', '200'],
+      '23': ['200', '1000', '0', '1000', '1200', '200'],
+      '24': ['200', '600', '0', '600', '800', '200'],
+      '25': ['200', '0', '0', '0', '200', '200'],
+    };
+    const oracleRow = oracle[day];
+    if (!oracleRow) throw Error('Unknown stage');
+    const expected = oracleRow.map((v) => parseFinancialDecimal(v).toFixed(4));
+    const query = new URLSearchParams({ from: jan('20'), to: jan(day), asOf: jan(day) }).toString();
+    const dates = new URLSearchParams({ from: jan('20'), to: jan(day) }).toString();
+    const dashboard = await reports(maker, jan(day), jan('20'));
+    const statements: TicketStatement[] = [];
+    for (const path of [
+      '/statements/' + agent.id,
+      '/statements/' + supplier.id,
+      '/reports/receivables',
+      '/reports/payables',
+    ]) {
+      statements.push(await value<TicketStatement>(await maker.api(trade + path + '?' + query)));
+    }
+    const ledgers: AccountLedgerReport[] = [];
+    for (const account of [cash, bank, newBank])
+      ledgers.push(
+        await value<AccountLedgerReport>(
+          await checker.api('accounting/ledger/account?accountId=' + account.id + '&' + dates),
+        ),
+      );
+    const management: Record<string, LedgerManagementReport> = {};
+    for (const view of ['cash-book', 'receipts-and-payments', 'profit-loss', 'balance-sheet'])
+      management[view] = await value<LedgerManagementReport>(
+        await checker.api('accounting/ledger/management?view=' + view + '&' + dates),
+      );
+    const trial = await value<TrialBalanceReport>(
+      await checker.api('accounting/ledger/trial-balance?limit=100&' + dates),
+    );
+    const raw = await ticketWitness(maker, sourceId);
+    expect(trial.nextCursor).toBeNull();
+    expect(trial.totals.periodDebit).toBe(trial.totals.periodCredit);
+    for (const field of [
+      'openingDebit',
+      'openingCredit',
+      'periodDebit',
+      'periodCredit',
+      'closingDebit',
+      'closingCredit',
+    ] as const) {
+      expect(
+        trial.items
+          .reduce((total, row) => total.plus(row[field]), parseFinancialDecimal('0'))
+          .toFixed(4),
+      ).toBe(trial.totals[field]);
+    }
+    for (const [i, kind] of ['receivable', 'payable'].entries()) {
+      const balance = raw.items
+        .filter((item) => item.kind === kind)
+        .reduce((total, item) => {
+          const settled = (raw.allocated ?? [])
+            .filter((a) => a.item === item.id)
+            .reduce((sum, a) => sum.plus(a.amount), parseFinancialDecimal('0'));
+          return total.plus(item.amount).minus(settled);
+        }, parseFinancialDecimal('0'))
+        .toFixed(4);
+      expect(balance).toBe(expected[i + 2]);
+    }
+    const observed = [
+      dashboard.cashAccounts.find((a) => a.id === cash.id)?.balance ?? '0',
+      dashboard.cashAccounts
+        .filter((a) => a.id === bank.id || a.id === newBank.id)
+        .reduce((sum, a) => sum.plus(a.balance), parseFinancialDecimal('0'))
+        .toFixed(4),
+      dashboard.customerReceivables,
+      dashboard.outstandingPayables,
+      dashboard.totalBalance,
+      dashboard.netAfterPayables,
+    ].map((v) => (v === null ? null : parseFinancialDecimal(v).toFixed(4)));
+    await writeFile(
+      testInfo.outputPath('stage-' + day + '.json'),
+      JSON.stringify({
+        date: jan(day),
+        sourceId,
+        expected,
+        observed,
+        raw,
+        trial,
+        statements,
+        ledgers,
+        management,
+        dashboard,
+      }),
+    );
+    expect(observed).toEqual(expected);
+    expect([
+      ledgers[0]?.totals.closing,
+      ledgers
+        .slice(1)
+        .reduce((sum, l) => sum.plus(l.totals.closing), parseFinancialDecimal('0'))
+        .toFixed(4),
+    ]).toEqual(expected.slice(0, 2));
+    expect(
+      statements.map((r) =>
+        parseFinancialDecimal(r.party?.balance ?? r.sideCoverage.ticket).toFixed(4),
+      ),
+    ).toEqual([expected[2], expected[3], expected[2], expected[3]]);
+    expect(management['cash-book']?.cashClosing).toBe(
+      addFinancialDecimals(oracleRow[0] ?? '', oracleRow[1] ?? '').toFixed(4),
+    );
+    expect(dashboard.sales.amount).toBe('1200.0000');
+    const profit = management['profit-loss']?.groups;
+    expect(profit?.find((g) => g.classification === 'income')?.closing).toBe('-1200.0000');
+    expect(profit?.find((g) => g.classification === 'expense')?.closing).toBe('1000.0000');
+    expect(management['receipts-and-payments']?.totals).toMatchObject({
+      received: parseFinancialDecimal(day === '20' ? '0' : day === '21' ? '700' : '1200').toFixed(
+        4,
+      ),
+      paid: parseFinancialDecimal(day < '24' ? '0' : day === '24' ? '400' : '1000').toFixed(4),
+    });
+    const balance = management['balance-sheet']?.groups ?? [];
+    expect(
+      balance.reduce((sum, g) => sum.plus(g.closing), parseFinancialDecimal('0')).toFixed(4),
+    ).toBe('0.0000');
+    expect(raw.journals.every((l) => l.approval && l.audit && l.outbox)).toBe(true);
+    for (const [code, expectedNet] of Object.entries({
+      '1011': expected[0],
+      '1111': parseFinancialDecimal(oracleRow[1] ?? '0')
+        .minus(dailyOperations && day >= '21' ? '300' : '0')
+        .toFixed(4),
+      '119991': dailyOperations && day >= '21' ? '300.0000' : '0.0000',
+      '1211': expected[2],
+      '2111': parseFinancialDecimal(oracleRow[3] ?? '')
+        .neg()
+        .toFixed(4),
+      '4111': '-1200.0000',
+      '5111': '1000.0000',
+    })) {
+      const net = raw.journals
+        .filter((l) => l.code === code)
+        .reduce((a, l) => a.plus(l.debit).minus(l.credit), parseFinancialDecimal('0'))
+        .toFixed(4);
+      expect(net).toBe(expectedNet);
+    }
+  }
+  if (!emptyOpening) {
+    await opening(maker, checker, bank.id);
+    const earlier = await postTicket(
+      maker,
+      checker,
+      sale(customer.id, supplier.id, jan('03'), '0000000900001'),
+    );
+    await postTicket(maker, checker, voucher(customer.id, bank.id, jan('04'), earlier.id, '2000'));
+  }
   const baseline = await reports(maker, jan('19'));
   expect(baseline).toMatchObject({
-    cashBankBalance: '10000.0000',
-    customerReceivables: '3000.0000',
-    outstandingPayables: '4000.0000',
-    totalBalance: '13000.0000',
-    netAfterPayables: '9000.0000',
+    cashBankBalance: emptyOpening ? exactZero : '10000.0000',
+    customerReceivables: emptyOpening ? exactZero : '3000.0000',
+    outstandingPayables: emptyOpening ? exactZero : '4000.0000',
+    totalBalance: emptyOpening ? exactZero : '13000.0000',
+    netAfterPayables: emptyOpening ? exactZero : '9000.0000',
     complete: true,
   });
   // Reload the shell after raising AAL so company capabilities reflect the provider session.
   await maker.page.goto(maker.base + '/ticketing');
-  await maker.page.getByRole('link', { name: 'New ticket sale', exact: true }).click();
-  await maker.page.getByLabel('Billed customer').selectOption(agent.id);
+  await expect(maker.page.getByRole('heading', { name: 'Receipt', exact: true })).toBeVisible();
+  await expect(maker.page.getByRole('table', { name: 'Sale receipts' })).toBeVisible();
+  await maker.page.getByRole('link', { name: 'New Receipt', exact: true }).click();
+  await expect(maker.page.getByRole('heading', { name: 'New Receipt', exact: true })).toBeVisible();
+  await expect(maker.page.getByRole('link', { name: 'Data List', exact: true })).toHaveAttribute(
+    'href',
+    maker.base + '/ticketing?return=1',
+  );
+  await maker.page.getByRole('button', { name: 'Check details', exact: true }).click();
+  await expect(maker.page.getByText('Check the entered details', { exact: true })).toBeVisible();
+  await maker.page.getByLabel('Issuing branch').selectOption('01937000-0000-7000-8002-000000000001');
+  const billedCustomer = maker.page.getByLabel('Billed customer', { exact: true });
+  const walkIn = maker.page.getByRole('checkbox', { name: 'Walk-in customer', exact: true });
+  await billedCustomer.selectOption(agent.id);
+  await walkIn.check();
+  await expect(billedCustomer).toHaveValue('');
+  await expect(billedCustomer.locator('option', { hasText: 'MASTER-AGENT' })).toHaveCount(0);
+  await billedCustomer.selectOption(direct.id);
+  await expect(billedCustomer).toHaveValue(direct.id);
+  await walkIn.uncheck();
+  await expect(billedCustomer).toHaveValue('');
+  await billedCustomer.selectOption(agent.id);
+  await openSaleAccountingDetails(maker.page);
   await maker.page.getByLabel('Supplier', { exact: true }).selectOption(supplier.id);
   await maker.page.getByLabel('Accounting date', { exact: true }).fill(jan('20'));
   await maker.page.getByLabel('Business date', { exact: true }).fill(jan('20'));
@@ -403,12 +1806,24 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     .getByLabel('Source', { exact: true })
     .selectOption({ label: 'MASTER-SOURCE · Synthetic issuing desk' });
   await maker.page.getByLabel('Settlement reference').fill('SUP-ABC-01');
+  const defaultCarrier = maker.page.getByLabel('Default carrier', { exact: true });
+  await expect(defaultCarrier.locator('option[value="ZX"]')).toHaveCount(1);
   await maker.page
     .getByLabel('Route', { exact: true })
     .selectOption({ label: 'MASTER-ROUTE · Kuala Lumpur to Kota Kinabalu' });
   await expect(maker.page.getByLabel('Sector', { exact: true })).toHaveValue('KUL-BKI');
-  await maker.page.getByRole('button', { name: 'Add ticket', exact: true }).click();
+  await expect(defaultCarrier).toHaveValue('ZX');
+  const addTicket = maker.page.getByRole('button', { name: 'Add ticket', exact: true });
+  await addTicket.click();
+  await expect(maker.page.getByLabel('Ticket number 2', { exact: true })).toBeFocused();
+  const printSecondTicket = maker.page.getByRole('button', {
+    name: 'Print ticket 2',
+    exact: true,
+  });
+  await expect(printSecondTicket).toBeDisabled();
   for (const n of [1, 2]) {
+    await openTicketAccountingDetails(maker.page, n);
+    await expect(maker.page.getByLabel('Carrier ' + String(n), { exact: true })).toHaveValue('ZX');
     await maker.page
       .getByLabel('Passenger ' + String(n), { exact: true })
       .fill('Synthetic Traveller ' + String(n));
@@ -423,11 +1838,190 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       await maker.page.getByLabel('Selling amount ' + String(n), { exact: true }).fill('600');
     }
   }
-  await maker.page.getByLabel('Calculator supplier cost').fill('500');
+  await maker.page.getByLabel('Prefix 2', { exact: true }).selectOption('Ms.');
+  await expect(maker.page.getByLabel('Passenger 2', { exact: true })).toHaveValue(
+    'Synthetic Traveller 2',
+  );
+  await expect(printSecondTicket).toBeEnabled();
+  await maker.page.evaluate(() => {
+    const originalPrint = window.print.bind(window);
+    window.print = () => {
+      const copy = document.querySelector('.sale-ticket-print-copy');
+      document.body.dataset.printedTicket = copy?.textContent ?? '';
+      window.print = originalPrint;
+    };
+  });
+  await printSecondTicket.click();
+  const printedTicket = maker.page.locator('body');
+  await expect(printedTicket).toHaveAttribute('data-printed-ticket', /Synthetic Traveller 2/);
+  const printedText = await printedTicket.getAttribute('data-printed-ticket');
+  expect(printedText).toContain('0000000010002');
+  expect(printedText).toContain('Ms. Synthetic Traveller 2');
+  expect(printedText).not.toMatch(
+    /0000000010001|Synthetic Traveller 1|Supplier cost|Supplier tax|Margin/i,
+  );
+  await maker.page.evaluate(() => {
+    window.dispatchEvent(new Event('afterprint'));
+    delete document.body.dataset.printedTicket;
+  });
+  await expect(maker.page.locator('.sale-ticket-print-copy')).toHaveCount(0);
+
+  await addTicket.click();
+  const thirdTicket = maker.page.getByLabel('Ticket number 3', { exact: true });
+  await expect(thirdTicket).toBeFocused();
+  await thirdTicket.fill('0000000010003');
+  await maker.page.getByLabel('Passenger 3', { exact: true }).fill('Temporary test traveller');
+  await maker.page.getByRole('button', { name: 'Remove ticket 3', exact: true }).click();
+  await expect(thirdTicket).toHaveCount(0);
+  await expect(maker.page.getByLabel('Ticket count', { exact: true })).toHaveValue('2');
+  await expect(maker.page.getByLabel('Ticket number 1', { exact: true })).toHaveValue(
+    '0000000010001',
+  );
+  await expect(maker.page.getByLabel('Ticket number 2', { exact: true })).toHaveValue(
+    '0000000010002',
+  );
+  await expect(maker.page.getByLabel('Passenger 2', { exact: true })).toHaveValue(
+    'Synthetic Traveller 2',
+  );
+
+  await expect(
+    maker.page.getByRole('heading', { name: 'Route cost & sell calculator', exact: true }),
+  ).toBeVisible();
+  await expect(maker.page.getByLabel('Fare', { exact: true })).toHaveValue('');
+  await expect(maker.page.getByLabel('Commission (%)', { exact: true })).toHaveValue('');
+  await expect(maker.page.getByLabel('Supplier cost 1', { exact: true })).toHaveValue('');
+  await maker.page.getByLabel('Calculator ticket line').selectOption('0');
+  await maker.page
+    .getByRole('button', { name: 'Use configured route prices', exact: true })
+    .click();
+  await expect(maker.page.getByLabel('Supplier cost 1', { exact: true })).toHaveValue(
+    /^490(?:\.0+)?$/,
+  );
+  await expect(maker.page.getByLabel('Selling amount 1', { exact: true })).toHaveValue(
+    /^610(?:\.0+)?$/,
+  );
+  await expect(maker.page.getByLabel('Supplier tax 1', { exact: true })).toHaveValue(
+    /^12(?:\.0+)?$/,
+  );
+  await expect(maker.page.getByLabel('Supplier cost 2', { exact: true })).toHaveValue('500');
+  await expect(maker.page.getByLabel('Selling amount 2', { exact: true })).toHaveValue('600');
+  await expect(maker.page.getByLabel('Supplier tax 2', { exact: true })).toHaveValue('0');
+  await maker.page.getByLabel('Fare', { exact: true }).fill('500');
+  await maker.page.getByLabel('Commission (%)').fill('0');
   await maker.page.getByLabel('Calculator included tax').fill('0');
   await maker.page.getByLabel('Calculator selling amount').fill('600');
   await maker.page.getByRole('button', { name: 'Apply to ticket' }).click();
   await expect(maker.page.getByLabel('Supplier cost 1')).toHaveValue('500.0000');
+  await maker.page.getByLabel('Fare', { exact: true }).fill('625.00');
+  await maker.page.getByLabel('Commission (%)', { exact: true }).fill('20');
+  await expect(maker.page.getByLabel('Calculator supplier cost')).toHaveValue('500.0000');
+  await maker.page.getByRole('button', { name: 'Apply to ticket' }).click();
+  await expect(maker.page.getByLabel('Supplier cost 1')).toHaveValue('500.0000');
+  if (verifyBdt) {
+    const entryDate = maker.page.getByLabel('Accounting date', { exact: true });
+    const rate = maker.page.getByLabel('BDT exchange rate', { exact: true });
+    const firstPrice = maker.page.getByLabel('BDT price 1', { exact: true });
+    const secondPrice = maker.page.getByLabel('BDT price 2', { exact: true });
+    const total = maker.page.getByText('Total BDT', { exact: true }).locator('..').locator('dd');
+    await expect(rate).toContainText('1 MYR = 31.875 BDT (15 Jan ' + year + ')');
+    await expect(firstPrice).toHaveAttribute('readonly', '');
+    await expect(firstPrice).toHaveValue('19,125.00');
+    await expect(secondPrice).toHaveValue('19,125.00');
+    await expect(total).toHaveText('38,250.00');
+
+    await entryDate.fill(jan('14'));
+    await expect(rate).toContainText('No approved BDT rate for the entry date');
+    await expect(firstPrice).toHaveValue('');
+    await expect(secondPrice).toHaveValue('');
+    await expect(total).toHaveText('\u2014');
+
+    await entryDate.fill(jan('20'));
+    await expect(rate).toContainText('1 MYR = 31.875 BDT (15 Jan ' + year + ')');
+    await expect(total).toHaveText('38,250.00');
+  }
+  const receiptVoucher = maker.page.getByRole('button', {
+    name: 'Receipt voucher',
+    exact: true,
+  });
+  const bankDetails = maker.page.locator('#sale-payment-plan > summary');
+  await expect(receiptVoucher).toHaveAttribute('aria-expanded', 'true');
+  await maker.page.locator('.ticket-sale-rail').screenshot({
+    path: testInfo.outputPath('receipt-right-column.png'),
+  });
+  await bankDetails.click();
+  await expect(receiptVoucher).toHaveAttribute('aria-expanded', 'false');
+  await receiptVoucher.click();
+  await expect(receiptVoucher).toHaveAttribute('aria-expanded', 'true');
+  await expect(maker.page.getByText('Bank details', { exact: true })).toBeFocused();
+  await expect(maker.page.getByLabel('PNR', { exact: true })).toHaveValue('MULTI1');
+  await maker.page.getByLabel('Actual payer').fill('Synthetic Payer');
+  await maker.page.getByRole('button', { name: 'Split cash and bank', exact: true }).click();
+  await expect(maker.page.getByLabel('Payment method 1')).toHaveValue('cash');
+  await expect(maker.page.getByLabel('Payment method 2')).toHaveValue('bank');
+  await expect(maker.page.getByLabel('Receiving account 1')).toHaveValue(cash.id);
+  await maker.page.getByLabel('Payment amount 1').fill('400');
+  const dailyOperations = process.env.ERP_TEST_DAILY_OPERATIONS === '1';
+  let newBank = bank;
+  if (!verifyBdt || dailyOperations) {
+    const catalog = await maker.context.newPage();
+    await catalog.goto(maker.base + '/master-entry/account');
+    await catalog.getByRole('button', { name: 'New account' }).click();
+    await catalog.getByLabel('Account code', { exact: true }).fill('119991');
+    await catalog.getByLabel('Account name', { exact: true }).fill('Synthetic collection bank');
+    await catalog.getByLabel('Asset account type').selectOption('bank_account');
+    await catalog.getByRole('button', { name: 'Save account', exact: true }).click();
+    await catalog.getByLabel('Search by account code or name').fill('119991');
+    await catalog.getByRole('button', { name: 'Configure receiving 119991' }).click();
+    await catalog.getByLabel('Effective from').fill(jan('01'));
+    await catalog.screenshot({
+      path: testInfo.outputPath('master-receiving-account.png'),
+      fullPage: true,
+    });
+    await catalog.getByRole('button', { name: 'Save receiving account' }).click();
+    await expect(catalog.getByRole('button', { name: 'Save receiving account' })).toBeHidden();
+    await maker.page.getByRole('button', { name: 'Refresh accounts', exact: true }).click();
+    await maker.page
+      .getByLabel('Receiving account 2')
+      .selectOption({ label: '119991 · Synthetic collection bank' });
+    await expect(maker.page.getByLabel('PNR', { exact: true })).toHaveValue('MULTI1');
+    await expect(maker.page.getByLabel('Payment amount 1')).toHaveValue('400');
+    await maker.page.screenshot({
+      path: testInfo.outputPath('refreshed-receiving-accounts.png'),
+      fullPage: true,
+    });
+    const configuredBank = (
+      await value<TicketLookups>(await maker.api(trade + '/lookups'))
+    ).accounts.find((item) => item.code === '119991');
+    if (!configuredBank) throw new Error('Configured bank missing from persisted lookup');
+    newBank = configuredBank;
+    await catalog.close();
+  }
+  const splitBank = dailyOperations ? newBank : bank;
+  if (!dailyOperations) await maker.page.getByLabel('Receiving account 2').selectOption(bank.id);
+  const bankDate = maker.page.getByLabel('Value date 2', { exact: true });
+  const bankAccount = maker.page.getByLabel('Receiving account 2', { exact: true });
+  await bankDate.fill(jan('21'));
+  await expect(bankDate).toHaveAccessibleDescription(
+    'Use a transaction date on or before the receipt entry date.',
+  );
+  await expect(bankAccount).toBeDisabled();
+  await bankDate.fill(jan('20'));
+  await expect(bankAccount).toBeEnabled();
+  await expect(bankAccount).toHaveValue(splitBank.id);
+  await maker.page.getByLabel('Payment amount 2').fill('300');
+  const bankReference = maker.page.getByLabel('Payment reference 2', { exact: true });
+  await expect(maker.page.getByText('Bank reference (required)', { exact: true })).toBeVisible();
+  await expect(bankReference).toHaveAttribute('aria-required', 'true');
+  await expect(bankReference).toHaveAccessibleDescription(
+    'Enter the actual bank transaction reference.',
+  );
+  await bankReference.fill('SYN-BANK-300');
+  await expect(bankReference).not.toHaveAttribute('aria-invalid', 'true');
+  await maker.page.getByRole('button', { name: 'Check details', exact: true }).click();
+  await expect(maker.page.getByText('Receipt details checked', { exact: true })).toBeVisible();
+  await maker.page.evaluate(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
   await maker.page.screenshot({ path: testInfo.outputPath('ticket-entry.png'), fullPage: true });
   await maker.page.setViewportSize({ width: 390, height: 844 });
   await maker.page.getByRole('button', { name: 'Add ticket', exact: true }).focus();
@@ -444,41 +2038,101 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     path: testInfo.outputPath('ticket-entry-mobile.png'),
     fullPage: true,
   });
+  const layout = await maker.page.getByLabel('Ticket lines', { exact: true }).evaluate((grid) => {
+    const fields = [
+      'Category 1',
+      'Ticket number 1',
+      'Prefix 1',
+      'Passenger 1',
+      'BDT price 1',
+      'Supplier cost 1',
+      'Selling amount 1',
+      'Print ticket 1',
+      'Issuer 1',
+      'Category 2',
+      'Ticket number 2',
+    ].map((label) => {
+      const field = grid.querySelector('[aria-label="' + label + '"]');
+      if (!field) throw new Error('Missing ticket control ' + label);
+      const { top, bottom } = field.getBoundingClientRect();
+      return { label, top, bottom };
+    });
+    const gridBounds = grid.getBoundingClientRect();
+    const lastVisibleField = grid.querySelector('[aria-label="Supplier tax 2"]');
+    if (!lastVisibleField) throw new Error('Missing the final ticket detail');
+    return {
+      fields,
+      visibleBottom: gridBounds.bottom,
+      lastFieldBottom: lastVisibleField.getBoundingClientRect().bottom,
+      horizontalOverflow: grid.scrollWidth - grid.clientWidth,
+    };
+  });
+  expect(
+    layout.fields
+      .slice(1)
+      .every((box, index) => box.top >= (layout.fields[index]?.bottom ?? Infinity)),
+    JSON.stringify(layout),
+  ).toBe(true);
+  expect(layout.lastFieldBottom).toBeLessThanOrEqual(layout.visibleBottom);
+  expect(layout.horizontalOverflow).toBeLessThanOrEqual(0);
   await maker.page.setViewportSize({ width: 1440, height: 1000 });
   await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(maker.page.getByRole('heading', { name: 'Ticket sale', exact: true })).toBeVisible();
   const saleUrl = await finishUi(maker, checker);
+  const saleId = new URL(saleUrl).pathname.split('/').at(-1);
+  if (!saleId) throw new Error('Missing posted sale link');
+  if (dailyOperations) {
+    const invalidBank = voucher(agent.id, cash.id, jan('21'), saleId, '100');
+    const refused = await maker.api(trade + '/documents', 'POST', {
+      operationId: randomUUID(),
+      draft: invalidBank,
+    });
+    expect(refused.status()).toBe(422);
+  }
+  await captureStage('20', saleId);
   await expect(maker.page.getByTestId('sale-balance')).toHaveText('1,200.0000');
-  expect(await reports(maker, jan('20'), jan('20'))).toMatchObject({
-    cashBankBalance: '10000.0000',
-    customerReceivables: '4200.0000',
-    outstandingPayables: '5000.0000',
-    totalBalance: '14200.0000',
-    netAfterPayables: '9200.0000',
+  const afterSale = await reports(maker, jan('20'), jan('20'));
+  expect(afterSale).toMatchObject({
+    cashBankBalance: emptyOpening ? exactZero : '10000.0000',
+    customerReceivables: emptyOpening ? '1200.0000' : '4200.0000',
+    outstandingPayables: emptyOpening ? '1000.0000' : '5000.0000',
+    totalBalance: emptyOpening ? '1200.0000' : '14200.0000',
+    netAfterPayables: emptyOpening ? '200.0000' : '9200.0000',
     sales: { count: 2, amount: '1200.0000' },
   });
   await maker.page.getByRole('button', { name: 'Receipt voucher', exact: true }).click();
   await expect(maker.page.getByRole('dialog', { name: 'Receipt voucher' })).toBeVisible();
+  await expect(
+    maker.page.getByRole('dialog').getByLabel('Posted balance', { exact: true }),
+  ).toHaveValue(/^1,200\.0{2,4}$/);
+  await openReceiptVoucherOptions(maker.page);
   for (const label of ['Accounting date', 'Payment date', 'Value date 1']) {
     await maker.page.getByRole('dialog').getByLabel(label, { exact: true }).fill(jan('21'));
   }
   await maker.page.getByRole('dialog').getByLabel('Backdate reason').fill(backdateReason);
-  await maker.page.getByLabel('Actual payer').fill('Synthetic Payer');
-  await maker.page.getByLabel('Receiving account 1').selectOption(cash.id);
-  await maker.page.getByLabel('Payment amount 1').fill('400');
-  await maker.page.getByRole('button', { name: 'Add payment', exact: true }).click();
-  await maker.page.getByLabel('Payment method 2').selectOption('bank');
-  await maker.page.getByLabel('Receiving account 2').selectOption(bank.id);
-  await maker.page.getByLabel('Payment amount 2').fill('300');
+  await expect(maker.page.getByLabel('Actual payer')).toHaveValue('Synthetic Payer');
+  await expect(maker.page.getByLabel('Receiving account 1')).toHaveValue(cash.id);
+  await expect(maker.page.getByLabel('Payment amount 1')).toHaveValue(/^400(?:\.0+)?$/);
+  await expect(maker.page.getByLabel('Receiving account 2')).toHaveValue(splitBank.id);
+  await expect(maker.page.getByLabel('Payment amount 2')).toHaveValue(/^300(?:\.0+)?$/);
+  await expect(maker.page.getByLabel('Payment reference 2')).toHaveValue('SYN-BANK-300');
   await maker.page.getByLabel('Value date 2').fill(jan('21'));
-  await maker.page.getByLabel('Payment reference 2').fill('SYN-BANK-300');
-  await maker.page.getByLabel('Allocation amount 1').fill('700');
+  await expect(maker.page.getByLabel('Allocation amount 1')).toHaveValue(/^700(?:\.0+)?$/);
   await maker.page.screenshot({ path: testInfo.outputPath('split-voucher.png'), fullPage: true });
   await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await expect(
     maker.page.getByRole('heading', { name: 'Receipt voucher', exact: true }),
   ).toBeVisible();
   await finishUi(maker, checker, true);
+  await maker.page.emulateMedia({ media: 'print' });
+  const customerCopy = maker.page.locator('.customer-print-copy');
+  await expect(customerCopy).toBeVisible();
+  await expect(customerCopy).toContainText('SYN-BANK-300');
+  await expect(customerCopy).toContainText(splitBank.code);
+  await expect(customerCopy).toContainText('700.0000');
+  await expect(customerCopy).not.toContainText(/supplier cost|margin/i);
+  await maker.page.screenshot({ path: testInfo.outputPath('printed-receipt.png'), fullPage: true });
+  await maker.page.emulateMedia({ media: 'screen' });
   await maker.page.goto(saleUrl);
   await expect(maker.page.getByTestId('sale-balance')).toHaveText('500.0000');
   await expect(maker.page.getByText('Partially paid', { exact: true })).toBeVisible();
@@ -486,66 +2140,4112 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     path: testInfo.outputPath('partially-paid-sale.png'),
     fullPage: true,
   });
-  expect(await reports(maker, jan('21'), jan('20'))).toMatchObject({
-    cashBankBalance: '10700.0000',
-    customerReceivables: '3500.0000',
-    outstandingPayables: '5000.0000',
-    totalBalance: '14200.0000',
-    netAfterPayables: '9200.0000',
+  await captureStage('21', saleId);
+  const afterSplit = await reports(maker, jan('21'), jan('20'));
+  expect(afterSplit).toMatchObject({
+    cashBankBalance: emptyOpening ? '700.0000' : '10700.0000',
+    customerReceivables: emptyOpening ? '500.0000' : '3500.0000',
+    outstandingPayables: emptyOpening ? '1000.0000' : '5000.0000',
+    totalBalance: emptyOpening ? '1200.0000' : '14200.0000',
+    netAfterPayables: emptyOpening ? '200.0000' : '9200.0000',
     sales: { count: 2, amount: '1200.0000' },
     collections: { count: 1, amount: '700.0000' },
   });
-  const saleId = new URL(saleUrl).pathname.split('/').at(-1);
-  if (!saleId) throw new Error('Missing posted sale link');
   await postTicket(maker, checker, voucher(agent.id, bank.id, jan('22'), saleId, '500'));
   await maker.page.reload();
   await expect(maker.page.getByTestId('sale-balance')).toHaveText('0.0000');
   await expect(maker.page.getByText('Settled', { exact: true })).toBeVisible();
   await maker.page.screenshot({ path: testInfo.outputPath('settled-sale.png'), fullPage: true });
+  await captureStage('22', saleId);
   const final = await reports(maker, jan('22'), jan('20'));
+  const fixturePort = parseInt(process.env.ERP_DEMO_PORT ?? '3417', 10) + 1;
+  const witness = await maker.context.request.post(
+    'http://127.0.0.1:' + String(fixturePort) + '/ticket-witness/' + saleId,
+    { headers: { 'x-local-fixture-key': process.env.ERP_BROWSER_CONTROL_KEY ?? '' } },
+  );
+  expect(witness.status()).toBe(200);
+  const evidence: unknown = await witness.json();
+  const journal = { approved: true, linked: true, balanced: true, audited: true, outbox: true };
+  expect(evidence).toMatchObject({
+    documents: [
+      { ...journal, kind: 'sale', amount: '1200.0000', day: jan('20') },
+      { ...journal, kind: 'receipt', amount: '700.0000', day: jan('21') },
+      { ...journal, kind: 'receipt', amount: '500.0000', day: jan('22') },
+    ],
+    ledger: {
+      '1011': '400.0000',
+      '1111': dailyOperations ? '500.0000' : '800.0000',
+      ...(dailyOperations && { '119991': '300.0000' }),
+      '1211': '0.0000',
+      '2111': '-1000.0000',
+      '4111': '-1200.0000',
+      '5111': '1000.0000',
+    },
+    tenders: [
+      ['cash', '400.0000'],
+      ['bank', '300.0000'],
+      ['bank', '500.0000'],
+    ],
+    allocations: ['700.0000', '500.0000'],
+    openItems: { receivable: '1200.0000', payable: '1000.0000' },
+    tickets: 2,
+  });
   expect(final).toMatchObject({
-    cashBankBalance: '11200.0000',
-    customerReceivables: '3000.0000',
-    outstandingPayables: '5000.0000',
-    totalBalance: '14200.0000',
-    netAfterPayables: '9200.0000',
+    cashBankBalance: emptyOpening ? '1200.0000' : '11200.0000',
+    customerReceivables: emptyOpening ? exactZero : '3000.0000',
+    outstandingPayables: emptyOpening ? '1000.0000' : '5000.0000',
+    totalBalance: emptyOpening ? '1200.0000' : '14200.0000',
+    netAfterPayables: emptyOpening ? '200.0000' : '9200.0000',
     sales: { count: 2, amount: '1200.0000' },
     collections: { count: 2, amount: '1200.0000' },
     complete: true,
     reconciliation: { arDifference: '0.0000', apDifference: '0.0000' },
   });
-  expect(await reports(maker, jan('20'), jan('20'))).toMatchObject({
-    customerReceivables: '4200.0000',
-    cashBankBalance: '10000.0000',
+  const historical = await reports(maker, jan('20'), jan('20'));
+  expect(historical).toMatchObject({
+    customerReceivables: emptyOpening ? '1200.0000' : '4200.0000',
+    cashBankBalance: emptyOpening ? exactZero : '10000.0000',
   });
-  await maker.page.goto(maker.base + '/ticket-dashboard');
-  await expect(maker.page.getByTestId('ticket-total')).toHaveText('14,200.0000');
-  await maker.page.getByRole('button', { name: 'After Payables', exact: true }).click();
-  await expect(
-    maker.page.getByRole('heading', { name: 'Net After Payables', exact: true }),
-  ).toBeVisible();
-  await expect(maker.page.getByTestId('ticket-total')).toHaveText('9,200.0000');
-  await maker.page.screenshot({
-    path: testInfo.outputPath('ticketing-dashboard.png'),
-    fullPage: true,
+  const evidencePath = testInfo.outputPath('posted-cycle.json');
+  await writeFile(
+    evidencePath,
+    JSON.stringify({ evidence, baseline, afterSale, afterSplit, final, historical }, null, 2),
+  );
+  await testInfo.attach('posted-cycle.json', {
+    path: evidencePath,
+    contentType: 'application/json',
   });
-  await maker.page.getByRole('link', { name: customer.name, exact: true }).first().click();
-  await expect(
-    maker.page.getByRole('heading', { name: 'Counterparty statement', exact: true }),
-  ).toBeVisible();
-  await expect(maker.page.getByText('collection', { exact: true })).toHaveCount(1);
-  await maker.page.screenshot({
-    path: testInfo.outputPath('customer-statement.png'),
-    fullPage: true,
-  });
-  await maker.page.goto(maker.base + '/ticket-dashboard/' + agent.id);
-  await expect(maker.page.getByText('collection', { exact: true })).toHaveCount(2);
-  await maker.page.goto(maker.base + '/ticket-dashboard/' + supplier.id);
-  await expect(maker.page.getByText('payable', { exact: true })).toHaveCount(2);
-  await maker.page.screenshot({
-    path: testInfo.outputPath('supplier-statement.png'),
-    fullPage: true,
-  });
+  if (process.env.ERP_TEST_STAGE_WITNESS !== '1' || dailyOperations) {
+    await maker.page.goto(maker.base + '/ticket-dashboard');
+    await expect(maker.page.getByTestId('ticket-total')).toHaveText(
+      emptyOpening ? '1,200.00' : '14,200.00',
+    );
+    await maker.page.getByRole('button', { name: 'After Payables', exact: true }).click();
+    await expect(
+      maker.page.getByRole('heading', { name: 'Net After Payables', exact: true }),
+    ).toBeVisible();
+    await expect(maker.page.getByTestId('ticket-total')).toHaveText(
+      emptyOpening ? '200.00' : '9,200.00',
+    );
+    await maker.page.screenshot({
+      path: testInfo.outputPath('ticketing-dashboard.png'),
+      fullPage: true,
+    });
+    const drillParty = emptyOpening ? supplier : customer;
+    await maker.page.getByRole('link', { name: drillParty.name, exact: true }).first().click();
+    await expect(
+      maker.page.getByRole('heading', { name: 'Counterparty statement', exact: true }),
+    ).toBeVisible();
+    await expect(
+      maker.page.getByText(emptyOpening ? 'payable' : 'collection', { exact: true }),
+    ).toHaveCount(1);
+    await maker.page.screenshot({
+      path: testInfo.outputPath('customer-statement.png'),
+      fullPage: true,
+    });
+    await maker.page.goto(maker.base + '/ticket-dashboard/' + agent.id);
+    await expect(maker.page.getByText('collection', { exact: true })).toHaveCount(2);
+    await maker.page.goto(maker.base + '/ticket-dashboard/' + supplier.id);
+    await expect(maker.page.getByText('payable', { exact: true })).toHaveCount(
+      emptyOpening ? 1 : 2,
+    );
+    await maker.page.screenshot({
+      path: testInfo.outputPath('supplier-statement.png'),
+      fullPage: true,
+    });
+    const period = new URLSearchParams({ from: jan('20'), to: jan('22') });
+    const bankStatement =
+      maker.base + '/general-statement?' + period.toString() + '&accountId=' + bank.id;
+    const movements = maker.page.getByRole('table', { name: 'General Ledger movements' });
+    await expect(async () => {
+      await maker.page.goto(bankStatement);
+      await expect(movements).toContainText('500.0000', { timeout: 12_000 });
+    }).toPass({ timeout: 40_000 });
+    if (dailyOperations) {
+      await expect(movements).not.toContainText('300.0000');
+      await maker.page.goto(
+        maker.base + '/general-statement?' + period.toString() + '&accountId=' + splitBank.id,
+      );
+    }
+    await expect(movements).toContainText('300.0000');
+    await maker.page.goto(maker.base + '/trial-balance?' + period.toString());
+    const trial = maker.page.getByRole('table', { name: 'Trial balance movements' });
+    await expect(trial.getByRole('row').filter({ hasText: '4111' })).toContainText('1,200.0000');
+    for (const [path, label, id, amount] of [
+      ['agent-statement', 'Agent', agent.id, '1,200.0000'],
+      ['source-statement', 'Supplier', supplier.id, '1,000.0000'],
+    ] as const) {
+      await maker.page.goto(maker.base + '/' + path + '?' + period.toString());
+      await maker.page.getByRole('combobox', { name: label, exact: true }).selectOption(id);
+      await maker.page.getByRole('button', { name: 'Date View' }).click();
+      const grid = maker.page.getByRole('table', {
+        name: label === 'Agent' ? 'Agent Statement transactions' : 'Source Statement transactions',
+      });
+      await expect(grid.getByRole('link').filter({ hasText: /TS-/ }).first()).toHaveAttribute(
+        'href',
+        maker.base + '/ticketing/' + saleId,
+      );
+      await expect(grid).toContainText(amount);
+    }
+    const saleSearch = {
+      from: jan('20'),
+      to: jan('22'),
+      pnr: 'MULTI1',
+      status: 'posted',
+      preparer: 'me',
+      page: '2',
+    };
+    const registered = await value<TicketSaleRegister>(
+      await maker.api(trade + '/sales-register', 'POST', saleSearch),
+    );
+    expect(registered).toMatchObject({
+      page: 1,
+      total: 1,
+      items: [
+        {
+          id: saleId,
+          source: 'Synthetic issuing desk',
+          customer: 'New Master Agent',
+          preparedBy: 'Demo preparer',
+          collected: '1200.0000',
+          outstanding: '0.0000',
+          selling: '1200.0000',
+          cost: '1000.0000',
+        },
+      ],
+    });
+    await maker.page.goto(maker.base + '/ticketing');
+    await maker.page.getByLabel('Entry date from').fill(jan('20'));
+    await maker.page.getByLabel('Entry date to').fill(jan('22'));
+    await maker.page.getByLabel('Filter by PNR').check();
+    await maker.page.getByLabel('PNR', { exact: true }).fill('MULTI1');
+    await maker.page.getByRole('button', { name: 'List View', exact: true }).click();
+    const receiptRow = maker.page.getByRole('row').filter({ hasText: 'MULTI1' });
+    await expect(receiptRow.getByText('MYR 1,200.0000', { exact: true })).toHaveCount(2);
+    await expect(receiptRow.getByText('MYR 0.0000', { exact: true })).toBeVisible();
+    await maker.page.screenshot({
+      path: testInfo.outputPath('receipt-register.png'),
+      fullPage: true,
+    });
+    await maker.page.getByRole('button', { name: 'List Details View', exact: true }).click();
+    const ticketDetails = maker.page.getByRole('table', { name: 'Receipt ticket details' });
+    await expect(ticketDetails.getByRole('row')).toHaveCount(3);
+    await expect(ticketDetails.getByText('0000000010002', { exact: true })).toBeVisible();
+    await maker.page.evaluate(() => {
+      window.print = () => {
+        document.body.dataset.printedTable =
+          document.querySelector('.sale-register table')?.getAttribute('aria-label') ?? '';
+      };
+    });
+    await maker.page.getByRole('button', { name: 'List Print · all matches', exact: true }).click();
+    await expect(maker.page.locator('body')).toHaveAttribute('data-printed-table', 'Sale receipts');
+    await maker.page
+      .getByRole('button', { name: 'List Details Print · all matches', exact: true })
+      .click();
+    await expect(maker.page.locator('body')).toHaveAttribute(
+      'data-printed-table',
+      'Receipt ticket details',
+    );
+    await maker.page.getByRole('button', { name: 'List View', exact: true }).click();
+    await maker.page.getByLabel('Receipts per page').selectOption('25');
+    await expect(maker.page.getByRole('status').filter({ hasText: 'Page 1 of 1' })).toBeVisible();
+    await maker.page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await maker.page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+  }
+  if (emptyOpening && !dailyOperations) {
+    await maker.page.setViewportSize({ width: 1440, height: 960 });
+    await maker.page.goto(maker.base + '/contra-vouchers/new');
+    await maker.page.getByLabel('Date', { exact: true }).fill(jan('23'));
+    await maker.page.getByLabel('Backdate reason').fill(backdateReason);
+    const account = maker.page.getByRole('combobox', { name: 'Account', exact: true });
+    for (const [code, id, side] of [
+      ['1111', bank.id, 'Debit amount'],
+      ['1011', cash.id, 'Credit amount'],
+    ] as const) {
+      await maker.page.getByLabel('Account search').fill(code);
+      await account.selectOption(id);
+      await maker.page
+        .getByLabel('Details', { exact: true })
+        .fill('Cash desk transfer to settlement bank');
+      await maker.page.getByLabel(side).fill('200');
+      await maker.page.getByRole('button', { name: 'Add line' }).click();
+    }
+    await maker.page.getByRole('button', { name: 'Save draft' }).click();
+    await maker.page.getByRole('button', { name: 'Submit journal' }).click();
+    await expect(maker.page.getByText('Awaiting approval', { exact: true }).first()).toBeVisible();
+    await checker.page.goto(maker.page.url());
+    await checker.page.getByRole('button', { name: 'Generate review' }).click();
+    await checker.page.getByLabel('Nominated executor').selectOption('approver');
+    await checker.page.getByRole('button', { name: 'Approve journal', exact: true }).click();
+    await checker.page.getByRole('button', { name: 'Post journal', exact: true }).click();
+    await expect(checker.page.getByText(/^Posted as /)).toBeVisible();
+
+    await captureStage('23', saleId);
+    for (const [day, amount] of [
+      ['24', '400'],
+      ['25', '600'],
+    ] as const) {
+      await maker.page.goto(maker.base + '/payment-vouchers');
+      await maker.page.getByRole('link', { name: 'Supplier payments', exact: true }).click();
+      await maker.page.getByRole('link', { name: 'New supplier payment' }).click();
+      await maker.page
+        .getByRole('combobox', { name: 'Supplier', exact: true })
+        .selectOption(supplier.id);
+      await maker.page.getByLabel('Accounting date').fill(jan(day));
+      await maker.page.getByLabel('Payment date').fill(jan(day));
+      await maker.page.getByLabel('Backdate reason').fill(backdateReason);
+      await maker.page
+        .getByRole('combobox', { name: 'Funding account', exact: true })
+        .selectOption(bank.id);
+      await maker.page.getByLabel('Payment reference').fill('SYNTHETIC-PAY-' + day);
+      await maker.page.getByLabel('Payment outflow').fill(amount);
+      await maker.page.getByLabel(/^Allocate TS-/).fill(amount);
+      await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
+      await finishUi(maker, checker, day === '24');
+      await captureStage(day, saleId);
+      await expect(maker.page.getByRole('link', { name: 'Posted journal' })).toBeVisible();
+      await maker.page.screenshot({
+        path: testInfo.outputPath('supplier-payment-' + amount + '.png'),
+        fullPage: true,
+      });
+    }
+    const history = [];
+    for (const [day, cashAmount, bankAmount, apAmount, total] of [
+      ['22', '400.0000', '800.0000', '1000.0000', '1200.0000'],
+      ['23', '200.0000', '1000.0000', '1000.0000', '1200.0000'],
+      ['24', '200.0000', '600.0000', '600.0000', '800.0000'],
+      ['25', '200.0000', '0.0000', '0.0000', '200.0000'],
+    ] as const) {
+      const rpt = await reports(maker, jan(day));
+      expect(rpt).toMatchObject({
+        totalBalance: total,
+        netAfterPayables: '200.0000',
+        customerReceivables: exactZero,
+        outstandingPayables: apAmount === '0.0000' ? exactZero : apAmount,
+        sales: { amount: '1200.0000' },
+        complete: true,
+      });
+      expect(rpt.cashAccounts.find((a) => a.id === cash.id)?.balance).toBe(cashAmount);
+      expect(
+        rpt.cashAccounts
+          .filter((a) => a.id === bank.id || a.id === newBank.id)
+          .reduce((sum, a) => sum.plus(a.balance), parseFinancialDecimal('0'))
+          .toFixed(4),
+      ).toBe(bankAmount);
+      history.push({
+        date: jan(day),
+        cash: rpt.cashAccounts.find((a) => a.id === cash.id)?.balance,
+        bank: rpt.cashAccounts.find((a) => a.id === bank.id)?.balance,
+        ar: rpt.customerReceivables,
+        ap: rpt.outstandingPayables,
+        total: rpt.totalBalance,
+        net: rpt.netAfterPayables,
+      });
+    }
+    const settled = await maker.context.request.post(
+      'http://127.0.0.1:' + String(fixturePort) + '/ticket-witness/' + saleId,
+      { headers: { 'x-local-fixture-key': process.env.ERP_BROWSER_CONTROL_KEY ?? '' } },
+    );
+    expect(settled.status()).toBe(200);
+    const persisted: unknown = await settled.json();
+    expect(persisted).toMatchObject({
+      payments: [
+        { ...journal, amount: '400.0000', date: jan('24') },
+        { ...journal, amount: '600.0000', date: jan('25') },
+      ],
+      book: {
+        '1011': '200.0000',
+        '1111': '0.0000',
+        '1211': '0.0000',
+        '2111': '0.0000',
+        '4111': '-1200.0000',
+        '5111': '1000.0000',
+      },
+      openItems: { payable: '1000.0000', receivable: '1200.0000' },
+    });
+    const fixedIncome = { '1211': '0.0000', '4111': '-1200.0000', '5111': '1000.0000' };
+    expect(persisted).toMatchObject({
+      cutoffs: [
+        {
+          ledger: { ...fixedIncome, '1011': '400.0000', '1111': '800.0000', '2111': '-1000.0000' },
+        },
+        {
+          ledger: { ...fixedIncome, '1011': '200.0000', '1111': '1000.0000', '2111': '-1000.0000' },
+        },
+        { ledger: { ...fixedIncome, '1011': '200.0000', '1111': '600.0000', '2111': '-600.0000' } },
+        { ledger: { ...fixedIncome, '1011': '200.0000', '1111': '0.0000', '2111': '0.0000' } },
+      ],
+    });
+    await maker.page.goto(maker.base + '/source-statement?from=' + jan('20') + '&to=' + jan('25'));
+    await maker.page
+      .getByRole('combobox', { name: 'Supplier', exact: true })
+      .selectOption(supplier.id);
+    await maker.page.getByRole('button', { name: 'Date View' }).click();
+    const statement = maker.page.getByRole('table', { name: 'Source Statement transactions' });
+    await expect(statement.getByRole('link').filter({ hasText: /SP-/ })).toHaveCount(2);
+    await maker.page.goto(maker.base + '/ticket-dashboard');
+    await expect(maker.page.getByTestId('ticket-total')).toHaveText('200.00');
+    await maker.page.screenshot({
+      path: testInfo.outputPath('settled-dashboard.png'),
+      fullPage: true,
+    });
+    await writeFile(
+      testInfo.outputPath('supplier-settlement.json'),
+      JSON.stringify({ history, persisted }, null, 2),
+    );
+    const scenario = process.env.ERP_TEST_SUPPLIER_CORRECTION;
+    if (scenario === 'A' || scenario === 'B') {
+      const partial = scenario === 'A';
+      await maker.page.goto(
+        maker.base + '/source-statement?from=' + jan('20') + '&to=' + jan('25'),
+      );
+      await maker.page
+        .getByRole('combobox', { name: 'Supplier', exact: true })
+        .selectOption(supplier.id);
+      await maker.page.getByRole('button', { name: 'Date View' }).click();
+      await maker.page.getByRole('link', { name: /SP-DEMO-J.*000006/ }).click();
+      await maker.page.getByRole('link', { name: 'Correct accounting entry' }).click();
+      await maker.page.getByLabel('Correction date').fill(jan('26'));
+      if (partial) await maker.page.getByLabel(/^Correction for TS-/).fill('100');
+      else await maker.page.getByLabel('Correction mode').selectOption('full_remaining');
+      await maker.page
+        .getByLabel('Correction reason')
+        .fill(
+          partial
+            ? 'Recorded 600 although only 500 was paid'
+            : 'The recorded 600 payment was never made',
+        );
+      await maker.page.getByLabel('Evidence reference').fill('SYNTHETIC-BOOKS-' + scenario);
+      await maker.page.getByLabel('Backdate reason').fill(backdateReason);
+      await maker.page.getByRole('button', { name: 'Save correction draft' }).click();
+      const correctionUrl = await finishUi(maker, checker, true);
+      const correctionNumber = await maker.page.getByRole('heading', { name: /^SC-/ }).innerText();
+      await expect(maker.page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText(
+        'Supplier payments',
+      );
+      await maker.page.screenshot({
+        path: testInfo.outputPath('correction-' + scenario + '.png'),
+        fullPage: true,
+      });
+      await maker.page.getByRole('link', { name: 'Prepare replacement payment' }).click();
+      await maker.page.getByLabel('Accounting date').fill(jan('27'));
+      await maker.page.getByLabel('Payment date').fill(jan('27'));
+      await maker.page.getByLabel('Backdate reason').fill(backdateReason);
+      await maker.page
+        .getByRole('combobox', { name: 'Funding account', exact: true })
+        .selectOption(bank.id);
+      await expect(maker.page.getByLabel('Payment reference')).toHaveValue(correctionNumber);
+      const replacement = partial ? '100' : '400';
+      await maker.page.getByLabel('Payment outflow').fill(replacement);
+      await maker.page.getByLabel(/^Allocate TS-/).fill(replacement);
+      await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
+      const replacementUrl = await finishUi(maker, checker);
+      const stages = [];
+      for (const [day, bal, total] of [
+        ['25', '0', '200'],
+        ['26', partial ? '100' : '600', partial ? '300' : '800'],
+        ['27', partial ? '0' : '200', partial ? '200' : '400'],
+      ] as const) {
+        const r = await reports(maker, jan(day));
+        const norm = (v: string | null | undefined) => v?.replace(/\.0+$/, '');
+        const actual = [
+          r.cashAccounts.find((a) => a.id === cash.id)?.balance,
+          r.cashAccounts.find((a) => a.id === bank.id)?.balance,
+          r.customerReceivables,
+          r.outstandingPayables,
+          r.totalBalance,
+          r.netAfterPayables,
+          r.sales.amount,
+        ].map(norm);
+        const expected = ['200', bal, '0', bal, total, '200', '1200'];
+        expect(actual).toEqual(expected);
+        expect(norm(r.payables.find((p) => p.id === supplier.id)?.balance) ?? '0').toBe(bal);
+        stages.push({ date: jan(day), expected, actual });
+      }
+      await maker.page.goto(
+        maker.base + '/source-statement?from=' + jan('20') + '&to=' + jan('27'),
+      );
+      await maker.page
+        .getByRole('combobox', { name: 'Supplier', exact: true })
+        .selectOption(supplier.id);
+      await maker.page.getByRole('button', { name: 'Date View' }).click();
+      const sourceTable = maker.page.getByRole('table', { name: 'Source Statement transactions' });
+      await expect(sourceTable.getByText('Supplier payment', { exact: true })).toHaveCount(3);
+      await expect(
+        sourceTable.getByText('Supplier payment accounting correction', { exact: true }),
+      ).toHaveCount(1);
+      const movementReports = [];
+      for (const view of ['cash-book', 'receipts-and-payments'] as const) {
+        for (const [day, adjustment, paid] of [
+          ['26', partial ? '100.0000' : '600.0000', '0.0000'],
+          ['27', '0.0000', partial ? '100.0000' : '400.0000'],
+        ] as const) {
+          const report = await value<LedgerManagementReport>(
+            await checker.api(
+              'accounting/ledger/management?' +
+                new URLSearchParams({ view, from: jan(day), to: jan(day) }).toString(),
+            ),
+          );
+          expect(report.totals).toMatchObject({ received: '0.0000', paid, adjustment });
+          movementReports.push({ day, view, totals: report.totals });
+        }
+      }
+      const persistedResponse = await maker.context.request.post(
+        'http://127.0.0.1:' + String(fixturePort) + '/ticket-witness/' + saleId,
+        { headers: { 'x-local-fixture-key': process.env.ERP_BROWSER_CONTROL_KEY ?? '' } },
+      );
+      expect(persistedResponse.status()).toBe(200);
+      const witness: unknown = await persistedResponse.json();
+      expect(witness).toMatchObject({
+        cutoffs: [
+          ...(
+            [
+              ['400.0000', '800.0000', '-1000.0000'],
+              ['200.0000', '1000.0000', '-1000.0000'],
+              ['200.0000', '600.0000', '-600.0000'],
+              ['200.0000', '0.0000', '0.0000'],
+              ['200.0000', partial ? '100.0000' : '600.0000', partial ? '-100.0000' : '-600.0000'],
+              ['200.0000', partial ? '0.0000' : '200.0000', partial ? '0.0000' : '-200.0000'],
+            ] as const
+          ).map(([cashBalance, bankBalance, ap]) => ({
+            ledger: { ...fixedIncome, '1011': cashBalance, '1111': bankBalance, '2111': ap },
+          })),
+        ],
+      });
+      expect(witness).toMatchObject({
+        corrections: [
+          {
+            number: correctionNumber,
+            amount: partial ? '100.0000' : '600.0000',
+            originalAmount: '600.0000',
+            face: '1000.0000',
+            approved: true,
+            audited: true,
+            outbox: true,
+            linked: true,
+            lines: [
+              { code: '1111', debit: partial ? '100.0000' : '600.0000', credit: '0.0000' },
+              { code: '2111', debit: '0.0000', credit: partial ? '100.0000' : '600.0000' },
+            ],
+          },
+        ],
+        book: {
+          '1011': '200.0000',
+          '1111': partial ? '0.0000' : '200.0000',
+          '1211': '0.0000',
+          '2111': partial ? '0.0000' : '-200.0000',
+          '4111': '-1200.0000',
+          '5111': '1000.0000',
+        },
+      });
+      await writeFile(
+        testInfo.outputPath('correction-' + scenario + '.json'),
+        JSON.stringify(
+          {
+            scenario,
+            correction: correctionUrl.split('/').at(-1),
+            replacement: replacementUrl.split('/').at(-1),
+            stages,
+            movementReports,
+            witness,
+          },
+          null,
+          2,
+        ),
+      );
+    }
+  }
   await maker.context.close();
   await checker.context.close();
+});
+
+test('shows restricted ledger disclosure separately from a verified control difference', async ({
+  browser,
+}, testInfo) => {
+  test.skip(process.env.ERP_TEST_DISCLOSURE !== '1', 'Dedicated local reader grants');
+  const maker = await actor(browser, 'preparer'),
+    checker = await actor(browser, 'checker'),
+    reader = await actor(browser, 'reader');
+  try {
+    await maker.stepUp();
+    await checker.stepUp();
+    const extra = await value<AccountDto>(
+      await checker.api('accounting/accounts', 'POST', {
+        code: 'AR07',
+        name: 'Synthetic corporate control',
+        classification: 'asset',
+        normalBalance: 'debit',
+        reportingSubcategory: 'current_asset',
+        accountSubtype: 'corporate_receivables',
+        isPostingAccount: true,
+      }),
+    );
+    await opening(maker, checker, extra.id);
+    const url = '/ticket-dashboard?from=' + jan('01') + '&to=' + jan('05') + '&asOf=' + jan('05');
+    await checker.page.goto(checker.base + url);
+    await expect(
+      checker.page.getByText('Control reconciliation difference', { exact: true }),
+    ).toBeVisible();
+    const privileged = await reports(checker, jan('05'));
+    expect(privileged.debtCoverage.receivable.difference).toBe('8000.0000');
+    await reader.page.goto(reader.base + url);
+    await expect(
+      reader.page.getByText('Ledger reconciliation restricted', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      reader.page.getByText('Control reconciliation difference', { exact: true }),
+    ).toHaveCount(0);
+    const limited = await reports(reader, jan('05'));
+    expect(limited.debtAccounts).toBeNull();
+    await writeFile(
+      testInfo.outputPath('disclosure.json'),
+      JSON.stringify({
+        account: extra.id,
+        privileged: privileged.debtCoverage,
+        limited: limited.debtCoverage,
+        rows: limited.debtAccounts,
+      }),
+    );
+  } finally {
+    await Promise.all([maker.context.close(), checker.context.close(), reader.context.close()]);
+  }
+});
+test('refreshes a stale full correction draft before independent reapproval', async ({
+  browser,
+}) => {
+  const maker = await actor(browser, 'preparer'),
+    checker = await actor(browser, 'checker');
+  try {
+    await maker.stepUp();
+    await checker.stepUp();
+    const { customer, supplier, bank } = await lookups(maker);
+    const sold = await postTicket(
+      maker,
+      checker,
+      sale(customer.id, supplier.id, jan('02'), '0000000950002', '150', '100'),
+    );
+    const items = await value<SupplierPayableItem[]>(
+      await maker.api(trade + '/supplier-items/' + supplier.id),
+    );
+    const item = items.find((v) => v.documentId === sold.id);
+    if (!item) throw Error('Missing synthetic supplier item');
+    const paid = await postTicket(maker, checker, {
+      kind: 'supplier_payment',
+      currency: 'MYR',
+      supplierId: supplier.id,
+      businessDate: jan('04'),
+      accountingDate: jan('04'),
+      backdateReason,
+      payments: [
+        {
+          method: 'bank',
+          accountId: bank.id,
+          currency: 'MYR',
+          amount: '60',
+          valueDate: jan('04'),
+          reference: 'SYNTHETIC-PAY',
+        },
+      ],
+      allocations: [{ itemId: item.id, amount: '60' }],
+    });
+    const doc = await value<TicketDetail>(await maker.api(trade + '/documents/' + paid.id));
+    const allocation = doc.correctable?.[0];
+    if (!allocation) throw Error('Missing synthetic allocation');
+    const proposal: SupplierCorrectionDraft = {
+      kind: 'supplier_correction',
+      originalPaymentId: paid.id,
+      accountingDate: jan('06'),
+      backdateReason,
+      mode: 'full_remaining',
+      reason: 'Refresh synthetic correction evidence',
+      evidenceReference: 'SYNTHETIC-DRAFT',
+      allocations: [{ allocationId: allocation.id, amount: '60' }],
+    };
+    const draft = await draftTicket(maker, proposal);
+    await maker.page.goto(maker.base + '/payment-vouchers/supplier/' + draft.id);
+    await maker.page.getByRole('button', { name: 'Edit draft' }).click();
+    const amount = maker.page.getByLabel(/^Correction for /);
+    await expect(amount).toHaveValue(/^60(?:\.0+)?$/);
+    await postTicket(maker, checker, {
+      ...proposal,
+      mode: 'partial',
+      accountingDate: jan('05'),
+      allocations: [{ allocationId: allocation.id, amount: '25' }],
+    });
+    await maker.page.getByRole('button', { name: 'Refresh remaining amounts' }).click();
+    await expect(amount).toHaveValue('35.0000');
+    await expect(maker.page.getByLabel('Correction reason')).toHaveValue(proposal.reason);
+    await expect(maker.page.getByLabel('Correction date')).toHaveValue(jan('06'));
+    await expect(maker.page.getByLabel('Evidence reference')).toHaveValue(
+      proposal.evidenceReference,
+    );
+    const before = await value<TicketDetail>(await maker.api(trade + '/documents/' + draft.id));
+    expect(before.document).toMatchObject({ status: 'draft', version: 1, journalId: null });
+    await maker.page.getByRole('button', { name: 'Save correction draft' }).click();
+    await expect(maker.page.getByRole('button', { name: 'Edit draft' })).toBeVisible();
+    const revised = await value<TicketDetail>(await maker.api(trade + '/documents/' + draft.id));
+    expect(revised.document).toMatchObject({ status: 'draft', version: 2, journalId: null });
+    expect(revised.draft).toMatchObject({
+      allocations: [{ allocationId: allocation.id, amount: '35.0000' }],
+    });
+    if (!paid.journalId) throw Error('Missing posted payment journal');
+    await maker.page.goto(maker.base + '/posted/' + paid.journalId);
+    await expect(maker.page.getByRole('link', { name: 'Open source document' })).toHaveAttribute(
+      'href',
+      maker.base + '/payment-vouchers/supplier/' + paid.id,
+    );
+  } finally {
+    await maker.context.close();
+    await checker.context.close();
+  }
+});
+
+test('exports the complete ranked receivables across API pages', async ({ browser }, testInfo) => {
+  test.skip(process.env.ERP_TEST_RANK_EXPORT !== '1', 'Dedicated populated export fixture');
+  const maker = await actor(browser, 'preparer'),
+    checker = await actor(browser, 'checker');
+  try {
+    await maker.stepUp();
+    await checker.stepUp();
+    const { supplier } = await lookups(maker);
+    const ids = new Set<string>();
+    for (let start = 0; start < 51; start += 3) {
+      await Promise.all(
+        Array.from({ length: Math.min(3, 51 - start) }, async (_, i) => {
+          const n = start + i;
+          const party = await value<Outcome>(
+            await maker.api(trade + '/parties', 'POST', {
+              operationId: randomUUID(),
+              kind: 'direct',
+              code: 'EXP' + String(n),
+              name: 'Synthetic export debtor ' + String(n),
+              termsDays: 5,
+              creditLimit: null,
+            }),
+          );
+          ids.add(party.id);
+          await postTicket(
+            maker,
+            checker,
+            sale(
+              party.id,
+              supplier.id,
+              jan('03'),
+              '8000000' + String(n).padStart(6, '0'),
+              '10',
+              '7',
+            ),
+          );
+        }),
+      );
+    }
+    const page = maker.page;
+    const dates = '?from=' + jan('01') + '&to=' + jan('05') + '&asOf=' + jan('05');
+    await page.goto(maker.base + '/ticket-dashboard/receivables' + dates);
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export full report' }).click();
+    const file = await (await download).path();
+    if (!file) throw Error('Missing ranked export');
+    const report = JSON.parse(await readFile(file, 'utf8')) as TicketStatement;
+    expect(report.items.length).toBe(51);
+    expect(new Set(report.items.map((p) => p.id))).toEqual(ids);
+    expect(report.items.map((p) => p.id)).toEqual([...ids].sort());
+    const sum = report.items
+      .reduce((v, p) => addFinancialDecimals(v, p.balance), parseFinancialDecimal('0'))
+      .toFixed(4);
+    expect(sum).toBe('510.0000');
+    expect(report.sideCoverage.book).toBe(sum);
+    expect(report.sideCoverage.ticket).toBe(sum);
+    expect(report.nextCursor).toBeNull();
+    await writeFile(
+      testInfo.outputPath('rank-export.json'),
+      JSON.stringify({ expectedIds: [...ids].sort(), total: sum, report }, null, 2),
+    );
+    if (process.env.ERP_TEST_FULL_STATEMENT === '1') {
+      const customerId = [...ids][0];
+      if (!customerId) throw Error('Missing synthetic debtor');
+      const before = await postTicket(
+        maker,
+        checker,
+        sale(customerId, supplier.id, jan('02'), '8000000999991', '20', '14'),
+      );
+      await postTicket(
+        maker,
+        checker,
+        sale(customerId, supplier.id, jan('06'), '8000000999992', '30', '21'),
+      );
+      const raw = await ticketWitness(maker, before.id);
+      const rows = raw.items.filter(
+        (i) => i.party === supplier.id && i.date === jan('03') && i.kind === 'payable',
+      );
+      expect(rows).toHaveLength(51);
+      expect(rows.every((i) => i.amount === '7.0000')).toBe(true);
+      const url =
+        maker.base +
+        '/ticket-dashboard/' +
+        supplier.id +
+        '?from=' +
+        jan('03') +
+        '&to=' +
+        jan('05') +
+        '&asOf=' +
+        jan('06');
+      await page.goto(url);
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+      await page.evaluate(() => {
+        window.print = () => {
+          document.documentElement.dataset.printRequested = '1';
+        };
+      });
+      await page.getByRole('button', { name: 'Print full statement' }).click();
+      const copy = page.locator('.full-ticket-print');
+      await expect(copy.locator('tr[data-entry-id]')).toHaveCount(51);
+      const printed = await copy.locator('tr[data-entry-id]').evaluateAll((nodes) =>
+        nodes.map((node) => ({
+          id: node.getAttribute('data-entry-id'),
+          number: node.children[1]?.textContent,
+        })),
+      );
+      expect(printed.map((i) => i.id).sort()).toEqual(rows.map((i) => i.id).sort());
+      expect(printed.map((i) => i.number).sort()).toEqual(rows.map((i) => i.number).sort());
+      await expect(copy.locator('dd')).toHaveText([
+        '14.0000',
+        /^0(?:\.0+)?$/,
+        '357.0000',
+        '371.0000',
+        '392.0000',
+      ]);
+      await writeFile(
+        testInfo.outputPath('print-source.json'),
+        JSON.stringify({
+          company: maker.company,
+          party: supplier.id,
+          rows,
+          opening: '14.0000',
+          debit: '0.0000',
+          credit: '357.0000',
+          closing: '371.0000',
+          asOf: '392.0000',
+          title: await copy.innerText(),
+        }),
+      );
+      await page.pdf({
+        path: testInfo.outputPath('full-statement.pdf'),
+        printBackground: true,
+        preferCSSPageSize: true,
+      });
+      await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+      async function holdContinuation() {
+        let release!: () => void, started!: () => void;
+        const gate = new Promise<void>((done) => {
+          release = done;
+        });
+        const inFlight = new Promise<void>((done) => {
+          started = done;
+        });
+        await page.route('**/api/erp/**/statements/**', async (route) => {
+          if (new URL(route.request().url()).searchParams.has('cursor')) {
+            started();
+            await gate;
+          }
+          await route.continue().catch(() => undefined);
+        });
+        return { release, inFlight };
+      }
+      const changing = await holdContinuation();
+      await page.evaluate(() => {
+        delete document.documentElement.dataset.printRequested;
+      });
+      const rejected = page.waitForResponse(
+        (r) =>
+          r.url().includes('/statements/') &&
+          r.status() >= 400 &&
+          new URL(r.url()).searchParams.has('cursor'),
+      );
+      await page.getByRole('button', { name: 'Print full statement' }).click();
+      await changing.inFlight;
+      try {
+        await postTicket(
+          maker,
+          checker,
+          sale(customerId, supplier.id, jan('07'), '8000000999993', '10', '7'),
+        );
+      } finally {
+        changing.release();
+      }
+      const stale = await rejected;
+      const staleProblem = (await stale.json()) as { code: string; correlationId?: string };
+      expect(stale.status()).toBe(409);
+      expect(staleProblem.code).toBe('TICKET_REPORT_STALE');
+      await expect(copy).toHaveCount(0);
+      expect(
+        await page.evaluate(() => document.documentElement.dataset.printRequested),
+      ).toBeUndefined();
+      await writeFile(
+        testInfo.outputPath('changed-version.json'),
+        JSON.stringify({
+          status: stale.status(),
+          code: staleProblem.code,
+          correlationId: staleProblem.correlationId,
+          printRequested: false,
+        }),
+      );
+      await page.unrouteAll({ behavior: 'wait' });
+      await page.goto(url);
+      const { release, inFlight } = await holdContinuation();
+      const downloads: string[] = [];
+      page.on('download', (d) => downloads.push(d.suggestedFilename()));
+      try {
+        await page.getByRole('button', { name: 'Export full report' }).click();
+        await inFlight;
+        const switcher = page.getByRole('combobox', { name: 'Legal company' });
+        const other = await switcher
+          .locator('option')
+          .evaluateAll((nodes) => nodes.map((n) => (n as HTMLOptionElement).value).filter(Boolean));
+        const destination = other.find((v) => v !== maker.base);
+        if (!destination) throw Error('Missing second synthetic company');
+        await switcher.selectOption(destination);
+        await page.waitForURL((url) => url.pathname.startsWith(destination));
+      } finally {
+        release();
+      }
+      await expect(copy).toHaveCount(0);
+      await page.unrouteAll({ behavior: 'wait' });
+      expect(downloads).toEqual([]);
+      await writeFile(
+        testInfo.outputPath('scope-switch.json'),
+        JSON.stringify({
+          secondPageHeld: true,
+          before: maker.base,
+          after: new URL(page.url()).pathname,
+          downloads,
+          printCopies: await copy.count(),
+        }),
+      );
+    }
+  } finally {
+    await maker.context.close();
+    await checker.context.close();
+  }
+});
+
+test('exports trade debt across pages and clears a statement after a denied refresh', async ({
+  browser,
+}, testInfo) => {
+  const maker = await actor(browser, 'preparer'),
+    checker = await actor(browser, 'checker');
+  try {
+    await maker.stepUp();
+    await checker.stepUp();
+    const { customer, supplier } = await lookups(maker);
+    await postTicket(
+      maker,
+      checker,
+      sale(customer.id, supplier.id, jan('03'), '0000000961001', '150', '100'),
+    );
+    const expected = new Set<string>();
+    for (const code of ['1211', '1212', '2111']) {
+      const results = await value<{ items: AccountDto[] }>(
+        await maker.api('accounting/accounts?search=' + code),
+      );
+      const row = results.items.find((a) => a.code === code);
+      if (!row) throw Error('Control missing');
+      expected.add(row.id);
+    }
+    for (let i = 0; i < 11; i++) {
+      const account = await value<AccountDto>(
+        await checker.api('accounting/accounts', 'POST', {
+          code: 'DR' + String(i),
+          name: 'Synthetic corporate debtor ' + String(i),
+          classification: 'asset',
+          reportingSubcategory: 'current_asset',
+          normalBalance: 'debit',
+          accountSubtype: 'corporate_receivables',
+          isPostingAccount: true,
+        }),
+      );
+      expected.add(account.id);
+    }
+    const dates = '?from=' + jan('01') + '&to=' + jan('05') + '&asOf=' + jan('05');
+    const page = maker.page;
+    await page.goto(maker.base + '/ticket-dashboard' + dates);
+    await expect(page.getByTestId('ticket-ar')).toHaveText('150.00');
+    await page.getByRole('button', { name: 'Next accounts' }).click();
+    await expect(page.getByText('Page 2 of 2', { exact: true })).toBeVisible();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export full report' }).click();
+    const file = await (await download).path();
+    if (!file) throw Error('No debt export');
+    const exported = JSON.parse(await readFile(file, 'utf8')) as {
+      accounts: NonNullable<TicketDashboard['debtAccounts']>;
+      coverage: TicketDashboard['debtCoverage'];
+      version: string;
+      companyId: string;
+      currency: string;
+    };
+    expect(exported.accounts.length).toBe(expected.size);
+    expect(new Set(exported.accounts.map((a) => a.id))).toEqual(expected);
+    for (const side of ['receivable', 'payable'] as const) {
+      const rows = exported.accounts.filter((a) => a.side === side);
+      const sum = (key: 'closing' | 'ticket' | 'difference') =>
+        rows
+          .reduce((n, a) => {
+            const amount = a[key];
+            if (amount === null) throw Error('Missing classified balance');
+            return addFinancialDecimals(n, amount);
+          }, parseFinancialDecimal('0'))
+          .toFixed(4);
+      expect(sum('closing')).toBe(exported.coverage[side].book);
+      expect(sum('ticket')).toBe(exported.coverage[side].ticket);
+      expect(sum('difference')).toBe('0.0000');
+    }
+    await writeFile(testInfo.outputPath('debt-export.json'), JSON.stringify(exported, null, 2));
+    await page.getByRole('button', { name: 'Previous accounts' }).click();
+    await page
+      .getByLabel('Trade debt accounts')
+      .screenshot({ path: testInfo.outputPath('debt-accounts.png') });
+    await page.goto(maker.base + '/ticket-dashboard/' + customer.id + dates);
+    const entries = page.getByLabel('Statement entries');
+    await expect(entries).toBeVisible();
+    await page.route('**/api/erp/**/statements/**', (route) =>
+      route.fulfill({
+        status: 403,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({ title: 'Forbidden', status: 403, code: 'INSUFFICIENT_PERMISSIONS' }),
+      }),
+    );
+    await page.getByRole('button', { name: 'Apply dates' }).click();
+    await expect(entries).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Export full report' })).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Print full statement', exact: true }),
+    ).toHaveCount(0);
+  } finally {
+    await maker.context.close();
+    await checker.context.close();
+  }
+});
+
+test('reconciles mapped and unmapped bank balances to Cash Book and posted GL', async ({
+  browser,
+}, testInfo) => {
+  const maker = await actor(browser, 'preparer');
+  const checker = await actor(browser, 'checker');
+  try {
+    await maker.stepUp();
+    await checker.stepUp();
+    const { bank } = await lookups(maker);
+    const extra = await value<AccountDto>(
+      await checker.api('accounting/accounts', 'POST', {
+        code: '1188',
+        name: 'Synthetic unmapped bank',
+        classification: 'asset',
+        normalBalance: 'debit',
+        reportingSubcategory: 'current_asset',
+        accountSubtype: 'bank_account',
+        isPostingAccount: true,
+      }),
+    );
+    await opening(maker, checker, bank.id);
+    await opening(maker, checker, extra.id);
+    const asOf = jan('03');
+    const report = await reports(maker, asOf);
+    expect(report.cashBankBalance).toBe('16000.0000');
+    const balances = report.cashAccounts.filter((a) => a.id === bank.id || a.id === extra.id);
+    expect(balances.map((a) => [a.id, a.opening, a.debit, a.credit, a.balance, a.mapped])).toEqual([
+      [bank.id, '0.0000', '8000.0000', '0.0000', '8000.0000', true],
+      [extra.id, '0.0000', '8000.0000', '0.0000', '8000.0000', false],
+    ]);
+    const ledgers = [];
+    for (const { id } of balances) {
+      const account = await value<AccountLedgerReport>(
+        await checker.api(
+          'accounting/ledger/account?' +
+            new URLSearchParams({ accountId: id, from: jan('01'), to: asOf }).toString(),
+        ),
+      );
+      expect(account.totals).toMatchObject({
+        opening: '0.0000',
+        periodDebit: '8000.0000',
+        periodCredit: '0.0000',
+        closing: '8000.0000',
+      });
+      ledgers.push({ code: account.account.code, ...account.totals });
+    }
+    const book = async () =>
+      value<LedgerManagementReport>(
+        await checker.api(
+          'accounting/ledger/management?' +
+            new URLSearchParams({ view: 'cash-book', from: jan('01'), to: jan('03') }).toString(),
+        ),
+      );
+    const expected = expect.arrayContaining([
+      expect.objectContaining({ accountId: bank.id, closing: '8000.0000' }),
+      expect.objectContaining({ accountId: extra.id, closing: '8000.0000' }),
+    ]);
+    const cashBook = await book();
+    expect(cashBook.groups).toEqual(expected);
+    expect(cashBook.cashClosing).toBe('16000.0000');
+    const expectedCashIds = new Set(report.cashAccounts.map((a) => a.id));
+    for (let i = 0; i < 10; i++)
+      expectedCashIds.add(
+        (
+          await value<AccountDto>(
+            await checker.api('accounting/accounts', 'POST', {
+              code: 'ZCB' + String(i),
+              name: 'Synthetic reserve ' + String(i),
+              classification: 'asset',
+              normalBalance: 'debit',
+              reportingSubcategory: 'current_asset',
+              accountSubtype: 'petty_cash',
+              isPostingAccount: true,
+            }),
+          )
+        ).id,
+      );
+    await maker.page.goto(
+      maker.base +
+        '/ticket-dashboard?' +
+        new URLSearchParams({ from: jan('01'), to: asOf, asOf }).toString(),
+    );
+    await expect(maker.page.getByTestId('ticket-cash')).toHaveText('16,000.00');
+    await maker.page.getByRole('button', { name: 'View account breakdown' }).click();
+    const ledgerLink = maker.page.getByRole('link', { name: /1188 · Synthetic unmapped bank/ });
+    await expect(ledgerLink).toHaveAttribute('href', new RegExp('accountId=' + extra.id));
+    await maker.page.screenshot({
+      path: testInfo.outputPath('cash-breakdown.png'),
+      fullPage: true,
+    });
+    await maker.page.getByRole('button', { name: 'Next accounts' }).click();
+    await expect(maker.page.getByText(/Page 2 of 2/)).toBeVisible();
+    const download = maker.page.waitForEvent('download');
+    await maker.page.getByRole('button', { name: 'Export all accounts' }).click();
+    const file = await (await download).path();
+    if (!file) throw Error('Export is missing');
+    const exported = JSON.parse(await readFile(file, 'utf8')) as {
+      accounts: TicketDashboard['cashAccounts'];
+      closing: string;
+      version: string;
+    };
+    expect(exported.accounts).toHaveLength(13);
+    expect(new Set(exported.accounts.map((a) => a.id))).toEqual(expectedCashIds);
+    expect(
+      exported.accounts
+        .reduce((sum, a) => addFinancialDecimals(sum, a.balance), parseFinancialDecimal('0'))
+        .toFixed(4),
+    ).toBe(exported.closing);
+    expect(exported.closing).toBe('16000.0000');
+    expect(exported.version).not.toBe(report.version);
+    const switcher = maker.page.getByRole('combobox', { name: 'Legal company' });
+    const alternate = await switcher
+      .locator('option')
+      .evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value).filter(Boolean));
+    const otherCompany = alternate.find((path) => path !== maker.base);
+    if (!otherCompany) throw Error('Missing second synthetic company');
+    await switcher.selectOption(otherCompany);
+    await expect(switcher.locator('option:checked')).toContainText('SGD');
+    await expect(maker.page.getByTestId('ticket-cash')).toHaveText('0.0000');
+    await expect(maker.page.getByText('Synthetic unmapped bank')).toHaveCount(0);
+    await writeFile(
+      testInfo.outputPath('cash-coverage.json'),
+      JSON.stringify(
+        {
+          asOf,
+          expected: '16000.0000',
+          dashboard: report.cashBankBalance,
+          cashBook: cashBook.cashClosing,
+          ledgers,
+          balances,
+          exported,
+        },
+        null,
+        2,
+      ),
+    );
+  } finally {
+    await maker.context.close();
+    await checker.context.close();
+  }
+});
+
+test('Master Entry saves scoped catalog data, customer profiles, account, fiscal year and asset drafts', async ({
+  browser,
+}, testInfo) => {
+  test.setTimeout(150_000);
+  const maker = await actor(browser, 'preparer');
+  const controller = await actor(browser, 'checker');
+  const reader = await actor(browser, 'reader');
+  await maker.stepUp();
+  await controller.stepUp();
+  const page = maker.page;
+  const entry = '/master-entry/';
+  const actorSuffix = randomUUID().slice(0, 8).toUpperCase();
+  const generated = (prefix: string) => prefix + '-' + actorSuffix;
+  const createCatalog = async (
+    kind: 'carrier' | 'hotel' | 'sector' | 'source' | 'route',
+    name: string,
+    details?: () => Promise<void>,
+  ) => {
+    await page.goto(maker.base + entry + kind);
+    await page.getByRole('button', { name: 'Add ' + kind }).click();
+    const title = kind.charAt(0).toUpperCase() + kind.slice(1);
+    const code = generated(title.toUpperCase());
+    await page.getByLabel(title + ' code', { exact: true }).fill(code);
+    await page.getByLabel(title + ' name', { exact: true }).fill(name);
+    await details?.();
+    await page.getByRole('button', { name: 'Save ' + kind, exact: true }).click();
+    await expect(page.getByRole('row').filter({ hasText: code })).toContainText(name);
+    const [record] = await value<TicketMasterEntry[]>(
+      await maker.api(trade + '/masters?kind=' + kind + '&search=' + code),
+    );
+    if (!record) throw new Error('Saved catalog record was missing from active choices');
+    return record;
+  };
+  const carrier = await createCatalog('carrier', 'Synthetic Local Air', async () => {
+    await page.getByLabel('Carrier full name').fill('Synthetic Local Airlines');
+  });
+  const sector = await createCatalog('sector', 'Synthetic Sector', async () => {
+    await page.getByLabel('Reference tax rate (%)').fill('0.75');
+    await page.getByRole('combobox', { name: 'Flight type', exact: true }).selectOption('domestic');
+  });
+  expect(sector.details).toEqual({ taxPercent: '0.75', flightType: 'domestic' });
+  const hotel = await createCatalog('hotel', 'Synthetic Business Hotel', async () => {
+    await page.getByLabel('Email', { exact: true }).fill('hotel@example.invalid');
+    await page.getByLabel('Contact address').fill('Synthetic address');
+  });
+  await page.getByRole('button', { name: 'Edit ' + hotel.code }).click();
+  await expect(page.getByLabel('Contact address')).toHaveValue('Synthetic address');
+  await page.getByLabel('Hotel name', { exact: true }).fill('Renamed Synthetic Hotel');
+  await page.getByRole('button', { name: 'Save hotel' }).click();
+  await expect(page.getByRole('row').filter({ hasText: hotel.code })).toContainText(
+    'Renamed Synthetic Hotel',
+  );
+  const staleHotel = await maker.api(trade + '/masters', 'PATCH', {
+    operationId: randomUUID(),
+    id: hotel.id,
+    expectedVersion: hotel.version,
+    kind: 'hotel',
+    code: hotel.code,
+    name: 'Stale edit',
+    details: hotel.details,
+  });
+  expect(staleHotel.status()).toBe(409);
+  const route = await createCatalog('route', 'Synthetic Domestic Route', async () => {
+    await page.getByRole('combobox', { name: 'Sector', exact: true }).selectOption(sector.id);
+    await page.getByRole('combobox', { name: 'Carrier', exact: true }).selectOption(carrier.id);
+    await page.getByLabel('Sell price').fill('120.00');
+  });
+  expect(route.details).toMatchObject({
+    carrierId: carrier.id,
+    sectorId: sector.id,
+    sellPrice: '120.00',
+  });
+
+  const choices = await value<TicketLookups>(await maker.api(trade + '/lookups'));
+  const bank = choices.accounts.find((item) => item.method === 'bank');
+  if (!bank) throw new Error('Synthetic bank missing');
+  const source = await createCatalog('source', 'Synthetic Booking Desk', async () => {
+    await page.getByRole('combobox', { name: 'Account', exact: true }).selectOption(bank.id);
+  });
+  expect(source.details).toMatchObject({ accountId: bank.id });
+  await page.getByRole('button', { name: 'Edit ' + source.code }).click();
+  await page.getByRole('checkbox', { name: 'Active', exact: true }).uncheck();
+  await page.getByRole('button', { name: 'Save source' }).click();
+  await expect(page.getByRole('row').filter({ hasText: source.code })).toContainText('Inactive');
+  expect(
+    await value<TicketMasterEntry[]>(
+      await maker.api(trade + '/masters?kind=source&search=' + source.code),
+    ),
+  ).toEqual([]);
+
+  await page.goto(maker.base + entry + 'agent');
+  await page.getByRole('button', { name: 'Add agent' }).click();
+  await page.getByLabel('Code', { exact: true }).fill(generated('AGENT'));
+  await page.getByLabel('Name', { exact: true }).fill('Synthetic Master Agent');
+  await page.getByLabel('Margin', { exact: true }).fill('4.50');
+  await page.getByLabel('Address', { exact: true }).fill('Synthetic agent address');
+  await page.getByRole('checkbox', { name: 'Special agent' }).check();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('row').filter({ hasText: generated('AGENT') })).toBeVisible();
+
+  await page.goto(maker.base + entry + 'customer');
+  await page.getByRole('button', { name: 'New customer' }).click();
+  await page.getByLabel('Code', { exact: true }).fill(generated('CUSTOMER'));
+  await page.getByLabel('Name', { exact: true }).fill('Synthetic Profile Customer');
+  await page.getByRole('combobox', { name: 'Sector', exact: true }).selectOption(sector.id);
+  await expect(page.getByLabel('Passport number')).toHaveCount(0);
+  await page.getByRole('checkbox', { name: 'Save passport details' }).check();
+  await page.getByLabel('Passport number').fill(generated('TEST-PASSPORT'));
+  await page.getByLabel('Passport issue date').fill('2024-01-01');
+  await page.getByLabel('Passport expiry date').fill('2034-01-01');
+  await expect(page.getByLabel('Visa number')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  const customerRow = page.getByRole('row').filter({ hasText: generated('CUSTOMER') });
+  await expect(customerRow).toBeVisible();
+  const customer = (
+    await value<TicketLookups>(await maker.api(trade + '/lookups?search=' + generated('CUSTOMER')))
+  ).customers[0];
+  if (!customer) throw new Error('Synthetic customer was missing');
+  const profilePath = trade + '/parties/' + customer.id + '/profile';
+  expect((await reader.api(profilePath)).status()).toBe(403);
+  expect(JSON.stringify(customer)).not.toContain('TEST-PASSPORT');
+  await customerRow.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('checkbox', { name: 'Show and update passport details' }).check();
+  await expect(page.getByLabel('Passport number')).toHaveValue(generated('TEST-PASSPORT'));
+  await page.getByRole('checkbox', { name: 'Show and update passport details' }).uncheck();
+  await page.getByLabel('Note', { exact: true }).fill('Synthetic customer follow-up');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('heading', { name: 'Edit Synthetic Profile Customer' })).toBeHidden();
+  expect(await value<PartyProfileRecord>(await maker.api(profilePath))).toMatchObject({
+    version: 2,
+    profile: {
+      passport: { number: generated('TEST-PASSPORT') },
+      note: 'Synthetic customer follow-up',
+    },
+  });
+  expect(
+    (await maker.api(profilePath, 'GET', undefined, '01937000-0000-7000-8001-000000000002')).ok(),
+  ).toBe(false);
+  await page.screenshot({ path: testInfo.outputPath('customer-register.png'), fullPage: true });
+
+  const finance = controller.page;
+  await finance.goto(controller.base + entry + 'account');
+  await finance.getByRole('button', { name: 'New account' }).click();
+  const accountCode = '18' + String(Date.now()).slice(-6);
+  await finance.getByLabel('Account code', { exact: true }).fill(accountCode);
+  await finance.getByLabel('Account name', { exact: true }).fill('Synthetic Equipment');
+  await finance
+    .getByRole('combobox', { name: 'Sub group', exact: true })
+    .selectOption('non_current_asset');
+  await finance.getByRole('button', { name: 'Save account' }).click();
+  await finance.getByLabel('Search by account code or name').fill(accountCode);
+  const accountRow = finance.getByRole('row').filter({ hasText: accountCode });
+  await expect(accountRow).toContainText('Synthetic Equipment');
+  await accountRow.getByRole('button', { name: 'Edit ' + accountCode }).click();
+  await finance.getByLabel('Account name', { exact: true }).fill('Synthetic Office Equipment');
+  await finance.getByLabel('Reason for change').fill('Synthetic governance verification');
+  await finance.getByRole('button', { name: 'Save account' }).click();
+  await expect(accountRow).toContainText('Synthetic Office Equipment');
+  const account = (
+    await value<OffsetPaginatedResult<AccountDto>>(
+      await maker.api('accounting/accounts?search=' + accountCode),
+    )
+  ).items[0];
+  if (!account) throw new Error('Synthetic asset account was missing');
+
+  await page.goto(maker.base + entry + 'asset');
+  await page.getByRole('button', { name: 'New asset' }).click();
+  await page.getByLabel('Asset name', { exact: true }).fill('Synthetic Workstation');
+  await page.getByLabel('Purchase date', { exact: true }).fill(jan('01'));
+  await page.getByLabel('Purchase cost', { exact: false }).fill('99.25');
+  await page.getByLabel('Depreciation rate (%)').fill('10.125');
+  await page.getByRole('combobox', { name: 'Debit account', exact: true }).selectOption(account.id);
+  await page.getByRole('combobox', { name: 'Credit account', exact: true }).selectOption(bank.id);
+  await page.getByRole('button', { name: 'Save asset' }).click();
+  const assetRow = page.getByRole('row').filter({ hasText: 'Synthetic Workstation' });
+  await expect(assetRow).toContainText('99.2500');
+  await assetRow.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('archived');
+  await page.getByRole('button', { name: 'Save asset' }).click();
+  await expect(assetRow).toContainText('archived');
+
+  await finance.goto(controller.base + entry + 'fiscal-year');
+  await finance.getByRole('button', { name: 'New fiscal year' }).click();
+  const yearCode = generated('FY');
+  const future = String(Number(year) + 3);
+  await finance.getByLabel('Fiscal year code').fill(yearCode);
+  await finance.getByLabel('Fiscal year name').fill('Synthetic Future Financial Year');
+  await finance.getByLabel('From month').fill(future + '-01');
+  await finance.getByLabel('To month').fill(future + '-12');
+  await finance.getByRole('button', { name: 'Save fiscal year' }).click();
+  const yearRow = finance.getByRole('row').filter({ hasText: yearCode });
+  await expect(yearRow).toContainText(future + '-12-31');
+  await yearRow.getByRole('button', { name: 'View periods' }).click();
+  await finance.getByRole('button', { name: 'Generate draft periods' }).click();
+  await expect(finance.locator('[aria-label="Accounting periods"]').getByRole('row')).toHaveCount(
+    13,
+  );
+  await maker.context.close();
+  await controller.context.close();
+  await reader.context.close();
+});
+
+test('User Accessibility manages scoped event labels, invitations and company roles', async ({
+  browser,
+}) => {
+  test.setTimeout(135_000);
+  const admin = await actor(browser, 'administrator');
+  const maker = await actor(browser, 'preparer');
+  const reader = await actor(browser, 'reader');
+  const page = admin.page;
+  const nav = page.getByRole('navigation', { name: 'Accounting navigation' });
+  await nav.getByText('User Accessibility', { exact: true }).click();
+  await expect(nav.getByRole('link', { name: 'Register', exact: true })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Accessibility', exact: true })).toBeVisible();
+  const key = randomUUID().slice(0, 8);
+  const eventName = 'Company receipt check ' + key;
+  const labelBody = { name: eventName, workflow: 'receipt' };
+  expect((await admin.api('workspace-events', 'POST', labelBody)).status()).toBe(403);
+  expect((await maker.api('workspace-events')).status()).toBe(403);
+  const makerNav = maker.page.getByRole('navigation', { name: 'Accounting navigation' });
+  await makerNav.getByText('User Accessibility', { exact: true }).click();
+  await expect(makerNav.getByRole('link', { name: 'Register', exact: true })).toBeVisible();
+  await expect(makerNav.getByRole('link', { name: 'Accessibility', exact: true })).toBeVisible();
+  await makerNav.getByRole('link', { name: 'Events', exact: true }).click();
+  await expect(maker.page.getByText('Access restricted', { exact: true })).toBeVisible();
+  await expect(maker.page.getByText(/requires user-management permissions/)).toBeVisible();
+  await admin.stepUp();
+
+  await page.goto(admin.base + '/user-access/events');
+  await page
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: 'Receipt', exact: true }) })
+    .getByRole('button', { name: /^Edit / })
+    .click();
+  await page.getByRole('textbox', { name: 'Event name' }).fill(eventName);
+  await page.getByRole('button', { name: 'Save event' }).click();
+  await expect(page.getByText('Event saved.', { exact: true })).toBeVisible();
+  const events = await value<OffsetPaginatedResult<WorkspaceEvent>>(
+    await admin.api('workspace-events?linked=true'),
+  );
+  const event = events.items.find((item) => item.name === eventName);
+  if (!event) throw new Error('Saved receipt event label was missing.');
+  const second = '01937000-0000-7000-8001-000000000002';
+  const isolated = await value<OffsetPaginatedResult<WorkspaceEvent>>(
+    await admin.api('workspace-events?linked=true', 'GET', undefined, second),
+  );
+  expect(isolated.items.some((item) => item.id === event.id)).toBe(false);
+  expect(
+    (
+      await admin.api(
+        'workspace-events/' + event.id,
+        'PATCH',
+        {
+          ...labelBody,
+          version: event.version,
+          name: 'Cross-company edit',
+        },
+        second,
+      )
+    ).status(),
+  ).toBe(404);
+  const renamed = eventName + ' updated';
+  await page.getByRole('button', { name: 'Edit ' + eventName }).click();
+  await page.getByRole('textbox', { name: 'Event name' }).fill(renamed);
+  const [updated] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PATCH' &&
+        new URL(response.url()).pathname.endsWith('/workspace-events/' + event.id) &&
+        response.ok(),
+    ),
+    page.getByRole('button', { name: 'Save event' }).click(),
+  ]);
+  const auditReference = updated.headers()['x-correlation-id'];
+  if (!auditReference) throw new Error('Missing workspace event audit reference.');
+  await expect(page.getByRole('row').filter({ hasText: renamed })).toBeVisible();
+  expect(
+    (
+      await admin.api('workspace-events/' + event.id, 'PATCH', {
+        ...labelBody,
+        version: event.version,
+      })
+    ).status(),
+  ).toBe(409);
+  await page.getByRole('button', { name: 'New event', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Event name' }).fill('Unlinked workflow ' + key);
+  await page.getByRole('button', { name: 'Save event' }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Unlinked workflow ' + key })).toBeVisible();
+  await page.getByRole('button', { name: 'Security activity' }).click();
+  await expect(
+    page
+      .getByRole('row')
+      .filter({ hasText: 'workspace_event.updated' })
+      .filter({ hasText: auditReference }),
+  ).toBeVisible();
+
+  await page.goto(admin.base + '/user-access/register');
+  const address = 'user-access-' + key + '@workspace.example.invalid';
+  await page.getByRole('textbox', { name: 'Account email' }).fill(address);
+  await page
+    .getByRole('combobox', { name: 'Company role' })
+    .selectOption({ label: 'Company Administrator' });
+  await page.getByRole('button', { name: 'Create invitation' }).click();
+  const invitation = page.getByRole('row').filter({ hasText: address });
+  await expect(invitation).toContainText('Captured locally');
+  await invitation.getByRole('button', { name: 'Cancel invitation' }).click();
+  await invitation.getByRole('button', { name: 'Confirm cancellation' }).click();
+  await expect(invitation).toContainText('cancelled');
+
+  const available = await value<OffsetPaginatedResult<UserSummaryDto>>(await admin.api('users'));
+  const target = available.items.find(
+    (item) => item.primaryEmail === 'executor@workspace.example.invalid',
+  );
+  const self = available.items.find(
+    (item) => item.primaryEmail === 'administrator@workspace.example.invalid',
+  );
+  if (!target || !self) throw new Error('Missing synthetic company access user.');
+  const catalog = await value<{ items: RoleDto[] }>(await admin.api('roles'));
+  const companyAdmin = catalog.items.find((role) => role.code === 'company_admin');
+  if (!companyAdmin) throw new Error('Expected company administrator role in registry.');
+  expect(
+    (
+      await admin.api('role-assignments', 'POST', {
+        userId: self.id,
+        roleId: companyAdmin.id,
+        companyId: admin.company,
+        scopeLevel: 'company',
+      })
+    ).status(),
+  ).toBe(403);
+  expect(
+    (await admin.api('users/' + target.id + '/company-access', 'GET', undefined, second)).status(),
+  ).toBe(404);
+
+  await page.goto(admin.base + '/user-access/accessibility');
+  await page.getByRole('combobox', { name: 'User', exact: true }).selectOption(target.id);
+  await expect(page.getByRole('row').filter({ hasText: renamed })).toBeVisible();
+  const register = page
+    .getByRole('row')
+    .filter({ has: page.getByRole('rowheader', { name: 'Register', exact: true }) });
+  await expect(register.getByRole('cell').first()).toHaveText('Restricted');
+  await page.getByRole('checkbox', { name: 'Company Administrator', exact: true }).check();
+  await expect(register.getByRole('cell').first()).toHaveText('Allowed');
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(register.getByRole('cell').first()).toHaveText('Restricted');
+  await page.getByRole('checkbox', { name: 'Company Administrator', exact: true }).check();
+  await page.getByRole('button', { name: 'Assign role', exact: true }).click();
+  await expect(page.getByText('Company role assigned.', { exact: true })).toBeVisible();
+  await expect(register.getByRole('cell').first()).toHaveText('Allowed');
+  await page.getByRole('button', { name: 'Revoke Company Administrator' }).click();
+  await page
+    .getByRole('textbox', { name: /Reason for revoking/ })
+    .fill('End of scoped browser test');
+  await page.getByRole('button', { name: 'Confirm revocation' }).click();
+  await expect(page.getByText('Company role revoked.', { exact: true })).toBeVisible();
+  await expect(register.getByRole('cell').first()).toHaveText('Restricted');
+
+  await reader.stepUp();
+  await reader.page.goto(reader.base + '/user-access/events');
+  await expect(reader.page.getByRole('heading', { name: 'Events', exact: true })).toBeVisible();
+  await expect(reader.page.getByRole('button', { name: 'New event' })).toHaveCount(0);
+  expect(
+    (
+      await reader.api('workspace-events', 'POST', { name: 'Auditor write', workflow: null })
+    ).status(),
+  ).toBe(403);
+  await admin.context.close();
+  await maker.context.close();
+  await reader.context.close();
+});
+
+test('tenant administrator saves workflow checkboxes and company administrator assigns the role', async ({
+  browser,
+}) => {
+  test.setTimeout(135_000);
+  const developer = await actor(browser, 'developer');
+  const administrator = await actor(browser, 'administrator');
+  const recipient = await actor(browser, 'executor');
+  const name = 'Event viewer ' + randomUUID().slice(0, 8);
+  const screen = '/user-access/accessibility';
+  const page = developer.page;
+  try {
+    await developer.stepUp();
+    await page.goto(developer.base + screen);
+    await page.getByRole('button', { name: 'New role', exact: true }).click();
+    await page.getByLabel('Role name', { exact: true }).fill(name);
+    await page
+      .getByLabel('Role code', { exact: true })
+      .fill(name.toLowerCase().replaceAll(' ', '-'));
+    await page.getByRole('checkbox', { name: 'Account View', exact: true }).check();
+    await page.getByRole('checkbox', { name: 'Events View', exact: true }).check();
+    await page.getByRole('button', { name: 'Save role', exact: true }).click();
+    await expect(page.getByText('Role saved. Select a user below to assign it.')).toBeVisible();
+    await page.getByRole('button', { name: 'Edit role', exact: true }).click();
+    await expect(page.getByRole('checkbox', { name: 'Account View', exact: true })).toBeChecked();
+    await page.getByRole('checkbox', { name: 'Account View', exact: true }).uncheck();
+    await page.getByRole('button', { name: 'Save role', exact: true }).click();
+    await expect(page.getByText('Role saved. Select a user below to assign it.')).toBeVisible();
+
+    await administrator.stepUp();
+    const assignPage = administrator.page;
+    await assignPage.goto(administrator.base + screen);
+    await expect(assignPage.getByRole('button', { name: 'New role', exact: true })).toHaveCount(0);
+    await assignPage.getByRole('combobox', { name: 'User', exact: true }).selectOption({
+      label: 'Demo executor · executor@workspace.example.invalid',
+    });
+    await assignPage.getByRole('checkbox', { name, exact: true }).check();
+    await assignPage.getByRole('button', { name: 'Assign role', exact: true }).click();
+    await expect(assignPage.getByText('Company role assigned.', { exact: true })).toBeVisible();
+    await recipient.page.goto(recipient.base + '/user-access/events');
+    await expect(
+      recipient.page.getByRole('heading', { name: 'Events', exact: true }),
+    ).toBeVisible();
+    expect((await recipient.api('workspace-events')).status()).toBe(200);
+    expect((await recipient.api('invitations')).status()).toBe(403);
+  } finally {
+    await developer.context.close();
+    await administrator.context.close();
+    await recipient.context.close();
+  }
+});
+
+test('Exception Inbox persists scoped work and verifies settlement against committed allocations', async ({
+  browser,
+}, info) => {
+  test.setTimeout(240_000);
+  const manager = await actor(browser, 'developer', true);
+  const maker = await actor(browser, 'preparer', true);
+  await maker.page.close();
+  const checker = await actor(browser, 'checker', true);
+  await checker.page.close();
+  const limited = await actor(browser, 'operator-a', true);
+  await limited.page.close();
+  try {
+    await Promise.all([manager.stepUp(), maker.stepUp(), checker.stepUp()]);
+    const { customer, supplier, bank } = await lookups(maker);
+    const saleResult = await postTicket(
+      maker,
+      checker,
+      sale(customer.id, supplier.id, jan('10'), '0010000998810', '1200', '1000'),
+    );
+    const inbox = 'operations/exceptions';
+    const timings: { action: string; milliseconds: number }[] = [];
+    async function timed<T>(action: string, run: () => Promise<T>) {
+      const start = performance.now();
+      const result = await run();
+      timings.push({ action, milliseconds: performance.now() - start });
+      return result;
+    }
+    const readPage = (query = 'view=all&pageSize=100') =>
+      timed('register ' + query, async () =>
+        value<ExceptionPage>(await manager.api(inbox + '?' + query)),
+      );
+    const readCase = (id: string) =>
+      timed('detail request', async () =>
+        value<ExceptionDetail>(await manager.api(inbox + '/' + id)),
+      );
+    const scan = async () =>
+      timed('source scan', async () =>
+        value<ExceptionScanResult>(await manager.api(inbox + '/scan', 'POST', {})),
+      );
+    async function completeScan() {
+      for (let attempt = 0; attempt < 15; attempt++) {
+        if (!(await scan()).more) return;
+      }
+      throw new Error('The bounded synthetic fixture was not scanned.');
+    }
+    const update = (actor: Actor, id: string, input: ExceptionAction) =>
+      timed('task ' + input.action, () => actor.api(inbox + '/' + id, 'PATCH', input));
+    const amountMatches = (row: ExceptionPage['items'][number], target: string) =>
+      row.amount !== null && parseFinancialDecimal(row.amount).eq(target);
+
+    const pending = await draftTicket(
+      maker,
+      sale(customer.id, supplier.id, jan('12'), '0010000998811', '80', '40'),
+    );
+    await value(
+      await maker.api(trade + '/documents/' + pending.id + '/submit', 'POST', {
+        operationId: randomUUID(),
+        expectedVersion: 1,
+      }),
+    );
+    await completeScan();
+    const approvals = await value<ExceptionPage>(await checker.api(inbox + '?category=approvals'));
+    expect(approvals.items.some((item) => item.sourceId === pending.id)).toBe(true);
+
+    await Promise.all([scan(), scan()]);
+    await completeScan();
+    const cases = await readPage();
+    const candidates = cases.items.filter((row) => amountMatches(row, '1200'));
+    expect(candidates).toHaveLength(1);
+    const found = candidates[0];
+    if (!found) throw new Error('No overdue customer balance exception was detected.');
+    expect(found.sourceCondition).toBe('active');
+    expect(found.currency).toBe('MYR');
+    expect(found.sourceDueDate).not.toBeNull();
+    const reportBefore = await ticketWitness(manager, saleResult.id);
+    const repeated = (await readPage()).items.filter((row) => amountMatches(row, '1200'));
+    expect(repeated.map((row) => row.id)).toEqual([found.id]);
+
+    const publicList = await value<ExceptionPage>(await limited.api(inbox + '?view=all'));
+    expect(publicList.items.some((item) => item.id === found.id)).toBe(false);
+    expect([403, 404]).toContain((await limited.api(inbox + '/' + found.id)).status());
+    const foreignCompany = '01937000-0000-7000-8001-000000000002';
+    const foreignScope = await value<ExceptionPage>(
+      await manager.api(inbox + '?view=all', 'GET', undefined, foreignCompany),
+    );
+    expect(foreignScope.items.some((item) => item.id === found.id)).toBe(false);
+    expect(
+      (await manager.api(inbox + '/' + found.id, 'GET', undefined, foreignCompany)).status(),
+    ).toBe(404);
+
+    const { page, base } = manager;
+    const requests: string[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.includes('/api/erp/operations/exceptions')) requests.push(url.pathname);
+    });
+    const navigationStart = performance.now();
+    await page.goto(base + '/exceptions', { waitUntil: 'domcontentloaded' });
+    const heading = page.getByRole('heading', { name: 'Exception Inbox', exact: true });
+    await expect(
+      heading.or(page.getByText('Opening Exception Inbox…', { exact: true })).first(),
+    ).toBeVisible();
+    timings.push({
+      action: 'browser cold route feedback',
+      milliseconds: performance.now() - navigationStart,
+    });
+    const register = page.getByRole('table', { name: 'Exception register' });
+    await expect(register).toBeVisible();
+    timings.push({
+      action: 'browser navigation to register',
+      milliseconds: performance.now() - navigationStart,
+    });
+    await page.screenshot({
+      path: info.outputPath('exception-register.png'),
+      animations: 'disabled',
+    });
+    await expect(page.getByRole('button', { name: 'Scan sources' })).toBeVisible();
+    const open = register.getByRole('button', { name: 'Open exception ' + found.reference });
+    const source = await value<TicketDetail>(
+      await manager.api(trade + '/documents/' + saleResult.id),
+    );
+    const sourceReference = source.document.documentNumber;
+    if (!sourceReference) throw new Error('Expected the posted synthetic receipt number');
+    expect(found.sourceReference).toBe(sourceReference);
+    await expect(
+      register
+        .getByRole('row')
+        .filter({
+          has: page.getByRole('button', { name: 'Open exception ' + found.reference }),
+        })
+        .getByRole('link', { name: sourceReference }),
+    ).toHaveAttribute('href', base + '/ticketing/' + saleResult.id);
+    const drawerStart = performance.now();
+    await open.click();
+    const drawer = page.getByRole('dialog');
+    await expect(drawer).toBeVisible();
+    timings.push({
+      action: 'browser detail drawer feedback',
+      milliseconds: performance.now() - drawerStart,
+    });
+    await expect(drawer.getByRole('heading', { name: found.title, exact: true })).toBeVisible();
+    timings.push({ action: 'browser open detail', milliseconds: performance.now() - drawerStart });
+    await expect(drawer.getByRole('link', { name: 'Open ' + sourceReference })).toHaveAttribute(
+      'href',
+      base + '/ticketing/' + saleResult.id,
+    );
+    await expect(drawer.getByText('Original amount', { exact: true })).toBeVisible();
+    await expect(drawer.getByText('Committed collections', { exact: true })).toBeVisible();
+    await expect(drawer.getByText('Outstanding amount', { exact: true })).toBeVisible();
+    await page.screenshot({
+      path: info.outputPath('exception-details.png'),
+      animations: 'disabled',
+    });
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+    await expect(open).toBeFocused();
+
+    await page
+      .getByRole('navigation', { name: 'Breadcrumb' })
+      .getByRole('link', { name: 'Accounting' })
+      .click();
+    await page.waitForURL(origin + base);
+    const inboxLink = page.getByRole('link', { name: 'Exception Inbox', exact: true });
+    await expect(inboxLink).toBeVisible();
+    const warmNavigationStart = performance.now();
+    await inboxLink.click();
+    await expect(register).toBeVisible();
+    timings.push({
+      action: 'browser warm navigation to register',
+      milliseconds: performance.now() - warmNavigationStart,
+    });
+    const warmDrawerStart = performance.now();
+    await open.click();
+    await expect(drawer).toBeVisible();
+    timings.push({
+      action: 'browser warm detail drawer feedback',
+      milliseconds: performance.now() - warmDrawerStart,
+    });
+    await expect(drawer.getByText('Outstanding amount', { exact: true })).toBeVisible();
+    timings.push({
+      action: 'browser warm detail evidence ready',
+      milliseconds: performance.now() - warmDrawerStart,
+    });
+    const browserResources = await page.evaluate(() =>
+      performance.getEntriesByType('resource').flatMap((entry) => {
+        if (!(entry instanceof PerformanceResourceTiming)) return [];
+        const route = new URL(entry.name).pathname;
+        if (!route.includes('/api/erp/') && !route.startsWith('/_next/static/')) return [];
+        return [
+          {
+            path: route,
+            duration: entry.duration,
+            transferSize: entry.transferSize,
+            responseStart: entry.responseStart,
+          },
+        ];
+      }),
+    );
+    await writeFile(
+      info.outputPath('exception-timings.json'),
+      JSON.stringify({ timings, requests, browserResources }),
+    );
+    await drawer.getByRole('button', { name: 'Close exception details' }).click();
+
+    let detail = await readCase(found.id);
+    const preparer = detail.assignees.find((assignee) =>
+      assignee.name.toLowerCase().includes('preparer'),
+    );
+    if (!preparer) throw new Error('Authorized synthetic assignee missing.');
+    const future = new Date(Date.now() + 86400000).toISOString();
+    await value(
+      await update(manager, detail.id, {
+        action: 'assign',
+        expectedVersion: detail.version,
+        assigneeId: preparer.id,
+        deadline: future,
+        note: 'Investigate the open customer amount.',
+      }),
+    );
+    expect([409, 412]).toContain(
+      (
+        await update(manager, detail.id, {
+          action: 'comment',
+          expectedVersion: detail.version,
+          note: 'A concurrent old version.',
+        })
+      ).status(),
+    );
+    detail = await readCase(detail.id);
+    expect(detail.assigneeId).toBe(preparer.id);
+    await value(
+      await update(maker, detail.id, { action: 'start', expectedVersion: detail.version }),
+    );
+    detail = await readCase(detail.id);
+    await value(
+      await update(maker, detail.id, {
+        action: 'comment',
+        expectedVersion: detail.version,
+        note: 'Customer contact recorded.',
+      }),
+    );
+    detail = await readCase(detail.id);
+    await value(
+      await update(maker, detail.id, {
+        action: 'snooze',
+        expectedVersion: detail.version,
+        note: 'Wait for a response.',
+        snoozedUntil: future,
+      }),
+    );
+    await page.reload();
+    expect((await readPage('view=snoozed')).items.some((row) => row.id === detail.id)).toBe(true);
+    detail = await readCase(detail.id);
+    expect(detail.activity.map((item) => item.note)).toContain('Customer contact recorded.');
+    expect(await ticketWitness(manager, saleResult.id)).toEqual(reportBefore);
+
+    const pageOne = await readPage('view=all&pageSize=1');
+    const pageTwo = await readPage('view=all&pageSize=1&page=2');
+    const exportInfo = await value<ExceptionExport>(await manager.api(inbox + '/export?view=all'));
+    expect(exportInfo.count).toBe(pageOne.total);
+    expect(pageOne.total).toBeGreaterThan(1);
+    expect(pageTwo.total).toBe(pageOne.total);
+    expect(pageTwo.items[0]?.id).not.toBe(pageOne.items[0]?.id);
+    const filtered = await readPage('view=all&search=' + encodeURIComponent(found.reference));
+    expect(filtered.items.map((row) => row.id)).toEqual([found.id]);
+
+    await postTicket(
+      maker,
+      checker,
+      voucher(customer.id, bank.id, jan('11'), saleResult.id, '700'),
+    );
+    const afterPartial = await ticketWitness(manager, saleResult.id);
+    await completeScan();
+    detail = await readCase(detail.id);
+    expect(detail.sourceCondition).toBe('active');
+    expect(amountMatches(detail, '500')).toBe(true);
+    expect(await ticketWitness(manager, saleResult.id)).toEqual(afterPartial);
+    await value(
+      await update(maker, detail.id, {
+        action: 'request_verification',
+        expectedVersion: detail.version,
+      }),
+    );
+    detail = await readCase(detail.id);
+    expect(detail.status).toBe('awaiting_verification');
+    const refused = await update(manager, detail.id, {
+      action: 'resolve',
+      expectedVersion: detail.version,
+    });
+    expect(refused.status()).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: 'EXCEPTION_SOURCE_ACTIVE' });
+
+    await page.goto(base + '/exceptions');
+    await open.click();
+    const action = drawer.getByRole('combobox', { name: 'Action', exact: true });
+    await action.selectOption({ label: 'Accept risk' }, { timeout: 12_000 });
+    await expect(action).toHaveValue('accept_risk');
+    const accept = drawer.getByRole('button', { name: 'Accept risk', exact: true });
+    await expect(accept).toBeDisabled();
+    const staleReason = 'Synthetic reason for accepting the previously reviewed MYR 500 balance';
+    await drawer.getByLabel('Reason', { exact: true }).fill(staleReason);
+    await drawer.getByRole('checkbox', { name: /reviewed the current source evidence/ }).check();
+    await expect(accept).toBeEnabled();
+
+    await postTicket(
+      maker,
+      checker,
+      voucher(customer.id, bank.id, jan('12'), saleResult.id, '500'),
+    );
+    const settled = await ticketWitness(manager, saleResult.id);
+    const changedRisk = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PATCH' &&
+        new URL(response.url()).pathname === '/api/erp/' + inbox + '/' + detail.id,
+    );
+    await accept.click();
+    const rejectedRisk = await changedRisk;
+    expect(rejectedRisk.status()).toBe(409);
+    expect(await rejectedRisk.json()).toMatchObject({ code: 'EXCEPTION_RISK_CHANGED' });
+    await expect(drawer.getByText('Source evidence changed', { exact: true })).toBeVisible();
+    await expect(drawer.getByText('Source verified cleared', { exact: true })).toBeVisible();
+    await expect(
+      drawer.getByRole('checkbox', { name: /reviewed the current source evidence/ }),
+    ).toHaveCount(0);
+    const refreshed = await readCase(detail.id);
+    expect(refreshed.disposition).not.toBe('accepted_risk');
+    expect(refreshed.activity.map((event) => event.note)).not.toContain(staleReason);
+    await drawer.getByRole('button', { name: 'Close exception details' }).click();
+    await completeScan();
+    detail = await readCase(detail.id);
+    expect(detail.sourceCondition).toBe('cleared');
+    if (detail.status !== 'resolved') {
+      if (detail.status !== 'awaiting_verification') {
+        await value(
+          await update(maker, detail.id, {
+            action: 'request_verification',
+            expectedVersion: detail.version,
+          }),
+        );
+        detail = await readCase(detail.id);
+      }
+      await value(
+        await update(manager, detail.id, { action: 'resolve', expectedVersion: detail.version }),
+      );
+    }
+    expect(await readCase(detail.id)).toMatchObject({
+      status: 'resolved',
+      sourceCondition: 'cleared',
+      disposition: 'verified',
+    });
+    const summary = await timed('exception summary request', async () =>
+      value<ExceptionSummary>(await manager.api(inbox + '/summary')),
+    );
+    const openCases = await readPage('view=all&openOnly=true');
+    expect(openCases.items.some((item) => item.id === detail.id)).toBe(false);
+    expect(openCases.total).toBe(summary.open);
+    const resolvedToday = await readPage('view=resolved&resolvedToday=true');
+    expect(resolvedToday.items.some((item) => item.id === detail.id)).toBe(true);
+    expect(resolvedToday.total).toBe(summary.resolvedToday);
+    expect(await ticketWitness(manager, saleResult.id)).toEqual(settled);
+    await page.goto(base);
+    await expect(page.getByRole('link', { name: /My open tasks/ })).toBeVisible();
+    await page.getByRole('link', { name: /My open tasks/ }).click();
+    await expect(page).toHaveURL(/\/exceptions\?.*view=my/);
+    await writeFile(
+      info.outputPath('exception-timings.json'),
+      JSON.stringify({ timings, requests, browserResources }),
+    );
+    await writeFile(
+      info.outputPath('exception-financial-witness.json'),
+      JSON.stringify({
+        caseId: found.id,
+        initial: '1200.0000',
+        afterPartial: '500.0000',
+        finalSource: 'cleared',
+        financialEffectsUnchangedByScansAndTaskActions: true,
+        staleWriteDenied: true,
+        foreignSourceHidden: true,
+        crossCompanyDetailDenied: true,
+        pendingApprovalFoundByReviewer: true,
+        postgres: {
+          initial: reportBefore,
+          afterCommittedCollection700: afterPartial,
+          afterCommittedCollection500: settled,
+        },
+        exportCount: exportInfo.count,
+      }),
+    );
+  } finally {
+    await Promise.all([
+      manager.context.close(),
+      maker.context.close(),
+      checker.context.close(),
+      limited.context.close(),
+    ]);
+  }
+});
+
+test('Exception Inbox removes revoked evidence and discards pending company exports', async ({
+  browser,
+}, info) => {
+  test.skip(process.env.ERP_TEST_EXCEPTIONS !== '1', 'Requires the isolated Inbox access fixture');
+  test.setTimeout(240_000);
+  const manager = await actor(browser, 'developer', true);
+  const maker = await actor(browser, 'preparer', true);
+  const checker = await actor(browser, 'checker', true);
+  const probe = await actor(browser, 'inbox-probe', true);
+  const inbox = 'operations/exceptions';
+  const { page, base } = probe;
+  const fixturePort = Number(process.env.ERP_DEMO_PORT ?? '3417') + 1;
+  async function control(path: string) {
+    const response = await probe.context.request.post(
+      'http://127.0.0.1:' + String(fixturePort) + '/exception-probe/' + path,
+      { headers: { 'x-local-fixture-key': process.env.ERP_BROWSER_CONTROL_KEY ?? '' } },
+    );
+    expect(response.status(), await response.text()).toBe(204);
+  }
+
+  try {
+    await Promise.all([manager.stepUp(), maker.stepUp(), checker.stepUp()]);
+    await Promise.all([maker.page.close(), checker.page.close()]);
+    const { customer, supplier } = await lookups(maker);
+    const posted = await postTicket(
+      maker,
+      checker,
+      sale(customer.id, supplier.id, jan('10'), '0010000976124', '872.2500', '700.0000'),
+    );
+    const scanResults: ExceptionScanResult[] = [];
+    do {
+      scanResults.push(
+        await value<ExceptionScanResult>(await manager.api(inbox + '/scan', 'POST', {})),
+      );
+    } while (scanResults.at(-1)?.more && scanResults.length < 15);
+    expect(scanResults.at(-1)?.more).toBe(false);
+
+    const cases = await value<ExceptionPage>(
+      await manager.api(inbox + '?view=all&category=receivables&pageSize=100'),
+    );
+    const row = cases.items.find((item) => item.sourceId === posted.id);
+    if (!row) throw new Error('Missing scoped outstanding case.');
+    const search = '?view=all&search=' + encodeURIComponent(row.reference);
+    const detailPath = inbox + '/' + row.id;
+    const visible = await value<ExceptionDetail>(await probe.api(detailPath));
+    expect(visible.sourceCondition).toBe('active');
+    const note = 'Synthetic case note for scoped evidence revocation';
+    await value(
+      await probe.api(detailPath, 'PATCH', { action: 'claim', expectedVersion: visible.version }),
+    );
+    const assigned = await value<ExceptionDetail>(await probe.api(detailPath));
+    await value(
+      await probe.api(detailPath, 'PATCH', {
+        action: 'comment',
+        expectedVersion: assigned.version,
+        note,
+      }),
+    );
+    const exportRecords = async () =>
+      value<ExceptionExport>(await probe.api(inbox + '/export' + search));
+    expect((await exportRecords()).count).toBe(1);
+    const beforeSummary = await value<ExceptionSummary>(await probe.api(inbox + '/summary'));
+
+    const dialog = page.getByRole('dialog');
+    const visibleCase = page.getByRole('button', { name: 'Open exception ' + row.reference });
+    async function openCase() {
+      await page.goto(base + '/exceptions');
+      await visibleCase.click();
+      await expect(dialog.getByText(visible.description, { exact: true })).toBeVisible();
+      await expect(dialog.getByText(note, { exact: true })).toBeVisible();
+      await expect(dialog.getByText('Outstanding amount', { exact: true })).toBeVisible();
+    }
+    async function expectHidden() {
+      await expect(page.getByText(visible.description, { exact: true })).toHaveCount(0, {
+        timeout: 30_000,
+      });
+      await expect(page.getByText(note, { exact: true })).toHaveCount(0);
+      await expect(page.getByText('Outstanding amount', { exact: true })).toHaveCount(0);
+      await expect(visibleCase).toHaveCount(0);
+    }
+    async function deny(kind: 'source' | 'inbox' | 'membership') {
+      await openCase();
+      await control(kind + '/revoke');
+      expect([403, 404]).toContain((await probe.api(detailPath)).status());
+      await expectHidden();
+    }
+
+    await deny('source');
+    expect((await exportRecords()).count).toBe(0);
+    const afterSource = await value<ExceptionSummary>(await probe.api(inbox + '/summary'));
+    expect(afterSource.open).toBeLessThan(beforeSummary.open);
+    expect((await value<ExceptionPage>(await probe.api(inbox + search))).total).toBe(0);
+    await page.screenshot({ path: info.outputPath('exception-source-revoked.png') });
+    await manager.page.goto(manager.base + '/exceptions');
+    const managerCase = manager.page.getByRole('button', {
+      name: 'Open exception ' + row.reference,
+    });
+    await expect(manager.page.getByRole('row').filter({ has: managerCase })).toContainText(
+      'Reassignment required',
+    );
+    await managerCase.click();
+    const managerDrawer = manager.page.getByRole('dialog');
+    await expect(managerDrawer.getByText('Reassignment required', { exact: true })).toBeVisible();
+    await managerDrawer.getByRole('button', { name: 'Close exception details' }).click();
+    await control('source/restore');
+
+    await deny('inbox');
+    expect((await probe.api(inbox + '/export' + search)).status()).toBe(403);
+    await control('inbox/restore');
+
+    await deny('membership');
+    expect([403, 404]).toContain((await probe.api(inbox + '/export' + search)).status());
+    await control('membership/restore');
+
+    await openCase();
+    await control('session/expire');
+    await expect(page).toHaveURL(/\/sign-in\?expired=1/, { timeout: 30_000 });
+    await expectHidden();
+
+    const company = '01937000-0000-7000-8001-000000000002';
+    const [root, tenant] = manager.base.split('/').slice(1);
+    if (!root || !tenant) throw new Error('Expected the authenticated workspace path');
+    const foreign = '/' + root + '/' + tenant + '/' + company;
+    let releaseExport!: () => void;
+    let observeResponse!: (status: number) => void;
+    const exportHeld = new Promise<void>((resolve) => {
+      releaseExport = resolve;
+    });
+    const oldResponse = new Promise<number>((resolve) => {
+      observeResponse = resolve;
+    });
+    const matchesExport = (url: URL) => url.pathname === '/api/erp/' + inbox + '/export';
+    const downloads: string[] = [];
+    manager.page.on('download', (download) => downloads.push(download.suggestedFilename()));
+    await manager.page.route(matchesExport, async (route) => {
+      const response = await route.fetch();
+      observeResponse(response.status());
+      await exportHeld;
+      await route.fulfill({ response }).catch(() => undefined);
+    });
+    try {
+      await manager.page.goto(manager.base + '/exceptions');
+      await manager.page.getByRole('button', { name: 'Export exceptions' }).click();
+      expect(await oldResponse).toBe(200);
+      await manager.page.getByLabel('Legal company').selectOption(foreign);
+      await expect(manager.page).toHaveURL(origin + foreign);
+      releaseExport();
+      await manager.page.unrouteAll({ behavior: 'wait' });
+      expect(downloads).toEqual([]);
+      await expect(manager.page.getByText(visible.description, { exact: true })).toHaveCount(0);
+      await expect(manager.page.getByText(note, { exact: true })).toHaveCount(0);
+      await expect(manager.page.getByRole('dialog')).toHaveCount(0);
+      expect((await manager.api(detailPath, 'GET', undefined, company)).status()).toBe(404);
+    } finally {
+      releaseExport();
+    }
+  } finally {
+    await Promise.all([
+      manager.context.close(),
+      maker.context.close(),
+      checker.context.close(),
+      probe.context.close(),
+    ]);
+  }
+});
+
+test('Dashboard opens ticket issuance and classified due lists on demand', async ({
+  browser,
+}, info) => {
+  test.setTimeout(120_000);
+  const [maker, checker] = await Promise.all([
+    actor(browser, 'preparer'),
+    actor(browser, 'checker'),
+  ]);
+  try {
+    await Promise.all([maker.stepUp(), checker.stepUp()]);
+    const { customer, supplier, data } = await lookups(maker);
+    const direct = data.customers.find((party) => party.kind === 'direct');
+    if (!direct) throw new Error('Fixture direct customer missing.');
+
+    const agentSale = sale(customer.id, supplier.id, jan('12'), '0010000987601', '500', '350');
+    const [agentLine] = agentSale.lines;
+    if (!agentLine) throw new Error('Fixture ticket line missing.');
+    await postTicket(maker, checker, {
+      ...agentSale,
+      businessDate: jan('11'),
+      issuedByStaff: 'Synthetic Ticketing Staff',
+      lines: [...agentSale.lines, { ...agentLine, carrier: 'BG', ticketNumber: '0010000987602' }],
+    });
+    await postTicket(maker, checker, {
+      ...sale(direct.id, supplier.id, jan('12'), '0010000987603', '200', '100'),
+      branchId: '01937000-0000-7000-8002-000000000002',
+      businessDate: jan('11'),
+    });
+    await draftTicket(maker, {
+      ...sale(customer.id, supplier.id, jan('12'), '0010000987604'),
+      businessDate: jan('11'),
+    });
+
+    const { page, base } = maker;
+    const dateQuery = new URLSearchParams({ asOf: jan('13'), from: jan('01'), to: jan('13') });
+    const summaryRequests: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes('/reports/ticket-issuance')) summaryRequests.push(request.url());
+    });
+    await page.goto(base + '/ticket-dashboard?' + dateQuery.toString());
+
+    const ticketButton = page.getByRole('button', { name: 'Ticket Summary', exact: true });
+    const dueButton = page.getByRole('button', { name: 'Due List', exact: true });
+    await expect(ticketButton).toBeVisible();
+    await expect(dueButton).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(summaryRequests).toEqual([]);
+
+    await ticketButton.click();
+    const summary = page.getByRole('dialog', { name: 'Ticket Summary' });
+    await summary.getByLabel('Issue date', { exact: true }).fill(jan('11'));
+    await summary.getByRole('button', { name: 'Show tickets' }).click();
+    await expect(summary.getByText('3 tickets issued', { exact: true })).toBeVisible();
+    const office = summary.getByLabel('Issuing branch');
+    await office.selectOption('01937000-0000-7000-8002-000000000002');
+    await expect(summary.getByText('1 tickets issued', { exact: true })).toBeVisible();
+    await office.selectOption('01937000-0000-7000-8002-000000000001');
+    await expect(summary.getByText('2 tickets issued', { exact: true })).toBeVisible();
+    await office.selectOption('');
+    await expect(summary.getByText('3 tickets issued', { exact: true })).toBeVisible();
+    const agents = summary.getByRole('table', { name: 'Tickets by B2B agent and airline' });
+    const staff = summary.getByRole('table', { name: 'Tickets by issuing staff and airline' });
+    await expect(agents.getByRole('columnheader', { name: 'BG', exact: true })).toBeVisible();
+    await expect(agents.getByRole('columnheader', { name: 'MH', exact: true })).toBeVisible();
+    await expect(
+      agents.getByRole('row', { name: new RegExp(customer.code) }).getByRole('cell'),
+    ).toHaveText(['1', '1', '2']);
+    await expect(
+      agents.getByRole('row', { name: /Direct customers/ }).getByRole('cell'),
+    ).toHaveText(['0', '1', '1']);
+    await expect(
+      staff.getByRole('row', { name: /Synthetic Ticketing Staff/ }).getByRole('cell'),
+    ).toHaveText(['1', '1', '2']);
+    await expect(
+      staff.getByRole('row', { name: /Staff not recorded/ }).getByRole('cell'),
+    ).toHaveText(['0', '1', '1']);
+    await summary.screenshot({ path: info.outputPath('dashboard-ticket-summary.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await summary.evaluate(
+        (element) => element.getBoundingClientRect().right <= window.innerWidth,
+      ),
+    ).toBeTruthy();
+    await page.keyboard.press('Escape');
+    await expect(summary).toHaveCount(0);
+    await expect(ticketButton).toBeFocused();
+
+    await dueButton.click();
+    const due = page.getByRole('dialog', { name: 'Due List' });
+    await expect(due.getByRole('region', { name: 'Receivables accounts' })).toBeVisible();
+    await expect(due.getByRole('region', { name: 'Payables accounts' })).toBeVisible();
+    await expect(due.getByText('MYR 1,200.00', { exact: true })).toBeVisible();
+    await expect(due.getByText('MYR 800.00', { exact: true })).toBeVisible();
+    await due.screenshot({ path: info.outputPath('dashboard-due-list-mobile.png') });
+    await due.getByRole('button', { name: 'Ticket counterparties' }).click();
+    await expect(due.getByRole('link', { name: /view all receivables/i })).toBeVisible();
+    await due.getByRole('button', { name: 'Due documents' }).click();
+    await expect(
+      due.getByText('Up to 50 open ticket items due on or before this date.'),
+    ).toBeVisible();
+    await due.getByRole('button', { name: 'Close' }).click();
+    await expect(due).toHaveCount(0);
+    await expect(dueButton).toBeFocused();
+  } finally {
+    await Promise.all([maker.context.close(), checker.context.close()]);
+  }
+});
+
+test('reports reconcile posted sales, receipts, cash and trial balance', async ({ browser }) => {
+  test.setTimeout(135_000);
+  const [maker, checker] = await Promise.all([
+    actor(browser, 'preparer'),
+    actor(browser, 'checker'),
+  ]);
+  try {
+    await Promise.all([maker.stepUp(), checker.stepUp()]);
+    const { customer, supplier, bank, data } = await lookups(maker);
+    const direct = data.customers.find((party) => party.kind === 'direct');
+    if (!direct) throw new Error('Fixture direct customer missing.');
+    await opening(maker, checker, bank.id);
+    const agent = await postTicket(
+      maker,
+      checker,
+      sale(customer.id, supplier.id, jan('03'), '0010000842021', '1000', '700'),
+    );
+    const posted = await postTicket(
+      maker,
+      checker,
+      sale(direct.id, supplier.id, jan('03'), '0010000842022', '200', '100'),
+    );
+    const receipt = await value<TicketDetail>(await maker.api(trade + '/documents/' + posted.id));
+    await postTicket(maker, checker, voucher(direct.id, bank.id, jan('04'), posted.id, '50'));
+
+    const { page, base } = maker;
+    page.setDefaultTimeout(18_000);
+    const dates = new URLSearchParams({ from: jan('01'), to: jan('04') });
+    await page.goto(
+      base +
+        '/general-statement?' +
+        new URLSearchParams({ ...Object.fromEntries(dates), accountId: bank.id }).toString(),
+    );
+    await expect(page.getByRole('heading', { name: 'General Statement' })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'General Ledger movements' })).toContainText(
+      '8,050.0000',
+    );
+
+    for (const [path, heading, expected] of [
+      ['balance-sheet', 'Balance Sheet', '9,200.0000'],
+      ['profit-loss', 'Profit & Loss Statement', '400.0000'],
+      ['cash-book', 'Cash Book', '8,050.0000'],
+      ['receipts-and-payments', 'Receipts and Payments', '8,050.0000'],
+    ] as const) {
+      await page.goto(base + '/' + path);
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+      await expect(page.locator('main').getByText(expected, { exact: true }).first()).toBeVisible();
+    }
+    await page.goto(base + '/trial-balance');
+    await page.getByRole('checkbox', { name: 'Group by subgroup' }).check();
+    await page.getByRole('button', { name: 'Apply filters' }).click();
+    await expect(page.getByRole('table', { name: 'Trial balance movements' })).toContainText(
+      'operating revenue',
+    );
+    await expect(page.getByRole('table', { name: 'Trial balance movements' })).toContainText(
+      '1,200.0000',
+    );
+
+    await page.goto(base + '/agent-statement?' + dates.toString());
+    await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(customer.id);
+    await page.getByRole('button', { name: 'Date View' }).click();
+    const agentGrid = page.getByRole('table', { name: 'Agent Statement transactions' });
+    await expect(agentGrid.getByRole('link')).toHaveAttribute(
+      'href',
+      base + '/ticketing/' + agent.id,
+    );
+    await expect(agentGrid.getByRole('row').last()).toContainText('1,000.0000');
+
+    await page.goto(base + '/source-statement?' + dates.toString());
+    await page.getByRole('combobox', { name: 'Supplier', exact: true }).selectOption(supplier.id);
+    await page.getByRole('button', { name: 'Date View' }).click();
+    await expect(page.getByRole('table', { name: 'Source Statement transactions' })).toContainText(
+      '800.0000',
+    );
+
+    await page.goto(base + '/cash-customer');
+    await page
+      .getByLabel('Receipt no.', { exact: true })
+      .fill(receipt.document.documentNumber ?? '');
+    await page.getByRole('button', { name: 'Due List', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Amounts due' })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Cash customer receipts' })).toContainText(
+      '150.0000',
+    );
+    await expect(page.getByRole('table', { name: 'Cash customer receipts' })).toContainText(
+      '50.0000',
+    );
+    await page.evaluate(() => {
+      window.print = () => {
+        document.body.dataset.reportPrinted = 'yes';
+      };
+    });
+    await page.getByRole('button', { name: 'Due List Print' }).click();
+    await expect(page.locator('body')).toHaveAttribute('data-report-printed', 'yes');
+
+    await page.goto(base + '/report-settings');
+    await expect(page.getByLabel('Ticket income', { exact: true })).toHaveValue(/4111/);
+    await expect(page.getByLabel('Ticket cost', { exact: true })).toHaveValue(/5111/);
+    await expect(page.getByRole('heading', { name: 'BDT exchange rate' })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  } finally {
+    await Promise.all([maker.context.close(), checker.context.close()]);
+  }
+});
+
+test('report settings enable BDT and save an effective-dated draft rate', async ({ browser }) => {
+  const { page, base, context, stepUp } = await actor(browser, 'preparer');
+  try {
+    await stepUp();
+    await page.goto(base + '/report-settings');
+    const enable = page.getByRole('button', { name: 'Enable BDT reporting' });
+    await expect(enable).toBeVisible({ timeout: 25_000 });
+    await page.getByLabel('Reason for enabling BDT').fill('Isolated reporting verification');
+    await enable.click();
+    await expect(page.getByText('BDT reporting currency enabled', { exact: true })).toBeVisible();
+    await page.getByLabel('BDT per MYR', { exact: true }).fill('31.875');
+    await page.getByRole('button', { name: 'Save draft rate', exact: true }).click();
+    await expect(page.getByRole('table', { name: 'BDT rate history' })).toContainText(
+      '31.8750000000',
+    );
+    await expect(page.getByRole('table', { name: 'BDT rate history' })).toContainText('draft');
+  } finally {
+    await context.close();
+  }
+});
+
+test('Receipt Voucher finds a posted receipt, allocates a collection and lists saved vouchers', async ({
+  browser,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  const maker = await actor(browser, 'preparer');
+  const checker = await actor(browser, 'checker');
+  try {
+    await Promise.all([maker.stepUp(), checker.stepUp()]);
+    const { customer, supplier, bank, cash } = await lookups(maker);
+    const original = sale(customer.id, supplier.id, jan('24'), '0010000088022', '250.0400', '200');
+    original.pnr = 'VRC200';
+    const posted = await postTicket(maker, checker, original);
+    const sold = await value<TicketDetail>(await maker.api(trade + '/documents/' + posted.id));
+    const { page } = maker;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const navigation = page.getByRole('navigation', { name: 'Accounting navigation' });
+    const link = navigation.getByRole('link', { name: 'Receipt Voucher', exact: true });
+    if (!(await link.isVisible())) await navigation.getByText('Ticketing', { exact: true }).click();
+    await link.click();
+    await expect(page.getByRole('heading', { name: 'Receipt Voucher', exact: true })).toBeVisible();
+    await page.getByLabel('Find a receipt').fill('VRC200');
+    await page.getByRole('button', { name: 'Find receipt', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Matching posted receipts' }).selectOption(posted.id);
+    const receiptNumber = sold.document.documentNumber;
+    if (!receiptNumber) throw new Error('Missing posted receipt number');
+    const matchedReceipt = page.getByLabel('Receipt number', { exact: true });
+    await expect(matchedReceipt).toContainText(receiptNumber);
+    await expect(page.getByLabel('PNR', { exact: true })).toHaveValue('VRC200');
+    const due = page.getByLabel('Posted balance', { exact: true });
+    const account = page.getByRole('combobox', { name: 'Receiving account 1', exact: true });
+    const amount = page.getByLabel('Payment amount 1', { exact: true });
+    const note = page.getByLabel('Note', { exact: true });
+    const save = page.getByRole('button', { name: 'Save draft', exact: true });
+    const allocation = page.getByLabel('Allocation amount 1', { exact: true });
+    const net = page.getByLabel('Net total', { exact: true });
+    const paid = page.getByLabel('Previously received', { exact: true });
+    await expect(net).toHaveValue(/^250\.040{0,2}$/);
+    await expect(paid).toHaveValue(/^0\.0{2,4}$/);
+    await expect(due).toHaveValue(/^250\.040{0,2}$/);
+    const paymentDate = page.getByLabel('Value date 1', { exact: true });
+    const paymentReference = page.getByLabel('Payment reference 1', { exact: true });
+    await account.selectOption(bank.id);
+    await expect(paymentDate).toBeVisible();
+    await expect(paymentReference).toBeVisible();
+    await expect(paymentReference).toHaveAttribute('aria-required', 'true');
+    await paymentReference.fill('SYN-BANK-COMPACT');
+    await account.selectOption(cash.id);
+    await expect(paymentDate).toBeHidden();
+    await expect(paymentReference).toBeHidden();
+    await amount.fill('125.02');
+    await expect(allocation).toBeHidden();
+    await page.evaluate(() => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+    for (const field of [
+      page.getByLabel('Find a receipt', { exact: true }),
+      matchedReceipt,
+      page.getByLabel('Accounting date', { exact: true }),
+      page.getByLabel('Billed customer', { exact: true }),
+      net,
+      paid,
+      due,
+      account,
+      amount,
+      note,
+      save,
+    ]) {
+      await expect(field).toBeInViewport({ ratio: 1 });
+    }
+    await page.screenshot({ path: testInfo.outputPath('receipt-voucher-desktop.png') });
+
+    await openReceiptVoucherOptions(page);
+    await expect(page.getByLabel('Open document 1')).toHaveValue(posted.id);
+    await expect(allocation).toHaveValue('125.0200');
+    await allocation.fill('125.01');
+    await save.click();
+    await expect(
+      page.getByText('Allocate the full received amount to open receipts.'),
+    ).toBeVisible();
+    await expect(amount).toHaveValue('125.02');
+    await allocation.fill('125.02');
+    await page.getByText('More options', { exact: true }).click();
+    await expect(allocation).toBeHidden();
+    await note.fill('Synthetic counter receipt');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(390);
+    await page.screenshot({
+      path: testInfo.outputPath('receipt-voucher-mobile.png'),
+      fullPage: true,
+    });
+    await save.click();
+    await expect(page.getByRole('heading', { name: 'Receipt voucher', exact: true })).toBeVisible();
+    const id = new URL(page.url()).pathname.split('/').at(-1);
+    if (!id) throw new Error('Missing saved receipt voucher ID');
+    const saved = await value<TicketDetail>(await maker.api(trade + '/documents/' + id));
+    expect(saved.document.status).toBe('draft');
+    expect(saved.draft).toMatchObject({
+      notes: 'Synthetic counter receipt',
+      payments: [{ method: 'cash', amount: '125.0200', accountId: cash.id }],
+      allocations: [{ amount: '125.0200', itemId: posted.id }],
+    });
+    await page.getByRole('link', { name: /Data List/ }).click();
+    await expect(page.getByRole('heading', { name: 'Receipt Voucher Register' })).toBeVisible();
+    await expect(
+      page
+        .locator('table')
+        .getByRole('link')
+        .filter({ hasText: 'Draft ' + id.slice(-6) }),
+    ).toBeVisible();
+    await expect(
+      page.locator('table').getByRole('link').filter({ hasText: 'TS-DEMO' }),
+    ).toHaveCount(0);
+    await page.getByRole('link', { name: 'New Voucher', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Receipt Voucher', exact: true })).toBeVisible();
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(maker.base + '/ticketing/' + id);
+    await finishUi(maker, checker);
+    const collected = await value<TicketDetail>(await maker.api(trade + '/documents/' + posted.id));
+    expect(collected.document.outstanding).toBe('125.0200');
+  } finally {
+    await Promise.all([maker.context.close(), checker.context.close()]);
+  }
+});
+
+test('Sabre imports preserve source evidence, reconcile manual sales and avoid duplicate balances', async ({
+  browser,
+}, testInfo) => {
+  const [maker, checker, reader] = await Promise.all([
+    actor(browser, 'preparer'),
+    actor(browser, 'checker'),
+    actor(browser, 'reader'),
+  ]);
+  await Promise.all([maker.stepUp(), checker.stepUp()]);
+  const { customer, supplier, bank, cash } = await lookups(maker);
+  await value(
+    await maker.api(trade + '/masters', 'POST', {
+      operationId: randomUUID(),
+      kind: 'source',
+      code: 'SBR-REVIEW',
+      name: 'Sabre reviewed source',
+    }),
+  );
+  await value(
+    await maker.api(trade + '/masters', 'POST', {
+      operationId: randomUUID(),
+      kind: 'route',
+      code: 'SBR-ROUTE',
+      name: 'Sabre reviewed route',
+      sector: 'KUL-BKI',
+    }),
+  );
+  const fetchIndex = await value<SabreIndex>(await maker.api(trade + '/sabre/search', 'POST', {}));
+  const connection = fetchIndex.capabilities.connection;
+  if (!connection) throw new Error('The synthetic Sabre connection did not load.');
+  const request = (reference: string) => ({
+    connectionId: connection.id,
+    pcc: connection.pcc,
+    kind: 'booking',
+    reference,
+  });
+  const retrieve = async (reference: string) =>
+    value<SabreObservation>(await maker.api(trade + '/sabre/retrieve', 'POST', request(reference)));
+  expect(
+    (
+      await maker.api(trade + '/sabre/retrieve', 'POST', { ...request('SBR123'), pcc: 'X9XX' })
+    ).status(),
+  ).toBe(403);
+  expect((await reader.api(trade + '/sabre/retrieve', 'POST', request('SBR123'))).status()).toBe(
+    403,
+  );
+  const asOf = jan('28');
+  const baseline = await reports(maker, asOf);
+  const missing = await retrieve('NOAMT1');
+  expect(missing.booking?.documents[0]?.total).toBeNull();
+  const mappedParty = await value<Outcome>(
+    await maker.api(trade + '/parties', 'POST', {
+      operationId: randomUUID(),
+      kind: 'direct',
+      code: 'MATCH1',
+      name: 'Synthetic DK Customer',
+      termsDays: 0,
+      creditLimit: null,
+    }),
+  );
+  const mapped = await retrieve('MAPDK1');
+  expect(await value(await maker.api(trade + '/sabre/' + mapped.id))).toMatchObject({
+    suggestedCustomerId: mappedParty.id,
+  });
+  expect((await retrieve('DENIED')).error).toBe('SABRE_ACCESS_DENIED');
+  expect((await retrieve('PART99')).error).toBe('SABRE_PARTIAL');
+  expect((await retrieve('EXPIR1')).error).toBeNull();
+  const unticketed = await retrieve('NOTKT1');
+  const unticketedDetail = await value<{ readyForDraft: boolean }>(
+    await maker.api(trade + '/sabre/' + unticketed.id),
+  );
+  expect(unticketedDetail.readyForDraft).toBe(false);
+
+  const { page } = maker;
+  await page.goto(maker.base + '/ticketing/new-sale');
+  await page.getByRole('link', { name: 'Import from Sabre' }).click();
+  await expect(page.getByRole('heading', { name: 'Sabre Imports', exact: true })).toBeVisible();
+  await page.getByLabel('PNR or order reference').fill('SBR123');
+  await page.getByRole('button', { name: 'Fetch booking' }).click();
+  await expect(page.getByRole('heading', { name: 'Review SBR123' })).toBeVisible();
+  const observed = page.getByLabel('Observed Sabre documents').getByRole('table');
+  await expect(observed.getByRole('row').filter({ hasText: 'Synthetic One' })).toHaveCount(1);
+  await expect(observed.getByRole('row').filter({ hasText: 'Synthetic Two' })).toHaveCount(2);
+  await expect(observed.getByText('EMD', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('sabre-preview.png'), fullPage: true });
+  const stage = (
+    await value<SabreIndex>(
+      await maker.api(trade + '/sabre/search', 'POST', { reference: 'SBR123' }),
+    )
+  ).items[0];
+  if (!stage) throw new Error('The Sabre preview was not persisted.');
+  expect((await reader.api(trade + '/sabre/' + stage.id + '/diagnostic')).status()).toBe(403);
+  expect((await reader.api(trade + '/sabre/' + stage.id)).status()).toBe(404);
+  await page.getByRole('link', { name: 'Review in New Receipt' }).click();
+  await expect(page.getByLabel('Ticket number 1')).toHaveValue('0090000019011');
+  await expect(page.getByLabel('Ticket number 2')).toHaveValue('0090000019012');
+  await expect(page.getByLabel('Billed customer')).toHaveValue('');
+  await expect(page.getByLabel('Supplier cost 1')).toHaveValue('');
+  await page.screenshot({ path: testInfo.outputPath('sabre-mapping-review.png'), fullPage: true });
+
+  await page.getByLabel('Billed customer').selectOption(customer.id);
+  await openSaleAccountingDetails(page);
+  await page.getByLabel('Supplier', { exact: true }).selectOption(supplier.id);
+  await page
+    .getByLabel('Source', { exact: true })
+    .selectOption({ label: 'SBR-REVIEW · Sabre reviewed source' });
+  await page
+    .getByLabel('Route', { exact: true })
+    .selectOption({ label: 'SBR-ROUTE · Sabre reviewed route' });
+  await page.getByLabel('Accounting date', { exact: true }).fill(jan('24'));
+  await page.getByLabel('Business date').fill(jan('24'));
+  await page.getByLabel('Travel date').fill(jan('28'));
+  await page.getByLabel('Backdate reason').fill(backdateReason);
+  await page.getByLabel('Settlement reference').fill('SYN-SABRE-SALE');
+  for (const row of [1, 2]) {
+    await openTicketAccountingDetails(page, row);
+    await page.getByLabel('Supplier tax ' + String(row), { exact: true }).fill('0');
+    await page.getByLabel('Supplier cost ' + String(row), { exact: true }).fill('500');
+    await page.getByLabel('Selling amount ' + String(row), { exact: true }).fill('600');
+  }
+  await page.screenshot({ path: testInfo.outputPath('sabre-new-receipt.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Ticket sale', exact: true })).toBeVisible();
+  const saleId = new URL(page.url()).pathname.split('/').at(-1);
+  if (!saleId) throw new Error('The imported draft did not open.');
+  const draft = ticketSaleDraftSchema.parse(
+    (await value<TicketDetail>(await maker.api(trade + '/documents/' + saleId))).draft,
+  );
+  expect(draft.lines.map((row) => row.sell)).toEqual(['600.0000', '600.0000']);
+  const duplicateReplies = await Promise.all(
+    [randomUUID(), randomUUID()].map((operationId) =>
+      maker.api(trade + '/sabre/' + stage.id + '/draft', 'POST', { operationId, draft }),
+    ),
+  );
+  for (const reply of duplicateReplies)
+    expect(await value<Outcome>(reply)).toMatchObject({ id: saleId });
+  const competingManual = await maker.api(trade + '/documents', 'POST', {
+    operationId: randomUUID(),
+    draft,
+  });
+  expect(competingManual.status()).toBe(409);
+
+  const manualDraft = sale(customer.id, supplier.id, jan('24'), '0090000019001', '100', '80');
+  const manual = await draftTicket(maker, {
+    ...manualDraft,
+    pnr: 'MANUAL',
+    lines: manualDraft.lines.map((row) => ({ ...row, issuer: '009' })),
+  });
+  const manualImport = await retrieve('MANUAL');
+  await page.goto(maker.base + '/ticketing/sabre');
+  await page
+    .getByRole('row')
+    .filter({ hasText: 'MANUAL' })
+    .getByRole('button', { name: 'Review', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Link Existing Sale' }).click();
+  await expect(page.getByRole('link', { name: 'Open linked sale' })).toHaveAttribute(
+    'href',
+    maker.base + '/ticketing/' + manual.id,
+  );
+  expect(
+    (await value<SabreObservation>(await maker.api(trade + '/sabre/' + manualImport.id)))
+      .linkedSaleId,
+  ).toBe(manual.id);
+  await page.screenshot({ path: testInfo.outputPath('sabre-existing-sale.png'), fullPage: true });
+  const adjustment = await retrieve('ADJUST');
+  const adjustmentView = await value<{
+    readyForDraft: boolean;
+    review: string[];
+    linkedSaleId: string;
+  }>(await maker.api(trade + '/sabre/' + adjustment.id));
+  expect(adjustmentView).toMatchObject({ readyForDraft: false, linkedSaleId: manual.id });
+  expect(adjustmentView.review).toContain('ADJUSTMENT_REVIEW_REQUIRED');
+  expect(await reports(maker, asOf)).toMatchObject({
+    cashBankBalance: baseline.cashBankBalance,
+    customerReceivables: baseline.customerReceivables,
+    outstandingPayables: baseline.outstandingPayables,
+    sales: baseline.sales,
+  });
+
+  await page
+    .getByRole('navigation', { name: 'Accounting navigation' })
+    .getByRole('link', { name: 'Developer Hub', exact: true })
+    .click();
+  await expect(page.getByRole('row').filter({ hasText: 'PART99' })).toContainText(
+    'Sabre returned an incomplete response.',
+  );
+  await page
+    .getByRole('row')
+    .filter({ hasText: 'SBR123' })
+    .getByRole('button', { name: 'View response' })
+    .click();
+  const raw = page.getByLabel('Redacted Sabre JSON');
+  await expect(raw).toContainText('"flightTickets"');
+  await expect(raw).toContainText('[redacted]');
+  await expect(raw).not.toContainText(/EXCLUDE_|excluded-contact|synthetic-sabre-token/);
+  await page.screenshot({ path: testInfo.outputPath('sabre-developer-hub.png'), fullPage: true });
+
+  const postingVersion = await approveTicket(maker, checker, saleId);
+  await value(
+    await maker.api(trade + '/documents/' + saleId + '/post', 'POST', {
+      operationId: randomUUID(),
+      expectedVersion: postingVersion,
+    }),
+  );
+  const collection = voucher(customer.id, bank.id, jan('25'), saleId, '700');
+  await postTicket(maker, checker, {
+    ...collection,
+    payments: [
+      { method: 'cash', accountId: cash.id, valueDate: jan('25'), currency: 'MYR', amount: '400' },
+      {
+        method: 'bank',
+        accountId: bank.id,
+        valueDate: jan('25'),
+        currency: 'MYR',
+        amount: '300',
+        reference: 'SYN-SABRE-COLLECTION',
+      },
+    ],
+  });
+  const refresh = await retrieve('SBR123');
+  expect(refresh.linkedSaleId).toBe(saleId);
+  const settled = await value<TicketDetail>(await maker.api(trade + '/documents/' + saleId));
+  expect(settled.saleItem?.remaining).toBe('500.0000');
+  expect(settled.draft).toEqual(draft);
+  await Promise.all([maker.context.close(), checker.context.close(), reader.context.close()]);
+});
+
+test('Refund drafts use posted receipt tickets and keep supplier and customer amounts separate', async ({
+  browser,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  const [maker, checker, reader] = await Promise.all([
+    actor(browser, 'preparer'),
+    actor(browser, 'checker'),
+    actor(browser, 'reader'),
+  ]);
+  try {
+    await Promise.all([maker.stepUp(), checker.stepUp()]);
+    const { customer, supplier, bank, cash } = await lookups(maker);
+    const ticketSuffix = randomUUID().replace(/\D/g, '').slice(0, 9).padStart(9, '0');
+    const firstTicket = '0011' + ticketSuffix;
+    const original = sale(customer.id, supplier.id, jan('15'), firstTicket, '120', '80.1200');
+    original.pnr = 'REF001';
+    const firstLine = original.lines[0];
+    if (!firstLine) throw new Error('Missing first ticket in sale fixture');
+    original.lines.push({
+      ...firstLine,
+      ticketNumber: '0012' + ticketSuffix,
+      passenger: 'Second Synthetic Passenger',
+    });
+    const posted = await postTicket(maker, checker, original);
+    const pendingSale = await draftTicket(maker, { ...original, pnr: 'REF002' });
+    const base = trade + '/refunds';
+    const secondCompany = '01937000-0000-7000-8001-000000000002';
+    expect((await reader.api(base + '/search', 'POST', {})).status()).toBe(403);
+    expect((await maker.api(base + '/sources/' + pendingSale.id)).status()).toBe(404);
+    expect(
+      (await maker.api(base + '/sources/' + posted.id, 'GET', undefined, secondCompany)).status(),
+    ).toBe(404);
+    const before = await reports(maker, jan('31'));
+    const { page } = maker;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const nav = page.getByRole('navigation', { name: 'Accounting navigation' });
+    const refundLink = nav.getByRole('link', { name: 'Refund', exact: true });
+    if (!(await refundLink.isVisible())) await nav.getByText('Ticketing', { exact: true }).click();
+    await refundLink.click();
+    await page.getByRole('link', { name: 'New Refund', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'New Refund', exact: true })).toBeVisible();
+    await page.getByLabel('Receipt lookup').fill('REF001');
+    await page.getByRole('button', { name: 'Find receipt' }).click();
+    await page.getByLabel('Posted receipt').selectOption(posted.id);
+    await expect(page.getByLabel('PNR', { exact: true })).toHaveValue('REF001');
+    await expect(page.getByLabel('Billing type')).toHaveValue('Agent');
+    await page.getByRole('checkbox', { name: 'Refund ticket ' + firstTicket, exact: true }).check();
+    await expect(page.getByLabel('Tickets selected')).toHaveValue('1 / 2');
+    await page.getByLabel('Entry Date', { exact: true }).fill(jan('20'));
+    await page.getByLabel('RA Number').fill('SYN-RA-01');
+    await page
+      .getByRole('combobox', { name: 'Action', exact: true })
+      .selectOption('applied', { timeout: 10000 });
+    await page.getByLabel('Supplier refund date', { exact: true }).fill(jan('21'));
+    await page.getByLabel('Customer refund date', { exact: true }).fill(jan('22'));
+    await page.getByLabel('Supplier refund amount').fill('73.1234');
+    await page.getByLabel('Customer refund amount').fill('100.0025');
+    await page
+      .getByRole('combobox', { name: 'Receive From Account', exact: true })
+      .selectOption(bank.id, { timeout: 10000 });
+    await page
+      .getByRole('combobox', { name: 'Credit Account', exact: true })
+      .selectOption(cash.id, { timeout: 10000 });
+    await page.getByLabel('Supplier refund note').fill('Synthetic supplier reference');
+    await page.getByLabel('Customer refund note').fill('Synthetic customer reference');
+    await page.evaluate(() => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+    for (const field of [
+      page.getByLabel('Receipt lookup', { exact: true }),
+      page.getByLabel('Posted receipt', { exact: true }),
+      page.getByLabel('RA Number', { exact: true }),
+      page.getByRole('checkbox', { name: 'Refund ticket ' + firstTicket, exact: true }),
+      page.getByLabel('Supplier refund amount', { exact: true }),
+      page.getByLabel('Customer refund amount', { exact: true }),
+      page.getByRole('button', { name: 'Save Draft', exact: true }),
+    ]) {
+      await expect(field).toBeInViewport({ ratio: 1 });
+    }
+    await page.screenshot({ path: testInfo.outputPath('refund-entry-desktop.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(390);
+    await page.screenshot({ path: testInfo.outputPath('refund-entry-mobile.png'), fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByLabel('Supplier refund amount').fill('73.12345');
+    await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
+    await expect(page.getByText(/Amounts accept up to four decimal places/)).toBeVisible();
+    await expect(page.getByLabel('Customer refund amount')).toHaveValue('100.0025');
+    await expect(page.getByLabel('RA Number')).toHaveValue('SYN-RA-01');
+    await page.getByLabel('Supplier refund amount').fill('73.1234');
+    await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Refund', exact: true })).toBeVisible();
+    const id = new URL(page.url()).pathname.split('/').at(-1)?.slice('refund-'.length);
+    if (!id) throw new Error('Missing saved refund ID');
+    const endpoint = base + '/' + id;
+    const saved = await value<TicketRefundRecord>(await maker.api(endpoint));
+    expect(saved).toMatchObject({
+      status: 'draft',
+      version: 1,
+      draft: {
+        saleId: posted.id,
+        tickets: [1],
+        raNumber: 'SYN-RA-01',
+        supplier: { amount: '73.1234', accountId: bank.id },
+        customer: { amount: '100.0025', accountId: cash.id },
+      },
+    });
+    expect((await maker.api(endpoint, 'GET', undefined, secondCompany)).status()).toBe(404);
+    expect(
+      (await maker.api(base, 'POST', { operationId: randomUUID(), draft: saved.draft })).status(),
+    ).toBe(409);
+    const invalidTicket = { ...saved.draft, tickets: [3] };
+    expect(
+      (await maker.api(base, 'POST', { operationId: randomUUID(), draft: invalidTicket })).status(),
+    ).toBe(422);
+    const options = await value<TicketRefundOptions>(await maker.api(base + '/options'));
+    const otherAccount = options.receiveAccounts.find(
+      (account) => !options.paymentAccounts.some((payment) => payment.id === account.id),
+    );
+    if (!otherAccount) throw new Error('Missing a synthetic non-cash account');
+    const invalidPlan = { date: jan('20'), amount: '1.0000', accountId: otherAccount.id };
+    expect(
+      (
+        await maker.api(base, 'POST', {
+          operationId: randomUUID(),
+          draft: {
+            ...saved.draft,
+            tickets: [2],
+            supplier: invalidPlan,
+            customer: invalidPlan,
+          },
+        })
+      ).status(),
+    ).toBe(422);
+    const revision = {
+      operationId: randomUUID(),
+      expectedVersion: 1,
+      draft: { ...saved.draft, raNumber: 'SYN-RA-02' },
+    };
+    for (const response of await Promise.all([
+      maker.api(endpoint, 'PATCH', revision),
+      maker.api(endpoint, 'PATCH', revision),
+    ]))
+      expect(await value<Outcome>(response)).toMatchObject({ id });
+    expect(
+      (await maker.api(endpoint, 'PATCH', { ...revision, operationId: randomUUID() })).status(),
+    ).toBe(409);
+    expect(
+      await value<Outcome>(await maker.api(base + '/operations/' + revision.operationId)),
+    ).toMatchObject({ id, outcome: 'committed' });
+    await page.getByRole('link', { name: 'Data List', exact: true }).click();
+    await expect(page.getByRole('row').filter({ hasText: saved.reference })).toContainText(
+      '73.1234',
+    );
+    await page.getByLabel('Find refund').fill('SYN-RA-02');
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    const listed = await value<TicketRefundPage>(
+      await maker.api(base + '/search', 'POST', { search: 'SYN-RA-02' }),
+    );
+    expect(listed.items.map((item) => item.id)).toEqual([id]);
+    await page.getByRole('link', { name: saved.reference }).click();
+    await expect(page.getByLabel('RA Number')).toHaveValue('SYN-RA-02');
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await page.getByRole('button', { name: 'Discard Draft', exact: true }).click();
+    await expect(page.getByLabel('RA Number')).toHaveValue('SYN-RA-02');
+    expect((await value<TicketRefundRecord>(await maker.api(endpoint))).status).toBe('draft');
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'Discard Draft', exact: true }).click();
+    await expect(page.getByText('Discarded', { exact: true })).toBeVisible();
+    expect(
+      (await maker.api(base, 'POST', { operationId: randomUUID(), draft: saved.draft })).status(),
+    ).toBe(201);
+    const after = await reports(maker, jan('31'));
+    for (const key of [
+      'sales',
+      'collections',
+      'customerReceivables',
+      'outstandingPayables',
+      'cashBankBalance',
+    ] as const)
+      expect(after[key]).toEqual(before[key]);
+  } finally {
+    await Promise.all([maker.context.close(), checker.context.close(), reader.context.close()]);
+  }
+});
+
+test('Refund Compare matches current refund tickets and flags combined or missing amounts', async ({
+  browser,
+}) => {
+  const [maker, checker, reader] = await Promise.all([
+    actor(browser, 'preparer'),
+    actor(browser, 'checker'),
+    actor(browser, 'reader'),
+  ]);
+  try {
+    await Promise.all([maker.stepUp(), checker.stepUp()]);
+    const { customer, supplier, bank } = await lookups(maker);
+    const ticket = (line: number) => '815000003941' + String(line);
+    const original = sale(customer.id, supplier.id, jan('15'), ticket(1), '120', '80');
+    original.pnr = 'RFC001';
+    const firstLine = original.lines[0];
+    if (!firstLine) throw new Error('Missing first ticket in comparison fixture');
+    original.lines = Array.from({ length: 8 }, (_, index) => ({
+      ...firstLine,
+      issuer: '815',
+      ticketNumber: ticket(index + 1),
+    }));
+    const posted = await postTicket(maker, checker, original);
+    const date = jan('21');
+    const refundPath = trade + '/refunds';
+    const pending = (
+      tickets: number[],
+      supplierAmount?: string,
+      entryDate = date,
+    ): TicketRefundDraft => ({
+      saleId: posted.id,
+      entryDate,
+      tickets,
+      action: 'applied',
+      supplier: { date, ...(supplierAmount && { amount: supplierAmount, accountId: bank.id }) },
+      customer: { date, amount: '105.0000', accountId: bank.id },
+    });
+    const saveRefund = async (draft: TicketRefundDraft) =>
+      value<Outcome>(await maker.api(refundPath, 'POST', { draft, operationId: randomUUID() }));
+    const first = await saveRefund(pending([1], '73.1234', jan('20')));
+    await value(
+      await maker.api(refundPath + '/' + first.id, 'PATCH', {
+        operationId: randomUUID(),
+        expectedVersion: 1,
+        draft: pending([1], '73.1235'),
+      }),
+    );
+    await saveRefund(pending([2], '50'));
+    await saveRefund(pending([3]));
+    await saveRefund(pending([4, 5], '90'));
+    const discarded = await saveRefund(pending([6], '95'));
+    await value(
+      await maker.api(refundPath + '/' + discarded.id + '/discard', 'POST', {
+        operationId: randomUUID(),
+        expectedVersion: 1,
+      }),
+    );
+    await saveRefund(pending([7], '10'));
+
+    const compare = refundPath + '/compare?from=' + date + '&to=' + date;
+    const database = await value<TicketRefundCompareDatabase>(await maker.api(compare));
+    expect(database.rows.map((row) => [row.ticketNumber, row.cost, row.amountIssue])).toEqual([
+      [ticket(1), '73.1235', null],
+      [ticket(2), '50.0000', null],
+      [ticket(3), null, 'missing'],
+      [ticket(4), null, 'combined'],
+      [ticket(5), null, 'combined'],
+      [ticket(7), '10.0000', null],
+    ]);
+    expect(database.rows[0]?.refundId).toBe(first.id);
+    const priorDate = jan('20');
+    expect(
+      (
+        await value<TicketRefundCompareDatabase>(
+          await maker.api(refundPath + '/compare?from=' + priorDate + '&to=' + priorDate),
+        )
+      ).rows,
+    ).toEqual([]);
+    expect((await reader.api(compare)).status()).toBe(403);
+    const otherCompany = '01937000-0000-7000-8001-000000000002';
+    expect(
+      (
+        await value<TicketRefundCompareDatabase>(
+          await maker.api(compare, 'GET', undefined, otherCompany),
+        )
+      ).rows,
+    ).toEqual([]);
+
+    const { page } = maker;
+    const nav = page.getByRole('navigation', { name: 'Accounting navigation' });
+    const link = nav.getByRole('link', { name: 'Refund Compare', exact: true });
+    if (!(await link.isVisible())) await nav.getByText('Ticketing', { exact: true }).click();
+    await link.click();
+    await expect(
+      page.getByRole('heading', { name: 'Refund Ticket Compare', exact: true }),
+    ).toBeVisible();
+    await page.getByLabel('Refund entry date from').fill(date);
+    await page.getByLabel('Refund entry date to').fill(date);
+    await page.getByRole('button', { name: 'Load refund tickets' }).click();
+    await expect(page.getByText('6 refund tickets loaded')).toBeVisible();
+    const statements = [
+      'Ticket Number,Supplier Refund Amount',
+      ticket(1) + ',73.1235',
+      ticket(2) + ',49.8888',
+      ticket(3) + ',0',
+      ticket(4) + ',45',
+      ticket(5) + ',45',
+      ticket(8) + ',20',
+      ticket(9) + ',15',
+      ticket(9) + ',15',
+    ];
+    await page.getByLabel('Source file').setInputFiles({
+      name: 'refund-statement.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(statements.join('\n')),
+    });
+    await page.getByRole('button', { name: 'Import source' }).click();
+    await expect(page.getByText('8 source rows loaded')).toBeVisible();
+    await page.getByRole('button', { name: 'Compare tickets', exact: true }).click();
+    const filters = page.getByRole('group', { name: 'Filter comparison results' });
+    for (const label of [
+      'Matched 1',
+      'Cost difference 1',
+      'DB only 1',
+      'Source only 1',
+      'Duplicate 1',
+      'Amount needs review 3',
+    ])
+      await expect(filters.getByRole('button', { name: label, exact: true })).toBeVisible();
+    await expect(page.getByText('-0.1112 source − DB', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'DB to Source', exact: true }).click();
+    const dbTable = page.getByRole('table', { name: 'Database tickets' });
+    await expect(dbTable.getByText(ticket(7), { exact: true })).toBeVisible();
+    await expect(dbTable.getByText(ticket(1), { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Source to DB', exact: true }).click();
+    await expect(dbTable.getByText('Missing from DB', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Reset highlights', exact: true }).click();
+    await expect(dbTable.getByText(ticket(1), { exact: true })).toBeVisible();
+    await expect(dbTable.getByRole('link').first()).toHaveAttribute(
+      'href',
+      maker.base + '/ticketing/refund-' + first.id,
+    );
+    await page
+      .getByRole('textbox', { name: 'Comparison notes' })
+      .fill('Check combined supplier amount.');
+    await page.evaluate(() => {
+      window.print = () => {
+        document.body.dataset.printRequested = 'true';
+      };
+    });
+    await page.getByRole('button', { name: 'Print current view', exact: true }).click();
+    await expect(page.locator('body')).toHaveAttribute('data-print-requested', 'true');
+    await page.emulateMedia({ media: 'print' });
+    const printNotes = page.locator('.refund-compare-print-notes');
+    await expect(printNotes).toHaveText('Check combined supplier amount.');
+    await expect(printNotes).toBeVisible();
+    await expect(page.getByText(/Refund entry dates/)).toBeVisible();
+    await page.emulateMedia({ media: 'screen' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+  } finally {
+    await Promise.all([maker.context.close(), checker.context.close(), reader.context.close()]);
+  }
+});
+
+test('IUR folder delivers once, classifies parties and saves a reviewed receipt', async ({
+  browser,
+}) => {
+  test.skip(process.env.ERP_TEST_SABRE_IUR !== '1', 'Requires the local IUR folder fixture');
+  const maker = await actor(browser, 'preparer');
+  try {
+    await maker.page.goto(maker.base + '/ticketing');
+    const panel = maker.page.getByRole('row').filter({ hasText: 'IUR001' });
+    await expect(panel).toHaveCount(1);
+    await expect(panel).toContainText('Cash customer');
+    await expect(maker.page.getByRole('row').filter({ hasText: 'IUR002' })).toContainText('Agent');
+    await expect(maker.page.getByRole('row').filter({ hasText: 'IUR003' })).toContainText(
+      'Needs review',
+    );
+    await expect(maker.page.getByRole('row').filter({ hasText: 'IUR006' })).toContainText(
+      'Needs review',
+    );
+    const list = await value<IurPage>(await maker.api(trade + '/iur'));
+    expect(list.items.length).toBe(6);
+    const row = list.items.find((item) => item.record.reference === 'IUR001');
+    if (!row?.customer) throw new Error('Missing synthetic customer');
+    await panel.getByRole('link', { name: 'Review IUR' }).click();
+    await maker.page.getByRole('checkbox', { name: /original ticket sale/ }).check();
+    await expect(maker.page.getByLabel('Billed customer').locator('option:checked')).toContainText(
+      'DEMO-DIRECT',
+    );
+    await expect(maker.page.getByLabel('Ticket number 1', { exact: true })).toHaveValue(
+      '0000012345',
+    );
+    const transaction = trade + '/iur/' + row.id + '/draft';
+    const { supplier } = await lookups(maker);
+    const today = await maker.page.getByLabel('Accounting date', { exact: true }).inputValue();
+    const draft = sale(row.customer.id, supplier.id, today, '0010000012345');
+    draft.pnr = 'IUR001';
+    const firstLine = draft.lines[0];
+    if (!firstLine) throw new Error('Missing issued ticket line in IUR fixture');
+    firstLine.passenger = 'EXAMPLE/PASSENGER';
+    const command = { operationId: randomUUID(), originalIssueConfirmed: true, draft };
+    const emd = list.items.find((item) => item.record.transaction === 'A');
+    const exchange = list.items.find((item) => item.record.warnings.includes('exchange'));
+    expect(emd).toBeDefined();
+    expect(exchange).toBeDefined();
+    if (!emd || !exchange) throw new Error('Missing held EMD or exchange fixture');
+    for (const held of [emd, exchange])
+      expect(
+        (await maker.api(trade + '/iur/' + held.id + '/draft', 'POST', command)).status(),
+      ).toBe(422);
+    const other = await value<IurPage>(
+      await maker.api(trade + '/iur', 'GET', undefined, '01937000-0000-7000-8001-000000000002'),
+    );
+    expect(other.enabled).toBe(false);
+    expect(
+      (
+        await maker.api(
+          trade + '/iur/' + row.id,
+          'GET',
+          undefined,
+          '01937000-0000-7000-8001-000000000002',
+        )
+      ).status(),
+    ).toBe(403);
+    await maker.stepUp();
+    const otherCustomer = list.items.find((item) => item.customer?.kind === 'agent')?.customer;
+    expect(otherCustomer).toBeTruthy();
+    if (!otherCustomer) throw new Error('Missing agent in IUR fixture');
+    const wrongBillTo = { ...command, draft: { ...draft, customerId: otherCustomer.id } };
+    expect((await maker.api(transaction, 'POST', wrongBillTo)).status()).toBe(422);
+    const saved = await Promise.all([
+      maker.api(transaction, 'POST', command),
+      maker.api(transaction, 'POST', command),
+    ]);
+    const first = await value<Outcome>(saved[0]);
+    expect((await value<Outcome>(saved[1])).id).toBe(first.id);
+    const duplicate = { operationId: randomUUID(), draft };
+    expect((await maker.api(trade + '/documents', 'POST', duplicate)).status()).toBe(409);
+    await maker.page.goto(maker.base + '/ticketing');
+    await expect(panel.getByRole('link', { name: 'Open receipt' })).toBeVisible();
+    await panel.getByRole('link', { name: 'Open receipt' }).click();
+    await expect(maker.page.getByText('IUR001', { exact: true }).first()).toBeVisible();
+    await maker.page.goto(maker.base + '/ticketing');
+    await maker.page
+      .getByRole('row')
+      .filter({ hasText: 'IUR002' })
+      .getByRole('link', { name: 'Review IUR' })
+      .click();
+    await maker.page.getByRole('checkbox', { name: /original ticket sale/ }).check();
+    await expect(maker.page.getByLabel('Billed customer')).toBeDisabled();
+    await openSaleAccountingDetails(maker.page);
+    await maker.page.getByLabel('Supplier', { exact: true }).selectOption(supplier.id);
+    await openTicketAccountingDetails(maker.page, 1);
+    for (const [label, amount] of Object.entries({
+      'Issuer 1': '001',
+      'Ticket number 1': '0010000012346',
+      'Supplier tax 1': '0',
+      'Supplier cost 1': '75',
+      'Selling amount 1': '85',
+      'Purchase source': 'Synthetic issuing desk',
+      Sector: 'KUL-BKI',
+      'Settlement reference': 'SYN-IUR-AGENT',
+      'Accounting date': today,
+      'Business date': today,
+      'Travel date': today,
+      'Backdate reason': backdateReason,
+    }))
+      await maker.page.getByLabel(label, { exact: true }).fill(amount);
+    await maker.page.getByRole('button', { name: 'Check details', exact: true }).click();
+    await expect(maker.page.getByText('Receipt details checked', { exact: true })).toBeVisible();
+    await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await expect(
+      maker.page.getByRole('heading', { name: 'Ticket sale', exact: true }),
+    ).toBeVisible();
+    await expect(maker.page.getByText('IUR002', { exact: true })).toBeVisible();
+    await maker.page.goto(maker.base + '/ticketing');
+    const register = maker.page.getByRole('table', { name: 'Sale receipts' });
+    await expect(register.getByText('IUR001', { exact: true })).toBeVisible();
+    await expect(register.getByText('IUR002', { exact: true })).toBeVisible();
+  } finally {
+    await maker.context.close();
+  }
+});
+
+const ensFixtureNotification = (reference: string, message = randomUUID(), owner = 'T9ST') => `
+    <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:eb="http://www.ebxml.org/namespaces/messageHeader"
+      xmlns:swse="http://wse.sabre.com/eventing" xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+      xmlns:wse="http://schemas.xmlsoap.org/ws/2004/08/eventing">
+      <s:Header><eb:MessageHeader><wse:MySubscription>T9ST</wse:MySubscription>
+        <swse:EventTopic>WSE.QUEUE.CCC.PNRCHNG</swse:EventTopic></eb:MessageHeader>
+        <wsa:Action>http://wse.sabre.com/EventSource/notification</wsa:Action>
+        <wsa:MessageID>wsev1-${message}</wsa:MessageID>
+        <wse:Identifier>01937000-0000-7000-8005-000000000101</wse:Identifier>
+      </s:Header><s:Body><swse:CCC.PNRCHNG><swse:OWNPCC>${owner}</swse:OWNPCC>
+        <swse:Locator>${reference}</swse:Locator></swse:CCC.PNRCHNG></s:Body>
+    </s:Envelope>`;
+
+test('one issued ticket stays posted once across manual, ENS, known reference and IUR intake', async ({
+  browser,
+}) => {
+  test.skip(
+    process.env.ERP_TEST_SABRE_ENS !== '1' || process.env.ERP_TEST_SABRE_IUR !== '1',
+    'Requires both local feed fixtures',
+  );
+  const maker = await actor(browser, 'preparer'),
+    checker = await actor(browser, 'checker');
+  try {
+    await maker.stepUp();
+    await checker.stepUp();
+    const iur = async () => value<IurPage>(await maker.api(trade + '/iur'));
+    await expect
+      .poll(async () => (await iur()).items.some((i) => i.record.reference === 'IUR001'))
+      .toBe(true);
+    const file = (await iur()).items.find((i) => i.record.reference === 'IUR001');
+    if (!file?.customer) throw Error('Missing synthetic original issue');
+    const { supplier } = await lookups(maker);
+    const draft = sale(file.customer.id, supplier.id, jan('24'), '0010000012345', '100', '80');
+    draft.pnr = 'IUR001';
+    const line = draft.lines[0];
+    if (!line) throw Error('Missing issued ticket line');
+    line.passenger = 'EXAMPLE/PASSENGER';
+    const original = await postTicket(maker, checker, draft);
+    const index = async () =>
+      value<SabreIndex>(await maker.api(trade + '/sabre/search', 'POST', {}));
+    const connection = (await index()).capabilities.connection;
+    if (!connection) throw Error('Synthetic connection missing');
+    const controlKey = process.env.ERP_BROWSER_CONTROL_KEY;
+    if (!controlKey) throw Error('Missing ENS fixture key');
+    const response = await maker.context.request.post('/api/sabre/ens/' + controlKey, {
+      headers: { 'content-type': 'text/xml' },
+      data: ensFixtureNotification('IUR001'),
+    });
+    expect(response.status()).toBe(202);
+    await expect
+      .poll(async () => (await index()).items.some((o) => o.reference === 'IUR001'))
+      .toBe(true);
+    const observed = (await index()).items.find((o) => o.reference === 'IUR001');
+    if (!observed) throw Error('Missing ENS observation');
+    const known = await value<SabreObservation>(
+      await maker.api(trade + '/sabre/retrieve', 'POST', {
+        connectionId: connection.id,
+        pcc: connection.pcc,
+        kind: 'booking',
+        reference: 'IUR001',
+      }),
+    );
+    for (const id of new Set([observed.id, known.id])) {
+      const path = trade + '/sabre/' + id;
+      const detail = await value<{
+        candidates: { id: string; exact: boolean }[];
+        linkedSaleId: string | null;
+      }>(await maker.api(path));
+      if (detail.linkedSaleId !== original.id) {
+        expect(detail.candidates).toContainEqual(
+          expect.objectContaining({ id: original.id, exact: true }),
+        );
+        await value(await maker.api(path + '/link', 'POST', { documentId: original.id }));
+      }
+      expect((await value<SabreObservation>(await maker.api(path))).linkedSaleId).toBe(original.id);
+    }
+    const duplicate = await maker.api(trade + '/iur/' + file.id + '/draft', 'POST', {
+      operationId: randomUUID(),
+      originalIssueConfirmed: true,
+      draft,
+    });
+    expect(duplicate.status()).toBe(409);
+    expect(await duplicate.json()).toMatchObject({ code: 'SABRE_DUPLICATE_CANDIDATE' });
+    expect(await reports(maker, jan('24'))).toMatchObject({
+      sales: { count: 1, amount: '100.0000' },
+      customerReceivables: '100.0000',
+      outstandingPayables: '80.0000',
+    });
+  } finally {
+    await maker.context.close();
+    await checker.context.close();
+  }
+});
+
+test('Sabre PCC notification verifies tickets and classifies cash and agent customers', async ({
+  browser,
+}) => {
+  test.skip(
+    process.env.ERP_TEST_SABRE_ENS !== '1',
+    'Requires the isolated Sabre ENS relay fixture',
+  );
+  const maker = await actor(browser, 'preparer');
+  const controlKey = process.env.ERP_BROWSER_CONTROL_KEY;
+  if (!controlKey) throw new Error('ENS fixture control key missing');
+  const callback = '/api/sabre/ens/' + controlKey;
+  const payload = ensFixtureNotification;
+  const send = (xml: string, path = callback) =>
+    maker.context.request.post(path, {
+      headers: { 'content-type': 'text/xml' },
+      data: xml,
+    });
+  try {
+    expect((await maker.context.request.get(callback)).status()).toBe(202);
+    expect((await send(payload('ENDIR1'), '/api/sabre/ens/' + '0'.repeat(64))).status()).toBe(404);
+    expect((await send(payload('ENDIR1', randomUUID(), 'FAKE'))).status()).toBe(403);
+    expect((await send('<!DOCTYPE x><x/>')).status()).toBe(400);
+    const { page } = maker;
+    await page.goto(maker.base + '/ticketing');
+    await expect(page.getByRole('heading', { name: 'New Sabre sales to review' })).toHaveCount(0);
+    const receiptCount = page.getByText(/Total receipts/).locator('b');
+    await expect(receiptCount).toHaveText(/^\d+$/);
+    const beforeIntake = await receiptCount.innerText();
+    const original = payload('ENDIR1');
+    for (const xml of [
+      original,
+      original,
+      payload('ENDIR1'),
+      payload('ENAGT1'),
+      payload('ENUNK1'),
+      payload('NOTKT1'),
+    ])
+      expect((await send(xml)).status()).toBe(202);
+    const cash = page.getByRole('row').filter({ hasText: 'ENDIR1' });
+    await expect(cash).toHaveCount(1);
+    await expect(cash).toContainText('Cash customer');
+    await expect(cash).toContainText('DEMO-DIRECT');
+    await expect(page.getByRole('row').filter({ hasText: 'ENAGT1' })).toContainText('Agent');
+    await expect(page.getByRole('row').filter({ hasText: 'ENAGT1' })).toContainText('DEMO-AGENT');
+    await expect(page.getByRole('row').filter({ hasText: 'ENUNK1' })).toContainText('Needs review');
+    await expect(page.getByRole('row').filter({ hasText: 'NOTKT1' })).toHaveCount(0);
+    await expect(receiptCount).toHaveText(beforeIntake);
+
+    await cash.getByRole('link', { name: 'Review Sabre sale' }).click();
+    await expect(page.getByRole('heading', { name: 'Review ENDIR1' })).toBeVisible();
+    await page.getByRole('link', { name: 'Review in New Receipt' }).click();
+    await expect(page.getByLabel('Billed customer').locator('option:checked')).toContainText(
+      'DEMO-DIRECT',
+    );
+    await expect(page.getByLabel('Selling amount 1')).toHaveValue('');
+  } finally {
+    await maker.context.close();
+  }
+});
+
+test('Ticket Compare reconciles posted costs and source files in both directions', async ({
+  browser,
+}, testInfo) => {
+  const [maker, checker, reader] = await Promise.all([
+    actor(browser, 'preparer'),
+    actor(browser, 'checker'),
+    actor(browser, 'reader'),
+  ]);
+  await Promise.all([maker.stepUp(), checker.stepUp()]);
+  const { customer, supplier } = await lookups(maker);
+  const date = jan('26');
+  const [matched, difference, dbOnly, draftOnly, sourceOnly, duplicate] = [
+    '0000000020011',
+    '0000000020012',
+    '0000000020013',
+    '0000000020014',
+    '0000000020015',
+    '0000000020016',
+  ] as const;
+  const master = await value<Outcome>(
+    await maker.api(trade + '/masters', 'POST', {
+      operationId: randomUUID(),
+      kind: 'source',
+      code: 'COMPARE-TEST',
+      name: 'Comparison partner',
+    }),
+  );
+  const original = sale(customer.id, supplier.id, date, matched, '100', '80.0200');
+  const [detail] = original.lines;
+  if (!detail) throw new Error('Missing synthetic ticket line.');
+  await postTicket(maker, checker, {
+    ...original,
+    sourceId: master.id,
+    lines: [
+      detail,
+      { ...detail, ticketNumber: difference, cost: '80.0200' },
+      { ...detail, ticketNumber: dbOnly },
+    ],
+  });
+  await postTicket(
+    maker,
+    checker,
+    sale(customer.id, supplier.id, date, '0000000020017', '100', '80'),
+  );
+  await draftTicket(maker, sale(customer.id, supplier.id, date, draftOnly, '100', '80'));
+  const query = '/compare?from=' + date + '&to=' + date;
+  expect((await reader.api(trade + query)).status()).toBe(403);
+  expect((await reader.api(trade + '/compare/sources?from=' + date + '&to=' + date)).status()).toBe(
+    403,
+  );
+  const choices = await value<{ key: string }[]>(
+    await maker.api(trade + '/compare/sources?from=' + date + '&to=' + date),
+  );
+  expect(choices.map((choice) => choice.key)).toEqual(
+    expect.arrayContaining(['master:' + master.id, 'legacy:Synthetic booking desk']),
+  );
+  const { rows, currency } = await value<TicketCompareDatabase>(
+    await maker.api(trade + query + '&source=master:' + master.id),
+  );
+  expect(currency).toBe('MYR');
+  expect(rows.map((row) => [row.ticketNumber, row.cost])).toEqual([
+    [matched, '80.0200'],
+    [difference, '80.0200'],
+    [dbOnly, '80.0200'],
+  ]);
+  const allPosted = await value<TicketCompareDatabase>(await maker.api(trade + query));
+  expect(allPosted.rows.map((row) => row.ticketNumber)).toEqual([
+    matched,
+    difference,
+    dbOnly,
+    '0000000020017',
+  ]);
+  const legacy = await value<TicketCompareDatabase>(
+    await maker.api(trade + query + '&source=legacy:Synthetic%20booking%20desk'),
+  );
+  expect(legacy.rows.map((row) => row.ticketNumber)).toEqual(['0000000020017']);
+  const companies = await maker.page
+    .getByLabel('Legal company')
+    .locator('option')
+    .evaluateAll((options) =>
+      options.map((option) => (option as HTMLOptionElement).value.split('/').at(-1)),
+    );
+  const second = companies.find((id) => id && id !== maker.company);
+  if (!second) throw new Error('Missing second synthetic company.');
+  const scoped = await value<TicketCompareDatabase>(
+    await maker.api(trade + query, 'GET', undefined, second),
+  );
+  expect(scoped.rows).toEqual([]);
+  const registerFilter = { from: date, to: date, category: 'adult', carrier: 'MH' };
+  const restrictedRegister = await value<TicketSaleRegister>(
+    await reader.api(trade + '/sales-register', 'POST', registerFilter),
+  );
+  expect(restrictedRegister).toMatchObject({ total: 0, items: [] });
+  const otherRegister = await value<TicketSaleRegister>(
+    await maker.api(trade + '/sales-register', 'POST', registerFilter, second),
+  );
+  expect(otherRegister).toMatchObject({ total: 0, items: [] });
+
+  const { page } = maker;
+  const nav = page.getByRole('navigation', { name: 'Accounting navigation' });
+  const compareLink = nav.getByRole('link', { name: 'Compare', exact: true });
+  if (!(await compareLink.isVisible())) await nav.getByText('Ticketing', { exact: true }).click();
+  await compareLink.click();
+  await expect(page.getByRole('heading', { name: 'Ticket Compare', exact: true })).toBeVisible();
+  await page.getByLabel('Accounting date from').fill(date);
+  await page.getByLabel('Accounting date to').fill(date);
+  await page
+    .getByRole('combobox', { name: 'Source', exact: true })
+    .selectOption('master:' + master.id);
+  await page.getByRole('button', { name: 'Load posted tickets' }).click();
+  await expect(page.getByText('3 posted tickets loaded')).toBeVisible();
+
+  const upload = page.getByLabel('Source file');
+  const importFile = page.getByRole('button', { name: 'Import source' });
+  const compare = page.getByRole('button', { name: 'Compare tickets' });
+  await upload.setInputFiles({
+    name: 'supplier.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      [
+        'Ticket Number,Cost Price,Currency',
+        matched + ',80.02,MYR',
+        difference + ',80.0301,MYR',
+        sourceOnly + ',90,MYR',
+        duplicate + ',80,MYR',
+        duplicate + ',81,MYR',
+      ].join('\n'),
+    ),
+  });
+  await importFile.click();
+  await expect(page.getByText('5 source rows loaded')).toBeVisible();
+  await compare.click();
+  const filters = page.getByRole('group', { name: 'Filter comparison results' });
+  for (const label of ['Matched', 'Cost difference', 'DB only', 'Source only', 'Duplicate'])
+    await expect(filters.getByRole('button', { name: label + ' 1', exact: true })).toBeVisible();
+  await expect(page.getByText('0.0101 source − DB')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('ticket-compare.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('heading', { name: 'Ticket Compare', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await filters.getByRole('button', { name: 'Source only 1' }).click();
+  await expect(
+    page.getByRole('table', { name: 'Database tickets' }).getByText('Missing from DB'),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('table', { name: 'Source tickets' }).getByText(sourceOnly),
+  ).toBeVisible();
+
+  await upload.setInputFiles(join(__dirname, 'fixtures/ticket-compare.xlsx'));
+  await page.getByLabel(/Worksheet name/).fill('Ticket costs');
+  await importFile.click();
+  await expect(page.getByText('1 source row loaded')).toBeVisible();
+  await compare.click();
+  await expect(filters.getByRole('button', { name: 'Matched 1' })).toBeVisible();
+
+  await upload.setInputFiles({
+    name: 'supplier.pdf',
+    mimeType: 'application/pdf',
+    buffer: ticketSourcePdf(matched),
+  });
+  await page.getByLabel('First PDF page').fill('2');
+  await page.getByLabel('Last PDF page').fill('3');
+  await importFile.click();
+  await expect(page.getByText('Enter a page range within this 2-page PDF.')).toBeVisible();
+  await page.getByLabel('Last PDF page').fill('2');
+  await importFile.click();
+  await expect(page.getByText('1 source row loaded')).toBeVisible();
+  await compare.click();
+  await expect(filters.getByRole('button', { name: 'Matched 1' })).toBeVisible();
+
+  await page.getByRole('radio', { name: 'Paste rows' }).check();
+  await page.getByLabel('Ticket rows').fill('Ticket Number,Cost Price\n' + matched + ',1,000.00');
+  await page.getByRole('button', { name: 'Load pasted rows' }).click();
+  await expect(
+    page.getByText('quote amounts that contain a delimiter', { exact: false }),
+  ).toBeVisible();
+  await expect(compare).toBeDisabled();
+  await page.getByLabel('Ticket rows').fill('Ticket Number,Cost Price\n' + matched + ',USD 80.02');
+  await page.getByRole('button', { name: 'Load pasted rows' }).click();
+  await expect(page.getByText('The source cost must be in MYR.', { exact: false })).toBeVisible();
+  await expect(compare).toBeDisabled();
+  await page
+    .getByLabel('Ticket rows')
+    .fill(matched.slice(0, 3) + '-' + matched.slice(3) + '\t80.0200');
+  await page.getByRole('button', { name: 'Load pasted rows' }).click();
+  await expect(page.getByText('1 source row loaded')).toBeVisible();
+  await compare.click();
+  await expect(filters.getByRole('button', { name: 'Matched 1' })).toBeVisible();
+  await page.getByRole('button', { name: 'Reset data' }).click();
+  await expect(compare).toBeDisabled();
+  await expect(filters).toHaveCount(0);
+  await Promise.all([maker.context.close(), checker.context.close(), reader.context.close()]);
+});
+
+test('daily operator register and full print use persisted scope on every page', async ({
+  browser,
+}, info) => {
+  test.skip(
+    process.env.ERP_TEST_DAILY_OPERATIONS !== '1',
+    'Requires the isolated operator fixture',
+  );
+  test.setTimeout(250_000);
+  const a = await actor(browser, 'operator-a'),
+    b = await actor(browser, 'operator-b'),
+    other = await actor(browser, 'outside'),
+    reviewer = await actor(browser, 'checker');
+  try {
+    await Promise.all([a.stepUp(), b.stepUp(), reviewer.stepUp()]);
+    const { customer, supplier } = await lookups(a);
+    const day = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kuala_Lumpur',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    const draft = (index: number, pnr: string) => ({
+      ...sale(customer.id, supplier.id, day, String(index).padStart(13, '0'), '12', '8'),
+      pnr,
+      travelDate: day,
+    });
+    const hidden = await draftTicket(b, {
+      ...draft(901, 'PRIVATE'),
+      accountingDate: jan('20'),
+      businessDate: jan('20'),
+      travelDate: jan('28'),
+    });
+    const filter = { pnr: 'DAILY1' };
+    const ids: string[] = [];
+    for (let i = 1; i <= 101; i++) ids.push((await draftTicket(a, draft(i, 'DAILY1'))).id);
+    const register = async (user: Actor, input: object) =>
+      value<TicketSaleRegister>(await user.api(trade + '/sales-register', 'POST', input));
+    expect((await register(a, {})).total).toBe(101);
+    expect((await register(b, {})).total).toBe(1);
+    expect((await register(a, { pnr: 'PRIVATE' })).total).toBe(0);
+    const invalidFilter = await a.api(trade + '/sales-register', 'POST', { preparer: hidden.id });
+    expect(invalidFilter.status()).toBe(422);
+    expect(await invalidFilter.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+    const privateDraft = await a.api(trade + '/documents/' + hidden.id);
+    expect(privateDraft.status()).toBe(404);
+    expect(await privateDraft.json()).toMatchObject({ code: 'TICKET_NOT_FOUND' });
+    expect(await privateDraft.json()).not.toHaveProperty('draft');
+    const ownId = ids[0];
+    if (!ownId) throw Error('Missing operator receipt');
+    const foreign = await other.api(trade + '/documents/' + ownId, 'GET', undefined, a.company);
+    expect(foreign.status()).toBe(403);
+    expect(await foreign.json()).toMatchObject({ code: 'UNAUTHORISED_COMPANY_SCOPE' });
+    expect(await foreign.json()).not.toHaveProperty('draft');
+    expect(
+      (await value<{ items: unknown[] }>(await a.api(trade + '/documents?search=PRIVATE'))).items,
+    ).toHaveLength(0);
+    expect((await reviewer.api(trade + '/documents/' + hidden.id)).status()).toBe(404);
+    const selected = await register(a, {
+      ...filter,
+      sector: 'KUL-BKI',
+      ticket: '0000000000101',
+      category: 'adult',
+      status: 'draft',
+    });
+    expect(selected.items.map((item) => item.id)).toEqual([ids[100]]);
+    const page = a.page;
+    await page.goto(a.base + '/ticketing');
+    const user = page.getByRole('checkbox', { name: 'Filter by User' });
+    await expect(user).toBeChecked();
+    await expect(user).toBeDisabled();
+    await expect(
+      page.getByRole('table', { name: 'Sale receipts' }).locator('tbody tr'),
+    ).toHaveCount(50);
+    await expect(page.getByLabel('PNR', { exact: true })).toBeHidden();
+    await page.getByLabel('Filter by PNR').check();
+    await page.getByLabel('PNR', { exact: true }).fill('PRIVATE');
+    await page.getByRole('button', { name: 'List View', exact: true }).click();
+    await expect(page.getByText('No receipts match these filters')).toBeVisible();
+    await expect(page.getByLabel('Applied filters')).toContainText('PRIVATE');
+    await page.getByLabel('Filter by PNR').uncheck();
+    await page.getByRole('button', { name: 'List View', exact: true }).click();
+    await expect(
+      page.getByRole('table', { name: 'Sale receipts' }).locator('tbody tr'),
+    ).toHaveCount(50);
+    await page.getByRole('button', { name: 'Reset filters' }).click();
+    await expect(user).toBeDisabled();
+    await page.screenshot({ path: info.outputPath('locked-user-register.png'), fullPage: true });
+    const filterInputs = [
+      ['Sector', 'sector', 'NO-MATCH'],
+      ['Carrier', 'carrier', 'ZZ'],
+      ['Source', 'source', 'Absent desk'],
+      ['Flight', 'flight', 'ZZ901'],
+      ['Phone', 'phone', '99999998231'],
+      ['Ticket', 'ticket', '9999999999999'],
+      ['Passenger type', 'category', 'infant'],
+      ['Status', 'status', 'cancelled'],
+      ['Agent / customer', 'customerId', customer.id],
+    ] as const;
+    for (const [label, key, example] of filterInputs) {
+      const activation = page.getByLabel('Filter by ' + label, { exact: true });
+      await activation.check();
+      const field = page.getByLabel(label, { exact: true });
+      if (['category', 'status', 'customerId'].includes(key)) await field.selectOption(example);
+      else await field.fill(example);
+      const run = async () => {
+        const [request] = await Promise.all([
+          page.waitForRequest(
+            (req) => req.method() === 'POST' && req.url().includes('/sales-register'),
+          ),
+          page.getByRole('button', { name: 'List View', exact: true }).click(),
+        ]);
+        return request.postDataJSON() as Record<string, unknown>;
+      };
+      expect(await run()).toHaveProperty(key, example);
+      if (key === 'customerId')
+        await expect(
+          page.getByRole('table', { name: 'Sale receipts' }).locator('tbody tr'),
+        ).toHaveCount(50);
+      else await expect(page.getByText('No receipts match these filters')).toBeVisible();
+      await activation.uncheck();
+      expect(await run()).not.toHaveProperty(key);
+      await expect(
+        page.getByRole('table', { name: 'Sale receipts' }).locator('tbody tr'),
+      ).toHaveCount(50);
+    }
+    const combined = await register(a, {
+      from: day,
+      to: day,
+      sector: 'KUL-BKI',
+      carrier: 'MH',
+      source: 'Synthetic booking desk',
+      pnr: 'DAILY1',
+      customerId: customer.id,
+      category: 'adult',
+      status: 'draft',
+      ticket: '0000000000001',
+    });
+    expect(combined.items.map((row) => row.id)).toEqual([ownId]);
+    await page.evaluate(() => {
+      window.print = () => {
+        const rows = [...document.querySelectorAll('.sale-register table tbody tr')];
+        document.body.dataset.printCount = String(rows.length);
+        document.body.dataset.privateRows = String(
+          rows.filter((x) => x.textContent.includes('PRIVATE')).length,
+        );
+      };
+    });
+    for (const label of ['List Print · all matches', 'List Details Print · all matches']) {
+      await page.locator('body').evaluate((el) => {
+        delete el.dataset.printCount;
+      });
+      await page.getByRole('button', { name: label, exact: true }).click();
+      await expect(page.locator('body')).toHaveAttribute('data-print-count', '101');
+      await expect(page.locator('body')).toHaveAttribute('data-private-rows', '0');
+    }
+    await b
+      .api(trade + '/documents/' + hidden.id + '/submit', 'POST', {
+        operationId: randomUUID(),
+        expectedVersion: 1,
+      })
+      .then(value);
+    expect((await reviewer.api(trade + '/documents/' + hidden.id)).ok()).toBe(true);
+    const limited = await actor(browser, 'limited-reviewer');
+    try {
+      const result = await value<TicketDetail>(
+        await limited.api(trade + '/documents/' + hidden.id),
+      );
+      if (result.draft.kind !== 'sale') throw Error('Expected submitted sale');
+      expect(result.draft.lines[0]).not.toHaveProperty('cost');
+      expect(result.draft.lines[0]).not.toHaveProperty('supplierTax');
+      expect(result.document).not.toHaveProperty('supplierAmount');
+      const exportRows = await register(limited, { pnr: 'PRIVATE' });
+      expect(exportRows.total).toBe(1);
+      expect(exportRows.items[0]?.tickets).toHaveLength(1);
+      expect(exportRows.items[0]?.tickets[0]?.cost).toBeNull();
+      expect(exportRows.items[0]?.cost).toBeNull();
+      expect(exportRows.items[0]?.contactPhone ?? null).toBeNull();
+    } finally {
+      await limited.context.close();
+    }
+    expect((await a.api(trade + '/documents/' + hidden.id)).status()).toBe(404);
+    await writeFile(
+      info.outputPath('operator-evidence.json'),
+      JSON.stringify({
+        ownCount: 101,
+        otherMakerCount: 1,
+        printedRows: [101, 101],
+        foreignPrinted: 0,
+        reviewerDraft: 404,
+        reviewerSubmitted: 200,
+        forgedFilterRejected: true,
+      }),
+    );
+    if (process.env.ERP_TEST_DAILY_OUTAGE === '1') {
+      const port = parseInt(process.env.ERP_DEMO_PORT ?? '3417', 10) + 1;
+      const stop = await a.context.request.post(
+        'http://127.0.0.1:' + String(port) + '/stop-database',
+        { headers: { 'x-local-fixture-key': process.env.ERP_BROWSER_CONTROL_KEY ?? '' } },
+      );
+      expect(stop.status()).toBe(204);
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await expect(page.getByRole('table', { name: 'Sale receipts' })).toHaveCount(0, {
+        timeout: 45_000,
+      });
+      await expect(
+        page.getByText(/service unavailable|temporarily unavailable/i).first(),
+      ).toBeVisible();
+      await page.screenshot({ path: info.outputPath('dependency-unavailable.png') });
+    }
+  } finally {
+    await Promise.all([a, b, other, reviewer].map((x) => x.context.close()));
+  }
+});
+
+test('daily navigation inventory visits every sidebar destination', async ({ browser }, info) => {
+  test.skip(
+    process.env.ERP_TEST_DAILY_OPERATIONS !== '1',
+    'Requires the isolated operator fixture',
+  );
+  test.setTimeout(240_000);
+  const developer = await actor(browser, 'developer');
+  try {
+    await developer.stepUp();
+    await developer.page.goto(developer.base);
+    const nav = developer.page.getByRole('navigation', { name: 'Accounting navigation' });
+    await expect(nav.getByRole('link').first()).toBeVisible();
+    await expect.poll(() => nav.locator('a[href]').count()).toBeGreaterThan(39);
+    const links = await nav.locator('a[href]').evaluateAll((nodes) =>
+      nodes.map((el) => ({
+        label: el.textContent.trim(),
+        href: el.getAttribute('href') ?? '',
+      })),
+    );
+    const inventory = [];
+    for (const link of links) {
+      const url = new URL(link.href, origin);
+      if (url.origin !== origin || !url.pathname.startsWith('/workspace/')) continue;
+      const response = await developer.page.goto(link.href);
+      await developer.page.locator('main h1,main h2').first().waitFor();
+      const main = developer.page.locator('main').last();
+      inventory.push({
+        screen: link.label,
+        route: url.pathname.split('/').slice(4).join('/') || '/',
+        http: response?.status(),
+        headings: (await main.locator('h1,h2,h3').allTextContents()).slice(0, 14),
+        actions: (await main.locator('button').allTextContents())
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 25),
+      });
+    }
+    expect(inventory.length).toBeGreaterThan(39);
+    await writeFile(info.outputPath('navigation.json'), JSON.stringify(inventory, null, 2));
+    expect(inventory.every((x) => x.http === 200)).toBe(true);
+  } finally {
+    await developer.context.close();
+  }
+});
+
+test('operational handoff through posted receipt and supplier payment screens', async ({
+  browser,
+}, info) => {
+  test.skip(
+    process.env.ERP_TEST_HANDOFF !== '1',
+    'Requires separate synthetic operational identities',
+  );
+  test.setTimeout(250000);
+  const [a, b, c, d, supervisor, checker, finance] = await Promise.all([
+    actor(browser, 'operator-a'),
+    actor(browser, 'operator-b'),
+    actor(browser, 'cashier-c'),
+    actor(browser, 'accounts-d'),
+    actor(browser, 'supervisor'),
+    actor(browser, 'checker'),
+    actor(browser, 'preparer'),
+  ]);
+  try {
+    for (const staff of [a, b, c, d, supervisor, checker, finance])
+      staff.page.setDefaultTimeout(15000);
+    await Promise.all([a, c, d, checker, finance].map((x) => x.stepUp()));
+    const { customer, supplier, cash, bank } = await lookups(a);
+    const payments = [
+      { method: 'cash', accountId: cash.id, currency: 'MYR', amount: '400', valueDate: jan('20') },
+      {
+        method: 'bank',
+        accountId: bank.id,
+        currency: 'MYR',
+        amount: '300',
+        valueDate: jan('20'),
+        reference: 'HANDOFF-300',
+      },
+    ];
+    const sold = await value<Outcome>(
+      await a.api(trade + '/documents', 'POST', {
+        operationId: randomUUID(),
+        draft: sale(customer.id, supplier.id, jan('20'), '0010000948201', '1200', '1000'),
+        collectionPlan: { payer: 'Synthetic handoff payer', payments },
+      }),
+    );
+    const sign = async (staff: Actor, id: string) => {
+      const version = await approveTicket(staff, checker, id, 1, 'approver');
+      const result = await value<Outcome>(
+        await checker.api(trade + '/documents/' + id + '/post', 'POST', {
+          operationId: randomUUID(),
+          expectedVersion: version,
+        }),
+      );
+      expect(result.journalId).toBeTruthy();
+    };
+    const shot = async (staff: Actor, name: string) => {
+      await staff.page.evaluate(() => {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      });
+      return staff.page.screenshot({ path: info.outputPath(name + '.png'), fullPage: true });
+    };
+    const showRegister = async (staff: Actor, wide: boolean) => {
+      const page = staff.page;
+      await page.goto(staff.base + '/ticketing');
+      const filter = page.getByLabel('Filter by User');
+      if (wide) {
+        await expect(filter).toBeEnabled();
+        await filter.uncheck();
+      } else {
+        await expect(filter).toBeChecked();
+        await expect(filter).toBeDisabled();
+      }
+      await page.getByLabel('Entry date from').fill(jan('20'));
+      await page.getByLabel('Entry date to').fill(jan('20'));
+      await page.getByRole('button', { name: 'List View', exact: true }).click();
+      await expect(page.getByRole('table', { name: 'Sale receipts' })).toContainText('DEMO98');
+      await shot(staff, wide ? 'supervisor-register' : 'operator-locked-populated-register');
+    };
+    await showRegister(a, false);
+    const restricted = b.page.waitForResponse(
+      (r) => r.url().includes('/documents/' + sold.id) && r.status() === 404,
+    );
+    await b.page.goto(b.base + '/ticketing/' + sold.id);
+    expect(await (await restricted).json()).toMatchObject({ code: 'TICKET_NOT_FOUND' });
+    await expect(b.page.getByText('Synthetic Traveller', { exact: true })).toHaveCount(0);
+    await shot(b, 'restricted-detail');
+    await sign(a, sold.id);
+    await showRegister(supervisor, true);
+    const openSavedPlan = async () => {
+      await c.page.goto(c.base + '/ticketing/new-receipt');
+      await c.page.getByLabel('Billed customer').selectOption(customer.id);
+      await c.page.getByLabel('Open document 1').selectOption(sold.id);
+      await c.page.getByRole('button', { name: 'Use saved payer and payment rows' }).click();
+      await openReceiptVoucherOptions(c.page);
+      for (const label of ['Accounting date', 'Payment date', 'Value date 1', 'Value date 2'])
+        await c.page.getByLabel(label, { exact: true }).fill(jan('21'));
+      await c.page.getByLabel('Backdate reason').fill(backdateReason);
+      await expect(c.page.getByLabel('Actual payer')).toHaveValue('Synthetic handoff payer');
+      await expect(c.page.getByLabel('Payment amount 2')).toHaveValue(/^300(?:\.0+)?$/);
+    };
+    const saveDraft = async (staff: Actor) => {
+      await staff.page.getByRole('button', { name: 'Save draft', exact: true }).click();
+      await staff.page.waitForURL(/\/[a-f0-9-]{36}$/, { timeout: 15000 });
+      const id = new URL(staff.page.url()).pathname.split('/').at(-1);
+      if (!id) throw Error('Missing saved draft identity');
+      return id;
+    };
+    const save = async (staff: Actor) => {
+      const id = await saveDraft(staff);
+      await sign(staff, id);
+      return id;
+    };
+    await openSavedPlan();
+    const cancelledVoucher = await saveDraft(c);
+    c.page.once('dialog', (dialog) => dialog.accept());
+    await c.page.getByRole('button', { name: 'Cancel document', exact: true }).click();
+    await expect
+      .poll(async () => {
+        const saleDetail = await value<{ collectionPlan: { hasActiveVoucher: boolean } }>(
+          await a.api(trade + '/documents/' + sold.id),
+        );
+        return saleDetail.collectionPlan.hasActiveVoucher;
+      })
+      .toBe(false);
+    await openSavedPlan();
+    await shot(c, 'cashier-split');
+    const replacementVoucher = await saveDraft(c);
+    expect(replacementVoucher).not.toBe(cancelledVoucher);
+    const source = await value<{ originalCollectionPlan: { payer: string } }>(
+      await c.api(trade + '/documents/' + replacementVoucher),
+    );
+    expect(source.originalCollectionPlan.payer).toBe('Synthetic handoff payer');
+    await sign(c, replacementVoucher);
+    const balance = await draftTicket(c, voucher(customer.id, bank.id, jan('22'), sold.id, '500'));
+    await sign(c, balance.id);
+    await finance.page.goto(finance.base + '/contra-vouchers/new');
+    await finance.page.getByLabel('Date', { exact: true }).fill(jan('23'));
+    await finance.page.getByLabel('Backdate reason').fill(backdateReason);
+    const account = finance.page.getByRole('combobox', { name: 'Account', exact: true });
+    for (const [code, id, side] of [
+      ['1111', bank.id, 'Debit amount'],
+      ['1011', cash.id, 'Credit amount'],
+    ] as const) {
+      await finance.page.getByLabel('Account search').fill(code);
+      await account.selectOption(id);
+      await finance.page
+        .getByLabel('Details', { exact: true })
+        .fill('Cash desk transfer to settlement bank');
+      await finance.page.getByLabel(side).fill('200');
+      await finance.page.getByRole('button', { name: 'Add line' }).click();
+    }
+    await finance.page.getByRole('button', { name: 'Save draft' }).click();
+    await finance.page.getByRole('button', { name: 'Submit journal' }).click();
+    await expect(
+      finance.page.getByText('Awaiting approval', { exact: true }).first(),
+    ).toBeVisible();
+    await checker.page.goto(finance.page.url());
+    await checker.page.getByRole('button', { name: 'Generate review' }).click();
+    await checker.page.getByLabel('Nominated executor').selectOption('approver');
+    await checker.page.getByRole('button', { name: 'Approve journal', exact: true }).click();
+    await checker.page.getByRole('button', { name: 'Post journal', exact: true }).click();
+    await expect(checker.page.getByText(/^Posted as /)).toBeVisible();
+
+    for (const [day, amount] of [
+      ['24', '400'],
+      ['25', '600'],
+    ] as const) {
+      await d.page.goto(d.base);
+      const nav = d.page.getByRole('navigation', { name: 'Accounting navigation' });
+      const supplierLink = nav.getByRole('link', { name: 'Supplier payments', exact: true });
+      if (!(await supplierLink.isVisible()))
+        await nav.getByText('Voucher', { exact: true }).click();
+      await supplierLink.click();
+      await d.page.getByRole('link', { name: 'New supplier payment' }).click();
+      await d.page
+        .getByRole('combobox', { name: 'Supplier', exact: true })
+        .selectOption(supplier.id);
+      await d.page.getByLabel('Accounting date').fill(jan(day));
+      await d.page.getByLabel('Payment date').fill(jan(day));
+      await d.page.getByLabel('Backdate reason').fill(backdateReason);
+      await d.page
+        .getByRole('combobox', { name: 'Funding account', exact: true })
+        .selectOption(bank.id);
+      await d.page.getByLabel('Payment reference').fill('HANDOFF-' + amount);
+      await d.page.getByLabel('Payment outflow').fill(amount);
+      await d.page.getByLabel(/^Allocate TS-/).fill(amount);
+      const id = await save(d);
+      const payment = await value<TicketDetail>(await d.api(trade + '/documents/' + id));
+      expect(payment.document.status).toBe('posted');
+      await d.page.goto(d.base + '/payment-vouchers/supplier/' + id);
+      await expect(
+        d.page.getByRole('heading', { name: 'Supplier payment allocations' }),
+      ).toBeVisible();
+      await shot(d, 'supplier-settlement-' + amount);
+    }
+    await finance.page.goto(finance.base + '/master-entry/account');
+    await finance.page.getByLabel('Search by account code or name').fill('1111');
+    await expect(
+      finance.page.getByRole('button', { name: 'Configure receiving 1111' }),
+    ).toBeVisible();
+    await shot(finance, 'master-account');
+    for (const [day, total] of [
+      ['21', '1200.0000'],
+      ['25', '200.0000'],
+    ] as const) {
+      const result = await reports(finance, jan(day));
+      expect(result).toMatchObject({ totalBalance: total, netAfterPayables: '200.0000' });
+      await finance.page.goto(
+        finance.base +
+          '/ticket-dashboard?from=' +
+          jan('01') +
+          '&to=' +
+          jan(day) +
+          '&asOf=' +
+          jan(day),
+      );
+      await expect(finance.page.getByTestId('ticket-total')).toContainText(
+        day === '21' ? '1,200.00' : '200.00',
+      );
+      await shot(finance, 'balance-' + day);
+    }
+  } finally {
+    await Promise.allSettled(
+      [a, b, c, d, supervisor, checker, finance].map((x) => x.context.close()),
+    );
+  }
+});
+
+test('A finance reviewer can revise the company refund proposal without activating it', async ({ browser }) => {
+  const reviewer = await actor(browser, 'developer', true);
+  const path = trade + '/refunds/rule';
+  try {
+    const before = await value<RefundRuleDraft>(await reviewer.api(path));
+    await reviewer.stepUp();
+    await reviewer.page.goto(reviewer.base + '/settings#refund-rules');
+    const panel = reviewer.page.locator('#refund-rules');
+    const bearer = before.proposal?.penaltyBearer === 'per_contract' ? 'review' : 'per_contract';
+    await panel.getByLabel('Who bears the airline penalty?').selectOption(bearer);
+    await panel.getByRole('button', { name: 'Save proposal' }).click();
+    await expect(panel.getByText('Refund rule proposal saved')).toBeVisible();
+    const first = await value<RefundRuleDraft>(await reviewer.api(path));
+    expect(first.version).toBe(before.version + 1);
+    expect(first.proposal?.penaltyBearer).toBe(bearer);
+    const change = {
+      expectedVersion: first.version,
+      operationId: randomUUID(),
+      proposal: { ...first.proposal, agencyFee: 'none', fixedFee: null },
+    };
+    const next = await value<RefundRuleDraft>(await reviewer.api(path, 'PATCH', change));
+    expect(next.version).toBe(first.version + 1);
+    expect(await value(await reviewer.api(path, 'PATCH', change))).toEqual(next);
+    const stale = await reviewer.api(path, 'PATCH', { ...change, operationId: randomUUID() });
+    expect(stale.status()).toBe(409);
+    await reviewer.page.reload();
+    await expect(panel.getByLabel('Agency service fee')).toHaveValue('none');
+  } finally {
+    await reviewer.context.close();
+  }
+});
+
+test('Partial and full refunds apply the selected penalty bearer, offset dues and post once', async ({ browser }) => {
+  test.skip(process.env.ERP_TEST_REFUND_POSTING !== '1', 'Requires the approved synthetic refund policy fixture.');
+  const maker = await actor(browser, 'preparer', true);
+  const checker = await actor(browser, 'checker', true);
+  try {
+    await maker.stepUp();
+    await checker.stepUp();
+    const { customer, supplier, cash, bank } = await lookups(maker);
+    const day = jan('20');
+    const path = trade + '/refunds';
+    const cases = [
+      { bearer: 'customer', ticket: '0000000998651', gross: '80', penalty: '10', fee: '5', recovery: '45', applied: '50.0000', payout: '15.0000', paid: '50' },
+      { bearer: 'agency', ticket: '0000000998652', gross: '100', penalty: '15', fee: '5', recovery: '55', applied: '0.0000', payout: '95.0000', paid: '100' },
+    ] as const;
+    for (const c of cases) {
+      const receipt = await postTicket(maker, checker, sale(customer.id, supplier.id, day, c.ticket, '100', '70'));
+      await postTicket(maker, checker, voucher(customer.id, bank.id, day, receipt.id, c.paid));
+      const source = await value<TicketRefundSource>(await maker.api(path + '/sources/' + receipt.id));
+      const draft: TicketRefundDraft = {
+        saleId: receipt.id, entryDate: day, tickets: [1], action: 'applied', raNumber: 'SYN-' + c.ticket,
+        supplier: {date: day, amount: c.recovery, accountId: source.supplierControlAccount},
+        customer: {date: day, amount: c.payout, accountId: cash.id},
+        pricing: {lines:[{line:1,gross:c.gross,supplierCredit:c.recovery}], airlinePenalty:c.penalty,
+          agencyFee:c.fee,penaltyBearer:c.bearer,payoutReference:'Synthetic cash voucher '+c.ticket,backdateReason},
+      };
+      const {id} = await value<Outcome>(await maker.api(path,'POST',{operationId:randomUUID(),draft}));
+      const detail = path + '/' + id;
+      const transition = (expectedVersion:number) => ({expectedVersion,operationId:randomUUID()});
+      const saved = await value<TicketRefundRecord>(await maker.api(detail));
+      expect(saved.breakdown).toMatchObject({dueOffset:c.applied,payout:c.payout,dueAfter:'0.0000'});
+      if (process.env.ERP_TEST_REFUND_POLICY_SETTINGS === '1' && c.bearer === 'customer') {
+        await exerciseRefundPolicy(maker, checker, day, async () => {
+          expect((await maker.api(detail+'/submit','POST',transition(1))).status()).toBe(422);
+        });
+      }
+      await value(await maker.api(detail+'/submit','POST',transition(1)));
+      expect((await maker.api(detail+'/approve','POST',transition(2))).ok()).toBe(false);
+      await value(await checker.api(detail+'/approve','POST',transition(2)));
+      const op = transition(3);
+      const posted = await value<Outcome>(await checker.api(detail+'/post','POST',op));
+      expect(posted.journalId).toBeTruthy();
+      expect(await value(await checker.api(detail+'/post','POST',op))).toEqual(posted);
+      expect(await value<TicketRefundRecord>(await maker.api(detail))).toMatchObject({status:'posted',journalId:posted.journalId});
+      const updated = await value<TicketRefundSource>(await maker.api(path+'/sources/'+receipt.id));
+      expect(updated.due).toBe('0.0000');
+      expect(updated.tickets[0]?.grossRemaining).toBe(c.bearer==='agency'?'0.0000':'20.0000');
+    }
+  } finally {
+    await maker.context.close();
+    await checker.context.close();
+  }
 });

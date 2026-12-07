@@ -1,0 +1,714 @@
+'use client';
+import { DateInput } from '@/shared/date-input';
+
+import { useDebouncedValue } from '@/shared/use-debounced-value';
+
+import {
+  recordChequeSchema,
+  type AccountDto,
+  type AccountLedgerReport,
+  type ChequeKind,
+  type ChequeRecord,
+  type ChequeRegister,
+  type ChequeRegisterQuery,
+  type FinancialYearDto,
+  type OffsetPaginatedResult,
+} from '@erp/contracts';
+import { Button } from '@erp/ui/button';
+import { List, Plus, Save, Search } from 'lucide-react';
+import { useEffect, useRef, useState, type SubmitEvent } from 'react';
+import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { ledgerPath } from '@/entities/workspace';
+import { ApiError, erp } from '@/shared/api';
+import { accountingDay, exact, localDay } from '@/shared/format';
+import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
+
+const path = 'finance/cheques';
+const titles = { deposit: 'Cheque Deposit', payment: 'Cheque Payment', receive: 'Cheque Receive' };
+const blankFilters = { search: '', from: '', to: '' };
+const blank = (today: string) => ({
+  entryDate: today,
+  chequeDate: today,
+  chequeNumber: '',
+  bankName: '',
+  amount: '',
+  cashCheque: false,
+  creditAccountId: '',
+  debitAccountId: '',
+  voucherReference: '',
+  note: '',
+});
+
+function useRegister(query: ChequeRegisterQuery, enabled: boolean) {
+  return useCompanyQuery<ChequeRegister>(path + '/search', {}, enabled, undefined, query);
+}
+
+export function ChequeWorkspace({ kind }: { kind: ChequeKind }) {
+  const { caps } = useCompany();
+  const canRecord =
+    caps.permissions.includes('accounting.journal.create') &&
+    !caps.roles.includes('external_auditor');
+  const [showList, setShowList] = useState(!canRecord);
+  const [record, setRecord] = useState<ChequeRecord>();
+  const [formKey, setFormKey] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [edited, setEdited] = useState(false);
+
+  function open(next?: ChequeRecord) {
+    if (edited && !window.confirm('Discard the unsaved cheque entry?')) return;
+    setEdited(false);
+    setRecord(next);
+    setFormKey((value) => value + 1);
+    setShowList(false);
+  }
+
+  return (
+    <div className="cheque-workspace">
+      <PageHeading title={titles[kind]} />
+      <div className="actions cheque-toolbar">
+        {canRecord && (
+          <Button
+            type="button"
+            onClick={() => {
+              open();
+            }}
+            disabled={busy}
+          >
+            <Plus size={15} /> New Info
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          aria-pressed={showList}
+          onClick={() => {
+            setShowList(!showList);
+          }}
+          disabled={busy || (!canRecord && !record)}
+        >
+          <List size={15} /> Data List
+        </Button>
+      </div>
+      <div hidden={showList}>
+        {(canRecord || record) && (
+          <ChequeForm
+            key={formKey}
+            kind={kind}
+            record={record}
+            onSaved={setRecord}
+            onBusy={setBusy}
+            onEdited={setEdited}
+          />
+        )}
+      </div>
+      {showList && <ChequeDataList kind={kind} onSelect={open} />}
+    </div>
+  );
+}
+
+function ChequeForm({
+  kind,
+  record,
+  onSaved,
+  onBusy,
+  onEdited,
+}: {
+  kind: ChequeKind;
+  record?: ChequeRecord;
+  onSaved: (record: ChequeRecord) => void;
+  onBusy: (busy: boolean) => void;
+  onEdited: (edited: boolean) => void;
+}) {
+  const { caps, company, generation, scope, timezone, dirty, refreshAfterChange } = useCompany();
+  const [fields, setFields] = useState(() => blank(localDay(timezone)));
+  const [selectedYear, setSelectedYear] = useState('');
+  const [accountSearch, setAccountSearch] = useState('');
+  const [accountLabels, setAccountLabels] = useState<Record<string, string>>({});
+  const [sourceSearch, setSourceSearch] = useState('');
+  const [source, setSource] = useState<ChequeRecord>();
+  const accountQuery = useDebouncedValue(accountSearch.trim());
+  const sourceQuery = useDebouncedValue(sourceSearch.trim());
+  const [error, setError] = useState<unknown>();
+  const [issue, setIssue] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [savedHere, setSavedHere] = useState(false);
+  const pending = useRef<{ body: string; id: string }>(null);
+  const busy = useRef(false);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(
+    () => () => {
+      dirtyRef.current(false);
+    },
+    [],
+  );
+
+  const deposit = kind === 'deposit';
+  const payment = kind === 'payment';
+  const years = useCompanyQuery<{ items: FinancialYearDto[] }>(
+    'accounting/financial-years',
+    {},
+    !record && caps.permissions.includes('accounting.financial_year.read'),
+  );
+  const accounts = useCompanyQuery<OffsetPaginatedResult<AccountDto>>(
+    'accounting/accounts',
+    {
+      limit: '100',
+      isPostingAccount: 'true',
+      status: 'active',
+      ...(accountQuery && { search: accountQuery }),
+    },
+    !record && caps.permissions.includes('accounting.account.read'),
+  );
+  const sources = useRegister(
+    {
+      kind: 'receive',
+      eligible: true,
+      ...(sourceQuery && { search: sourceQuery }),
+    },
+    deposit && !record,
+  );
+  const balance = useCompanyQuery<AccountLedgerReport>(
+    ledgerPath + '/account',
+    { accountId: fields.creditAccountId, from: fields.entryDate, to: fields.entryDate, limit: '1' },
+    payment && !record && Boolean(fields.creditAccountId && fields.entryDate),
+  );
+  const yearChoices =
+    years.data?.items.filter(
+      (year) => year.startDate <= fields.entryDate && fields.entryDate <= year.endDate,
+    ) ?? [];
+  const yearId = yearChoices.find(({ id }) => id === selectedYear)?.id ?? yearChoices[0]?.id ?? '';
+  const eligible =
+    accounts.data?.items.filter(
+      (account) =>
+        (!account.currencyCode || account.currencyCode === company.baseCurrency) &&
+        (!account.effectiveFrom || account.effectiveFrom <= fields.entryDate) &&
+        (!account.effectiveTo || account.effectiveTo >= fields.entryDate),
+    ) ?? [];
+  const banks = eligible.filter(
+    (account) => account.accountSubtype === 'bank_account' && !account.isControlAccount,
+  );
+  const lookupError = years.error ?? accounts.error ?? sources.error ?? balance.error;
+  const canLoadForm =
+    caps.permissions.includes('accounting.financial_year.read') &&
+    caps.permissions.includes('accounting.account.read');
+  const instrument = record ?? source ?? fields;
+
+  function change() {
+    dirty(true);
+    onEdited(true);
+    setIssue('');
+    setError(undefined);
+  }
+
+  function field<K extends keyof typeof fields>(key: K, value: (typeof fields)[K]) {
+    setFields((previous) => ({ ...previous, [key]: value }));
+    change();
+  }
+
+  function accountInput(side: 'credit' | 'debit', label: string, choices: AccountDto[]) {
+    const key = side === 'credit' ? 'creditAccountId' : 'debitAccountId';
+    const id = fields[key];
+    const name =
+      side === 'credit' ? (record ?? source)?.creditAccountName : record?.debitAccountName;
+    return (
+      <label>
+        {label}
+        {record || (deposit && side === 'credit') ? (
+          <input readOnly value={name ?? ''} />
+        ) : (
+          <select
+            required
+            value={id}
+            onChange={(event) => {
+              const value = event.target.value;
+              const label = event.target.selectedOptions[0]?.text ?? '';
+              setAccountLabels((previous) => ({ ...previous, [value]: label }));
+              field(key, value);
+            }}
+          >
+            <option value="">Select an account</option>
+            {id && !choices.some((account) => account.id === id) && (
+              <option value={id}>{accountLabels[id]}</option>
+            )}
+            {choices.map((account) => (
+              <option key={account.id} value={account.id}>
+                {account.code} · {account.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </label>
+    );
+  }
+
+  async function save(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy.current || record) return;
+    const header = {
+      kind,
+      entryDate: fields.entryDate,
+      financialYearId: yearId,
+      note: fields.note,
+    };
+    const cheque = {
+      chequeNumber: fields.chequeNumber,
+      chequeDate: fields.chequeDate,
+      amount: fields.amount,
+      cashCheque: fields.cashCheque,
+      creditAccountId: fields.creditAccountId,
+    };
+    const payload = deposit
+      ? { ...header, receivedChequeId: source?.id, debitAccountId: fields.debitAccountId }
+      : payment
+        ? {
+            ...header,
+            ...cheque,
+            debitAccountId: fields.debitAccountId,
+            voucherReference: fields.voucherReference,
+          }
+        : { ...header, ...cheque, bankName: fields.bankName };
+    const body = JSON.stringify(payload);
+    if (pending.current?.body !== body) pending.current = { body, id: crypto.randomUUID() };
+    const input = recordChequeSchema.safeParse({ ...payload, operationId: pending.current.id });
+    if (!input.success) {
+      setIssue('Check the dates, fiscal year, accounts, cheque details and positive amount.');
+      return;
+    }
+    busy.current = true;
+    setSaving(true);
+    onBusy(true);
+    setError(undefined);
+    try {
+      const saved = await erp<ChequeRecord>(
+        generation,
+        path,
+        scope,
+        {},
+        { method: 'POST', body: input.data },
+      );
+      setSavedHere(true);
+      onSaved(saved);
+      onEdited(false);
+      dirty(false);
+      void refreshAfterChange(path);
+    } catch (error) {
+      setError(error);
+      if (error instanceof ApiError && error.code === 'CHEQUE_ALREADY_DEPOSITED') {
+        setSource(undefined);
+        void sources.refetch();
+      }
+    } finally {
+      busy.current = false;
+      setSaving(false);
+      onBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {savedHere && <Notice tone="success" title={titles[kind] + ' saved'} />}
+      {Boolean(error ?? lookupError) && <Failure error={error ?? lookupError} />}
+      {issue && <Notice tone="error" title={issue} />}
+      {!record && !canLoadForm && (
+        <Notice
+          tone="warning"
+          title="Account and fiscal-year access is required to record cheque entries."
+        />
+      )}
+      <form onSubmit={(event) => void save(event)}>
+        <Panel title={record ? 'Saved entry' : 'Cheque information'}>
+          <fieldset className="cheque-fields" disabled={saving}>
+            <label>
+              Entry no.
+              <input readOnly value={record?.id ?? ''} placeholder="Assigned on save" />
+            </label>
+            {payment && (
+              <label>
+                Voucher no.
+                <input
+                  value={record?.voucherReference ?? fields.voucherReference}
+                  readOnly={Boolean(record)}
+                  maxLength={64}
+                  onChange={(event) => {
+                    field('voucherReference', event.target.value);
+                  }}
+                />
+              </label>
+            )}
+            <label>
+              {deposit ? 'Deposit date' : 'Entry date'}
+              <DateInput
+                type="date"
+                required
+                value={record?.entryDate ?? fields.entryDate}
+                readOnly={Boolean(record)}
+                onChange={(event) => {
+                  field('entryDate', event.target.value);
+                }}
+              />
+            </label>
+            <label>
+              Fiscal year
+              {record ? (
+                <input readOnly value={record.financialYearCode} />
+              ) : (
+                <select
+                  required
+                  value={yearId}
+                  onChange={(event) => {
+                    setSelectedYear(event.target.value);
+                    change();
+                  }}
+                >
+                  <option value="">
+                    {years.isPending && canLoadForm
+                      ? 'Loading fiscal years…'
+                      : 'Select an entry date in a fiscal year'}
+                  </option>
+                  {yearChoices.map((year) => (
+                    <option key={year.id} value={year.id}>
+                      {year.code} · {accountingDay(year.startDate)} – {accountingDay(year.endDate)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </label>
+            <label>
+              Cheque no.
+              {deposit && !record ? (
+                <select
+                  required
+                  value={source?.id ?? ''}
+                  onChange={(event) => {
+                    setSource(sources.data?.items.find(({ id }) => id === event.target.value));
+                    change();
+                  }}
+                >
+                  <option value="">
+                    {sources.isPending ? 'Loading received cheques…' : 'Select a received cheque'}
+                  </option>
+                  {source && !sources.data?.items.some(({ id }) => id === source.id) && (
+                    <option value={source.id}>
+                      {source.chequeNumber} · {source.bankName}
+                    </option>
+                  )}
+                  {sources.data?.items.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.chequeNumber} · {item.bankName} · {accountingDay(item.chequeDate)} ·{' '}
+                      {exact(item.amount)} {item.currency} · {item.creditAccountName}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  required
+                  maxLength={40}
+                  value={instrument.chequeNumber}
+                  readOnly={Boolean(record)}
+                  onChange={(event) => {
+                    field('chequeNumber', event.target.value);
+                  }}
+                />
+              )}
+            </label>
+            <label>
+              Cheque date
+              <DateInput
+                type="date"
+                required={!deposit}
+                value={deposit && !record && !source ? '' : instrument.chequeDate}
+                readOnly={deposit || Boolean(record)}
+                onChange={(event) => {
+                  field('chequeDate', event.target.value);
+                }}
+              />
+            </label>
+            {!payment && (
+              <label>
+                Bank name
+                <input
+                  required={!deposit}
+                  maxLength={120}
+                  value={instrument.bankName}
+                  readOnly={deposit || Boolean(record)}
+                  onChange={(event) => {
+                    field('bankName', event.target.value);
+                  }}
+                />
+              </label>
+            )}
+            {!deposit && (
+              <label className="cheque-flag">
+                <input
+                  type="checkbox"
+                  checked={instrument.cashCheque}
+                  disabled={Boolean(record)}
+                  onChange={(event) => {
+                    field('cashCheque', event.target.checked);
+                  }}
+                />{' '}
+                Cash cheque
+              </label>
+            )}
+          </fieldset>
+          <fieldset className="cheque-fields cheque-amounts" disabled={saving}>
+            {accountInput(
+              'credit',
+              payment ? 'Payment from / credit' : 'Receive from / credit',
+              payment ? banks : eligible,
+            )}
+            {payment && !record && (
+              <label>
+                Posted balance ({company.baseCurrency})
+                <input
+                  readOnly
+                  value={balance.data ? exact(balance.data.totals.closing) : ''}
+                  placeholder={balance.isFetching ? 'Loading…' : 'Select a bank account'}
+                />
+              </label>
+            )}
+            <label>
+              {payment ? 'Amount' : 'Receive amount'} ({record?.currency ?? company.baseCurrency})
+              <input
+                inputMode="decimal"
+                required={!deposit}
+                value={instrument.amount}
+                readOnly={deposit || Boolean(record)}
+                onChange={(event) => {
+                  field('amount', event.target.value);
+                }}
+              />
+            </label>
+            {kind !== 'receive' &&
+              accountInput(
+                'debit',
+                payment ? 'Payment to / debit' : 'Deposit to / debit',
+                deposit ? banks : eligible,
+              )}
+            {deposit && record && (
+              <label>
+                Received entry no.
+                <input readOnly value={record.receivedChequeId ?? ''} />
+              </label>
+            )}
+            <label className="cheque-note">
+              Note
+              <textarea
+                rows={1}
+                maxLength={500}
+                value={record?.note ?? fields.note}
+                readOnly={Boolean(record)}
+                onChange={(event) => {
+                  field('note', event.target.value);
+                }}
+              />
+            </label>
+          </fieldset>
+          {!record && (
+            <details className="cheque-lookup">
+              <summary>Search account and cheque choices</summary>
+              <div className="cheque-fields">
+                <label>
+                  Find accounts
+                  <input
+                    type="search"
+                    maxLength={120}
+                    value={accountSearch}
+                    onChange={(event) => {
+                      setAccountSearch(event.target.value);
+                    }}
+                  />
+                </label>
+                {deposit && (
+                  <label>
+                    Find received cheques
+                    <input
+                      type="search"
+                      maxLength={120}
+                      value={sourceSearch}
+                      onChange={(event) => {
+                        setSourceSearch(event.target.value);
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+            </details>
+          )}
+        </Panel>
+        {!record && (
+          <div className="cheque-save">
+            <Button type="submit" disabled={saving || !yearId || !canLoadForm}>
+              <Save size={15} /> {saving ? 'Saving…' : 'Save'}
+            </Button>
+            <small>Records cheque activity. Ledger posting and bank clearance are separate.</small>
+          </div>
+        )}
+      </form>
+    </>
+  );
+}
+
+function ChequeDataList({
+  kind,
+  onSelect,
+}: {
+  kind: ChequeKind;
+  onSelect: (entry: ChequeRecord) => void;
+}) {
+  const [filters, setFilters] = useState(blankFilters);
+  const [applied, setApplied] = useState(blankFilters);
+  const [cursors, setCursors] = useState<string[]>([]);
+  const list = useRegister(
+    {
+      kind,
+      ...(applied.from && { from: applied.from }),
+      ...(applied.to && { to: applied.to }),
+      ...(applied.search && { search: applied.search }),
+      ...(cursors.at(-1) && { cursor: cursors.at(-1) }),
+    },
+    true,
+  );
+  const next = list.data?.nextCursor;
+  const items = list.data?.items ?? [];
+  const reversed = Boolean(filters.from && filters.to && filters.from > filters.to);
+  return (
+    <Panel title="Data List">
+      <form
+        className="cheque-fields"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (reversed) return;
+          if (JSON.stringify(applied) === JSON.stringify(filters) && cursors.length === 0)
+            void list.refetch();
+          setCursors([]);
+          setApplied(filters);
+        }}
+      >
+        <label>
+          From
+          <DateInput
+            type="date"
+            value={filters.from}
+            onChange={(event) => {
+              setFilters({ ...filters, from: event.target.value });
+            }}
+          />
+        </label>
+        <label>
+          To
+          <DateInput
+            type="date"
+            value={filters.to}
+            onChange={(event) => {
+              setFilters({ ...filters, to: event.target.value });
+            }}
+          />
+        </label>
+        <label>
+          Cheque, bank or reference
+          <input
+            type="search"
+            value={filters.search}
+            maxLength={120}
+            onChange={(event) => {
+              setFilters({ ...filters, search: event.target.value });
+            }}
+          />
+        </label>
+        <Button type="submit" disabled={reversed}>
+          <Search size={15} /> Search
+        </Button>
+        {reversed && <small role="alert">Choose an end date on or after the start date.</small>}
+      </form>
+      {list.error ? (
+        <Failure error={list.error} />
+      ) : (
+        <div className="table-scroll" tabIndex={0} aria-label={titles[kind] + ' register'}>
+          <table className="cheque-register">
+            <thead>
+              <tr>
+                <th scope="col">Entry date</th>
+                <th scope="col">Cheque no.</th>
+                {kind === 'payment' && <th scope="col">Voucher no.</th>}
+                <th scope="col">Cheque date</th>
+                <th scope="col">Bank</th>
+                <th scope="col">Credit account</th>
+                {kind !== 'receive' && <th scope="col">Debit account</th>}
+                <th scope="col">Amount</th>
+                <th scope="col">Status</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((entry) => (
+                <tr key={entry.id}>
+                  <td>{accountingDay(entry.entryDate)}</td>
+                  <td>{entry.chequeNumber}</td>
+                  {kind === 'payment' && <td>{entry.voucherReference || '—'}</td>}
+                  <td>{accountingDay(entry.chequeDate)}</td>
+                  <td>{entry.bankName}</td>
+                  <td>{entry.creditAccountName}</td>
+                  {kind !== 'receive' && <td>{entry.debitAccountName}</td>}
+                  <td className="amount">
+                    {exact(entry.amount)} {entry.currency}
+                  </td>
+                  <td>
+                    {kind === 'receive'
+                      ? entry.deposited
+                        ? 'Deposited'
+                        : 'Awaiting deposit'
+                      : 'Recorded'}
+                  </td>
+                  <td>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        onSelect(entry);
+                      }}
+                      aria-label={`View cheque ${entry.chequeNumber}`}
+                    >
+                      View
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+              {items.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={kind === 'receive' ? 8 : kind === 'deposit' ? 9 : 10}
+                    className="cheque-empty"
+                  >
+                    {list.isFetching ? 'Loading cheque entries…' : 'No cheque entries match.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="cheque-pagination">
+        <Button
+          variant="outline"
+          disabled={!cursors.length || list.isFetching}
+          onClick={() => {
+            setCursors(cursors.slice(0, -1));
+          }}
+        >
+          Previous
+        </Button>
+        <span>Page {cursors.length + 1}</span>
+        <Button
+          variant="outline"
+          disabled={!next || list.isFetching}
+          onClick={() => {
+            if (next) setCursors([...cursors, next]);
+          }}
+        >
+          Next
+        </Button>
+      </div>
+    </Panel>
+  );
+}

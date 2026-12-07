@@ -1,5 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { AccountLedgerQuery, LedgerDateRange } from '@erp/contracts';
+import type {
+  AccountLedgerQuery,
+  LedgerDateRange,
+  LedgerManagementQuery,
+  TrialBalanceQuery,
+} from '@erp/contracts';
 import { DomainRuleViolationError } from '../../../../common/errors/domain.exception';
 import type { AuthenticatedRequestContext } from '../../../../core/tenancy/authenticated-context';
 import { requireJournalCompany } from '../../shared/application/company-scope.guard';
@@ -13,6 +18,14 @@ export class GeneralLedgerService {
 
   journals(ctx: AuthenticatedRequestContext, query: LedgerDateRange) {
     return this.repository.journals(requireJournalCompany(ctx, 'accounting.ledger.read'), query);
+  }
+
+  async searchJournals(ctx: AuthenticatedRequestContext, search: string) {
+    const items = await this.repository.searchJournals(
+      requireJournalCompany(ctx, 'accounting.ledger.read'),
+      search,
+    );
+    return { items };
   }
 
   async journal(ctx: AuthenticatedRequestContext, id: string) {
@@ -47,10 +60,14 @@ export class GeneralLedgerService {
     return result;
   }
 
-  trialBalance(ctx: AuthenticatedRequestContext, query: LedgerDateRange) {
+  trialBalance(ctx: AuthenticatedRequestContext, query: TrialBalanceQuery) {
     return this.repository.trialBalance(
       requireJournalCompany(ctx, 'accounting.ledger.read'),
       query,
     );
+  }
+
+  management(ctx: AuthenticatedRequestContext, query: LedgerManagementQuery) {
+    return this.repository.management(requireJournalCompany(ctx, 'accounting.ledger.read'), query);
   }
 }

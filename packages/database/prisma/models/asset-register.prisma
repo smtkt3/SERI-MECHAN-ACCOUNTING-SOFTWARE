@@ -1,0 +1,30 @@
+model AssetRegisterRevision {
+  id String @id @default(uuid(7)) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  assetId String @map("asset_id") @db.Uuid
+  version Int
+  name String @db.VarChar(140)
+  purchaseDate DateTime @map("purchase_date") @db.Date
+  cost Decimal @db.Decimal(20,4)
+  currency String @db.Char(3)
+  depreciationPercent Decimal @map("depreciation_percent") @db.Decimal(10,6)
+  debitAccountId String @map("debit_account_id") @db.Uuid
+  creditAccountId String @map("credit_account_id") @db.Uuid
+  status String
+  actorId String @map("actor_id") @db.Uuid
+  operationId String @map("operation_id") @db.Uuid
+  fingerprint String @db.VarChar(64)
+  correlationId String @map("correlation_id") @db.VarChar(128)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "asset_register_company")
+  debit Account @relation("AssetRegisterDebit", fields: [tenantId, companyId, debitAccountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "asset_register_debit")
+  credit Account @relation("AssetRegisterCredit", fields: [tenantId, companyId, creditAccountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "asset_register_credit")
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  denomination Currency @relation(fields: [currency], references: [code], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, assetId, version], map: "asset_register_version")
+  @@unique([tenantId, companyId, actorId, operationId], map: "asset_register_operation")
+  @@map("asset_register_revisions")
+  @@schema("assets")
+}

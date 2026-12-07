@@ -4,6 +4,8 @@ import type {
   AccountLedgerQuery,
   LedgerAccount,
   LedgerDateRange,
+  LedgerManagementQuery,
+  LedgerManagementReport,
   LedgerMovement,
   LedgerTotals,
   PostedJournal,
@@ -11,6 +13,7 @@ import type {
   ReportContext,
   TrialBalanceAmounts,
   TrialBalanceRow,
+  TrialBalanceQuery,
 } from '@erp/contracts';
 import { Prisma } from '@erp/database';
 import { z } from 'zod';
@@ -18,6 +21,7 @@ import { DomainRuleViolationError } from '../../../../common/errors/domain.excep
 import { DatabaseLifecycleService } from '../../../../core/database/database-lifecycle.service';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 import type { GeneralLedgerRepository } from '../application/general-ledger.port';
+import { managementQuery } from './management-report.sql';
 
 const header = Prisma.sql`j.id, j.journal_number AS "journalNumber",
   to_char(j.accounting_date,'YYYY-MM-DD') AS "accountingDate", to_char(j.business_date,'YYYY-MM-DD') AS "businessDate",
@@ -41,7 +45,11 @@ const detail = Prisma.sql`l.id, l.line_number AS "lineNumber", l.account_id AS "
 const entryPosition = z.tuple([z.iso.date(), z.uuid()]);
 const linePosition = z.tuple([z.iso.date(), z.uuid(), z.number().int().positive()]);
 const accountPosition = z.tuple([z.uuid()]);
-const positionSchema = z.object({ version: z.string().regex(/^\d+$/), key: z.unknown() });
+const reportPosition = z.tuple([z.string().max(160)]);
+const positionSchema = z.object({
+  version: z.string().regex(/^\d+(?:\.[0-9a-f]{32})?$/),
+  key: z.unknown(),
+});
 
 function staleCursor() {
   return new DomainRuleViolationError({
@@ -122,6 +130,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
       const rows = await tx.$queryRaw<PostedJournal[]>(Prisma.sql`SELECT ${header}
         FROM accounting.journal_entries j
         WHERE (j.tenant_id,j.company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
+          AND (${scope.mayReadTicketCost} OR j.source_module IS DISTINCT FROM 'travel_ticketing' OR j.source_document_type NOT IN ('supplier_payment','supplier_correction'))
           AND j.accounting_date BETWEEN ${query.from}::date AND ${query.to}::date
           ${position ? Prisma.sql`AND (j.accounting_date,j.id)>(${position[0]}::date,${position[1]}::uuid)` : Prisma.empty}
         ORDER BY j.accounting_date,j.id LIMIT ${pageSize(query)}`);
@@ -134,6 +143,19 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
     });
   }
 
+  searchJournals(scope: ResolvedCompanyAccountingContext, search: string) {
+    const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(search) ? search : null;
+    return this.snapshot(scope, (tx) =>
+      tx.$queryRaw<PostedJournal[]>(Prisma.sql`SELECT ${header}
+        FROM accounting.journal_entries j
+        WHERE (j.tenant_id,j.company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
+          AND (j.id=${id}::uuid OR lower(j.journal_number)=lower(${search}))
+          AND (${scope.mayReadTicketCost} OR
+            j.source_module IS DISTINCT FROM 'travel_ticketing' OR coalesce(j.source_document_type NOT IN ('ticket_sale','supplier_payment','supplier_correction'),true))
+        ORDER BY j.accounting_date DESC,j.id DESC LIMIT 10`),
+    );
+  }
+
   async journal(scope: ResolvedCompanyAccountingContext, id: string) {
     return this.snapshot(scope, async (tx) => {
       const [journal] = await tx.$queryRaw<PostedJournal[]>(Prisma.sql`SELECT ${header}
@@ -143,7 +165,8 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
       if (
         !scope.mayReadTicketCost &&
         journal.sourceModule === 'travel_ticketing' &&
-        journal.sourceDocumentType === 'ticket_sale'
+        (journal.sourceDocumentType === 'ticket_sale' ||
+          ['supplier_payment', 'supplier_correction'].includes(journal.sourceDocumentType ?? ''))
       )
         throw ticketLedgerCostRestricted();
       const lines = await tx.$queryRaw<PostedJournalLine[]>(Prisma.sql`SELECT ${detail}
@@ -179,9 +202,9 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
             ON (j.tenant_id,j.company_id,j.id)=(l.tenant_id,l.company_id,l.journal_id)
           WHERE (l.tenant_id,l.company_id,l.account_id)=
             (${scope.tenantId}::uuid,${scope.companyId}::uuid,${account.id}::uuid)
-            AND j.source_module='travel_ticketing' AND j.source_document_type='ticket_sale'
+            AND j.source_module='travel_ticketing' AND j.source_document_type IN ('ticket_sale','supplier_payment','supplier_correction')
             AND j.accounting_date<=${query.to}::date
-            AND (l.account_classification='expense' OR l.subledger_type='ticket_supplier')
+            AND (j.source_document_type IN ('supplier_payment','supplier_correction') OR l.account_classification='expense' OR l.subledger_type='ticket_supplier')
         ) AS present`);
         if (sensitive?.present) throw ticketLedgerCostRestricted();
       }
@@ -199,6 +222,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
       const rows = await tx.$queryRaw<LedgerMovement[]>(Prisma.sql`WITH movements AS (
         SELECT ${detail}, j.id AS "journalId", j.journal_number AS "journalNumber",
           to_char(j.accounting_date,'YYYY-MM-DD') AS "accountingDate",
+          j.source_document_type AS "sourceDocumentType", j.reverses_id AS "reversesId",
           (${balances.opening}::numeric + sum(l.base_debit-l.base_credit) OVER (
             ORDER BY j.accounting_date,j.id,l.line_number ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW))::text AS "runningBalance"
         ${scopedEntries} AND j.accounting_date BETWEEN ${query.from}::date AND ${query.to}::date
@@ -220,24 +244,70 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
     });
   }
 
-  async trialBalance(scope: ResolvedCompanyAccountingContext, query: LedgerDateRange) {
+  async management(
+    scope: ResolvedCompanyAccountingContext,
+    query: LedgerManagementQuery,
+  ): Promise<LedgerManagementReport> {
     return this.snapshot(scope, async (tx) => {
-      if (!scope.mayReadTicketCost) {
-        const [sensitive] = await tx.$queryRaw<{ present: boolean }[]>(Prisma.sql`SELECT EXISTS (
-          SELECT 1 FROM accounting.journal_entries j
-          WHERE (j.tenant_id,j.company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
-            AND j.source_module='travel_ticketing' AND j.source_document_type='ticket_sale'
-            AND j.accounting_date<=${query.to}::date
-        ) AS present`);
-        if (sensitive?.present) throw ticketLedgerCostRestricted();
+      await this.requireCompleteLedger(tx, scope, query.to);
+      let metadata = await this.reportContext(tx, scope, query);
+      if (query.view === 'cash-book' || query.view === 'receipts-and-payments') {
+        const [catalogue] = await tx.$queryRaw<{ version: string }[]>(Prisma.sql`
+          SELECT accounting.cash_book_catalog_version(${scope.tenantId}::uuid,${scope.companyId}::uuid) AS version`);
+        if (!catalogue) throw new Error('Cash catalogue version unavailable.');
+        metadata = { ...metadata, ledgerVersion: metadata.ledgerVersion + '.' + catalogue.version };
       }
-      const metadata = await this.reportContext(tx, scope, query);
-      const context = this.cursorContext(scope, query, 'trial_balance');
+      const context = this.cursorContext(scope, query, query.view);
       const position = this.cursor.unpack(
         query.cursor,
         context,
         metadata.ledgerVersion,
-        accountPosition,
+        reportPosition,
+      );
+      const [result] = await tx.$queryRaw<
+        Pick<LedgerManagementReport, 'items' | 'groups' | 'totals'>[]
+      >(managementQuery(scope, query, position?.[0], pageSize(query)));
+      if (!result) throw new Error('Management report is unavailable.');
+      return {
+        ...metadata,
+        ...result,
+        ...page(result.items, pageSize(query), (item) =>
+          this.cursor.pack(context, metadata.ledgerVersion, [item.key]),
+        ),
+      };
+    });
+  }
+
+  private async requireCompleteLedger(
+    tx: Prisma.TransactionClient,
+    scope: ResolvedCompanyAccountingContext,
+    to: string,
+  ) {
+    if (scope.mayReadTicketCost) return;
+    const [sensitive] = await tx.$queryRaw<{ present: boolean }[]>(Prisma.sql`SELECT EXISTS (
+      SELECT 1 FROM accounting.journal_entries j
+      WHERE (j.tenant_id,j.company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
+        AND j.source_module='travel_ticketing' AND j.source_document_type IN ('ticket_sale','supplier_payment','supplier_correction')
+        AND j.accounting_date<=${to}::date
+    ) AS present`);
+    if (sensitive?.present) throw ticketLedgerCostRestricted();
+  }
+
+  async trialBalance(scope: ResolvedCompanyAccountingContext, query: TrialBalanceQuery) {
+    return this.snapshot(scope, async (tx) => {
+      await this.requireCompleteLedger(tx, scope, query.to);
+      const metadata = await this.reportContext(tx, scope, query);
+      const context = this.cursorContext(
+        scope,
+        query,
+        'trial_balance',
+        JSON.stringify([query.subgroup, query.grouped ?? false]),
+      );
+      const position = this.cursor.unpack(
+        query.cursor,
+        context,
+        metadata.ledgerVersion,
+        query.grouped ? reportPosition : accountPosition,
       );
       // Resolve each scoped input once before joining. This keeps RLS evaluation
       // out of nested-loop rescans over the same historical entries or lines.
@@ -261,11 +331,13 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
           FROM eligible_entries j JOIN scoped_lines l ON l.journal_id=j.id
           GROUP BY l.account_id
         ), balance AS MATERIALIZED (
-          SELECT a.id,a.code,a.name,a.status::text,g.opening,g.debit,g.credit,
+          SELECT a.id::text AS id,a.code,a.name,a.status::text,
+            a.reporting_subcategory::text AS subgroup,g.opening,g.debit,g.credit,
             (g.opening+g.debit-g.credit) AS closing
           FROM grouped g JOIN accounting.accounts a
             ON (a.tenant_id,a.company_id,a.id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,g.account_id)
-          WHERE g.opening<>0 OR g.debit<>0 OR g.credit<>0
+          WHERE (g.opening<>0 OR g.debit<>0 OR g.credit<>0)
+            ${query.subgroup ? Prisma.sql`AND a.reporting_subcategory::text=${query.subgroup}` : Prisma.empty}
         ), totals AS (
           SELECT coalesce(sum(greatest(opening,0.0000)),0.0000)::text AS "openingDebit",
             coalesce(sum(greatest(-opening,0.0000)),0.0000)::text AS "openingCredit",
@@ -274,14 +346,27 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
             coalesce(sum(greatest(closing,0.0000)),0.0000)::text AS "closingDebit",
             coalesce(sum(greatest(-closing,0.0000)),0.0000)::text AS "closingCredit"
           FROM balance
-        ), selected AS (
-          SELECT id,code,name,status,greatest(opening,0.0000)::text AS "openingDebit",
-            greatest(-opening,0.0000)::text AS "openingCredit",
-            debit::text AS "periodDebit",credit::text AS "periodCredit",
-            greatest(closing,0.0000)::text AS "closingDebit",
-            greatest(-closing,0.0000)::text AS "closingCredit"
+        ), display AS (
+          SELECT id,code,name,status,subgroup,greatest(opening,0.0000) AS "openingDebit",
+            greatest(-opening,0.0000) AS "openingCredit",debit AS "periodDebit",credit AS "periodCredit",
+            greatest(closing,0.0000) AS "closingDebit",greatest(-closing,0.0000) AS "closingCredit"
           FROM balance
-          ${position ? Prisma.sql`WHERE id>${position[0]}::uuid` : Prisma.empty}
+        ), result_rows AS (
+          ${
+            query.grouped
+              ? Prisma.sql`SELECT subgroup AS id,'' AS code,subgroup AS name,'active' AS status,subgroup,
+            sum("openingDebit") AS "openingDebit",sum("openingCredit") AS "openingCredit",
+            sum("periodDebit") AS "periodDebit",sum("periodCredit") AS "periodCredit",
+            sum("closingDebit") AS "closingDebit",sum("closingCredit") AS "closingCredit"
+            FROM display GROUP BY subgroup`
+              : Prisma.sql`SELECT * FROM display`
+          }
+        ), selected AS (
+          SELECT id,code,name,status,subgroup,"openingDebit"::text AS "openingDebit",
+            "openingCredit"::text AS "openingCredit","periodDebit"::text AS "periodDebit","periodCredit"::text AS "periodCredit",
+            "closingDebit"::text AS "closingDebit","closingCredit"::text AS "closingCredit"
+          FROM result_rows
+          ${position ? Prisma.sql`WHERE id>${position[0]}` : Prisma.empty}
           ORDER BY id LIMIT ${pageSize(query)}
         )
         SELECT (SELECT to_jsonb(totals) FROM totals) AS totals,

@@ -1,0 +1,9 @@
+{
+  "folder": "D:\\IUR",
+  "state": "C:\\ERPBridge\\state",
+  "apiOrigin": "https://erp.example.invalid",
+  "authOrigin": "https://project.example.invalid",
+  "publishableKey": "YOUR_SUPABASE_PUBLISHABLE_KEY",
+  "tenantId": "YOUR_ERP_TENANT_UUID",
+  "companyId": "YOUR_ERP_COMPANY_UUID"
+}

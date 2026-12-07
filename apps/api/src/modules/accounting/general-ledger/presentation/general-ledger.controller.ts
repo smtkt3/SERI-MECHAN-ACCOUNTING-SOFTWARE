@@ -4,8 +4,13 @@ import {
   accountLedgerQuerySchema,
   journalPathSchema,
   ledgerDateRangeSchema,
+  ledgerManagementQuerySchema,
+  postedJournalSearchSchema,
+  trialBalanceQuerySchema,
   type AccountLedgerQuery,
   type LedgerDateRange,
+  type LedgerManagementQuery,
+  type TrialBalanceQuery,
 } from '@erp/contracts';
 import { ZodValidationPipe } from '../../../../common/pipes/zod-validation.pipe';
 import { RequireMinScope, RequirePermission } from '../../../../core/authorization/decorators';
@@ -30,6 +35,16 @@ export class GeneralLedgerController {
     @Query(new ZodValidationPipe(ledgerDateRangeSchema)) query: LedgerDateRange,
   ) {
     return this.service.journals(ctx, query);
+  }
+
+  @Get('journals/search')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({ summary: 'Find committed journals by journal number or exact ID' })
+  searchJournals(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(postedJournalSearchSchema)) query: { search: string },
+  ) {
+    return this.service.searchJournals(ctx, query.search);
   }
 
   @Get('journals/:id')
@@ -61,8 +76,20 @@ export class GeneralLedgerController {
   @ApiOperation({ summary: 'Read the complete company base-currency trial balance' })
   trialBalance(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
-    @Query(new ZodValidationPipe(ledgerDateRangeSchema)) query: LedgerDateRange,
+    @Query(new ZodValidationPipe(trialBalanceQuerySchema)) query: TrialBalanceQuery,
   ) {
     return this.service.trialBalance(ctx, query);
+  }
+
+  @Get('management')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({
+    summary: 'Read company balance sheet, profit and loss, cash book or receipts and payments',
+  })
+  management(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(ledgerManagementQuerySchema)) query: LedgerManagementQuery,
+  ) {
+    return this.service.management(ctx, query);
   }
 }

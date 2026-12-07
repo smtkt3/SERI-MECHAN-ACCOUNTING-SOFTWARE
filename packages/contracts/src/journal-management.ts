@@ -24,9 +24,12 @@ export const journalDraftLineSchema = z.strictObject({
   projectId: id.optional(),
   sourceLineId: z.string().trim().min(1).max(128).optional(),
   description: narrative.optional(),
+  payee: z.string().trim().min(1).max(160).optional(),
+  payer: z.string().trim().min(1).max(160).optional(),
 });
 
 export const journalDraftSchema = z.strictObject({
+  voucherKind: z.enum(['contra', 'payment', 'receive']).optional(),
   businessDate: date.optional(),
   accountingDate: date.optional(),
   description: narrative.optional(),
@@ -72,6 +75,26 @@ export const journalWorkflowListSchema = z.strictObject({
   limit: limit.optional(),
   cursor: id.optional(),
   status: z.literal('submitted').optional(),
+  voucherKind: z.enum(['journal', 'contra', 'payment', 'receive']).optional(),
+});
+export const receiveVoucherQuerySchema = z
+  .strictObject({
+    limit: limit.optional(),
+    cursor: id.optional(),
+    from: date.optional(),
+    to: date.optional(),
+    receiveTo: id.optional(),
+    creditAccount: id.optional(),
+    preparer: id.optional(),
+    cancelled: z.enum(['yes', 'no']).optional(),
+    search: z.string().trim().max(100).optional(),
+  })
+  .refine(({ from, to }) => !from || !to || from <= to, {
+    path: ['to'],
+    error: 'The end date must follow or equal the start date.',
+  });
+export const contraAccountQuerySchema = z.strictObject({
+  search: z.string().trim().max(100).optional(),
 });
 export const journalPathSchema = z.strictObject({ id });
 export const journalRevisionPathSchema = z.strictObject({
@@ -92,7 +115,13 @@ export const accountLedgerQuerySchema = z
     error: 'The end date must follow or equal the start date',
   });
 
+export const postedJournalSearchSchema = z.strictObject({
+  search: z.string().trim().min(3).max(100),
+});
+
 export type JournalDraft = z.output<typeof journalDraftSchema>;
+export type ContraAccountQuery = z.output<typeof contraAccountQuerySchema>;
+export type ReceiveVoucherQuery = z.output<typeof receiveVoucherQuerySchema>;
 export type ReversalDraft = z.output<typeof reversalDraftSchema>;
 export type JournalMutation = z.output<typeof journalMutationSchema>;
 export type JournalApproval = z.output<typeof journalApprovalSchema>;
@@ -113,6 +142,39 @@ export interface JournalWorkflowSummary {
   readonly revision: number;
   readonly description?: string | null;
   readonly accountingDate?: string | null;
+  readonly voucherKind?: 'contra' | 'payment' | 'receive' | null;
+  readonly journalNumber?: string | null;
+}
+
+export interface ContraAccount {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+}
+
+export interface ReceiveVoucherRow {
+  readonly id: string;
+  readonly date: string;
+  readonly number: string | null;
+  readonly description: string;
+  readonly status: JournalWorkflowStatus;
+  readonly debitAccount: string;
+  readonly creditAccounts: string;
+  readonly amount: string;
+  readonly currency: string;
+  readonly preparer: string | null;
+}
+
+export interface ReceiveVoucherRegister {
+  readonly items: readonly ReceiveVoucherRow[];
+  readonly total: number;
+  readonly nextCursor: string | null;
+}
+
+export interface ReceiveVoucherOptions {
+  readonly debitAccounts: readonly ContraAccount[];
+  readonly creditAccounts: readonly ContraAccount[];
+  readonly preparers: readonly { id: string; name: string }[];
 }
 
 export interface JournalReviewSnapshot {

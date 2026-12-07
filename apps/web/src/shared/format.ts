@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+// Accept correctly grouped pasted values without rounding or reinterpreting decimal commas.
+export function ungroupDecimal(value: string) {
+  return /^-?[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]+)?$/.test(value)
+    ? value.replaceAll(',', '')
+    : value;
+}
+
 export function exact(value: string) {
   const [integer, fractional] = value.split('.');
   return (
@@ -8,10 +15,22 @@ export function exact(value: string) {
   );
 }
 
+// Compact only redundant storage-scale zeros. Keep every significant decimal digit.
+export function summaryMoney(value: string, currency: string) {
+  if (currency !== 'MYR') return exact(value);
+  const [integer = '', fraction = ''] = value.split('.');
+  if (/[^0]/.test(fraction.slice(2))) return exact(value);
+  return exact(integer + '.' + fraction.padEnd(2, '0').slice(0, 2));
+}
+
+const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const isoDate = z.iso.date();
+
 export function accountingDay(date: string) {
-  const result = z.iso.date().safeParse(date);
+  const result = isoDate.safeParse(date);
   if (!result.success) return date;
-  return [date.slice(8), date.slice(5, 7), date.slice(0, 4)].join('/');
+  return [date.slice(8), months[Number(date.slice(5, 7)) - 1], date.slice(0, 4)].join(' ');
 }
 
 export function localDay(timeZone: string, now = new Date()) {

@@ -1,17 +1,28 @@
 'use client';
+import { DecimalInput } from '@/shared/decimal-input';
+import { permissionKey } from '@/entities/company-queries';
+
+import { useDebouncedValue } from '@/shared/use-debounced-value';
+
 import { useState, type SubmitEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, Save } from 'lucide-react';
 import {
+  masterDetailsSchema,
   ticketMasterCreateSchema,
-  type AccountDto,
-  type OffsetPaginatedResult,
+  type MasterDetails,
   type TicketMasterEntry,
   type TicketMasterKind,
 } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { Authenticator } from '@/features/auth/authenticator';
+import {
+  AccountPicker,
+  label,
+  PrintRegister,
+  RegisterTable,
+} from '@/features/master-entry/controls';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, useTicketCommand } from './ticketing-data';
 
@@ -20,44 +31,128 @@ export const masterTitles: Record<TicketMasterKind, string> = {
   route: 'Route Info',
   sector: 'Sectors Info',
   source: 'Sources Info',
+  hotel: 'Hotel Info',
+};
+const path = ticketPath + '/masters';
+type MasterField = [keyof MasterDetails, string, string?];
+const fields: Record<TicketMasterKind, MasterField[]> = {
+  carrier: [['fullName', 'Carrier full name']],
+  hotel: [
+    ['phone', 'Contact number', 'tel'],
+    ['email', 'Email', 'email'],
+    ['fax', 'Fax', 'tel'],
+    ['website', 'Website', 'url'],
+    ['address', 'Contact address', 'textarea'],
+  ],
+  route: [
+    ['costPrice', 'Cost price', 'decimal'],
+    ['sellPrice', 'Sell price', 'decimal'],
+    ['taxAmount', 'Reference tax amount', 'decimal'],
+  ],
+  sector: [['taxPercent', 'Reference tax rate (%)', 'decimal']],
+  source: [],
 };
 
-const empty = { code: '', name: '', sector: '' };
-
 export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
-  const { caps, company, generation } = useCompany();
+  const { caps, company, generation, profile, scope } = useCompany();
   const query = useQueryClient();
   const [search, setSearch] = useState('');
-  const [form, setForm] = useState(empty);
+  const [history, setHistory] = useState<string[]>([]);
+  const [editor, setEditor] = useState<TicketMasterEntry | 'new'>();
+  const [accountId, setAccountId] = useState('');
+  const [sectorSearch, setSectorSearch] = useState('');
+  const [carrierSearch, setCarrierSearch] = useState('');
   const [issue, setIssue] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [notice, setNotice] = useState('');
   const [mfa, setMfa] = useState(false);
-  const path = ticketPath + '/masters';
   const command = useTicketCommand('master-' + kind, path + '/operations/');
-  const catalog = useCompanyQuery<TicketMasterEntry[]>(path, { kind, search: search.trim() });
+  const after = history.at(-1);
+  const nameQuery = useDebouncedValue(search.trim());
+  const sectorQuery = useDebouncedValue(sectorSearch.trim());
+  const carrierQuery = useDebouncedValue(carrierSearch.trim());
+  const catalog = useCompanyQuery<TicketMasterEntry[]>(path, {
+    kind,
+    search: nameQuery,
+    includeInactive: 'true',
+    ...(after && { after }),
+  });
+  const link = kind === 'route' && Boolean(editor);
   const sectors = useCompanyQuery<TicketMasterEntry[]>(
     path,
-    { kind: 'sector' },
-    kind === 'route' && editing,
+    { kind: 'sector', search: sectorQuery },
+    link,
+  );
+  const carriers = useCompanyQuery<TicketMasterEntry[]>(
+    path,
+    { kind: 'carrier', search: carrierQuery },
+    link,
   );
   const manage = caps.permissions.includes('travel.master.manage');
+  const showCost = caps.permissions.includes('travel.ticketing.cost');
   const subject = kind.charAt(0).toUpperCase() + kind.slice(1);
+  const current = editor === 'new' ? undefined : editor;
+  const records = catalog.data?.slice(0, 50);
+  const configuredFields = fields[kind].filter(([key]) => key !== 'costPrice' || showCost);
+  const listFields = configuredFields.filter(([key]) => key !== 'fax' && key !== 'address');
 
-  function close() {
-    setEditing(false);
-    setForm(empty);
+  function edit(entry?: TicketMasterEntry) {
+    setAccountId(entry?.details?.accountId ?? '');
+    setSectorSearch('');
+    setCarrierSearch('');
+    setEditor(entry ?? 'new');
     setIssue('');
+    setNotice('');
   }
 
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setIssue('');
+    const data = new FormData(event.currentTarget);
+    const details: Record<string, string> = {};
+    for (const [key] of configuredFields) {
+      const value = data.get(key);
+      if (typeof value === 'string' && value.trim()) details[key] = value.trim();
+    }
+    let sector: string | undefined;
+    if (kind === 'route') {
+      const selected = sectors.data?.find((entry) => entry.id === data.get('sectorId'));
+      if (selected?.id) {
+        details.sectorId = selected.id;
+        sector = selected.name;
+      } else if (current?.details?.sectorId === data.get('sectorId') && current.sector) {
+        details.sectorId = current.details.sectorId;
+        sector = current.sector;
+      }
+      const carrierId = data.get('carrierId');
+      if (typeof carrierId === 'string' && carrierId) details.carrierId = carrierId;
+      if (!sector || !details.carrierId) {
+        setIssue('Choose a sector and carrier.');
+        return;
+      }
+    }
+    if (kind === 'sector') {
+      const flightType = data.get('flightType');
+      if (typeof flightType === 'string') details.flightType = flightType;
+    }
+    if (kind === 'source') details.accountId = accountId;
+    const validated = masterDetailsSchema.safeParse(details);
+    if (!validated.success) {
+      const first = validated.error.issues[0];
+      setIssue(
+        label(String(first?.path[0] ?? 'Details')) +
+          ' · ' +
+          (first?.message ?? 'Check the entered fields.'),
+      );
+      return;
+    }
     const parsed = ticketMasterCreateSchema.safeParse({
       operationId: crypto.randomUUID(),
       kind,
-      code: form.code,
-      name: form.name,
-      ...(kind === 'route' && { sector: form.sector }),
+      name: data.get('name'),
+      code: data.get('code'),
+      active: data.get('active') === 'on',
+      details: validated.data,
+      ...(sector && { sector }),
     });
     if (!parsed.success) {
       setIssue(parsed.error.issues[0]?.message ?? 'Check the entered fields.');
@@ -67,11 +162,21 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
       setMfa(true);
       return;
     }
-    if (await command.run('master-create', path, parsed.data)) close();
+    if (
+      await command.run(
+        current ? 'master-edit' : 'master-create',
+        path,
+        { ...parsed.data, ...(current && { id: current.id, expectedVersion: current.version }) },
+        current ? 'PATCH' : 'POST',
+      )
+    ) {
+      setEditor(undefined);
+      setNotice(subject + ' saved.');
+    }
   }
 
   return (
-    <div className="stack ticket-master-page">
+    <div className="stack master-entry">
       <PageHeading
         title={masterTitles[kind]}
         subtitle={company.legalName}
@@ -79,7 +184,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
           manage && (
             <Button
               onClick={() => {
-                setEditing(true);
+                edit();
               }}
             >
               <Plus size={16} /> Add {kind}
@@ -87,112 +192,240 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
           )
         }
       />
-      <TicketFeedback command={command} recover={close} />
+      <TicketFeedback
+        command={command}
+        recover={() => {
+          setEditor(undefined);
+        }}
+      />
+      {notice && <Notice title={notice} />}
       {issue && (
         <Notice title="Check the entered details" tone="error">
           {issue}
         </Notice>
       )}
-      {editing && (
-        <Panel title={'New ' + kind}>
-          <form onSubmit={(event) => void save(event)}>
-            <div className="ticket-fields">
-              <label>
-                {subject} code
-                <input
-                  required
-                  maxLength={40}
-                  value={form.code}
-                  onChange={(event) => {
-                    setForm({ ...form, code: event.target.value.toUpperCase() });
-                  }}
-                />
-              </label>
-              <label>
-                {subject} name
-                <input
-                  required
-                  maxLength={80}
-                  value={form.name}
-                  onChange={(event) => {
-                    setForm({ ...form, name: event.target.value });
-                  }}
-                />
-              </label>
-              {kind === 'route' && (
+      {editor && (
+        <div className="master-entry-controls">
+          <Panel title={(current ? 'Edit ' : 'New ') + kind}>
+            <form key={current?.id ?? 'new'} onSubmit={(event) => void save(event)}>
+              <div className="ticket-fields">
                 <label>
-                  Sector
+                  {subject} code
                   <input
+                    name="code"
                     required
-                    maxLength={80}
-                    list="master-sector-options"
-                    value={form.sector}
-                    onChange={(event) => {
-                      setForm({ ...form, sector: event.target.value });
-                    }}
+                    maxLength={40}
+                    defaultValue={current?.code}
+                    readOnly={Boolean(current)}
                   />
-                  <datalist id="master-sector-options">
-                    {sectors.data?.map((entry) => (
-                      <option key={entry.id} value={entry.name} />
-                    ))}
-                  </datalist>
                 </label>
-              )}
-            </div>
-            <div className="ticket-action-row">
-              <Button
-                type="submit"
-                disabled={command.working || Boolean(command.pending && !command.pending.absent)}
-              >
-                <Save size={16} /> {caps.mfaLevel === 'aal2' ? 'Save ' + kind : 'Verify to save'}
-              </Button>
-              <Button type="button" variant="outline" onClick={close}>
-                Cancel
-              </Button>
-            </div>
-          </form>
-        </Panel>
+                <label>
+                  {subject} name
+                  <input name="name" required maxLength={80} defaultValue={current?.name} />
+                </label>
+                {kind === 'route' && (
+                  <>
+                    <label>
+                      Find sector
+                      <input
+                        type="search"
+                        maxLength={80}
+                        value={sectorSearch}
+                        onChange={(event) => {
+                          setSectorSearch(event.target.value);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Sector
+                      <select
+                        name="sectorId"
+                        required
+                        defaultValue={current?.details?.sectorId ?? ''}
+                      >
+                        <option value="">Choose sector</option>
+                        {current?.details?.sectorId &&
+                          !sectors.data?.some(
+                            (entry) => entry.id === current.details?.sectorId,
+                          ) && <option value={current.details.sectorId}>{current.sector}</option>}
+                        {sectors.data?.map((entry) => (
+                          <option value={entry.id} key={entry.id}>
+                            {entry.code} · {entry.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {sectors.error && <Failure error={sectors.error} />}
+                    <label>
+                      Find carrier
+                      <input
+                        type="search"
+                        maxLength={80}
+                        value={carrierSearch}
+                        onChange={(event) => {
+                          setCarrierSearch(event.target.value);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Carrier
+                      <select
+                        name="carrierId"
+                        required
+                        defaultValue={current?.details?.carrierId ?? ''}
+                      >
+                        <option value="">Choose carrier</option>
+                        {current?.details?.carrierId &&
+                          !carriers.data?.some(
+                            (entry) => entry.id === current.details?.carrierId,
+                          ) && <option value={current.details.carrierId}>Current carrier</option>}
+                        {carriers.data?.map((entry) => (
+                          <option value={entry.id} key={entry.id}>
+                            {entry.code} · {entry.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {carriers.error && <Failure error={carriers.error} />}
+                  </>
+                )}
+                {configuredFields.map(([key, title, type]) => (
+                  <label key={key}>
+                    {title}
+                    {type === 'textarea' ? (
+                      <textarea name={key} maxLength={500} defaultValue={current?.details?.[key]} />
+                    ) : type === 'decimal' ? (
+                      <DecimalInput name={key} maxLength={200} defaultValue={current?.details?.[key]} />
+                    ) : (
+                      <input
+                        name={key}
+                        type={type}
+                        maxLength={200}
+                        defaultValue={current?.details?.[key]}
+                      />
+                    )}
+                  </label>
+                ))}
+                {kind === 'sector' && (
+                  <label>
+                    Flight type
+                    <select
+                      name="flightType"
+                      defaultValue={current?.details?.flightType ?? 'international'}
+                    >
+                      <option value="international">International</option>
+                      <option value="domestic">Domestic</option>
+                    </select>
+                  </label>
+                )}
+                {kind === 'source' && (
+                  <AccountPicker title="Account" value={accountId} onChange={setAccountId} />
+                )}
+                <label className="master-check">
+                  <input name="active" type="checkbox" defaultChecked={current?.active ?? true} />{' '}
+                  Active
+                </label>
+              </div>
+              <div className="ticket-action-row">
+                <Button
+                  type="submit"
+                  disabled={command.working || Boolean(command.pending && !command.pending.absent)}
+                >
+                  <Save size={16} /> {caps.mfaLevel === 'aal2' ? 'Save ' + kind : 'Verify to save'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={command.working}
+                  onClick={() => {
+                    setEditor(undefined);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </Panel>
+        </div>
       )}
-      <Panel title={subject + ' list'}>
-        <div className="ticket-inset">
+      <Panel title={subject + ' data list'} aside={<PrintRegister />}>
+        <div className="ticket-inset master-entry-controls">
           <label>
             Search by code or name
             <input
+              type="search"
               maxLength={80}
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value);
+                setHistory([]);
               }}
             />
           </label>
         </div>
         {catalog.error && <Failure error={catalog.error} />}
         {catalog.isPending && <Notice title="Loading master entries" />}
-        {catalog.data?.length === 0 && (
-          <p className="ticket-inset muted">
-            {search ? 'No matching records.' : 'No master entries yet.'}
-          </p>
-        )}
-        {Boolean(catalog.data?.length) && (
-          <div className="table-region" tabIndex={0} aria-label={subject + ' list'}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Code</th>
-                  <th>Name</th>
-                  {kind === 'route' && <th>Sector</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {catalog.data?.map((entry) => (
-                  <tr key={entry.id}>
-                    <td>{entry.code}</td>
-                    <td>{entry.name}</td>
-                    {kind === 'route' && <td>{entry.sector}</td>}
-                  </tr>
+        {records?.length === 0 && <p className="ticket-inset muted">No matching records.</p>}
+        {!!records?.length && (
+          <RegisterTable
+            title={subject + ' data list'}
+            headings={[
+              'Code',
+              'Name',
+              ...(kind === 'route' ? ['Sector'] : []),
+              ...listFields.map(([, title]) => title),
+              ...(kind === 'sector' ? ['Flight type'] : []),
+              'Status',
+              'Actions',
+            ]}
+          >
+            {records.map((row) => (
+              <tr key={row.id}>
+                <td>{row.code}</td>
+                <td>{row.name}</td>
+                {kind === 'route' && <td>{row.sector}</td>}
+                {listFields.map(([key]) => (
+                  <td key={key}>{row.details?.[key] ?? '—'}</td>
                 ))}
-              </tbody>
-            </table>
+                {kind === 'sector' && <td>{row.details?.flightType ?? '—'}</td>}
+                <td>{row.active === false ? 'Inactive' : 'Active'}</td>
+                <td>
+                  {manage && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        edit(row);
+                      }}
+                    >
+                      Edit {row.code}
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </RegisterTable>
+        )}
+        {(history.length > 0 || (catalog.data?.length ?? 0) > 50) && (
+          <div className="ticket-action-row master-entry-controls">
+            <Button
+              variant="outline"
+              disabled={!history.length}
+              onClick={() => {
+                setHistory(history.slice(0, -1));
+              }}
+            >
+              Previous
+            </Button>
+            <Button
+              variant="outline"
+              disabled={(catalog.data?.length ?? 0) <= 50}
+              onClick={() => {
+                const last = records?.at(-1);
+                if (last) setHistory([...history, last.code]);
+              }}
+            >
+              Next
+            </Button>
           </div>
         )}
       </Panel>
@@ -203,67 +436,13 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
             setMfa(false);
           }}
           onVerified={async () => {
-            await query.invalidateQueries({ queryKey: ['permissions'] });
+            await query.invalidateQueries({
+              queryKey: permissionKey(generation, profile.id, scope),
+            });
             setMfa(false);
           }}
         />
       )}
-    </div>
-  );
-}
-
-export function TicketMasterAccounts() {
-  const { company } = useCompany();
-  const [search, setSearch] = useState('');
-  const accounts = useCompanyQuery<OffsetPaginatedResult<AccountDto>>('accounting/accounts', {
-    limit: '100',
-    ...(search.trim() && { search: search.trim() }),
-  });
-  return (
-    <div className="stack ticket-master-page">
-      <PageHeading title="Account" subtitle={company.legalName} />
-      <Panel title="Chart of accounts">
-        <div className="ticket-inset">
-          <label>
-            Search by account code or name
-            <input
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-              }}
-            />
-          </label>
-        </div>
-        {accounts.error && <Failure error={accounts.error} />}
-        {accounts.isPending && <Notice title="Loading accounts" />}
-        {accounts.data?.items.length === 0 && (
-          <p className="ticket-inset muted">No matching accounts.</p>
-        )}
-        {Boolean(accounts.data?.items.length) && (
-          <div className="table-region" tabIndex={0} aria-label="Chart of accounts">
-            <table>
-              <thead>
-                <tr>
-                  <th>Code</th>
-                  <th>Name</th>
-                  <th>Classification</th>
-                  <th>State</th>
-                </tr>
-              </thead>
-              <tbody>
-                {accounts.data?.items.map((account) => (
-                  <tr key={account.id}>
-                    <td>{account.code}</td>
-                    <td>{account.name}</td>
-                    <td>{account.classification}</td>
-                    <td>{account.status}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
     </div>
   );
 }

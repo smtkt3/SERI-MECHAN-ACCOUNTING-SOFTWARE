@@ -1,12 +1,37 @@
 'use client';
-import { useEffect, useRef, useState, type SubmitEvent, type ReactNode } from 'react';
-import { Banknote, List, Plus, Save, Trash2, X } from 'lucide-react';
+
+import { ReadableChoice } from '@/shared/readable-choice';
+import { useDebouncedValue } from '@/shared/use-debounced-value';
+import WorkspaceLink from '@/shared/workspace-link';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type SubmitEvent,
+  type ReactNode,
+} from 'react';
+import {
+  ArrowDownToLine,
+  CircleCheck,
+  ClipboardPaste,
+  List,
+  Plus,
+  ReceiptText,
+  Save,
+  X,
+} from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import {
+  collectionPlanSchema,
+  IsoDateStringSchema,
+  type ExchangeRateDto,
+  type OffsetPaginatedResult,
+  type CollectionPlan,
+  type CollectionSource,
   ticketDraftSchema,
-  ticketSaleDraftSchema,
   type FinancialYearDto,
-  type TicketDraft,
   type TicketLookups,
   type TicketMasterEntry,
   type TicketSaleDraft,
@@ -18,29 +43,39 @@ import {
   subtractFinancialDecimals,
 } from '@erp/financial-math';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { accountingDay, exact, localDay } from '@/shared/format';
+import { accountingDay, exact, localDay, summaryMoney } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, totalMoney, useTicketCommand } from './ticketing-data';
+import { ReceiptVoucherFields, TenderRows } from './receipt-voucher-fields';
+import { PasteTickets } from './paste-tickets';
+import { SaleTicketRow, hasPassengerName } from './sale-ticket-row';
+import { useSaleTicketPrint } from './sale-ticket-print';
+import { SaleEntryRail } from './sale-entry-rail';
+import { receiptBdtPrice, sumReceiptBdtPrices } from './receipt-bdt';
+import { input } from './entry-field';
+import { useRouter } from 'next/navigation';
+import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
+import './entry.css';
 
+type TicketDraft = TicketSaleDraft | TicketReceiptDraft;
 type SaleLine = TicketSaleDraft['lines'][number];
 type Payment = TicketReceiptDraft['payments'][number];
-type Allocation = TicketReceiptDraft['allocations'][number];
-interface OpenItem {
-  id: string;
-  documentId: string;
-  documentNumber: string;
-  dueDate: string;
-  remaining: string;
-}
 interface EditorProps {
   base: string;
   kind: 'sale' | 'receipt';
   initial?: TicketDraft;
+  savedPlan?: CollectionPlan;
+  planRevision?: number;
+  expectedOutstanding?: string;
   documentId?: string;
+  documentNumber?: string;
   version?: number;
   customerId?: string;
   itemId?: string;
   onClose?: () => void;
+  onSaved?: () => void;
+  sabreObservationId?: string;
+  iurFileId?: string;
 }
 
 const line = (): SaleLine => ({
@@ -61,28 +96,6 @@ const payment = (currency: string, date: string): Payment => ({
   amount: '',
 });
 
-function input(
-  label: string,
-  value: string,
-  apply: (value: string) => void,
-  options: { date?: boolean; money?: boolean } = {},
-) {
-  return (
-    <label>
-      {label}
-      <input
-        aria-label={label}
-        type={options.date ? 'date' : 'text'}
-        inputMode={options.money ? 'decimal' : undefined}
-        value={value}
-        onChange={(event) => {
-          apply(event.target.value);
-        }}
-      />
-    </label>
-  );
-}
-
 function options(
   values: { id: string; name: string; code: string }[],
   placeholder: string,
@@ -98,160 +111,55 @@ function options(
     </>
   );
 }
-function changeRow<T>(values: T[], index: number, changes: Partial<T>) {
-  return values.map((value, position) => (position === index ? { ...value, ...changes } : value));
+function issuerFromTicketNumber(value: string) {
+  return /^(\d{3})\d{10}$/.exec(value.trim())?.[1] ?? '';
 }
 
-type TicketPrices = Pick<SaleLine, 'sell' | 'cost' | 'supplierTax'>;
-const ticketPriceSchema = ticketSaleDraftSchema.shape.lines.element.pick({
-  sell: true,
-  cost: true,
-  supplierTax: true,
-});
+const accountingLineFields = ['issuer', 'carrier', 'flight', 'supplierTax'];
+const accountingFields = [
+  'supplierId',
+  'purchaseSource',
+  'settlementReference',
+  'businessDate',
+  'backdateReason',
+  'salesperson',
+  'issuedByStaff',
+];
 
-function SaleEntryRail({
-  draft,
-  base,
-  currency,
-  sell,
-  cost,
-  difference,
-  apply,
-}: {
-  draft: TicketSaleDraft;
-  base: string;
-  currency: string;
-  sell: string;
-  cost: string;
-  difference: string;
-  apply: (index: number, prices: TicketPrices) => void;
-}) {
-  const { caps } = useCompany();
-  const [ticket, setTicket] = useState('0');
-  const [prices, setPrices] = useState<TicketPrices>({ cost: '', sell: '', supplierTax: '' });
-  const [issue, setIssue] = useState('');
-  const [applied, setApplied] = useState('');
-  function applyPrices() {
-    setApplied('');
-    const index = Number(ticket);
-    const parsed = ticketPriceSchema.safeParse(prices);
-    if (!draft.lines[index] || !parsed.success) {
-      setIssue('Select a ticket and enter exact cost, tax and selling amounts.');
-      return;
-    }
-    if (parseFinancialDecimal(parsed.data.supplierTax).greaterThan(parsed.data.cost)) {
-      setIssue('Supplier tax must fit within the recorded supplier cost.');
-      return;
-    }
-    apply(index, parsed.data);
-    setIssue('');
-    setApplied('Prices applied to ticket ' + String(index + 1) + '.');
-  }
-  return (
-    <aside className="ticket-sale-rail" aria-label="Sale totals and collection">
-      <Panel title="Cost & Sell Calculator">
-        <div className="ticket-rail-fields">
-          <label>
-            Ticket line
-            <select
-              value={draft.lines[Number(ticket)] ? ticket : '0'}
-              onChange={(event) => {
-                setTicket(event.target.value);
-              }}
-            >
-              {draft.lines.map((_, index) => (
-                <option key={index} value={String(index)}>
-                  Ticket {index + 1}
-                </option>
-              ))}
-            </select>
-          </label>
-          {input(
-            'Calculator supplier cost',
-            prices.cost,
-            (cost) => {
-              setPrices({ ...prices, cost });
-            },
-            { money: true },
-          )}
-          {input(
-            'Calculator included tax',
-            prices.supplierTax,
-            (supplierTax) => {
-              setPrices({ ...prices, supplierTax });
-            },
-            { money: true },
-          )}
-          {input(
-            'Calculator selling amount',
-            prices.sell,
-            (sell) => {
-              setPrices({ ...prices, sell });
-            },
-            { money: true },
-          )}
-        </div>
-        <div className="ticket-rail-actions">
-          <Button type="button" variant="outline" onClick={applyPrices}>
-            Apply to ticket
-          </Button>
-          {issue && <p role="alert">{issue}</p>}
-          {applied && <p role="status">{applied}</p>}
-        </div>
-      </Panel>
-      <Panel title="Sub Total" aside={<span>{currency}</span>}>
-        <dl className="ticket-sale-subtotals" aria-live="polite">
-          <div>
-            <dt>Tickets</dt>
-            <dd>{draft.lines.length}</dd>
-          </div>
-          <div>
-            <dt>Included supplier tax</dt>
-            <dd>{exact(totalMoney(draft.lines.map((row) => row.supplierTax)))}</dd>
-          </div>
-          <div>
-            <dt>Supplier cost</dt>
-            <dd>{exact(cost)}</dd>
-          </div>
-          <div>
-            <dt>Selling amount</dt>
-            <dd>{exact(sell)}</dd>
-          </div>
-          <div>
-            <dt>Margin</dt>
-            <dd>{exact(difference)}</dd>
-          </div>
-        </dl>
-      </Panel>
-      <Panel title="Bank Details">
-        <div className="ticket-rail-actions">
-          <p className="muted">
-            Record cash or bank collections against posted sales using a receipt voucher.
-          </p>
-          {caps.permissions.includes('travel.ticketing.collect') && (
-            <Button asChild variant="outline">
-              <a href={base + '/ticketing/new-receipt'}>
-                <Banknote size={15} /> Receipt voucher
-              </a>
-            </Button>
-          )}
-        </div>
-      </Panel>
-    </aside>
-  );
+function changeRow<T>(values: T[], index: number, changes: Partial<T>) {
+  return values.map((value, position) => (position === index ? { ...value, ...changes } : value));
 }
 
 export function TicketEditor({
   base,
   kind,
   initial,
+  savedPlan: initialPlan,
+  planRevision: initialRevision,
+  expectedOutstanding: initialOutstanding,
   documentId,
+  documentNumber,
   version,
   customerId,
   itemId,
   onClose,
+  onSaved,
+  sabreObservationId,
+  iurFileId,
 }: EditorProps) {
-  const { company, timezone, dirty, caps } = useCompany();
+  const router = useRouter();
+  const { company, timezone, dirty, caps, generation, profile } = useCompany();
+  useEffect(
+    () => () => {
+      dirty(false);
+    },
+    [dirty],
+  );
+  const [selectedPlan, setSelectedPlan] = useState<CollectionSource>();
+  const savedPlan = selectedPlan?.plan ?? initialPlan;
+  const planRevision = selectedPlan?.revision ?? initialRevision;
+  const expectedOutstanding = selectedPlan?.outstanding ?? initialOutstanding;
+  const planItem = selectedPlan?.id ?? itemId;
   const today = localDay(timezone);
   const currency = company.baseCurrency;
   const [draft, setDraft] = useState<TicketDraft>(
@@ -279,21 +187,43 @@ export function TicketEditor({
             currency,
             accountingDate: today,
             businessDate: today,
-            payments: [payment(currency, today)],
-            allocations: [{ itemId: itemId ?? '', amount: '' }],
+            payer: savedPlan?.payer,
+            payments: savedPlan?.payments ?? [payment(currency, today)],
+            allocations: [
+              {
+                itemId: itemId ?? '',
+                amount: savedPlan ? totalMoney(savedPlan.payments.map((p) => p.amount)) : '',
+              },
+            ],
           }),
   );
+  const [plan, setPlan] = useState<CollectionPlan>(savedPlan ?? { payments: [] });
+  const [planCustomer, setPlanCustomer] = useState(draft.customerId);
+  const planned = totalMoney(plan.payments.map((p) => p.amount));
+  function updatePlan(next: CollectionPlan) {
+    if (!plan.payments.length) setPlanCustomer(draft.customerId);
+    setPlan(next);
+    setFormChecked(false);
+    setValidation([]);
+    dirty(true);
+  }
   const [search, setSearch] = useState('');
+  const customerQuery = useDebouncedValue(search.trim());
   const lookups = useCompanyQuery<TicketLookups>(
     ticketPath + '/lookups',
-    search ? { search } : {},
-    caps.permissions.includes('travel.master.read'),
+    customerQuery ? { search: customerQuery } : {},
+    kind === 'sale' && caps.permissions.includes('travel.master.read'),
   );
   const all = useCompanyQuery<TicketLookups>(
     ticketPath + '/lookups',
     {},
-    caps.permissions.includes('travel.master.read'),
+    kind === 'sale' && caps.permissions.includes('travel.master.read'),
   );
+  const planAccountIds = [...new Set(plan.payments.map((row) => row.accountId).filter(Boolean))];
+  const collectionAccount =
+    planAccountIds.length > 1
+      ? String(planAccountIds.length) + ' receiving accounts'
+      : all.data?.accounts.find((account) => account.id === planAccountIds[0])?.name;
   const showMasters = kind === 'sale' && caps.permissions.includes('travel.master.read');
   const sources = useCompanyQuery<TicketMasterEntry[]>(
     ticketPath + '/masters',
@@ -305,6 +235,34 @@ export function TicketEditor({
     { kind: 'route' },
     showMasters,
   );
+  const carriers = useCompanyQuery<TicketMasterEntry[]>(
+    ticketPath + '/masters',
+    { kind: 'carrier' },
+    showMasters,
+  );
+  const sectors = useCompanyQuery<TicketMasterEntry[]>(
+    ticketPath + '/masters',
+    { kind: 'sector' },
+    showMasters && Boolean(draft.kind === 'sale' && draft.routeId),
+  );
+  const mayReadBdtRate = caps.permissions.includes('accounting.currency.read');
+  const baseToBdtRates = useCompanyQuery<OffsetPaginatedResult<ExchangeRateDto>>(
+    'accounting/exchange-rates',
+    {
+      sourceCurrencyCode: currency,
+      targetCurrencyCode: 'BDT',
+      status: 'approved',
+      rateType: 'spot',
+      toDate: draft.accountingDate,
+      limit: '1',
+    },
+    kind === 'sale' &&
+      currency !== 'BDT' &&
+      mayReadBdtRate &&
+      IsoDateStringSchema.safeParse(draft.accountingDate).success,
+  );
+  const configuredBdtRate = baseToBdtRates.data?.items[0];
+  const baseToBdtRate = currency === 'BDT' ? '1' : configuredBdtRate?.rate;
   const years = useCompanyQuery<{ items: FinancialYearDto[] }>(
     'accounting/financial-years',
     {},
@@ -313,51 +271,285 @@ export function TicketEditor({
   const year = years.data?.items.find(
     (item) => draft.accountingDate >= item.startDate && draft.accountingDate <= item.endDate,
   );
-  const items = useCompanyQuery<OpenItem[]>(
-    ticketPath + '/open-items/' + draft.customerId,
-    {},
-    draft.kind === 'receipt' && Boolean(draft.customerId),
-  );
   const [validation, setValidation] = useState<string[]>([]);
-  const command = useTicketCommand(documentId ?? 'new-' + kind + (itemId ?? ''));
+  const [formChecked, setFormChecked] = useState(false);
+  const [expandedTickets, setExpandedTickets] = useState<number[]>([]);
+  const { printTicket, ticketPrintCopy } = useSaleTicketPrint();
+  const [defaultCarrier, setDefaultCarrier] = useState<string>();
+  const paymentPlan = useRef<HTMLDetailsElement>(null);
+  const [paymentPlanOpen, setPaymentPlanOpen] = useState(true);
+  const canPlanCollection =
+    kind === 'sale' &&
+    caps.permissions.includes('travel.ticketing.collect') &&
+    !iurFileId &&
+    !sabreObservationId;
+  const touchTickets = useCallback(() => {
+    setFormChecked(false);
+    setValidation([]);
+    dirty(true);
+  }, [dirty]);
+  const changeTicket = useCallback(
+    (index: number, patch: Partial<SaleLine>) => {
+      setDraft((current) => {
+        if (current.kind !== 'sale') return current;
+        const ticket = current.lines[index];
+        if (!ticket) return current;
+        const previousNumberIssuer = issuerFromTicketNumber(ticket.ticketNumber);
+        const inferredIssuer =
+          patch.ticketNumber !== undefined &&
+          (!ticket.issuer || ticket.issuer === previousNumberIssuer)
+            ? { issuer: issuerFromTicketNumber(patch.ticketNumber) }
+            : {};
+        return {
+          ...current,
+          lines: changeRow(current.lines, index, { ...inferredIssuer, ...patch }),
+        };
+      });
+      touchTickets();
+    },
+    [touchTickets],
+  );
+  const toggleTicketDetails = useCallback((index: number) => {
+    setExpandedTickets((previous) =>
+      previous.includes(index) ? previous.filter((value) => value !== index) : [...previous, index],
+    );
+  }, []);
+  const command = useTicketCommand(
+    documentId ??
+      (iurFileId ? 'iur-' + iurFileId : undefined) ??
+      (sabreObservationId ? 'sabre-' + sabreObservationId : 'new-' + kind + (itemId ?? '')),
+  );
   const customer =
     (lookups.data?.customers ?? []).find((p) => p.id === draft.customerId) ??
     all.data?.customers.find((p) => p.id === draft.customerId);
+  const availableCredit = customer?.availableCredit;
+  const [walkInMode, setWalkIn] = useState<boolean>();
+  const walkIn = walkInMode ?? customer?.kind === 'direct';
   const customers =
-    lookups.data?.customers.filter((p) => draft.kind === 'receipt' || p.active) ?? [];
+    lookups.data?.customers.filter((p) => p.active && p.kind === (walkIn ? 'direct' : 'agent')) ??
+    [];
   const selectedCustomers =
     customer && !customers.some((p) => p.id === customer.id) ? [customer, ...customers] : customers;
+  const sourceOptions = sources.data ?? [];
+  const routeOptions = routes.data ?? [];
+  const historicSource =
+    draft.kind === 'sale' &&
+    draft.sourceId &&
+    !sourceOptions.some((entry) => entry.id === draft.sourceId)
+      ? { id: draft.sourceId, code: 'Saved', name: draft.purchaseSource }
+      : undefined;
+  const historicRoute =
+    draft.kind === 'sale' &&
+    draft.routeId &&
+    !routeOptions.some((entry) => entry.id === draft.routeId)
+      ? { id: draft.routeId, code: 'Saved', name: draft.route ?? draft.sector }
+      : undefined;
+  const selectedRoute =
+    draft.kind === 'sale' ? routeOptions.find((route) => route.id === draft.routeId) : undefined;
+  const routeCarrier = carriers.data?.find(
+    (entry) => entry.id === selectedRoute?.details?.carrierId,
+  )?.code;
+  const flightType = sectors.data?.find((entry) => entry.id === selectedRoute?.details?.sectorId)
+    ?.details?.flightType;
+  const activeCarrier = defaultCarrier ?? routeCarrier ?? '';
+  const removeTicket = useCallback(
+    (index: number) => {
+      setDraft((current) => {
+        if (current.kind !== 'sale') return current;
+        const remaining = current.lines.filter((_, position) => position !== index);
+        return {
+          ...current,
+          lines: remaining.length ? remaining : [{ ...line(), carrier: activeCarrier }],
+        };
+      });
+      setExpandedTickets((previous) =>
+        previous
+          .filter((value) => value !== index)
+          .map((value) => (value > index ? value - 1 : value)),
+      );
+      touchTickets();
+    },
+    [activeCarrier, touchTickets],
+  );
   const allowed =
     draft.kind === 'sale'
       ? caps.permissions.includes('travel.ticketing.draft') &&
         caps.permissions.includes('travel.ticketing.cost')
       : caps.permissions.includes('travel.ticketing.collect');
+  const pastePanelId = useId();
+  const pasteTrigger = useRef<HTMLButtonElement>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const additionalDetails = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (draft.accountingDate && draft.accountingDate !== today && additionalDetails.current)
+      additionalDetails.current.open = true;
+  }, [draft.accountingDate, today]);
   const modal = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (onClose) modal.current?.showModal();
   }, [onClose]);
+  function openPaymentPlan() {
+    const section = paymentPlan.current;
+    if (!section) return;
+    section.open = true;
+    setPaymentPlanOpen(true);
+    section.querySelector('summary')?.focus();
+  }
+  function applyCarrier(sale: TicketSaleDraft, carrier: string) {
+    setDefaultCarrier(carrier);
+    set({
+      ...sale,
+      lines: carrier
+        ? sale.lines.map((row) =>
+            !row.carrier || row.carrier === activeCarrier ? { ...row, carrier } : row,
+          )
+        : sale.lines,
+    });
+  }
   function set(next: TicketDraft) {
+    if (
+      selectedPlan &&
+      (next.customerId !== selectedPlan.customerId ||
+        next.kind !== 'receipt' ||
+        next.allocations.length !== 1 ||
+        next.allocations[0]?.itemId !== selectedPlan.id)
+    )
+      setSelectedPlan(undefined);
     setDraft(next);
+    setFormChecked(false);
+    setValidation([]);
     dirty(true);
   }
   function go(id: string) {
     dirty(false);
-    window.location.assign(base + '/ticketing/' + id);
+    if (kind === 'sale') {
+      try {
+        sessionStorage.setItem(['last-sale', profile.id, generation, base].join(':'), id);
+      } catch {
+        /* Browser storage is optional. */
+      }
+    }
+    if (onSaved && documentId === id) onSaved();
+    else router.push(base + '/ticketing/' + id);
+  }
+  function validate() {
+    setValidation([]);
+    if (draft.kind === 'sale' && all.data?.branches?.length && !draft.branchId) {
+      setValidation(['Select the issuing branch.']);
+      return undefined;
+    }
+    const parsed = ticketDraftSchema.safeParse(draft);
+    if (!parsed.success) {
+      const issues = parsed.error.issues;
+      if (
+        additionalDetails.current &&
+        issues.some((issue) => accountingFields.includes(String(issue.path[0])))
+      )
+        additionalDetails.current.open = true;
+      const rows = issues.flatMap(({ path }) =>
+        path[0] === 'lines' &&
+        typeof path[1] === 'number' &&
+        accountingLineFields.includes(String(path[2]))
+          ? [path[1]]
+          : [],
+      );
+      if (rows.length) {
+        setExpandedTickets((previous) => [...new Set([...previous, ...rows])]);
+      }
+      setValidation(
+        issues.map((issue) => {
+          const [field, row, name] = issue.path;
+          if (field === 'lines' && typeof row === 'number') {
+            return 'Ticket ' + String(row + 1) + ' / ' + String(name) + ': ' + issue.message;
+          }
+          return issue.path.join(' / ') + ': ' + issue.message;
+        }),
+      );
+      return undefined;
+    }
+    if (parsed.data.kind === 'receipt') {
+      const allocated = totalMoney(parsed.data.allocations.map((row) => row.amount));
+      const received = totalMoney(parsed.data.payments.map((row) => row.amount));
+      if (allocated !== received) {
+        setValidation(['Allocate the full received amount to open receipts.']);
+        return undefined;
+      }
+      if (
+        new Set(parsed.data.allocations.map((row) => row.itemId)).size !==
+        parsed.data.allocations.length
+      ) {
+        setValidation(['Use each open receipt only once in the allocation.']);
+        return undefined;
+      }
+    }
+    if (parsed.data.kind === 'sale') {
+      if (plan.payments.length || plan.payer) {
+        const result = collectionPlanSchema.safeParse(plan);
+        if (
+          !result.success ||
+          planCustomer !== draft.customerId ||
+          plan.payments.some(
+            (p) =>
+              (p.method === 'bank' && !p.reference?.trim()) || p.valueDate > draft.accountingDate,
+          )
+        ) {
+          setValidation(
+            result.success
+              ? ['Review the billed customer, payment dates and bank references.']
+              : result.error.issues.map((i) => i.path.join(' · ') + ' — ' + i.message),
+          );
+          return undefined;
+        }
+        if (
+          parseFinancialDecimal(planned).greaterThan(
+            totalMoney(parsed.data.lines.map((p) => p.sell)),
+          )
+        ) {
+          setValidation(['The intended collection exceeds this sale.']);
+          return undefined;
+        }
+      }
+      const seen = new Set<string>();
+      const failures: string[] = [];
+      for (const [index, row] of parsed.data.lines.entries()) {
+        const key = row.issuer + ':' + row.ticketNumber;
+        const label = 'Ticket ' + String(index + 1) + ' — ';
+        if (!iurFileId && !sabreObservationId && !hasPassengerName(row.passenger))
+          failures.push(label + 'Enter the passenger name.');
+        if (seen.has(key)) failures.push(label + 'This issuer and ticket number are repeated.');
+        seen.add(key);
+        if (parseFinancialDecimal(row.supplierTax).greaterThan(row.cost))
+          failures.push(label + 'Supplier tax must fit within the supplier cost.');
+      }
+      if (failures.length) {
+        setValidation(failures);
+        return undefined;
+      }
+    }
+    return parsed.data;
   }
   const save = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setValidation([]);
-    const parsed = ticketDraftSchema.safeParse(draft);
-    if (!parsed.success) {
-      setValidation(
-        parsed.error.issues.map((issue) => issue.path.join(' · ') + ' — ' + issue.message),
-      );
-      return;
-    }
+    const checked = validate();
+    if (!checked) return;
     const result = await command.run(
       documentId ? 'revise' : 'create',
-      ticketPath + '/documents' + (documentId ? '/' + documentId : ''),
-      { draft: parsed.data, ...(documentId && { expectedVersion: version }) },
+      iurFileId
+        ? ticketPath + '/iur/' + iurFileId + '/draft'
+        : sabreObservationId
+          ? ticketPath + '/sabre/' + sabreObservationId + '/draft'
+          : ticketPath + '/documents' + (documentId ? '/' + documentId : ''),
+      {
+        draft: checked,
+        ...(kind === 'sale' && plan.payments.length && { collectionPlan: plan }),
+        ...(kind === 'receipt' &&
+          planRevision &&
+          planItem && {
+            planSource: { saleId: planItem, revision: planRevision, expectedOutstanding },
+          }),
+        ...(iurFileId && { originalIssueConfirmed: true }),
+        ...(documentId && { expectedVersion: version }),
+      },
       documentId ? 'PATCH' : 'POST',
     );
     if (result) go(result.id);
@@ -367,6 +559,11 @@ export function TicketEditor({
       ? draft.lines.map((row) => row.sell)
       : draft.payments.map((row) => row.amount),
   );
+  const bdtPrices =
+    draft.kind === 'sale' && baseToBdtRate
+      ? draft.lines.map((row) => receiptBdtPrice(row.sell, baseToBdtRate))
+      : [];
+  const totalBdt = sumReceiptBdtPrices(bdtPrices);
   const cost = totalMoney(
     draft.kind === 'sale'
       ? draft.lines.map((row) => row.cost)
@@ -374,11 +571,19 @@ export function TicketEditor({
   );
   const difference = formatFixedDecimal(subtractFinancialDecimals(sell, cost), 4);
   const title =
-    draft.kind === 'sale'
-      ? documentId
-        ? 'Edit ticket sale'
-        : 'New ticket sale'
-      : 'Receipt voucher';
+    draft.kind === 'sale' ? (documentId ? 'Edit sale receipt' : 'New Receipt') : 'Receipt Voucher';
+  const firstLine = draft.kind === 'sale' ? draft.lines[0] : undefined;
+  const replacePlaceholder =
+    draft.kind === 'sale' &&
+    draft.lines.length === 1 &&
+    firstLine &&
+    !firstLine.ticketNumber &&
+    !firstLine.passenger &&
+    !firstLine.issuer &&
+    !firstLine.flight &&
+    !firstLine.sell &&
+    !firstLine.cost &&
+    !firstLine.supplierTax;
   const keyField = (name: keyof Omit<TicketDraft, 'kind'>, value: string | undefined) => {
     set({ ...draft, [name]: value });
   };
@@ -388,14 +593,18 @@ export function TicketEditor({
     </Notice>
   ) : (
     <div className="stack">
+      {ticketPrintCopy}
       <PageHeading
         title={title}
-        subtitle={company.legalName + ' · ' + currency}
+        subtitle={
+          (draft.kind === 'sale' ? 'Ticket sale · ' : '') + company.legalName + ' · ' + currency
+        }
         actions={
           onClose ? (
             <Button
               variant="outline"
               onClick={() => {
+                if (!confirmWorkspaceNavigation()) return;
                 dirty(false);
                 onClose();
               }}
@@ -404,11 +613,46 @@ export function TicketEditor({
               <X size={16} /> Close
             </Button>
           ) : (
-            <Button asChild variant="outline">
-              <a href={base + '/ticketing'}>
-                <List size={16} /> Data List
-              </a>
-            </Button>
+            <>
+              {draft.kind === 'sale' && !documentId && !sabreObservationId && !iurFileId && (
+                <Button asChild variant="outline">
+                  <WorkspaceLink href={base + '/ticketing/sabre'}>
+                    <ArrowDownToLine size={16} /> Import from Sabre
+                  </WorkspaceLink>
+                </Button>
+              )}
+              {draft.kind === 'receipt' && documentId && (
+                <Button asChild>
+                  <WorkspaceLink href={base + '/ticketing/new-receipt'}>
+                    <Plus size={16} /> New Voucher
+                  </WorkspaceLink>
+                </Button>
+              )}
+              <Button asChild variant="outline">
+                <WorkspaceLink
+                  href={
+                    base +
+                    '/ticketing' +
+                    (draft.kind === 'receipt' ? '/receipt-vouchers' : '?return=1')
+                  }
+                >
+                  <List size={16} /> Data List
+                </WorkspaceLink>
+              </Button>
+              {!documentId && (
+                <WorkspaceLink
+                  className="text-link"
+                  href={
+                    base +
+                    (draft.kind === 'sale'
+                      ? '/ticketing?status=draft&preparer=me'
+                      : '/ticketing/receipt-vouchers?drafts=me')
+                  }
+                >
+                  Recover saved drafts
+                </WorkspaceLink>
+              )}
+            </>
           )
         }
       />
@@ -419,8 +663,9 @@ export function TicketEditor({
         }}
       />
       {lookups.error && <Failure error={lookups.error} />}
-      {(sources.error ?? routes.error) && <Failure error={sources.error ?? routes.error} />}
-      {items.error && <Failure error={items.error} />}
+      {(sources.error ?? routes.error ?? carriers.error) && (
+        <Failure error={sources.error ?? routes.error ?? carriers.error} />
+      )}
       {validation.length > 0 && (
         <Notice title="Check the entered details" tone="error">
           <ul>
@@ -430,103 +675,210 @@ export function TicketEditor({
           </ul>
         </Notice>
       )}
+      {formChecked && (
+        <Notice title="Receipt details checked" tone="success">
+          Save the draft to continue to accounting review.
+        </Notice>
+      )}
       <form
-        className={draft.kind === 'sale' ? 'ticket-sale-form' : 'stack'}
+        className={draft.kind === 'sale' ? 'ticket-sale-form' : 'stack receipt-voucher-form'}
         onSubmit={(event) => void save(event)}
+        onInvalidCapture={(event) => {
+          const disclosure = (event.target as HTMLElement).closest('details');
+          if (disclosure) disclosure.open = true;
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.repeat) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+            if (submit && !submit.disabled) form.requestSubmit(submit);
+          }
+        }}
       >
-        <Panel title={draft.kind === 'sale' ? 'Receipt Details' : 'Collection details'}>
-          <div className="ticket-fields">
-            {input(
-              'Accounting date',
-              draft.accountingDate,
-              (v) => {
-                keyField('accountingDate', v);
-              },
-              {
-                date: true,
-              },
-            )}
-            {draft.kind === 'sale' && (
-              <>
+        {draft.kind === 'sale' ? (
+          <>
+            <Panel title="Receipt Details">
+              {canPlanCollection && (
+                <div className="receipt-voucher-shortcut">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-controls="sale-payment-plan"
+                    aria-expanded={paymentPlanOpen}
+                    onClick={openPaymentPlan}
+                  >
+                    <ReceiptText size={16} /> Receipt voucher
+                  </Button>
+                </div>
+              )}
+              <div className="ticket-fields receipt-entry-fields">
+                <label>
+                  Issuing branch
+                  <select
+                    value={draft.branchId ?? ''}
+                    onChange={(e) => { set({ ...draft, branchId: e.target.value || undefined }); }}
+                  >
+                    <option value="">Select branch</option>
+                    {all.data?.branches?.map((branch) => (
+                      <option key={branch.id} value={branch.id}>
+                        {branch.code} - {branch.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Receipt number
+                  <input
+                    aria-label="Receipt number"
+                    readOnly
+                    value={documentNumber ?? 'On posting'}
+                  />
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={walkIn}
+                    disabled={Boolean(iurFileId && initial?.customerId)}
+                    onChange={(e) => {
+                      const selected = e.target.checked;
+                      setWalkIn(selected);
+                      setSearch('');
+                      if (customer && (customer.kind === 'direct') !== selected) {
+                        set({ ...draft, customerId: '' });
+                      }
+                    }}
+                  />
+                  Walk-in customer
+                </label>
+                {input(
+                  'Accounting date',
+                  draft.accountingDate,
+                  (v) => {
+                    keyField('accountingDate', v);
+                  },
+                  { date: true, caption: 'Entry date' },
+                )}
                 <label>
                   Fiscal year
                   <input
                     aria-label="Fiscal year"
                     readOnly
-                    value={
-                      year ? accountingDay(year.startDate) + '–' + accountingDay(year.endDate) : ''
+                    value={year?.code ?? ''}
+                    title={
+                      year
+                        ? accountingDay(year.startDate) + ' \u2013 ' + accountingDay(year.endDate)
+                        : undefined
                     }
-                    placeholder={years.data ? 'No matching year' : 'From accounting date'}
+                    placeholder={years.data ? 'No matching year' : 'From entry date'}
                   />
                 </label>
                 {input(
                   'Travel date',
                   draft.travelDate,
-                  (value) => {
-                    set({ ...draft, travelDate: value });
+                  (travelDate) => {
+                    set({ ...draft, travelDate });
                   },
-                  { date: true },
+                  { date: true, caption: 'Travel date *' },
                 )}
                 <label>
-                  Source
-                  <select
-                    aria-label="Source"
-                    value={draft.sourceId ?? ''}
-                    onChange={(event) => {
-                      const selected = sources.data?.find(
-                        (entry) => entry.id === event.target.value,
-                      );
-                      set({
-                        ...draft,
-                        sourceId: selected?.id,
-                        purchaseSource: selected?.name ?? '',
-                      });
-                    }}
-                  >
-                    {options(sources.data ?? [], 'Enter source manually')}
-                  </select>
+                  <span>
+                    Source <span aria-hidden="true">*</span>
+                  </span>
+                  <ReadableChoice>
+                    <select
+                      aria-label="Source"
+                      value={draft.sourceId ?? ''}
+                      onChange={(event) => {
+                        const selected = sourceOptions.find(
+                          (entry) => entry.id === event.target.value,
+                        );
+                        set({
+                          ...draft,
+                          sourceId: selected?.id,
+                          purchaseSource: selected?.name ?? '',
+                        });
+                        if (!selected && additionalDetails.current)
+                          additionalDetails.current.open = true;
+                      }}
+                    >
+                      {options(
+                        historicSource ? [historicSource, ...sourceOptions] : sourceOptions,
+                        'Enter source manually',
+                      )}
+                    </select>
+                  </ReadableChoice>
                 </label>
-              </>
-            )}
-            <label>
-              {draft.kind === 'sale' ? 'Agent / customer' : 'Billed customer'}
-              <select
-                aria-label="Billed customer"
-                value={draft.customerId}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  set(
-                    draft.kind === 'receipt'
-                      ? { ...draft, customerId: next, allocations: [{ itemId: '', amount: '' }] }
-                      : { ...draft, customerId: next },
-                  );
-                }}
-              >
-                {options(selectedCustomers, 'Select agent or direct customer')}
-              </select>
-            </label>
-            {input('Find customer', search, setSearch)}
-            {draft.kind === 'sale' && (
-              <>
+              </div>
+              <div className="ticket-fields receipt-party-fields">
                 <label>
-                  Route
-                  <select
-                    aria-label="Route"
-                    value={draft.routeId ?? ''}
-                    onChange={(event) => {
-                      const selected = routes.data?.find(
-                        (entry) => entry.id === event.target.value,
-                      );
-                      set({
-                        ...draft,
-                        routeId: selected?.id,
-                        route: selected?.name,
-                        sector: selected?.sector ?? '',
-                      });
-                    }}
-                  >
-                    {options(routes.data ?? [], 'Enter sector manually')}
-                  </select>
+                  <span>
+                    {walkIn ? 'Direct customer' : 'Agent'} <span aria-hidden="true">*</span>
+                  </span>
+                  <ReadableChoice>
+                    <select
+                      aria-label="Billed customer"
+                      disabled={Boolean(iurFileId && initial?.customerId)}
+                      value={draft.customerId}
+                      onChange={(event) => {
+                        const party = selectedCustomers.find(
+                          (item) => item.id === event.target.value,
+                        );
+                        setWalkIn(party ? party.kind === 'direct' : walkIn);
+                        set({ ...draft, customerId: event.target.value });
+                      }}
+                    >
+                      {options(
+                        selectedCustomers,
+                        walkIn ? 'Select direct customer' : 'Select agent',
+                      )}
+                    </select>
+                  </ReadableChoice>
+                </label>
+                <label>
+                  Limit balance
+                  <input
+                    readOnly
+                    value={availableCredit ? currency + ' ' + exact(availableCredit) : '\u2014'}
+                  />
+                </label>
+                <label>
+                  Sale margin
+                  <input readOnly value={currency + ' ' + summaryMoney(difference, currency)} />
+                </label>
+                <label>
+                  <span>
+                    Route <span aria-hidden="true">*</span>
+                  </span>
+                  <ReadableChoice>
+                    <select
+                      aria-label="Route"
+                      value={draft.routeId ?? ''}
+                      disabled={showMasters && carriers.isFetching}
+                      onChange={(event) => {
+                        const selected = routeOptions.find(
+                          (entry) => entry.id === event.target.value,
+                        );
+                        const carrier = carriers.data?.find(
+                          (entry) => entry.id === selected?.details?.carrierId,
+                        )?.code;
+                        applyCarrier(
+                          {
+                            ...draft,
+                            routeId: selected?.id,
+                            route: selected?.name,
+                            sector: selected?.sector ?? '',
+                          },
+                          carrier && /^[A-Z0-9]{2,3}$/.test(carrier) ? carrier : '',
+                        );
+                      }}
+                    >
+                      {options(
+                        historicRoute ? [historicRoute, ...routeOptions] : routeOptions,
+                        'Enter route / sector manually',
+                      )}
+                    </select>
+                  </ReadableChoice>
                 </label>
                 {draft.routeId ? (
                   <label>
@@ -534,514 +886,440 @@ export function TicketEditor({
                     <input aria-label="Sector" readOnly value={draft.sector} />
                   </label>
                 ) : (
-                  input('Sector', draft.sector, (value) => {
-                    set({ ...draft, sector: value });
-                  })
+                  input(
+                    'Sector',
+                    draft.sector,
+                    (sector) => {
+                      set({ ...draft, sector });
+                    },
+                    { caption: 'Sector *' },
+                  )
                 )}
-              </>
-            )}
-            {input(
-              draft.kind === 'receipt' ? 'Payment date' : 'Business date',
-              draft.businessDate,
-              (v) => {
-                keyField('businessDate', v);
-              },
-              { date: true },
-            )}
-            {input('Backdate reason', draft.backdateReason ?? '', (v) => {
-              keyField('backdateReason', v || undefined);
-            })}
-            {draft.kind === 'sale' ? (
-              <>
+              </div>
+              <div className="ticket-fields receipt-reference-fields">
                 <label>
-                  Supplier
-                  <select
-                    aria-label="Supplier"
-                    value={draft.supplierId}
-                    onChange={(event) => {
-                      set({ ...draft, supplierId: event.target.value });
-                    }}
-                  >
-                    {options(all.data?.suppliers.filter((p) => p.active) ?? [], 'Select supplier')}
-                  </select>
+                  Type
+                  <input
+                    aria-label="Flight type"
+                    readOnly
+                    value={
+                      flightType === 'international'
+                        ? 'International'
+                        : flightType === 'domestic'
+                          ? 'Domestic'
+                          : ''
+                    }
+                  />
                 </label>
-                {!draft.sourceId &&
-                  input('Purchase source', draft.purchaseSource, (value) => {
-                    set({ ...draft, purchaseSource: value });
+                <label>
+                  Carrier
+                  <ReadableChoice>
+                    <select
+                      aria-label="Default carrier"
+                      value={activeCarrier}
+                      onChange={(event) => {
+                        applyCarrier(draft, event.target.value);
+                      }}
+                    >
+                      <option value="">Enter on ticket</option>
+                      {carriers.data
+                        ?.filter((entry) => /^[A-Z0-9]{2,3}$/.test(entry.code))
+                        .map((entry) => (
+                          <option key={entry.id} value={entry.code}>
+                            {entry.code} &middot; {entry.name}
+                          </option>
+                        ))}
+                    </select>
+                  </ReadableChoice>
+                </label>
+                {input(
+                  'PNR',
+                  draft.pnr,
+                  (pnr) => {
+                    set({ ...draft, pnr });
+                  },
+                  { caption: 'PNR *' },
+                )}
+                <label>
+                  Tickets
+                  <input aria-label="Ticket count" readOnly value={draft.lines.length} />
+                </label>
+                {input(
+                  'Invoice reference',
+                  draft.invoiceReference ?? '',
+                  (invoiceReference) => {
+                    set({ ...draft, invoiceReference: invoiceReference || undefined });
+                  },
+                  { caption: 'Tax invoice reference' },
+                )}
+                <label className="sale-receipt-note">
+                  Note
+                  <textarea
+                    aria-label="Notes"
+                    value={draft.notes ?? ''}
+                    rows={1}
+                    maxLength={500}
+                    onChange={(event) => {
+                      keyField('notes', event.target.value || undefined);
+                    }}
+                  />
+                </label>
+              </div>
+              <details ref={additionalDetails} className="sale-additional-details">
+                <summary>
+                  <span>Accounting details</span>
+                  {(!draft.supplierId || !draft.settlementReference || !draft.purchaseSource) && (
+                    <small className="receipt-accounting-needed">Required before save</small>
+                  )}
+                </summary>
+                <div className="ticket-fields">
+                  <label>
+                    <span>
+                      Supplier <span aria-hidden="true">*</span>
+                    </span>
+                    <ReadableChoice>
+                      <select
+                        aria-label="Supplier"
+                        value={draft.supplierId}
+                        onChange={(event) => {
+                          set({ ...draft, supplierId: event.target.value });
+                        }}
+                      >
+                        {options(
+                          all.data?.suppliers.filter((p) => p.active) ?? [],
+                          'Select supplier',
+                        )}
+                      </select>
+                    </ReadableChoice>
+                  </label>
+                  {!draft.sourceId &&
+                    input(
+                      'Purchase source',
+                      draft.purchaseSource,
+                      (purchaseSource) => {
+                        set({ ...draft, purchaseSource });
+                      },
+                      { caption: 'Purchase source *' },
+                    )}
+                  {input(
+                    'Settlement reference',
+                    draft.settlementReference,
+                    (settlementReference) => {
+                      set({ ...draft, settlementReference });
+                    },
+                    { caption: 'Settlement reference *' },
+                  )}
+                  {input(
+                    'Business date',
+                    draft.businessDate,
+                    (v) => {
+                      keyField('businessDate', v);
+                    },
+                    { date: true },
+                  )}
+                  {input('Backdate reason', draft.backdateReason ?? '', (v) => {
+                    keyField('backdateReason', v || undefined);
                   })}
-                {input('Settlement reference', draft.settlementReference, (value) => {
-                  set({ ...draft, settlementReference: value });
-                })}
-                {input('PNR', draft.pnr, (value) => {
-                  set({ ...draft, pnr: value });
-                })}
-                {input('Internal salesperson', draft.salesperson ?? '', (value) => {
-                  set({ ...draft, salesperson: value || undefined });
-                })}
-                {input('Invoice reference', draft.invoiceReference ?? '', (value) => {
-                  set({ ...draft, invoiceReference: value || undefined });
-                })}
-              </>
-            ) : (
-              input('Actual payer', draft.payer ?? '', (value) => {
-                set({ ...draft, payer: value || undefined });
-              })
-            )}
-            {input('Notes', draft.notes ?? '', (value) => {
-              keyField('notes', value || undefined);
-            })}
-          </div>
-          {customer && (
-            <div className="ticket-customer-strip">
-              <span>{customer.kind === 'agent' ? 'B2B agent' : 'Direct customer'}</span>
-              <span>
-                Outstanding <b>{exact(customer.outstanding)}</b>
-              </span>
-              <span>
-                Overdue <b>{exact(customer.overdue)}</b>
-              </span>
-              <span>
-                Credit limit{' '}
-                <b>
-                  {customer.creditLimit !== null
-                    ? exact(customer.creditLimit)
-                    : 'No configured limit'}
-                </b>
-              </span>
-              <span>
-                Available credit{' '}
-                <b>{customer.availableCredit !== null ? exact(customer.availableCredit) : '—'}</b>
-              </span>
-              <span>
-                Terms <b>{customer.termsDays} days</b>
-              </span>
-              <span>
-                Applicable credits <b>{exact(customer.applicableCredits)}</b>
-              </span>
-              {caps.permissions.includes('travel.reporting.read') && (
-                <a className="text-link" href={base + '/ticket-dashboard/' + customer.id}>
-                  Customer statement
-                </a>
-              )}
-            </div>
-          )}
-        </Panel>
-        {draft.kind === 'sale' ? (
-          <>
+                  {input('Find customer', search, setSearch)}
+                  {input('Issuing staff', draft.issuedByStaff ?? '', (issuedByStaff) => {
+                    set({ ...draft, issuedByStaff: issuedByStaff || undefined });
+                  })}
+                </div>
+              </details>
+            </Panel>
             <Panel
               title="Ticket Details"
-              aside={<span className="muted">Issued tickets · supplier credit</span>}
+              aside={
+                <div className="ticket-header-actions">
+                  {!sabreObservationId && !iurFileId && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      ref={pasteTrigger}
+                      aria-expanded={pasteOpen}
+                      aria-controls={pasteOpen ? pastePanelId : undefined}
+                      onClick={() => {
+                        setPasteOpen((open) => !open);
+                      }}
+                    >
+                      <ClipboardPaste size={16} /> Paste ticket rows
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={draft.lines.length >= 60}
+                    onClick={(event) => {
+                      const trigger = event.currentTarget;
+                      set({
+                        ...draft,
+                        lines: [...draft.lines, { ...line(), carrier: activeCarrier }],
+                      });
+                      requestAnimationFrame(() => {
+                        if (document.activeElement !== trigger) return;
+                        document
+                          .querySelector<HTMLInputElement>(
+                            'input[aria-label="Ticket number ' +
+                              String(draft.lines.length + 1) +
+                              '"]',
+                          )
+                          ?.focus();
+                      });
+                    }}
+                  >
+                    <Plus size={15} /> Add ticket
+                  </Button>
+                  <span
+                    className="ticket-bdt-rate"
+                    aria-label="BDT exchange rate"
+                    aria-live="polite"
+                  >
+                    <b>BDT exchange rate</b>
+                    {currency === 'BDT'
+                      ? 'Prices in BDT'
+                      : configuredBdtRate
+                        ? '1 ' +
+                          currency +
+                          ' = ' +
+                          exact(
+                            parseFinancialDecimal(
+                              configuredBdtRate.rate,
+                              'EXCHANGE_RATE',
+                            ).toFixed(),
+                          ) +
+                          ' BDT (' +
+                          accountingDay(configuredBdtRate.effectiveDate) +
+                          ')'
+                        : baseToBdtRates.isFetching
+                          ? 'Loading BDT rate'
+                          : baseToBdtRates.isError
+                            ? 'BDT rate unavailable'
+                            : mayReadBdtRate
+                              ? 'No approved BDT rate for the entry date'
+                              : 'BDT rate access required'}
+                    {currency !== 'BDT' &&
+                      mayReadBdtRate &&
+                      !configuredBdtRate &&
+                      !baseToBdtRates.isFetching &&
+                      !baseToBdtRates.isError && (
+                        <WorkspaceLink href={base + '/report-settings'}>
+                          Report Settings
+                        </WorkspaceLink>
+                      )}
+                  </span>
+                </div>
+              }
             >
-              <div className="table-region" tabIndex={0} aria-label="Ticket lines">
-                <table className="ticket-entry ticket-sale-grid">
-                  <colgroup>
-                    <col className="ticket-passenger-column" />
-                    <col className="ticket-category-column" />
-                    <col span={3} className="ticket-carrier-column" />
-                    <col className="ticket-number-column" />
-                    <col span={3} className="ticket-money-column" />
-                    <col className="ticket-remove-column" />
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      {[
-                        'Passenger',
-                        'Category',
-                        'Issuer',
-                        'Carrier',
-                        'Flight',
-                        'Ticket number',
-                        'Supplier tax',
-                        'Supplier cost',
-                        'Selling amount',
-                        'Remove',
-                      ].map((name) => (
-                        <th key={name}>{name}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {draft.lines.map((row, index) => {
-                      const change = (value: Partial<SaleLine>) => {
-                        set({ ...draft, lines: changeRow(draft.lines, index, value) });
-                      };
-                      const n = String(index + 1);
-                      return (
-                        <tr key={index}>
-                          <td>
-                            {input('Passenger ' + n, row.passenger, (v) => {
-                              change({ passenger: v });
-                            })}
-                          </td>
-                          <td>
-                            <select
-                              aria-label={'Category ' + n}
-                              value={row.category}
-                              onChange={(event) => {
-                                change({ category: event.target.value as SaleLine['category'] });
-                              }}
-                            >
-                              <option value="adult">Adult</option>
-                              <option value="child">Child</option>
-                              <option value="infant">Infant</option>
-                            </select>
-                          </td>
-                          <td>
-                            {input('Issuer ' + n, row.issuer, (v) => {
-                              change({ issuer: v.toUpperCase() });
-                            })}
-                          </td>
-                          <td>
-                            {input('Carrier ' + n, row.carrier, (v) => {
-                              change({ carrier: v.toUpperCase() });
-                            })}
-                          </td>
-                          <td>
-                            {input('Flight ' + n, row.flight ?? '', (v) => {
-                              change({ flight: v || undefined });
-                            })}
-                          </td>
-                          <td>
-                            {input('Ticket number ' + n, row.ticketNumber, (v) => {
-                              change({ ticketNumber: v });
-                            })}
-                          </td>
-                          <td>
-                            {input(
-                              'Supplier tax ' + n,
-                              row.supplierTax,
-                              (v) => {
-                                change({ supplierTax: v });
-                              },
-                              { money: true },
-                            )}
-                          </td>
-                          <td>
-                            {input(
-                              'Supplier cost ' + n,
-                              row.cost,
-                              (v) => {
-                                change({ cost: v });
-                              },
-                              {
-                                money: true,
-                              },
-                            )}
-                          </td>
-                          <td>
-                            {input(
-                              'Selling amount ' + n,
-                              row.sell,
-                              (v) => {
-                                change({ sell: v });
-                              },
-                              {
-                                money: true,
-                              },
-                            )}
-                          </td>
-                          <td>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              aria-label={'Remove ticket ' + n}
-                              disabled={draft.lines.length === 1}
-                              onClick={() => {
-                                set({
-                                  ...draft,
-                                  lines: draft.lines.filter((_, position) => position !== index),
-                                });
-                              }}
-                            >
-                              <Trash2 size={15} />
-                            </Button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <div className="workflow-tools">
-                <small className="muted">
-                  Enter the tax included in the supplier document. Enter 0 if the source shows none.
-                </small>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={draft.lines.length >= 60}
-                  onClick={() => {
-                    set({ ...draft, lines: [...draft.lines, line()] });
-                    requestAnimationFrame(() =>
-                      document
-                        .querySelector<HTMLInputElement>(
-                          'input[aria-label="Passenger ' + String(draft.lines.length + 1) + '"]',
-                        )
-                        ?.focus(),
-                    );
+              {!sabreObservationId && !iurFileId && (
+                <PasteTickets
+                  panelId={pastePanelId}
+                  open={pasteOpen}
+                  close={() => {
+                    setPasteOpen(false);
+                    pasteTrigger.current?.focus();
                   }}
-                >
-                  <Plus size={15} /> Add ticket
-                </Button>
+                  existing={replacePlaceholder ? [] : draft.lines}
+                  append={(lines) => {
+                    set({
+                      ...draft,
+                      lines: replacePlaceholder ? lines : [...draft.lines, ...lines],
+                    });
+                  }}
+                />
+              )}
+              <div className="ticket-sale-grid" role="table" aria-label="Ticket lines">
+                <div className="sale-ticket-headings" role="row">
+                  <span role="columnheader">No.</span>
+                  <span role="columnheader">Type</span>
+                  <span role="columnheader">Ticket number *</span>
+                  <span role="columnheader">Prefix</span>
+                  <span role="columnheader">Passenger name *</span>
+                  <span role="columnheader">BDT price</span>
+                  <span role="columnheader">Cost *</span>
+                  <span role="columnheader">Sell price *</span>
+                  <span role="columnheader">Actions</span>
+                </div>
+                <div role="rowgroup">
+                  {draft.lines.map((row, index) => (
+                    <SaleTicketRow
+                      key={index}
+                      row={row}
+                      index={index}
+                      bdtPrice={bdtPrices[index]}
+                      expanded={expandedTickets.includes(index)}
+                      canEditPrefix={!iurFileId && !sabreObservationId}
+                      canRemove={
+                        draft.lines.length > 1 ||
+                        Boolean(
+                          row.ticketNumber ||
+                          row.passenger ||
+                          row.sell ||
+                          row.cost ||
+                          row.supplierTax ||
+                          row.issuer ||
+                          row.flight,
+                        )
+                      }
+                      onChange={changeTicket}
+                      onRemove={removeTicket}
+                      onToggleDetails={toggleTicketDetails}
+                      onPrint={(position) => {
+                        const ticket = draft.lines[position];
+                        if (!ticket) return;
+                        printTicket({
+                          ticket,
+                          companyName: company.legalName,
+                          status: 'draft',
+                          documentNumber,
+                          route: draft.route ?? draft.sector,
+                          travelDate: draft.travelDate,
+                          pnr: draft.pnr,
+                          currency,
+                        });
+                      }}
+                    />
+                  ))}
+                </div>
               </div>
             </Panel>
+            <SaleEntryRail
+              draft={draft}
+              planned={planned}
+              totalBdt={totalBdt}
+              routePrices={selectedRoute?.details}
+              collectionAccount={collectionAccount}
+              openCollection={canPlanCollection ? openPaymentPlan : undefined}
+              currency={currency}
+              sell={sell}
+              cost={cost}
+              apply={(index, prices) => {
+                set({ ...draft, lines: changeRow(draft.lines, index, prices) });
+              }}
+            >
+              {canPlanCollection && (
+                <details
+                  className="sale-payment-plan ticket-rail-disclosure"
+                  id="sale-payment-plan"
+                  ref={paymentPlan}
+                  open={paymentPlanOpen}
+                  onToggle={(event) => {
+                    setPaymentPlanOpen(event.currentTarget.open);
+                  }}
+                >
+                  <summary>Bank details</summary>
+                  <Panel title="Cash and bank split" aside={<span>{currency}</span>}>
+                    <p className="muted">
+                      These amounts are carried to the linked Receipt Voucher after posting.
+                    </p>
+                    <label>
+                      Actual payer
+                      <input
+                        value={plan.payer ?? ''}
+                        maxLength={120}
+                        onChange={(e) => {
+                          updatePlan({ ...plan, payer: e.target.value || undefined });
+                        }}
+                      />
+                    </label>
+                    {plan.payments.length > 0 && planCustomer !== draft.customerId && (
+                      <div className="actions panel-actions">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => {
+                            setPlanCustomer(draft.customerId);
+                            dirty(true);
+                          }}
+                        >
+                          Confirm payment rows for the selected billed customer
+                        </Button>
+                      </div>
+                    )}
+                    <TenderRows
+                      rows={plan.payments}
+                      splitCashAndBank
+                      currency={draft.currency}
+                      accountingDate={draft.accountingDate}
+                      valueDate={draft.businessDate}
+                      balance={sell}
+                      base={base}
+                      onRows={(payments) => {
+                        updatePlan({ ...plan, payments });
+                      }}
+                    />
+                  </Panel>
+                </details>
+              )}
+            </SaleEntryRail>
           </>
         ) : (
-          <>
-            <Panel
-              title="Payment breakdown"
-              aside={<span className="muted">Actual cash and bank collections</span>}
-            >
-              <div className="table-region" tabIndex={0} aria-label="Voucher payment lines">
-                <table className="ticket-entry">
-                  <thead>
-                    <tr>
-                      {[
-                        'Method',
-                        'Receiving account',
-                        'Value date',
-                        'Reference',
-                        'Amount',
-                        'Remove',
-                      ].map((name) => (
-                        <th key={name}>{name}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {draft.payments.map((row, index) => {
-                      const change = (value: Partial<Payment>) => {
-                        set({ ...draft, payments: changeRow(draft.payments, index, value) });
-                      };
-                      const n = String(index + 1);
-                      return (
-                        <tr key={index}>
-                          <td>
-                            <select
-                              aria-label={'Payment method ' + n}
-                              value={row.method}
-                              onChange={(event) => {
-                                change({
-                                  method: event.target.value as Payment['method'],
-                                  accountId: '',
-                                });
-                              }}
-                            >
-                              <option value="cash">Cash</option>
-                              <option value="bank">Bank</option>
-                            </select>
-                          </td>
-                          <td>
-                            <select
-                              aria-label={'Receiving account ' + n}
-                              value={row.accountId}
-                              onChange={(event) => {
-                                change({ accountId: event.target.value });
-                              }}
-                            >
-                              {options(
-                                all.data?.accounts.filter(
-                                  (account) => account.method === row.method,
-                                ) ?? [],
-                                'Select receiving account',
-                              )}
-                            </select>
-                          </td>
-                          <td>
-                            {input(
-                              'Value date ' + n,
-                              row.valueDate,
-                              (v) => {
-                                change({ valueDate: v });
-                              },
-                              { date: true },
-                            )}
-                          </td>
-                          <td>
-                            {input('Payment reference ' + n, row.reference ?? '', (v) => {
-                              change({ reference: v || undefined });
-                            })}
-                          </td>
-                          <td>
-                            {input(
-                              'Payment amount ' + n,
-                              row.amount,
-                              (v) => {
-                                change({ amount: v });
-                              },
-                              { money: true },
-                            )}
-                          </td>
-                          <td>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              aria-label={'Remove payment ' + n}
-                              disabled={draft.payments.length === 1}
-                              onClick={() => {
-                                set({
-                                  ...draft,
-                                  payments: draft.payments.filter(
-                                    (_, position) => position !== index,
-                                  ),
-                                });
-                              }}
-                            >
-                              <Trash2 size={15} />
-                            </Button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <div className="workflow-tools">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={draft.payments.length >= 24}
-                  onClick={() => {
-                    set({
-                      ...draft,
-                      payments: [...draft.payments, payment(currency, draft.businessDate)],
-                    });
-                  }}
-                >
-                  <Plus size={15} /> Add payment
-                </Button>
-              </div>
-            </Panel>
-            <Panel title="Allocate to open documents">
-              <div className="table-region" tabIndex={0} aria-label="Voucher allocations">
-                <table className="ticket-entry">
-                  <thead>
-                    <tr>
-                      <th>Open document</th>
-                      <th>Remaining</th>
-                      <th>Allocation amount</th>
-                      <th>Remove</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {draft.allocations.map((row: Allocation, index) => {
-                      const n = String(index + 1);
-                      const open = items.data?.find((item) => item.id === row.itemId);
-                      const change = (value: Partial<Allocation>) => {
-                        set({ ...draft, allocations: changeRow(draft.allocations, index, value) });
-                      };
-                      return (
-                        <tr key={index}>
-                          <td>
-                            <select
-                              aria-label={'Open document ' + n}
-                              value={row.itemId}
-                              onChange={(event) => {
-                                change({ itemId: event.target.value });
-                              }}
-                            >
-                              <option value="">Select document</option>
-                              {row.itemId && !open && (
-                                <option value={row.itemId}>Previously selected document</option>
-                              )}
-                              {items.data?.map((item) => (
-                                <option key={item.id} value={item.id}>
-                                  {item.documentNumber} · {exact(item.remaining)}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="amount">{open ? exact(open.remaining) : '—'}</td>
-                          <td>
-                            {input(
-                              'Allocation amount ' + n,
-                              row.amount,
-                              (v) => {
-                                change({ amount: v });
-                              },
-                              { money: true },
-                            )}
-                          </td>
-                          <td>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              aria-label={'Remove allocation ' + n}
-                              disabled={draft.allocations.length === 1}
-                              onClick={() => {
-                                set({
-                                  ...draft,
-                                  allocations: draft.allocations.filter(
-                                    (_, position) => position !== index,
-                                  ),
-                                });
-                              }}
-                            >
-                              <Trash2 size={15} />
-                            </Button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <div className="workflow-tools">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={draft.allocations.length >= 60}
-                  onClick={() => {
-                    set({
-                      ...draft,
-                      allocations: [...draft.allocations, { itemId: '', amount: '' }],
-                    });
-                  }}
-                >
-                  <Plus size={15} /> Add allocation
-                </Button>
-              </div>
-            </Panel>
-          </>
-        )}
-        {draft.kind === 'sale' && (
-          <SaleEntryRail
+          <ReceiptVoucherFields
             draft={draft}
+            change={set}
             base={base}
-            currency={currency}
-            sell={sell}
-            cost={cost}
-            difference={difference}
-            apply={(index, prices) => {
-              set({ ...draft, lines: changeRow(draft.lines, index, prices) });
-            }}
+            originalPlanReview={
+              savedPlan && planRevision ? (
+                <Panel title="Review original payment plan">
+                  <p>
+                    Outstanding when opened: {currency}{' '}
+                    {expectedOutstanding && exact(expectedOutstanding)}. The voucher will use the
+                    payer, payment rows and allocations entered above.
+                  </p>
+                  <p>Original payer: {savedPlan.payer ?? 'Unspecified'}</p>
+                  {savedPlan.payments.map((row, index) => (
+                    <p key={index}>
+                      {row.method} ·{' '}
+                      {lookups.data?.accounts.find((account) => account.id === row.accountId)
+                        ?.name ?? row.accountId}{' '}
+                      · {row.currency} {exact(row.amount)} ·{' '}
+                      {row.valueDate ? accountingDay(row.valueDate) : 'Unavailable'} ·{' '}
+                      {row.reference ?? 'No reference'}
+                    </p>
+                  ))}
+                </Panel>
+              ) : undefined
+            }
+            applyPlan={
+              documentId || planRevision
+                ? undefined
+                : (source) => {
+                    if (!source.plan) return;
+                    set({
+                      ...draft,
+                      customerId: source.customerId,
+                      payer: source.plan.payer,
+                      payments: source.plan.payments,
+                      allocations: [
+                        {
+                          itemId: source.id,
+                          amount: totalMoney(source.plan.payments.map((row) => row.amount)),
+                        },
+                      ],
+                    });
+                    setSelectedPlan(source);
+                  }
+            }
           />
         )}
-        <div
-          className={draft.kind === 'sale' ? 'ticket-sale-action' : 'ticket-totals'}
-          aria-live="polite"
-        >
-          {draft.kind === 'receipt' && (
-            <>
-              <span>
-                Payment rows <b>{draft.payments.length}</b>
-              </span>
-              <span>
-                Received · {currency} <b>{exact(sell)}</b>
-              </span>
-              <span>
-                Allocated · {currency} <b>{exact(cost)}</b>
-              </span>
-              <span>
-                Available to allocate · {currency} <b>{exact(difference)}</b>
-              </span>
-            </>
+        <div className={draft.kind === 'sale' ? 'ticket-sale-action' : 'voucher-save'}>
+          {draft.kind === 'sale' && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setFormChecked(Boolean(validate()));
+              }}
+            >
+              <CircleCheck size={16} /> Check details
+            </Button>
           )}
           <Button
             type="submit"
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            title="Save draft (Ctrl+Enter or Cmd+Enter)"
             disabled={command.working || Boolean(command.pending && !command.pending.absent)}
           >
-            <Save size={16} /> Save draft
+            <Save size={16} /> {command.working ? 'Saving draft…' : 'Save draft'}
           </Button>
         </div>
       </form>
@@ -1051,7 +1329,9 @@ export function TicketEditor({
     <dialog
       className="native-dialog ticket-drawer"
       ref={modal}
-      onCancel={() => {
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!confirmWorkspaceNavigation()) return;
         dirty(false);
         onClose();
       }}

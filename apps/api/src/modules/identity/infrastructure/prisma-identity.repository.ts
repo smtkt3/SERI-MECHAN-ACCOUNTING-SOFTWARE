@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type {
   AssignRoleRequest,
+  CompanyUserAccess,
   CreateRoleRequest,
   GrantMembershipRequest,
   InvitationDto,
@@ -984,6 +985,45 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
         description: p.description,
       }));
     });
+  }
+
+  async findCompanyUserAccess(
+    ctx: AuthenticatedRequestContext,
+    userId: string,
+  ): Promise<CompanyUserAccess | null> {
+    const scope = toDatabaseTenantScope(ctx);
+    if (scope.scopeLevel !== 'company' || !scope.companyId) return null;
+    const where = { tenantId: scope.tenantId, companyId: scope.companyId, userId };
+    return this.db.runInTenantTransaction(
+      scope,
+      async (tx) => {
+        const membership = await tx.companyMembership.findFirst({
+          where,
+          select: { status: true },
+        });
+        if (!membership) return null;
+        const roles = await tx.roleAssignment.findMany({
+          where: { ...where, branchId: null, scopeLevel: 'company', status: 'active' },
+          include: { role: { select: { code: true, name: true } } },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        });
+        const assignments = roles.map((role): RoleAssignmentDto => ({
+          id: role.id,
+          tenantId: role.tenantId,
+          userId: role.userId,
+          roleId: role.roleId,
+          roleCode: role.role.code,
+          roleName: role.role.name,
+          scopeLevel: role.scopeLevel,
+          companyId: role.companyId,
+          branchId: role.branchId,
+          status: role.status,
+          createdAt: role.createdAt.toISOString(),
+        }));
+        return { membershipStatus: membership.status, assignments };
+      },
+      { isolationLevel: 'RepeatableRead' },
+    );
   }
 
   async listRoles(ctx: AuthenticatedRequestContext): Promise<readonly RoleDto[]> {

@@ -1,3 +1,16 @@
+import {
+  refundPostingTermsSchema,
+  type RefundPolicySettings,
+  type SubmitRefundPolicy,
+  type ApproveRefundPolicy,
+} from '@erp/contracts';
+import {
+  policyConflict,
+  objectPayload,
+  refundVersion,
+  lockRefundConfiguration,
+  validateRefundAccounts,
+} from './refund-posting-policy';
 import { Injectable } from '@nestjs/common';
 import type {
   AccountingPolicyVersionDto,
@@ -241,6 +254,16 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
   ): Promise<CompanyFinancialProfileDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await tx.$executeRaw(
+          Prisma.sql`SELECT id FROM config.company_financial_profiles WHERE tenant_id = ${ctx.tenantId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`,
+        );
+        const awaiting = await tx.accountingPolicyVersion.findMany({
+          where: { tenantId: ctx.tenantId, companyId: ctx.companyId, status: 'pending_approval' },
+        });
+        if (awaiting.some((v) => refundVersion(v).refundSubmission))
+          policyConflict(
+            'Complete the pending refund policy review before editing the financial profile.',
+          );
         const company = await tx.company.findFirst({
           where: { tenantId: ctx.tenantId, id: ctx.companyId },
           select: { id: true, baseCurrency: true, timezone: true },
@@ -460,12 +483,72 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
     }
   }
 
+  async refundSettings(ctx: ResolvedCompanyAccountingContext): Promise<RefundPolicySettings> {
+    return this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+      const where = { tenantId: ctx.tenantId, companyId: ctx.companyId };
+      const profile = await tx.companyFinancialProfile.findFirst({ where });
+      const company = await tx.company.findFirstOrThrow({
+        where: { tenantId: ctx.tenantId, id: ctx.companyId },
+        select: { baseCurrency: true },
+      });
+      const versions = (
+        await tx.accountingPolicyVersion.findMany({
+          where: { ...where, status: { not: 'draft' } },
+          orderBy: { policyVersion: 'desc' },
+        })
+      ).map(refundVersion);
+      const mapped = versions.flatMap((v) =>
+        [v.revenue, v.cost, v.terms?.feeAccountId, v.terms?.penaltyRecoveryAccountId].filter(
+          (id): id is string => !!id,
+        ),
+      );
+      const accounts = await tx.account.findMany({
+        where: {
+          ...where,
+          OR: [{ classification: 'income', status: 'active' }, { id: { in: mapped } }],
+        },
+        orderBy: { code: 'asc' },
+      });
+      const base = versions.find((v) => v.status === 'approved');
+      const pending = versions.filter((v) => v.status === 'pending_approval');
+      const clean = profile?.configurationStatus === 'approved' && !pending.length;
+      const revisable =
+        profile?.configurationStatus === 'approved' &&
+        pending.length === 1 &&
+        pending[0]?.refundSubmission &&
+        pending[0].preparer === ctx.actorUserId &&
+        base?.number === profile.currentPolicyVersion;
+      return {
+        version: profile?.version ?? 0,
+        currency: company.baseCurrency.trim(),
+        versions,
+        canPrepare: !!(base?.compatibleSale && (clean || revisable)),
+        accounts: accounts.map((a) => ({
+          id: a.id,
+          label: a.code + ' · ' + a.name,
+          eligible:
+            a.status === 'active' &&
+            a.classification === 'income' &&
+            a.isPostingAccount &&
+            !a.isControlAccount &&
+            !a.isContra &&
+            a.normalBalance === 'credit' &&
+            (!a.currencyCode || a.currencyCode.trim() === company.baseCurrency.trim()),
+          from: a.effectiveFrom ? toIsoDateString(a.effectiveFrom) : null,
+          to: a.effectiveTo ? toIsoDateString(a.effectiveTo) : null,
+        })),
+      };
+    });
+  }
+
   async submitForApproval(
     ctx: ResolvedCompanyAccountingContext,
     input: SubmitFinancialConfigurationRequest,
+    refund?: SubmitRefundPolicy,
   ): Promise<CompanyFinancialProfileDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        if (refund) await lockRefundConfiguration(tx, ctx.tenantId, ctx.companyId);
         // Lock financial profile row (`FOR UPDATE`) to serialize concurrent policy submissions
         await tx.$executeRaw(
           Prisma.sql`SELECT id FROM config.company_financial_profiles WHERE tenant_id = ${ctx.tenantId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`,
@@ -503,12 +586,82 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
           });
         }
 
+        const pending = await tx.accountingPolicyVersion.findMany({
+          where: { tenantId: ctx.tenantId, companyId: ctx.companyId, status: 'pending_approval' },
+        });
+        if (!refund && pending.some((v) => refundVersion(v).refundSubmission))
+          policyConflict('Complete the pending refund policy review first.');
         const latestVersion = await tx.accountingPolicyVersion.findFirst({
           where: { tenantId: ctx.tenantId, companyId: ctx.companyId },
           orderBy: { policyVersion: 'desc' },
           select: { policyVersion: true },
         });
         const nextVersionNum = (latestVersion?.policyVersion ?? 0) + 1;
+        let versionPayload = profile.policyPayload ?? {};
+        let approvedBasis:
+          | Pick<
+              Prisma.AccountingPolicyVersionUncheckedCreateInput,
+              | 'accountingFramework'
+              | 'baseCurrencyCode'
+              | 'reportingCurrencyCode'
+              | 'monetaryRoundingMode'
+              | 'fxRatePolicy'
+              | 'principalVsAgentPolicy'
+            >
+          | undefined;
+        if (refund) {
+          if (profile.version !== refund.expectedVersion)
+            policyConflict('The company policy changed. Reload it before submitting.');
+          const approved = await tx.accountingPolicyVersion.findFirst({
+            where: { tenantId: ctx.tenantId, companyId: ctx.companyId, status: 'approved' },
+          });
+          if (!approved || !refundVersion(approved).compatibleSale)
+            policyConflict('An approved principal-gross ticket sales policy is required.');
+          if (pending.length || profile.configurationStatus !== 'approved') {
+            const prior = pending[0];
+            if (
+              profile.configurationStatus !== 'approved' ||
+              pending.length !== 1 ||
+              !prior ||
+              approved.policyVersion !== profile.currentPolicyVersion ||
+              prior.createdByUserId !== ctx.actorUserId ||
+              !refundVersion(prior).refundSubmission
+            )
+              policyConflict(
+                'Another company policy is being prepared or reviewed. Complete that review first.',
+              );
+            await tx.accountingPolicyVersion.update({
+              where: { id: prior.id },
+              data: { status: 'draft' },
+            });
+          }
+          if (refund.effectiveFrom <= toIsoDateString(approved.effectiveFrom))
+            policyConflict('Choose an effective date later than the existing approved version.');
+          await validateRefundAccounts(
+            tx,
+            ctx.tenantId,
+            ctx.companyId,
+            company.baseCurrency.trim(),
+            new Date(refund.effectiveFrom + 'T00:00:00Z'),
+            refund.terms,
+          );
+          approvedBasis = {
+            accountingFramework: approved.accountingFramework,
+            baseCurrencyCode: approved.baseCurrencyCode,
+            reportingCurrencyCode: approved.reportingCurrencyCode,
+            monetaryRoundingMode: approved.monetaryRoundingMode,
+            fxRatePolicy: approved.fxRatePolicy,
+            principalVsAgentPolicy: approved.principalVsAgentPolicy,
+          };
+          versionPayload = {
+            ...objectPayload(approved.policyPayload),
+            ticketRefundV1: {
+              ...refund.terms,
+              settingsBasePolicyId: approved.id,
+              settingsSubmissionVersion: nextVersionNum,
+            },
+          };
+        }
 
         const createdVersion = await tx.accountingPolicyVersion.create({
           data: {
@@ -524,7 +677,8 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
             monetaryRoundingMode: profile.monetaryRoundingMode,
             fxRatePolicy: profile.fxRatePolicy,
             principalVsAgentPolicy: profile.principalVsAgentPolicy,
-            policyPayload: profile.policyPayload ?? {},
+            policyPayload: versionPayload,
+            ...approvedBasis,
             changeReason: input.changeReason,
             createdByUserId: ctx.actorUserId,
           },
@@ -533,9 +687,12 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
         await tx.companyFinancialProfile.update({
           where: { id: profile.id },
           data: {
-            configurationStatus: 'pending_approval',
-            currentPolicyVersion: nextVersionNum,
-            effectiveFrom: new Date(`${input.effectiveFrom}T00:00:00Z`),
+            // A refund-only submission must leave the active posting profile usable.
+            ...(!refund && {
+              configurationStatus: 'pending_approval' as const,
+              currentPolicyVersion: nextVersionNum,
+              effectiveFrom: new Date(`${input.effectiveFrom}T00:00:00Z`),
+            }),
             updatedByUserId: ctx.actorUserId,
             version: { increment: 1 },
           },
@@ -570,9 +727,11 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
   async approveConfiguration(
     ctx: ResolvedCompanyAccountingContext,
     input: ApproveFinancialConfigurationRequest,
+    refund?: ApproveRefundPolicy,
   ): Promise<CompanyFinancialProfileDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockRefundConfiguration(tx, ctx.tenantId, ctx.companyId);
         // Lock profile row (`FOR UPDATE`) to serialize concurrent approvals & prevent dual-approved versions
         await tx.$executeRaw(
           Prisma.sql`SELECT id FROM config.company_financial_profiles WHERE tenant_id = ${ctx.tenantId}::uuid AND company_id = ${ctx.companyId}::uuid FOR UPDATE`,
@@ -616,6 +775,47 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
             message:
               'No pending accounting policy version exists to approve. Submit a policy version first.',
           });
+        }
+
+        const submittedTerms = objectPayload(
+          objectPayload(pendingVersion.policyPayload).ticketRefundV1 ?? null,
+        );
+        const fromSettings =
+          typeof submittedTerms.settingsBasePolicyId === 'string' &&
+          submittedTerms.settingsSubmissionVersion === pendingVersion.policyVersion;
+        if (refund || fromSettings) {
+          if (
+            !fromSettings ||
+            profile.configurationStatus !== 'approved' ||
+            (refund && profile.version !== refund.expectedVersion)
+          )
+            policyConflict(
+              'This is no longer the current refund submission. Reload the policy for review.',
+            );
+          const previous = await tx.accountingPolicyVersion.findFirst({
+            where: { tenantId: ctx.tenantId, companyId: ctx.companyId, status: 'approved' },
+          });
+          if (
+            !previous ||
+            previous.id !== submittedTerms.settingsBasePolicyId ||
+            previous.policyVersion !== profile.currentPolicyVersion
+          )
+            policyConflict('The approved company policy changed. Submit the refund terms again.');
+          if (
+            input.professionalApprovalStatus !== 'approved' ||
+            !input.professionalApprovalRef?.trim()
+          )
+            policyConflict('Provide the finance sign-off reference for this refund treatment.');
+          const terms = refundPostingTermsSchema.safeParse(submittedTerms);
+          if (!terms.success) policyConflict('The submitted refund terms are incomplete.');
+          await validateRefundAccounts(
+            tx,
+            ctx.tenantId,
+            ctx.companyId,
+            pendingVersion.baseCurrencyCode.trim(),
+            pendingVersion.effectiveFrom,
+            terms.data,
+          );
         }
 
         // Strict Maker != Checker Segregation of Duties + MFA AAL2 enforcement
@@ -680,6 +880,10 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
           where: { id: profile.id },
           data: {
             configurationStatus: 'approved',
+            ...(fromSettings && {
+              effectiveFrom: pendingVersion.effectiveFrom,
+              policyPayload: pendingVersion.policyPayload as Prisma.InputJsonValue,
+            }),
             professionalApprovalStatus: input.professionalApprovalStatus,
             professionalApprovalRef: input.professionalApprovalRef ?? null,
             approvedByUserId: ctx.actorUserId,

@@ -1,5 +1,6 @@
 import type {
   AssignRoleRequest,
+  CompanyUserAccess,
   CreateRoleRequest,
   GrantMembershipRequest,
   InvitationDto,
@@ -37,6 +38,11 @@ export interface InvitationDeliveryOutcome {
   readonly providerSyncStatus: InvitationProviderSyncStatus;
   readonly externalProviderUserId?: string;
   readonly detail?: string;
+}
+
+export const STAFF_RECOVERY = Symbol('STAFF_RECOVERY');
+export interface StaffRecoveryPort {
+  sendRecovery(email: string, origin: string): Promise<void>;
 }
 
 export interface InvitationDeliveryPort {
@@ -106,6 +112,10 @@ export interface IdentityRepositoryPort {
     limit: number,
   ): Promise<OffsetPaginatedResult<UserSummaryDto>>;
   findUserById(ctx: AuthenticatedRequestContext, userId: string): Promise<UserSummaryDto | null>;
+  findCompanyUserAccess(
+    ctx: AuthenticatedRequestContext,
+    userId: string,
+  ): Promise<CompanyUserAccess | null>;
 
   /**
    * Tenant-scoped suspension/activation (mutates `platform.tenant_memberships.status` ONLY,

@@ -181,6 +181,8 @@ model Currency {
 
   ticketReceiptPayments TicketReceiptPayment[]
   ticketDocuments       TicketDocument[]
+  chequeEntries         ChequeEntry[]
+  assetRegister         AssetRegisterRevision[]
 
   @@index([status], map: "idx_currencies_status")
   @@map("currencies")

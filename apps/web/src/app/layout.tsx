@@ -1,6 +1,7 @@
 import '@fontsource-variable/inter';
 import '@fontsource/ibm-plex-mono/400.css';
 import './workspace.css';
+import './enterprise.css';
 import type { ReactNode } from 'react';
 
 export const metadata = {

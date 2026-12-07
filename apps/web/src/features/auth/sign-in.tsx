@@ -9,12 +9,13 @@ import { session } from '@/shared/api';
 import { Failure, Notice } from '@/shared/ui';
 
 const credentials = z.object({
-  email: z.email({ error: 'Enter a valid email address.' }),
+  username: z.string().trim().min(1, 'Enter your username or email address.').max(254),
   password: z.string().min(1, 'Enter your password.'),
 });
 export function SignIn({ returnTo, expired }: { returnTo: string; expired: boolean }) {
   const { register, handleSubmit, formState, resetField } = useForm<z.input<typeof credentials>>({
     resolver: zodResolver(credentials),
+    defaultValues: { username: '', password: '' },
   });
   const [error, setError] = useState<unknown>();
   const submit = handleSubmit(async (values) => {
@@ -54,17 +55,20 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
         {expired && <Notice title="Sign in again to continue" tone="warning" />}
         {Boolean(error) && <Failure error={error} />}
         <label>
-          Email address
+          Username or email address
           <input
-            {...register('email')}
-            type="email"
+            {...register('username')}
+            type="text"
+            autoCapitalize="none"
+            spellCheck={false}
             autoComplete="username"
-            aria-invalid={!!formState.errors.email}
+            aria-invalid={!!formState.errors.username}
+            aria-describedby={formState.errors.username ? 'email-error' : undefined}
           />
         </label>
-        {formState.errors.email && (
-          <span className="field-error" role="alert">
-            {formState.errors.email.message}
+        {formState.errors.username && (
+          <span className="field-error" id="email-error" role="alert">
+            {formState.errors.username.message}
           </span>
         )}
         <label>
@@ -74,10 +78,11 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
             type="password"
             autoComplete="current-password"
             aria-invalid={!!formState.errors.password}
+            aria-describedby={formState.errors.password ? 'password-error' : undefined}
           />
         </label>
         {formState.errors.password && (
-          <span className="field-error" role="alert">
+          <span className="field-error" id="password-error" role="alert">
             {formState.errors.password.message}
           </span>
         )}

@@ -148,3 +148,17 @@ All endpoints below are **deny-by-default authenticated** via Bearer JWT (`ES256
 | `POST /api/v1/invitations/:id/cancel`      | `identity.invitation.cancel`  | `company`          | No           | Pending-only check       | `invitation.cancelled` (atomic)                 |
 | `POST /api/v1/invitations/accept`          | `@AllowProvisioningAuth()`    | Verified JWT       | No           | `FOR UPDATE` single-use  | `invitation.accepted` (atomic)                  |
 | `GET /api/v1/security-audit-events`        | `security.audit.read`         | `company`          | No           | Offset, strictly RO      | —                                               |
+
+The company workspace uses `GET /api/v1/workspace-events` with `identity.permission.read` to list company event labels. `POST /api/v1/workspace-events` and `PATCH /api/v1/workspace-events/:id` also require `identity.role.assign` and MFA. Linked workflows have one display label per company. The catalogue stores presentation labels and its writes record security audit events in the same transaction.
+
+`GET /api/v1/users/:id/company-access` requires `identity.user.read` and `identity.role.read` in the selected company. It returns the member's company status and active direct company role assignments. The workspace uses the existing role assign and revoke endpoints for changes.
+
+## Posted journal search
+
+`GET /api/v1/accounting/ledger/journals/search?search=...` resolves a posted journal by its exact ID or case-insensitive journal number within the selected legal company. It requires `accounting.ledger.read` and returns at most ten headers. Ticket sale and supplier-payment journals require `travel.ticketing.cost`, consistent with journal detail access. The response is `{ items: PostedJournal[] }`.
+
+Supplier payments use the scoped ticket document lifecycle. The [supplier settlement API and approval contract](../accounting/phase-08-ticketing-contract.md#supplier-payments) specifies the open-item lookup, withdrawal, permissions and operation reconciliation.
+
+## Supplier-payment bookkeeping corrections
+
+A scoped `POST /api/v1/travel/ticketing/documents` accepts `kind: supplier_correction` with originalPaymentId, mode, accountingDate, explicit allocationId/amount pairs, reason, evidenceReference and the existing backdate reason when required. Each revision uses its own independent check, approval and nominated executor. The service resolves supplier, currency, original funding and AP, and journal from the posted payment. Read a payment or correction through the existing document detail endpoint. A posted payment includes its correctable allocations and linked correction history for authorized cost readers. Resolve lost command replies at the existing scoped operations endpoint. Limit or timeline violations return 422. A changed replay or stale review returns 409. Cash movements expose corrective adjustments separately from receipts and payments. See the [accounting contract](../accounting/supplier-payment-corrections.md).

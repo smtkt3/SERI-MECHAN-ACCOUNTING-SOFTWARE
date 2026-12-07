@@ -11,6 +11,8 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  contraAccountQuerySchema,
+  receiveVoucherQuerySchema,
   createJournalDraftSchema,
   createJournalReversalSchema,
   reviseJournalDraftSchema,
@@ -47,13 +49,24 @@ export class JournalWorkflowController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @RequirePermission('accounting.journal.create')
-  @ApiOperation({ summary: 'Create an incomplete or complete manual journal draft' })
+  @ApiOperation({ summary: 'Create a manual journal draft or a balanced contra voucher draft' })
   create(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Body(new ZodValidationPipe(createJournalDraftSchema))
     input: z.output<typeof createJournalDraftSchema>,
   ) {
     return this.service.mutate(ctx, 'create', null, input);
+  }
+
+  @Get('contra-accounts')
+  @RequirePermission('accounting.account.read')
+  @ApiOperation({ summary: 'Search company cash and bank accounts eligible for contra vouchers' })
+  contraAccounts(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(contraAccountQuerySchema))
+    query: z.output<typeof contraAccountQuerySchema>,
+  ) {
+    return this.service.contraAccounts(ctx, query);
   }
 
   @Post('reversals')
@@ -210,6 +223,24 @@ export class JournalWorkflowController {
     query: z.output<typeof journalWorkflowListSchema>,
   ) {
     return this.service.list(ctx, query);
+  }
+
+  @Get('receive-register')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({ summary: 'List and filter company Receive Vouchers' })
+  receiveRegister(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(receiveVoucherQuerySchema))
+    query: z.output<typeof receiveVoucherQuerySchema>,
+  ) {
+    return this.service.receiveRegister(ctx, query);
+  }
+
+  @Get('receive-options')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({ summary: 'Find accounts and preparers used on scoped Receive Vouchers' })
+  receiveOptions(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.receiveOptions(ctx);
   }
 
   @Get(':id')

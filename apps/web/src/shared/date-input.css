@@ -1,0 +1,51 @@
+.accounting-date-control {
+  position: relative;
+  display: block;
+  min-width: 0;
+  font: inherit;
+}
+.accounting-date-control > input[type='date'] {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.accounting-date-caption {
+  position: absolute;
+  inset-inline: 0.75rem 2rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+  color: var(--ink, #172033);
+  font: inherit;
+  font-weight: 400;
+  text-align: start;
+}
+.accounting-date-control > input:not(:focus) {
+  color: transparent;
+}
+.accounting-date-control > input:not(:focus)::-webkit-datetime-edit {
+  opacity: 0;
+}
+.accounting-date-control > input:focus + .accounting-date-caption {
+  visibility: hidden;
+}
+.accounting-date-control > input:disabled + .accounting-date-caption {
+  color: #53647b;
+}
+@media (forced-colors: active) {
+  .accounting-date-control > input:not(:focus) {
+    color: FieldText;
+  }
+  .accounting-date-control > input:not(:focus)::-webkit-datetime-edit {
+    opacity: 1;
+  }
+  .accounting-date-caption {
+    display: none;
+  }
+}
+
+/* Keep the visual value out of the enclosing form label's text. */
+.accounting-date-caption::before {
+  content: attr(data-caption);
+}

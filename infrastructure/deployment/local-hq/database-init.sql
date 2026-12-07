@@ -1,0 +1,16 @@
+\set ON_ERROR_STOP on
+\getenv owner_password HQ_MIGRATOR
+\getenv runtime_password HQ_RUNTIME
+\getenv auth_password HQ_AUTH_DB
+CREATE ROLE erp_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD :'owner_password';
+CREATE ROLE erp_app_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD :'runtime_password';
+\i /opt/erp/init-roles.sql
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE hq_auth LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD :'auth_password';
+CREATE DATABASE seri_identity OWNER hq_auth;
+REVOKE ALL ON DATABASE seri_identity FROM PUBLIC;
+\connect seri_identity
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA auth AUTHORIZATION hq_auth;
+ALTER ROLE hq_auth IN DATABASE seri_identity SET search_path = auth, public;

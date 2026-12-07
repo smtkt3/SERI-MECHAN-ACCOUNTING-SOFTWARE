@@ -1,11 +1,40 @@
+import { usernameFor } from '@/shared/server/staff-login';
 import { z } from 'zod';
 import { problem, protectsMutation, requestJson } from '@/shared/server/http';
 import { currentSession, isCurrentSession } from '@/shared/server/session';
 import { webSettings } from '@/shared/server/settings';
 
+import { AuthDependencyFailure, recordFailure, requestId, traced, traceOperation } from '@/shared/server/request-trace';
+
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const workflow = 'accounting/journal-workflows';
 const ticketing = 'travel/ticketing';
+const ticketIssuance = ticketing + '/reports/ticket-issuance';
+const sabre = ticketing + '/sabre';
+const refunds = ticketing + '/refunds';
+const cheques = 'finance/cheques';
+const accounts = 'accounting/accounts';
+const years = 'accounting/financial-years';
+const assets = 'assets/register';
+const workspaceEvents = 'workspace-events';
+const operationsExceptions = 'operations/exceptions';
+const exceptionExport = operationsExceptions + '/export';
+const exceptionQueryKeys = new Set([
+  'view',
+  'search',
+  'category',
+  'severity',
+  'overdue',
+  'openOnly',
+  'resolvedToday',
+  'closedToday',
+  'disposition',
+  'sort',
+  'direction',
+  'page',
+  'pageSize',
+]);
+const portalSettings = 'integrations/portal-settings';
 const matches = (prefix: string, suffix = '') =>
   new RegExp('^' + prefix + '/' + uuid + suffix + '$', 'i');
 const navigation = new Set(['me', 'me/companies']);
@@ -15,48 +44,141 @@ const scopedReads = new Set([
   'me/branches',
   'departments',
   'accounting/configuration/readiness',
+  'accounting/configuration/refund-policy',
   'accounting/accounts',
   'accounting/financial-years',
+  assets,
+  workspaceEvents,
+  operationsExceptions,
+  operationsExceptions + '/summary',
+  operationsExceptions + '/policy',
+  exceptionExport,
+  'users',
+  'roles',
+  'permissions',
+  'invitations',
+  'security-audit-events',
+  'accounting/control-accounts',
+  'accounting/posting-configuration',
+  'accounting/exchange-rates',
   'accounting/currencies',
   'accounting/dimensions',
   workflow,
+  workflow + '/contra-accounts',
+  workflow + '/receive-register',
+  workflow + '/receive-options',
   'accounting/ledger/journals',
+  'accounting/ledger/journals/search',
   'accounting/ledger/account',
   'accounting/ledger/trial-balance',
+  'accounting/ledger/management',
   ticketing + '/lookups',
+  ticketing + '/collection-sources',
   ticketing + '/masters',
   ticketing + '/documents',
+  ticketing + '/vouchers',
+  ticketing + '/compare',
+  ticketing + '/compare/sources',
   ticketing + '/reports/dashboard',
+  ticketIssuance,
   ticketing + '/reports/receivables',
   ticketing + '/reports/payables',
+  ticketing + '/cash-customers',
+  ticketing + '/report-defaults',
+  sabre + '/ens/status',
+  sabre + '/configuration',
+  portalSettings,
+  'integrations/bsp',
+  'integrations/bsp/settings',
+  ticketing + '/iur',
+  refunds + '/options',
+  refunds + '/rule',
+  refunds + '/rule/finance-review',
+  refunds + '/compare',
 ]);
 const canRead = (path: string) =>
   scopedReads.has(path) ||
+  matches(operationsExceptions).test(path) ||
+  matches('integrations/bsp/revisions', '(?:/raw)?').test(path) ||
   matches(workflow, '(?:/(?:history|approval-context))?').test(path) ||
   matches(workflow, '/revisions/[1-9][0-9]{0,9}').test(path) ||
   matches(workflow, '/reviews/' + uuid).test(path) ||
   matches('accounting/ledger/journals').test(path) ||
   matches('companies').test(path) ||
   matches(ticketing + '/documents').test(path) ||
+  matches(ticketing + '/vouchers').test(path) ||
+  matches(ticketing + '/iur').test(path) ||
+  matches(refunds).test(path) ||
+  matches(refunds + '/sources').test(path) ||
+  matches(refunds + '/operations').test(path) ||
+  matches(sabre, '(?:/diagnostic)?').test(path) ||
   matches(ticketing + '/operations').test(path) ||
   matches(ticketing + '/masters/operations').test(path) ||
+  matches(ticketing + '/parties', '/profile').test(path) ||
+  matches(years, '/periods').test(path) ||
+  matches(assets + '/operations').test(path) ||
+  matches('users', '/company-access').test(path) ||
+  matches(ticketing + '/collection-sources').test(path) ||
+  matches(ticketing + '/supplier-items').test(path) ||
   matches(ticketing + '/open-items').test(path) ||
   matches(ticketing + '/statements').test(path);
 
 const canPost = (path: string) =>
+  path === 'accounting/configuration/refund-policy/submit' ||
+  path === 'accounting/configuration/refund-policy/approve' ||
+  path === 'accounting/configuration/refund-policy/officer-approval' ||
+  ['integrations/bsp/review', 'integrations/bsp/manual', 'integrations/bsp/retry'].includes(path) ||
   path === workflow ||
+  path === accounts ||
+  path === years ||
+  path === assets ||
+  path === workspaceEvents ||
+  path === operationsExceptions + '/scan' ||
+  matches('users', '/password-reset').test(path) ||
+  path === 'invitations' ||
+  path === 'role-assignments' ||
+  matches('invitations', '/cancel').test(path) ||
+  matches('role-assignments', '/revoke').test(path) ||
+  matches(years, '/generate-periods').test(path) ||
+  path === 'accounting/exchange-rates' ||
+  matches('accounting/exchange-rates', '/approve').test(path) ||
+  path === cheques ||
+  path === cheques + '/search' ||
   path === workflow + '/reversals' ||
   matches(workflow, '/(?:submit|review|approve|reject|withdraw|cancel|post|reconcile)').test(
     path,
   ) ||
   path === ticketing + '/documents' ||
+  path === ticketing + '/vouchers' ||
   path === ticketing + '/parties' ||
   path === ticketing + '/masters' ||
-  matches(ticketing + '/documents', '/(?:check|submit|approve|post|cancel)').test(path) ||
+  path === ticketing + '/receiving-accounts' ||
+  path === ticketing + '/sales-register' ||
+  path === refunds ||
+  path === refunds + '/search' ||
+  path === refunds + '/sources/search' ||
+  matches(refunds, '/(?:discard|submit|approve|post|withdraw)').test(path) ||
+  matches(ticketing + '/iur', '/draft').test(path) ||
+  path === sabre + '/search' ||
+  path === sabre + '/retrieve' ||
+  matches(sabre, '/(?:draft|link)').test(path) ||
+  matches(ticketing + '/documents', '/(?:check|submit|approve|post|cancel|withdraw)').test(path) ||
+  matches(accounts, '/deactivate').test(path) ||
   matches(ticketing + '/parties', '/disable').test(path);
 const canPatch = (path: string) =>
+  path === portalSettings ||
+  path === 'integrations/bsp/settings' ||
+  path === 'accounting/control-accounts' ||
+  path === 'accounting/posting-configuration' ||
+  matches(accounts).test(path) ||
+  matches(workspaceEvents).test(path) ||
+  matches(operationsExceptions).test(path) ||
+  path === operationsExceptions + '/policy' ||
+  path === ticketing + '/masters' ||
   matches(workflow, '/(?:draft|reversal-draft)').test(path) ||
   matches(ticketing + '/documents').test(path) ||
+  path === refunds + '/rule' ||
+  matches(refunds).test(path) ||
   matches(ticketing + '/parties').test(path);
 const queryKeys = new Set([
   'from',
@@ -69,9 +191,42 @@ const queryKeys = new Set([
   'accountId',
   'status',
   'search',
+  'source',
   'type',
   'isPostingAccount',
+  'isControlAccount',
+  'classification',
+  'reportingSubcategory',
+  'includeInactive',
+  'after',
+  'linked',
+  'action',
+  'outcome',
   'kind',
+  'voucherKind',
+  'receiveTo',
+  'creditAccount',
+  'preparer',
+  'cancelled',
+  'sectorId',
+  'carrierId',
+  'view',
+  'grouped',
+  'subgroup',
+  'receipt',
+  'dueOnly',
+  'sourceCurrencyCode',
+  'targetCurrencyCode',
+]);
+const exchangeRateQueryKeys = new Set([
+  'page',
+  'limit',
+  'sourceCurrencyCode',
+  'targetCurrencyCode',
+  'status',
+  'rateType',
+  'fromDate',
+  'toDate',
 ]);
 const scopeSchema = z.uuid();
 
@@ -82,31 +237,54 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
   const company = source.searchParams.get('company');
   const scoped = tenant !== null || company !== null;
   const read = request.method === 'GET';
+  const tenantRoleOperation =
+    company === null &&
+    (read
+      ? path === 'me/permissions'
+      : (request.method === 'POST' && path === 'roles') ||
+        (request.method === 'PATCH' && matches('roles').test(path)));
+  const mutation =
+    request.method === 'POST'
+      ? canPost(path)
+      : request.method === 'PATCH'
+        ? canPatch(path)
+        : request.method === 'PUT' && path === 'accounting/currencies';
   if (
     read
       ? !(scoped ? canRead(path) : navigation.has(path))
-      : !(scoped && (request.method === 'POST' ? canPost(path) : canPatch(path)))
+      : !(scoped && (mutation || tenantRoleOperation))
   ) {
     return problem(404, 'OPERATION_UNAVAILABLE');
   }
   if (
     scoped &&
-    (!scopeSchema.safeParse(tenant).success || !scopeSchema.safeParse(company).success)
+    (!scopeSchema.safeParse(tenant).success ||
+      (!tenantRoleOperation && !scopeSchema.safeParse(company).success))
   ) {
     return problem(403, 'COMPANY_SCOPE_REQUIRED');
   }
   if (!read && !protectsMutation(request)) return problem(403, 'REQUEST_ORIGIN_DENIED');
   try {
+    traceOperation('erp.session');
     const session = await currentSession();
+    if (request.signal.aborted) return problem(499, 'REQUEST_CANCELLED');
     if (!session) return problem(401, 'SESSION_EXPIRED');
     if (request.headers.get('x-workspace-session') !== session.generation)
       return problem(401, 'SESSION_CHANGED');
     const destination = new URL('/api/v1/' + path, webSettings().api);
+    const permittedQuery =
+      path === ticketIssuance
+        ? new Set(['date', 'branch'])
+        : path === operationsExceptions || path === exceptionExport
+          ? exceptionQueryKeys
+          : path === 'accounting/exchange-rates'
+            ? exchangeRateQueryKeys
+            : queryKeys;
     for (const [key, value] of source.searchParams) {
       if (key === 'tenant' || key === 'company') continue;
       if (
         !read ||
-        !queryKeys.has(key) ||
+        !permittedQuery.has(key) ||
         destination.searchParams.has(key) ||
         value.length > 4096
       ) {
@@ -114,14 +292,15 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       }
       destination.searchParams.set(key, value);
     }
+    const correlationId = requestId();
+    if (!correlationId) throw new Error('Missing workspace request context');
     const headers = new Headers({
+      'x-correlation-id': correlationId,
       authorization: 'Bearer ' + session.token,
       accept: 'application/json, application/problem+json',
     });
-    if (tenant && company) {
-      headers.set('x-tenant-id', tenant);
-      headers.set('x-company-id', company);
-    }
+    if (tenant) headers.set('x-tenant-id', tenant);
+    if (company) headers.set('x-company-id', company);
     let body: string | undefined;
     if (!read) {
       const payload = await requestJson(request);
@@ -130,20 +309,35 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       body = JSON.stringify(payload);
     }
     if (!isCurrentSession(session)) return problem(401, 'SESSION_EXPIRED');
+    traceOperation('erp.' + request.method + '.' + path.replaceAll(new RegExp(uuid, 'gi'), ':id'));
     const upstream = await fetch(destination, {
       method: request.method,
       headers,
       body,
       cache: 'no-store',
       redirect: 'manual',
-      signal: AbortSignal.timeout(23000),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(23000)]),
     });
     if (!isCurrentSession(session)) {
       await upstream.body?.cancel();
       return problem(401, 'SESSION_EXPIRED');
     }
+    if (upstream.status >= 400) recordFailure(upstream.status, 'UPSTREAM_HTTP_ERROR');
     if (upstream.status >= 300 && upstream.status < 400)
       return problem(502, 'UNEXPECTED_UPSTREAM_RESPONSE');
+    if (read && path === 'users' && upstream.ok) {
+      const result = (await upstream.json()) as { items: { primaryEmail: string | null }[] };
+      return Response.json(
+        {
+          ...result,
+          items: result.items.map((user) => ({
+            ...user,
+            username: usernameFor(user.primaryEmail),
+          })),
+        },
+        { headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
     return new Response(upstream.body, {
       status: upstream.status,
       headers: {
@@ -154,9 +348,12 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
         }),
       },
     });
-  } catch {
-    return problem(503, 'ERP_UNAVAILABLE');
+  } catch (error) {
+    if (request.signal.aborted) return problem(499, 'REQUEST_CANCELLED');
+    if (error instanceof AuthDependencyFailure) return problem(503, 'AUTH_UNAVAILABLE', error);
+    return problem(503, 'ERP_UNAVAILABLE', error);
   }
 }
 
-export { forward as GET, forward as POST, forward as PATCH };
+const handler = traced('erp', forward);
+export { handler as GET, handler as POST, handler as PATCH, handler as PUT };

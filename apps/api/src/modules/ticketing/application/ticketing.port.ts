@@ -1,8 +1,29 @@
+import type {
+  IurFeed,
+  PartyProfileRecord,
+  TicketPartyInput,
+  CashCustomerQuery,
+  TicketCompareDates,
+  TicketCompareQuery,
+  TicketIssuanceQuery,
+  TicketSaleRegisterQuery,
+} from '@erp/contracts';
 import type { ResolvedCompanyAccountingContext } from '../../accounting';
+import type {
+  SabreConnectionRef,
+  SabreEnsBinding,
+  SabreEnsOperation,
+  SabreOperation,
+} from './sabre.port';
 
 export const TICKET_REPOSITORY = Symbol('TICKET_REPOSITORY');
-export type TicketMasterMode = 'list' | 'create' | 'operation';
+export type TicketMasterMode = 'list' | 'create' | 'edit' | 'operation';
+export type CommercialVoucherMode = 'list' | 'detail' | 'save';
+export type TicketCompareMode = 'sources' | 'rows';
+export type TicketRefundAction =
+  'list' | 'sources' | 'source' | 'options' | 'detail' | 'save' | 'discard' | 'operation' | 'rule' | 'save-rule' | 'submit' | 'approve' | 'post' | 'withdraw';
 export type TicketWrite =
+  | 'receiving-account'
   | 'party-create'
   | 'party-edit'
   | 'party-disable'
@@ -12,12 +33,16 @@ export type TicketWrite =
   | 'submit'
   | 'approve'
   | 'post'
+  | 'withdraw'
   | 'cancel';
 export type TicketRead =
   | 'document'
   | 'documents'
   | 'operation'
   | 'lookups'
+  | 'supplier-items'
+  | 'collection-source'
+  | 'collection-sources'
   | 'open-items'
   | 'dashboard'
   | 'receivables'
@@ -30,6 +55,58 @@ export interface TicketMutationResult {
   replayed?: boolean;
 }
 export interface TicketingRepository {
+  commercialVoucher(
+    scope: ResolvedCompanyAccountingContext,
+    mode: CommercialVoucherMode,
+    input: object,
+  ): Promise<unknown>;
+  refund(
+    scope: ResolvedCompanyAccountingContext,
+    action: TicketRefundAction,
+    id: string | null,
+    input: object,
+  ): Promise<unknown>;
+  iur(
+    scope: ResolvedCompanyAccountingContext,
+    feed: IurFeed,
+    operation: 'receive' | 'list' | 'detail' | 'draft',
+    input: object,
+  ): Promise<unknown>;
+  sabreEns(
+    scope: ResolvedCompanyAccountingContext,
+    connection: SabreConnectionRef,
+    binding: SabreEnsBinding,
+    action: SabreEnsOperation,
+    input: object,
+  ): Promise<unknown>;
+  sabre(
+    scope: ResolvedCompanyAccountingContext,
+    connection: SabreConnectionRef,
+    action: SabreOperation,
+    input: object,
+  ): Promise<unknown>;
+  salesRegister(
+    scope: ResolvedCompanyAccountingContext,
+    query: TicketSaleRegisterQuery,
+  ): Promise<unknown>;
+  cashCustomers(
+    scope: ResolvedCompanyAccountingContext,
+    query: CashCustomerQuery,
+  ): Promise<unknown>;
+  ticketIssuance(
+    scope: ResolvedCompanyAccountingContext,
+    query: TicketIssuanceQuery,
+  ): Promise<unknown>;
+  reportDefaults(scope: ResolvedCompanyAccountingContext): Promise<unknown>;
+  compare(
+    scope: ResolvedCompanyAccountingContext,
+    mode: TicketCompareMode,
+    query: TicketCompareQuery,
+  ): Promise<unknown>;
+  compareRefunds(
+    scope: ResolvedCompanyAccountingContext,
+    dates: TicketCompareDates,
+  ): Promise<unknown>;
   master(
     scope: ResolvedCompanyAccountingContext,
     mode: TicketMasterMode,
@@ -41,6 +118,15 @@ export interface TicketingRepository {
     id: string | null,
     input: object,
   ): Promise<TicketMutationResult>;
+  writeParty(
+    scope: ResolvedCompanyAccountingContext,
+    id: string | null,
+    input: TicketPartyInput,
+  ): Promise<TicketMutationResult>;
+  readPartyProfile(
+    scope: ResolvedCompanyAccountingContext,
+    id: string,
+  ): Promise<PartyProfileRecord>;
   read(
     scope: ResolvedCompanyAccountingContext,
     view: TicketRead,

@@ -1,6 +1,5 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import {
   addFinancialDecimals,
   formatFixedDecimal,
@@ -36,8 +35,7 @@ interface Pending {
 }
 
 export function useTicketCommand(document: string, operationPath = ticketPath + '/operations/') {
-  const { generation, scope, profile } = useCompany();
-  const query = useQueryClient();
+  const { generation, scope, profile, refreshAfterChange } = useCompany();
   const storage = [
     'ticketing-operation',
     profile.id,
@@ -86,7 +84,7 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
         },
       );
       remember();
-      await query.invalidateQueries({ queryKey: ['company'] });
+      await refreshAfterChange(path, Boolean(result.journalId));
       return result;
     } catch (cause) {
       if (!(cause instanceof ApiError) || cause.status >= 500 || cause.status === 401)
@@ -117,7 +115,12 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
       }
       remember();
       setMessage('The original operation was committed.');
-      await query.invalidateQueries({ queryKey: ['company'] });
+      await refreshAfterChange(
+        document.startsWith('party')
+          ? ticketPath + '/parties'
+          : operationPath.replace(/\/operations\/$/, ''),
+        Boolean(outcome.journalId) || pending.action === 'post',
+      );
       return outcome;
     } catch (cause) {
       setError(cause);

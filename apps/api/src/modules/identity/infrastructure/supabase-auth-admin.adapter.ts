@@ -42,6 +42,49 @@ export class SupabaseAuthAdminAdapter
     private readonly localCapture: LocalInvitationEmailAdapter,
   ) {}
 
+  async sendRecovery(email: string, origin: string) {
+    if (!this.config.corsAllowedOrigins.includes(origin))
+      throw new DomainRuleViolationError({
+        statusCode: 400,
+        slug: 'recovery-origin',
+        code: 'INVALID_RECOVERY_ORIGIN',
+        message: 'The recovery URL must belong to the configured workspace.',
+      });
+    const provider = this.config.supabaseUrl;
+    const key = this.config.supabaseServiceRoleKey;
+    const local =
+      this.config.nodeEnv === 'test' &&
+      provider &&
+      new URL(provider).hostname === '127.0.0.1' &&
+      new URL(origin).hostname === '127.0.0.1';
+    if (provider && (key || local)) {
+      const url = new URL('/auth/v1/recover', provider);
+      url.searchParams.set('redirect_to', origin + '/reset-password');
+      const response = await fetch(url, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'content-type': 'application/json', ...(key ? { apikey: key } : {}) },
+        body: JSON.stringify({ email }),
+        signal: AbortSignal.timeout(this.requestTimeoutMs),
+      });
+      await response.body?.cancel();
+      if (response.ok) return;
+      if (response.status === 429)
+        throw new DomainRuleViolationError({
+          statusCode: 429,
+          slug: 'recovery-rate-limit',
+          code: 'RECOVERY_RATE_LIMIT',
+          message: 'A recovery email was recently requested. Try again later.',
+        });
+    }
+    throw new DomainRuleViolationError({
+      statusCode: 503,
+      slug: 'recovery-unavailable',
+      code: 'RECOVERY_UNAVAILABLE',
+      message: 'The identity provider could not accept the recovery email.',
+    });
+  }
+
   private hasAdminCredentials(): boolean {
     return Boolean(this.config.supabaseUrl && this.config.supabaseServiceRoleKey);
   }

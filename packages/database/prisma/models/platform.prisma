@@ -65,6 +65,15 @@ model Tenant {
 }
 
 model Company {
+  ticketRefundRuleDrafts TicketRefundRuleDraft[]
+  operationalExceptionCases    ExceptionCase[]
+  operationalExceptionScans    ExceptionScan[]
+  operationalExceptionPolicies ExceptionPolicySetting[]
+  bsp_feeds          BspFeed[]
+  bsp_raw_objects    BspRaw[]
+  bsp_attempts       BspAttempt[]
+  bsp_revisions      BspRevision[]
+  bsp_decisions      BspDecision[]
   id                 String        @id @default(uuid(7)) @db.Uuid
   tenantId           String        @map("tenant_id") @db.Uuid
   code               String        @db.VarChar(64)
@@ -104,14 +113,25 @@ model Company {
   ticketingEvents          TicketingEvent[]
   ticketingCashAccounts    TicketingCashAccount[]
   ticketReceiptAllocations TicketReceiptAllocation[]
+  ticketSupplierAllocations TicketSupplierAllocation[]
+  ticketSupplierCorrections TicketSupplierCorrection[]
   ticketingReportVersions  TicketingReportVersion?
   issuedTicketOccurrences  IssuedTicketOccurrence[]
   ticketParties            TicketParty[]
   ticketOpenItems          TicketOpenItem[]
   ticketReceiptPayments    TicketReceiptPayment[]
   ticketDocuments          TicketDocument[]
+  ticketRefunds            TicketRefundRevision[]
   ticketRevisions          TicketRevision[]
   ticketMasterEntries      TicketMasterEntry[]
+  commercialVoucherRevisions CommercialVoucherRevision[]
+  chequeEntries             ChequeEntry[]
+  assetRegister             AssetRegisterRevision[]
+  workspaceEvents           WorkspaceEvent[]
+  sabreObservations        SabreObservation[]
+  sabreEnsEvents            SabreEnsEvent[]
+  sabreIurFiles             SabreIurFile[]
+  portalSettings           CompanyPortalSettings?
 
   @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
   @@unique([tenantId, code], map: "uq_companies_tenant_code")
@@ -121,6 +141,9 @@ model Company {
 }
 
 model Branch {
+  operationalExceptionCases ExceptionCase[]
+  sabreObservations SabreObservation[]
+  sabreEnsEvents     SabreEnsEvent[]
   id        String       @id @default(uuid(7)) @db.Uuid
   tenantId  String       @map("tenant_id") @db.Uuid
   companyId String       @map("company_id") @db.Uuid

@@ -10,11 +10,34 @@ const errorText: Record<string, string> = {
   COMPANY_SCOPE_REQUIRED: 'Select an authorised legal company to continue.',
   SESSION_EXPIRED: 'Your session expired. Sign in again.',
   SESSION_CHANGED: 'The signed-in account changed in another tab.',
-  SIGNIN_FAILED: 'Sign-in failed. Check your email and password.',
+  SIGNIN_FAILED: 'Sign-in failed. Check your username or email and password.',
   WORKFLOW_VERSION_CONFLICT: 'Another user changed this workflow. Your entries are still here.',
   JOURNAL_REVIEW_STALE:
     'The journal or its resolved effects changed. Generate and inspect a fresh review.',
   JOURNAL_SELF_APPROVAL: 'The preparer cannot approve their own journal.',
+  CONTRA_ACCOUNT_INELIGIBLE:
+    'Use active cash or bank posting accounts in the company’s base currency.',
+  INVALID_CONTRA_VOUCHER:
+    'Check the voucher date and use balanced lines on different cash or bank accounts.',
+  CONTRA_VOUCHER_KIND_IMMUTABLE: 'The voucher type is fixed after the first save.',
+  PAYMENT_VOUCHER_ACCOUNT_INELIGIBLE:
+    'Choose a company cash or bank account for credit and eligible posting accounts for debit.',
+  INVALID_PAYMENT_VOUCHER: 'Check the payees, dates and balanced amounts.',
+  RECEIVE_VOUCHER_ACCOUNT_INELIGIBLE:
+    'Choose a company cash or bank debit account and eligible general-ledger credit accounts.',
+  INVALID_RECEIVE_VOUCHER: 'Check the payers, dates and balanced amounts.',
+  COMMERCIAL_VOUCHER_INVALID: 'Check the voucher dates, amounts, discount and advance.',
+  COMMERCIAL_VOUCHER_LOOKUP: 'Choose master entries and posting accounts from this company.',
+  COMMERCIAL_VOUCHER_CHANGED: 'This document changed. Open the latest revision before saving.',
+  CHEQUE_FISCAL_YEAR: 'Select a fiscal year that covers the entry date.',
+  CHEQUE_ACCOUNT: 'Choose eligible and distinct accounts in the company currency.',
+  CHEQUE_DATE: 'The deposit date must be on or after the receipt and cheque dates.',
+  CHEQUE_SOURCE: 'Choose a received cheque from the selected company.',
+  CHEQUE_ALREADY_DEPOSITED: 'This cheque already has a deposit. Check the data list.',
+  CHEQUE_DUPLICATE: 'A matching cheque is already recorded. Check the data list.',
+  CHEQUE_OPERATION_CONFLICT:
+    'This save reference was already used. Open the data list to check the record.',
+  INVALID_TRANSACTION_CURRENCY_PRECISION: 'Enter amounts using the company currency’s precision.',
   JOURNAL_EXECUTOR_INELIGIBLE: 'The selected executor is no longer eligible for this journal.',
   WORKFLOW_APPROVAL_INELIGIBLE:
     'The approval is expired, withdrawn or no longer eligible. Review the current workflow.',
@@ -29,9 +52,24 @@ const errorText: Record<string, string> = {
     'An account used by the original journal needs remediation before reversal.',
   POSTING_PERIOD_NOT_OPEN: 'The accounting period is closed or locked.',
   STALE_LEDGER_CURSOR: 'The ledger or report filters changed. Refresh from the first page.',
+  TICKET_READ_INTERRUPTED: 'The report was interrupted. Refresh it to retrieve the figures.',
+  AUTH_UNAVAILABLE: 'The sign-in service is unavailable. Try again when it is ready.',
+  INVALID_SERVICE_RESPONSE: 'The service returned an incomplete response. Refresh to check the current record.',
+  ERP_UNAVAILABLE: 'We couldn’t connect to the accounting service. Try again in a moment.',
+  TICKET_REPORT_STALE: 'New ticket activity changed the report. Run the report again.',
+  REPORT_PRINT_LIMIT: 'Use a shorter date range to print this report.',
+  TICKET_COMPARE_TOO_MANY_ROWS:
+    'Select a shorter date range or one source to compare up to 5,000 tickets.',
+  TICKET_COMPARE_TOO_MANY_SOURCES: 'Select a shorter date range to load source choices.',
   MFA_ASSURANCE_REQUIRED: 'Verify your authenticator to continue.',
   AUTHENTICATOR_ACTION_FAILED:
     'The verification could not be completed. Check the code and try again.',
+  WORKSPACE_EVENT_CHANGED: 'This event changed. Reopen its latest version before saving.',
+  WORKSPACE_EVENT_EXISTS: 'This event name or linked workflow already exists in the company.',
+  UNAUTHORIZED_DELEGATION: 'You can delegate only roles allowed by your company permissions.',
+  SELF_PRIVILEGE_MODIFICATION_DENIED: 'Select another user to assign a role.',
+  ROLE_ASSIGNMENT_ALREADY_REVOKED: 'This role assignment was already revoked.',
+  DUPLICATE_ROLE_ASSIGNMENT: 'This user already holds that role in this company.',
 };
 export const presentError = (error: unknown) =>
   error instanceof ApiError
@@ -73,7 +111,7 @@ export function Notice({
   );
 }
 
-export function Failure({ error }: { error: unknown }) {
+export function Failure({ error, retry }: { error: unknown; retry?: () => void }) {
   const title =
     error instanceof ApiError && error.status === 403
       ? 'Access restricted'
@@ -83,6 +121,11 @@ export function Failure({ error }: { error: unknown }) {
   return (
     <Notice title={title} tone="error">
       {presentError(error)}
+      {retry && error instanceof ApiError && error.status >= 500 && (
+        <button type="button" className="text-link" onClick={retry}>
+          Try again
+        </button>
+      )}
       {error instanceof ApiError && (
         <details>
           <summary>Support details</summary>

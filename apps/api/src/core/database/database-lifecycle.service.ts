@@ -1,4 +1,5 @@
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { getCurrentCorrelationId } from '@erp/observability';
 import { redactConnectionUrl } from '@erp/config';
 import type { DependencyCheckResult } from '@erp/contracts';
 import {
@@ -107,12 +108,41 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
     callback: (tx: Prisma.TransactionClient) => Promise<TResult>,
     options?: UnifiedPrismaTransactionOptions,
   ): Promise<TResult> {
-    return executeUnifiedPrismaTenantTransaction(
-      this.requirePrismaClient(),
-      scope,
-      callback,
-      options,
-    );
+    const started = performance.now();
+    try {
+      return await executeUnifiedPrismaTenantTransaction(
+        this.requirePrismaClient(),
+        scope,
+        callback,
+        options,
+      );
+    } catch (error) {
+      const cause = error as {
+        code?: string;
+        meta?: { code?: string; driverAdapterError?: { cause?: { originalCode?: string } } };
+      } | null;
+      const state =
+        cause?.meta?.driverAdapterError?.cause?.originalCode ?? cause?.meta?.code ?? cause?.code;
+      this.logger.warn(
+        {
+          event: 'database.transaction.failed',
+          correlationId: getCurrentCorrelationId(),
+          pid: process.pid,
+          isolation: options?.isolationLevel,
+          elapsedMs: Math.round(performance.now() - started),
+          databaseCode:
+            typeof state === 'string' && /^[A-Z0-9]{5}$/.test(state) ? state : undefined,
+          errorClass:
+            error instanceof Error && /^[a-zA-Z]{1,60}$/.test(error.name)
+              ? error.name
+              : 'DatabaseError',
+          poolTotal: this.pool?.totalCount,
+          poolWaiting: this.pool?.waitingCount,
+        },
+        'Database transaction failed',
+      );
+      throw error;
+    }
   }
 
   async checkReadiness(): Promise<DependencyCheckResult> {

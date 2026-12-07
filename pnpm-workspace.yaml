@@ -21,3 +21,6 @@ allowBuilds:
 
 overrides:
   effect: '3.22.5'
+  'cross-spawn@>=7.0.0 <7.1.1': '7.1.1'
+  'minimatch@>=11.0.6 <=11.0.9': '11.0.10'
+  'archiver-utils@5.0.2>glob': '14.0.6'
