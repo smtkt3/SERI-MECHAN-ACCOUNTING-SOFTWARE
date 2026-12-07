@@ -75,6 +75,7 @@ const scopedReads = new Set([
   ticketing + '/lookups',
   ticketing + '/collection-sources',
   ticketing + '/masters',
+  ticketing + '/masters/routine',
   ticketing + '/documents',
   ticketing + '/vouchers',
   ticketing + '/compare',
@@ -114,6 +115,7 @@ const canRead = (path: string) =>
   matches(sabre, '(?:/diagnostic)?').test(path) ||
   matches(ticketing + '/operations').test(path) ||
   matches(ticketing + '/masters/operations').test(path) ||
+  matches(ticketing + '/masters/routine/operations').test(path) ||
   matches(ticketing + '/parties', '/profile').test(path) ||
   matches(years, '/periods').test(path) ||
   matches(assets + '/operations').test(path) ||
@@ -152,6 +154,7 @@ const canPost = (path: string) =>
   path === ticketing + '/vouchers' ||
   path === ticketing + '/parties' ||
   path === ticketing + '/masters' ||
+  path === ticketing + '/masters/routine' ||
   path === ticketing + '/receiving-accounts' ||
   path === ticketing + '/sales-register' ||
   path === refunds ||
