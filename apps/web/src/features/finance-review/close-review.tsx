@@ -118,7 +118,7 @@ export function CloseReview({ base }: { base: string }) {
           base={base}
           period={active}
           canAttest={
-            caps.mfaLevel === 'aal2' && caps.permissions.includes('accounting.period.lock')
+            caps.permissions.includes('accounting.period.lock')
           }
         />
       )}
@@ -135,7 +135,7 @@ function CloseChecklist({
   period: AccountingPeriodDto;
   canAttest: boolean;
 }) {
-  const { company, profile } = useCompany();
+  const { company, profile, caps } = useCompany();
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [references, setReferences] = useState<Record<string, string>>({});
   const [attestation, setAttestation] = useState<{
@@ -316,7 +316,7 @@ function CloseChecklist({
             <label className="finance-review-check">
               <input
                 type="checkbox"
-                disabled={!ready || !report}
+                disabled={caps.mfaLevel !== 'aal2' || !ready || !report}
                 checked={Boolean(currentAttestation)}
                 onChange={(event) => {
                   setAttestation(

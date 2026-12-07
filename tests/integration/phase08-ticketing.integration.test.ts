@@ -370,6 +370,20 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       expect(ok(await ordinary(path))).toMatchObject({ expiresAt: expect.any(String) });
       expectCode(await observer(path, 'POST', entry), 403, 'INSUFFICIENT_PERMISSIONS');
       expectCode(await ordinary(path, 'POST', entry, fixture.second), 403, 'MFA_ASSURANCE_REQUIRED');
+      const fullPath = path + '/parties';
+      const profile = { email: 'hq@example.test', margin: '5', specialAgent: true };
+      const party = { ...entry, ...op(), code: 'RH-FULL', termsDays: 14, creditLimit: '800', profile, expectedProfileVersion: 0 };
+      expectCode(await observer(fullPath, 'POST', party), 403, 'INSUFFICIENT_PERMISSIONS');
+      expectCode(await ordinary(fullPath, 'POST', party, fixture.second), 403, 'MFA_ASSURANCE_REQUIRED');
+      const full = ok(await ordinary(fullPath, 'POST', party), 201) as Result;
+      const privatePath = fullPath + '/' + full.id + '/profile';
+      expect(ok(await ordinary(privatePath))).toMatchObject({ version: 1, profile });
+      const draft = sale('0010000001234', undefined, full.id);
+      delete draft.supplierId;
+      const parked = ok(await ordinary(prefix + '/documents', 'POST', { ...op(), draft }), 201) as Result;
+      expect(ok(await ordinary(prefix + '/documents/' + parked.id))).toMatchObject({
+        document: { status: 'draft', journalId: null, customerId: full.id },
+      });
       const created = ok(await ordinary(path, 'POST', entry), 201) as Result;
       expect(ok(await ordinary(path, 'POST', entry), 201)).toEqual(created);
       expect(ok(await ordinary(path + '/operations/' + entry.operationId))).toMatchObject({ outcome: 'committed', id: created.id });
@@ -406,6 +420,8 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       sql("UPDATE config.hq_directory_rehearsal SET activated_at=now()-interval '168 hours'");
       expect(ok(await ordinary(path))).toEqual({ expiresAt: null });
       expectCode(await ordinary(path, 'POST', { ...entry, ...op() }), 403, 'MFA_ASSURANCE_REQUIRED');
+      expectCode(await ordinary(privatePath), 403, 'MFA_ASSURANCE_REQUIRED');
+      expectCode(await ordinary(fullPath, 'POST', { ...party, ...op() }), 403, 'MFA_ASSURANCE_REQUIRED');
       expect(ledger()).toBe(before);
     } finally {
       sql('DELETE FROM config.hq_directory_rehearsal');

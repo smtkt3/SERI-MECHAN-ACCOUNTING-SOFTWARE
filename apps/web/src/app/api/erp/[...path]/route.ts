@@ -116,6 +116,7 @@ const canRead = (path: string) =>
   matches(ticketing + '/operations').test(path) ||
   matches(ticketing + '/masters/operations').test(path) ||
   matches(ticketing + '/masters/routine/operations').test(path) ||
+  matches(ticketing + '/masters/routine/parties', '/profile').test(path) ||
   matches(ticketing + '/parties', '/profile').test(path) ||
   matches(years, '/periods').test(path) ||
   matches(assets + '/operations').test(path) ||
@@ -155,6 +156,7 @@ const canPost = (path: string) =>
   path === ticketing + '/parties' ||
   path === ticketing + '/masters' ||
   path === ticketing + '/masters/routine' ||
+  path === ticketing + '/masters/routine/parties' ||
   path === ticketing + '/receiving-accounts' ||
   path === ticketing + '/sales-register' ||
   path === refunds ||

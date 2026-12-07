@@ -291,13 +291,13 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                     {carriers.error && <Failure error={carriers.error} />}
                   </>
                 )}
-                {editFields.map(([key, title, type]) => (
+                {configuredFields.map(([key, title, type]) => (
                   <label key={key}>
                     {title}
                     {type === 'textarea' ? (
                       <textarea name={key} maxLength={500} defaultValue={current?.details?.[key]} />
                     ) : type === 'decimal' ? (
-                      <DecimalInput name={key} maxLength={200} defaultValue={current?.details?.[key]} />
+                      <DecimalInput disabled={routine} name={key} maxLength={200} defaultValue={current?.details?.[key]} />
                     ) : (
                       <input
                         name={key}
@@ -320,13 +320,13 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                     </select>
                   </label>
                 )}
-                {!routine && kind === 'source' && (
-                  <AccountPicker title="Account" value={accountId} onChange={setAccountId} />
+                {kind === 'source' && (
+                  <AccountPicker title="Account" value={accountId} onChange={setAccountId} disabled={routine} />
                 )}
-                {!routine && <label className="master-check">
-                  <input name="active" type="checkbox" defaultChecked={current?.active ?? true} />{' '}
+                <label className="master-check">
+                  <input disabled={routine} name="active" type="checkbox" defaultChecked={current?.active ?? true} />{' '}
                   Active
-                </label>}
+                </label>
               </div>
               <div className="ticket-action-row">
                 {routine && <Button type="button" variant="outline" onClick={() => setMfa(true)}>Verify for all fields</Button>}

@@ -199,8 +199,8 @@ export class TicketingService {
     return this.repo.master(scope, mode, input);
   }
 
-  saveParty(ctx: AuthenticatedRequestContext, id: string | null, input: TicketPartyInput) {
-    const scope = requireJournalCompany(ctx, 'travel.master.manage', true);
+  saveParty(ctx: AuthenticatedRequestContext, id: string | null, input: TicketPartyInput, rehearsal = false) {
+    const scope = requireJournalCompany(ctx, 'travel.master.manage', !rehearsal);
     if (
       (input.profile === undefined) !== (input.expectedProfileVersion === undefined) ||
       (input.profile && input.kind === 'supplier') ||
@@ -215,8 +215,8 @@ export class TicketingService {
     return this.repo.writeParty(scope, id, input);
   }
 
-  partyProfile(ctx: AuthenticatedRequestContext, id: string) {
-    return this.repo.readPartyProfile(requireJournalCompany(ctx, 'travel.master.manage', true), id);
+  partyProfile(ctx: AuthenticatedRequestContext, id: string, rehearsal = false) {
+    return this.repo.readPartyProfile(requireJournalCompany(ctx, 'travel.master.manage', !rehearsal), id);
   }
 
   write(

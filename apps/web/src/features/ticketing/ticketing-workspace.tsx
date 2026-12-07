@@ -807,7 +807,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                 Salesperson <b>{draft.salesperson}</b>
               </span>
             )}
-            {caps.permissions.includes('travel.reporting.read') && (
+            {draft.supplierId && caps.permissions.includes('travel.reporting.read') && (
               <WorkspaceLink
                 className="text-link"
                 href={base + '/ticket-dashboard/' + draft.supplierId}

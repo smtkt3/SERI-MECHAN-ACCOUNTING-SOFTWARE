@@ -266,8 +266,9 @@ export interface SupplierPayableItem {
   remaining: string;
   reference: string;
 }
+const saleEntryDraftSchema = ticketSaleDraftSchema.extend({ supplierId: id.optional() });
 export const ticketDraftSchema = z.discriminatedUnion('kind', [
-  ticketSaleDraftSchema,
+  saleEntryDraftSchema,
   ticketReceiptDraftSchema,
   supplierPaymentDraftSchema,
   supplierCorrectionDraftSchema,
@@ -403,6 +404,9 @@ export const routineMasterSchema = ticketMasterCreateSchema.safeExtend({
   id: id.optional(),
   expectedVersion: version.optional(),
 }).refine((entry) => Boolean(entry.id) === Boolean(entry.expectedVersion));
+export const routinePartyFormSchema = ticketPartySchema.extend({
+  id: id.optional(), kind: z.enum(['agent', 'direct']),
+});
 export const routineEntrySchema = z.union([routinePartySchema, routineMasterSchema]);
 export const ticketMasterQuerySchema = z.strictObject({
   kind: ticketMasterKindSchema,
@@ -538,7 +542,7 @@ export type TicketSaleRegisterQuery = z.output<typeof ticketSaleRegisterQuerySch
 export type TicketSaleRegister = z.output<typeof ticketSaleRegisterSchema>;
 
 export type TicketDraft = z.output<typeof ticketDraftSchema>;
-export type TicketSaleDraft = z.output<typeof ticketSaleDraftSchema>;
+export type TicketSaleDraft = z.output<typeof saleEntryDraftSchema>;
 export type TicketReceiptDraft = z.output<typeof ticketReceiptDraftSchema>;
 export type TicketPartyInput = z.output<typeof ticketPartySchema>;
 export type TicketReportQuery = z.output<typeof ticketReportQuerySchema>;

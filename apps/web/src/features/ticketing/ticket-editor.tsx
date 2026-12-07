@@ -45,7 +45,7 @@ import {
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { accountingDay, exact, localDay, summaryMoney } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
-import { TicketFeedback, ticketPath, totalMoney, useTicketCommand } from './ticketing-data';
+import { TicketFeedback, ticketPath, totalMoney, useRoutineDirectory, useTicketCommand } from './ticketing-data';
 import { ReceiptVoucherFields, TenderRows } from './receipt-voucher-fields';
 import { PasteTickets } from './paste-tickets';
 import { SaleTicketRow, hasPassengerName } from './sale-ticket-row';
@@ -225,6 +225,7 @@ export function TicketEditor({
       ? String(planAccountIds.length) + ' receiving accounts'
       : all.data?.accounts.find((account) => account.id === planAccountIds[0])?.name;
   const showMasters = kind === 'sale' && caps.permissions.includes('travel.master.read');
+  const routineDraft = useRoutineDirectory(showMasters && caps.permissions.includes('travel.master.manage') && caps.permissions.includes('travel.ticketing.draft'));
   const sources = useCompanyQuery<TicketMasterEntry[]>(
     ticketPath + '/masters',
     { kind: 'source' },
@@ -438,7 +439,14 @@ export function TicketEditor({
       setValidation(['Select the issuing branch.']);
       return undefined;
     }
-    const parsed = ticketDraftSchema.safeParse(draft);
+    if (draft.kind === 'sale' && !draft.supplierId && !routineDraft) {
+      if (additionalDetails.current) additionalDetails.current.open = true;
+      setValidation(['Select a supplier in Accounting details.']);
+      return undefined;
+    }
+    const parsed = ticketDraftSchema.safeParse(
+      draft.kind === 'sale' ? { ...draft, supplierId: draft.supplierId || undefined } : draft,
+    );
     if (!parsed.success) {
       const issues = parsed.error.issues;
       if (
@@ -968,7 +976,7 @@ export function TicketEditor({
               <details ref={additionalDetails} className="sale-additional-details">
                 <summary>
                   <span>Accounting details</span>
-                  {(!draft.supplierId || !draft.settlementReference || !draft.purchaseSource) && (
+                  {((!routineDraft && !draft.supplierId) || !draft.settlementReference || !draft.purchaseSource) && (
                     <small className="receipt-accounting-needed">Required before save</small>
                   )}
                 </summary>
@@ -980,14 +988,14 @@ export function TicketEditor({
                     <ReadableChoice>
                       <select
                         aria-label="Supplier"
-                        value={draft.supplierId}
+                        value={draft.supplierId ?? ''}
                         onChange={(event) => {
                           set({ ...draft, supplierId: event.target.value });
                         }}
                       >
                         {options(
                           all.data?.suppliers.filter((p) => p.active) ?? [],
-                          'Select supplier',
+                          routineDraft ? 'Select before submission' : 'Select supplier',
                         )}
                       </select>
                     </ReadableChoice>

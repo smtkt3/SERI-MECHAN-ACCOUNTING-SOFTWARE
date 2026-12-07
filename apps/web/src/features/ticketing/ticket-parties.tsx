@@ -10,7 +10,6 @@ import { Save, Users } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import {
   ticketPartySchema,
-  routinePartySchema,
   type PartyProfileRecord,
   type TicketLookups,
   type TicketParty,
@@ -79,6 +78,22 @@ export function TicketParties({
     setPrivateProfile({ version: 0, profile: {} });
     setOpen(false);
   }
+  async function loadProfile(party: TicketParty, request: AbortController) {
+    try {
+      const record = await erp<PartyProfileRecord>(
+        generation,
+        (routine ? routineEntryPath : ticketPath) + '/parties/' + party.id + '/profile',
+        scope,
+        {},
+        { signal: request.signal },
+      );
+      if (!request.signal.aborted) setPrivateProfile(record);
+    } catch (error) {
+      if (!request.signal.aborted) setProfileError(error);
+    } finally {
+      if (!request.signal.aborted) setProfileLoading(false);
+    }
+  }
   async function edit(party?: TicketParty) {
     if (party && master && !routine && caps.mfaLevel !== 'aal2') {
       setMfa(true);
@@ -104,43 +119,19 @@ export function TicketParties({
     );
     setIssue('');
     setOpen(true);
-    setProfileLoading(Boolean(party && master && !routine));
-    if (party && master && !routine) {
-      try {
-        const record = await erp<PartyProfileRecord>(
-          generation,
-          ticketPath + '/parties/' + party.id + '/profile',
-          scope,
-          {},
-          { signal: request.signal },
-        );
-        if (!request.signal.aborted) setPrivateProfile(record);
-      } catch (error) {
-        if (!request.signal.aborted) setProfileError(error);
-      } finally {
-        if (!request.signal.aborted) setProfileLoading(false);
-      }
+    setProfileLoading(Boolean(party && master));
+    if (party && master) {
+      await loadProfile(party, request);
     }
   }
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (routine) {
-      const input = routinePartySchema.omit({ operationId: true }).safeParse({
-        kind: form.kind, code: form.code, name: form.name, phone: form.phone || undefined,
-        ...(selected && { id: selected.id }),
-      });
-      if (!input.success) {
-        setIssue(input.error.issues.map((item) => item.path.join(' ') + ' ' + item.message).join(' · '));
-        return;
-      }
-      if (await command.run('routine-party', routineEntryPath, input.data)) close();
-      return;
-    }
-    if (caps.mfaLevel !== 'aal2') {
+    if (!routine && caps.mfaLevel !== 'aal2') {
       setMfa(true);
       return;
     }
     if (profileLoading || profileError) return;
+    const editingRequest = openRequest.current;
     const values = new FormData(event.currentTarget);
     const profile = master ? readProfile(values, privateProfile.profile, agentsOnly) : undefined;
     const parsed = ticketPartySchema.omit({ operationId: true }).safeParse({
@@ -163,12 +154,12 @@ export function TicketParties({
       return;
     }
     const saved = await command.run(
-      selected ? 'party-edit' : 'party-create',
-      ticketPath + '/parties' + (selected ? '/' + selected.id : ''),
-      parsed.data,
-      selected ? 'PATCH' : 'POST',
+      routine ? 'routine-party' : selected ? 'party-edit' : 'party-create',
+      routine ? routineEntryPath + '/parties' : ticketPath + '/parties' + (selected ? '/' + selected.id : ''),
+      { ...parsed.data, ...(routine && selected && { id: selected.id }) },
+      !routine && selected ? 'PATCH' : 'POST',
     );
-    if (saved) close();
+    if (saved && openRequest.current === editingRequest) close();
   }
   async function deactivate(party: TicketParty) {
     if (caps.mfaLevel !== 'aal2') {
@@ -275,7 +266,7 @@ export function TicketParties({
                     }}
                   />
                 </label>
-                {!routine && <label>
+                <label>
                   Terms in days
                   <input
                     type="number"
@@ -288,8 +279,8 @@ export function TicketParties({
                       setForm({ ...form, terms: event.target.value });
                     }}
                   />
-                </label>}
-                {!routine && form.kind !== 'supplier' && (
+                </label>
+                {form.kind !== 'supplier' && (
                   <label>
                     Credit limit · {company.baseCurrency}
                     <DecimalInput
@@ -315,15 +306,15 @@ export function TicketParties({
               </div>
               {profileLoading && <Notice title="Loading private profile" />}
               {Boolean(profileError) && <Failure error={profileError} />}
-              {master && !routine && !profileLoading && !profileError && (
+              {master && (
                 <PartyProfileFields
-                  key={selected?.id ?? 'new'}
+                  key={(selected?.id ?? 'new') + ':' + privateProfile.version}
+                  disabled={profileLoading || Boolean(profileError)}
                   agent={agentsOnly}
                   value={privateProfile.profile}
                 />
               )}
               <div className="ticket-action-row">
-                {routine && <Button type="button" variant="outline" onClick={() => { close(); setMfa(true); }}>Verify for credit and profile fields</Button>}
                 <Button
                   type="submit"
                   disabled={
@@ -447,6 +438,11 @@ export function TicketParties({
             setMfa(false);
           }}
           onVerified={async () => {
+            if (open && selected && master && openRequest.current) {
+              setProfileLoading(true);
+              setProfileError(undefined);
+              await loadProfile(selected, openRequest.current);
+            }
             await query.invalidateQueries({
               queryKey: permissionKey(generation, profile.id, scope),
             });

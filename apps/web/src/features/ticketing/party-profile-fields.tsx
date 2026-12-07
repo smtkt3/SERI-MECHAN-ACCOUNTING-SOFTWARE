@@ -10,14 +10,16 @@ import { ticketPath } from './ticketing-data';
 function DocumentFields({
   kind,
   value,
+  disabled,
 }: {
   kind: 'passport' | 'visa';
+  disabled: boolean;
   value: PartyProfile['passport'];
 }) {
   const [enabled, setEnabled] = useState(false);
   const title = kind === 'passport' ? 'Passport' : 'Visa';
   return (
-    <fieldset className="master-profile">
+    <fieldset className="master-profile" disabled={disabled}>
       <legend>{title}</legend>
       <label className="master-check">
         <input
@@ -55,18 +57,18 @@ function DocumentFields({
   );
 }
 
-export function PartyProfileFields({ agent, value }: { agent: boolean; value: PartyProfile }) {
+export function PartyProfileFields({ agent, value, disabled = false }: { agent: boolean; value: PartyProfile; disabled?: boolean }) {
   const [identity, setIdentity] = useState(false);
   const [sectorSearch, setSectorSearch] = useState('');
   const [sectorId, setSectorId] = useState(value.sectorId ?? '');
   const sectors = useCompanyQuery<TicketMasterEntry[]>(
     ticketPath + '/masters',
     { kind: 'sector', search: sectorSearch },
-    !agent,
+    !agent && !disabled,
   );
   return (
     <>
-      <fieldset className="master-profile">
+      <fieldset className="master-profile" disabled={disabled}>
         <legend>{agent ? 'Agent profile' : 'Customer profile'}</legend>
         <div className="ticket-fields">
           <label>
@@ -231,8 +233,8 @@ export function PartyProfileFields({ agent, value }: { agent: boolean; value: Pa
       </fieldset>
       {!agent && (
         <div className="master-documents">
-          <DocumentFields kind="passport" value={value.passport} />
-          <DocumentFields kind="visa" value={value.visa} />
+          <DocumentFields disabled={disabled} kind="passport" value={value.passport} />
+          <DocumentFields disabled={disabled} kind="visa" value={value.visa} />
         </div>
       )}
     </>

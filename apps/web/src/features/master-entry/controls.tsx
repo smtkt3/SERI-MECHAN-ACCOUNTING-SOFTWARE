@@ -80,12 +80,14 @@ export function AccountPicker({
   onChange,
   selectedLabel,
   classification,
+  disabled = false,
 }: {
   title: string;
   value: string;
   onChange: (id: string) => void;
   selectedLabel?: string;
   classification?: 'asset';
+  disabled?: boolean;
 }) {
   const [search, setSearch] = useState('');
   const accountQuery = useDebouncedValue(search.trim());
@@ -101,7 +103,7 @@ export function AccountPicker({
     <div className="master-account-picker">
       <label>
         Find {title.toLowerCase()}
-        <input
+        <input disabled={disabled}
           type="search"
           value={search}
           maxLength={100}
@@ -112,7 +114,7 @@ export function AccountPicker({
       </label>
       <label>
         {title}
-        <select
+        <select disabled={disabled}
           required
           value={value}
           onChange={(event) => {

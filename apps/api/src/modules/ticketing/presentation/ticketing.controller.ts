@@ -18,6 +18,7 @@ import {
   type TicketIssuanceQuery,
   ticketMasterCreateSchema,
   routineEntrySchema,
+  routinePartyFormSchema,
   ticketMasterEditSchema,
   ticketMasterQuerySchema,
   ticketPartySchema,
@@ -137,6 +138,23 @@ export class TicketingController {
   routineSave(@CurrentAuth() ctx: AuthenticatedRequestContext,
     @Body(new ZodValidationPipe(routineEntrySchema)) input: z.output<typeof routineEntrySchema>) {
     return this.service.master(ctx, 'routine-save', input);
+  }
+
+  @Post('masters/routine/parties')
+  @RequirePermission('travel.master.read')
+  @ApiOperation({ summary: 'Save an authorised HQ rehearsal party and encrypted profile' })
+  routineParty(@CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(routinePartyFormSchema)) input: z.output<typeof routinePartyFormSchema>) {
+    const { id, ...party } = input;
+    return this.service.saveParty(ctx, id ?? null, party, true);
+  }
+
+  @Get('masters/routine/parties/:id/profile')
+  @RequirePermission('travel.master.read')
+  @ApiOperation({ summary: 'Read a managed party profile during the HQ rehearsal' })
+  routineProfile(@CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) { id }: z.output<typeof ticketIdSchema>) {
+    return this.service.partyProfile(ctx, id, true);
   }
 
   @Get('masters/routine/operations/:id')

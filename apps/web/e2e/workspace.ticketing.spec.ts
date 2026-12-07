@@ -1089,21 +1089,67 @@ test('password-only staff can add and edit an agent during the directory rehears
   test.skip(process.env.ERP_TEST_DIRECTORY_REHEARSAL !== '1');
   const maker = await actor(browser, 'preparer', true);
   try {
+    maker.page.setDefaultTimeout(12_000);
     const nav = maker.page.locator('#workspace-navigation');
     await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
     await nav.getByRole('link', { name: 'Agent Info' }).click();
     await maker.page.getByRole('button', { name: 'Add agent' }).click();
     await maker.page.getByLabel('Code', { exact: true }).fill('REHEARSAL-AGENT');
     await maker.page.getByLabel('Name', { exact: true }).fill('Sample directory agent');
-    await expect(maker.page.getByRole('button', { name: 'Verify for credit and profile fields' })).toBeVisible();
-    await expect(maker.page.getByLabel('Terms in days')).toHaveCount(0);
-    await maker.page.getByRole('button', { name: 'Save changes' }).click();
+    const page = maker.page;
+    const fields = {
+      'Terms in days': '14', 'Contact phone': '0123456789', Email: 'desk@example.test',
+      Address: 'Test office', Fax: '0123456788', Website: 'https://example.test', Margin: '5',
+    };
+    for (const [label, val] of Object.entries(fields)) {
+      await page.getByLabel(label, { exact: true }).fill(val);
+    }
+    await page.getByLabel(/Credit limit/).fill('2500');
+    await page.getByLabel('Special agent').check();
+    const [created] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/masters/routine/parties')),
+      page.getByRole('button', { name: 'Save changes' }).click(),
+    ]);
+    expect(created.status()).toBe(201);
+    const createdParty = await created.json() as { id: string };
+    const directory = await value<TicketLookups>(await maker.api(trade + '/lookups?search=REHEARSAL-AGENT'));
+    expect(directory.customers.find(p => p.id === createdParty.id)).toMatchObject({ code: 'REHEARSAL-AGENT', termsDays: 14 });
     const row = maker.page.getByRole('row').filter({ hasText: 'REHEARSAL-AGENT' });
+    await expect(page.getByRole('heading', { name: 'New agent', exact: true })).toHaveCount(0);
     await expect(row).toBeVisible();
     await row.getByRole('button', { name: /edit/i }).click();
+    for (const [label, val] of Object.entries(fields)) {
+      const field = label === 'Terms in days' ? 'spinbutton' : 'textbox';
+      await expect(page.getByRole(field, { name: label, exact: true })).toHaveValue(val);
+    }
+    await expect(page.getByLabel(/Credit limit/)).toHaveValue(/^2500(?:\.0+)?$/);
+    await expect(page.getByLabel('Special agent')).toBeChecked();
     await maker.page.getByLabel('Name', { exact: true }).fill('Updated directory agent');
     await maker.page.getByRole('button', { name: 'Save changes' }).click();
     await expect(row).toContainText('Updated directory agent');
+    await page.goto(maker.base + '/ticketing');
+    await page.getByRole('link', { name: 'New Receipt' }).click();
+    const customer = page.getByLabel('Billed customer', { exact: true });
+    await customer.selectOption({ label: 'REHEARSAL-AGENT · Updated directory agent' });
+    const customerId = await customer.inputValue();
+    await page.getByLabel('Issuing branch').selectOption({ index: 1 });
+    await openSaleAccountingDetails(page);
+    await page.getByLabel('Purchase source', { exact: true }).fill('Synthetic desk');
+    await page.getByLabel('Settlement reference', { exact: true }).fill('RH-01');
+    await page.getByLabel('Sector', { exact: true }).fill('KUL-PEN');
+    await page.getByLabel('PNR', { exact: true }).fill('RH123');
+    await openTicketAccountingDetails(page, 1);
+    for (const [label, val] of Object.entries({
+      'Ticket number 1': '0010000001234', 'Passenger 1': 'Synthetic Traveller',
+      'Issuer 1': '001', 'Carrier 1': 'MH', 'Supplier cost 1': '80',
+      'Selling amount 1': '100', 'Supplier tax 1': '0',
+    })) await page.getByLabel(label, { exact: true }).fill(val);
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Ticket sale', exact: true })).toBeVisible();
+    const id = new URL(page.url()).pathname.split('/').at(-1);
+    const saved = await value<TicketDetail>(await maker.api(trade + '/documents/' + id));
+    expect(saved.document).toMatchObject({ status: 'draft', journalId: null, customerId });
+    expect(saved.draft).toMatchObject({ customerId, lines: [{ ticketNumber: '0010000001234' }] });
   } finally {
     await maker.page.context().close();
   }
