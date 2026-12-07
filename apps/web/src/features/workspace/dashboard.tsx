@@ -8,7 +8,6 @@ import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import type { LedgerManagementReport } from '@erp/contracts';
 import { localDay, summaryMoney } from '@/shared/format';
 import type { Readiness } from '@/entities/workspace';
-import { ExceptionDashboardSummary } from './exception-summary';
 import { Failure, Notice, Panel, PageHeading, Status } from '@/shared/ui';
 
 const checks: Record<string, string> = {
@@ -48,7 +47,6 @@ export function Dashboard({ base, readinessOnly }: { base: string; readinessOnly
           ) : undefined
         }
       />
-      {!readinessOnly && <ExceptionDashboardSummary base={base} />}
       {ledger && !readinessOnly && (
         <Panel title="Cash & Bank Balance">
           <label>

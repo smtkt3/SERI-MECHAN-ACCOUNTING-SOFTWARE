@@ -3,7 +3,7 @@ import { DateInput } from '@/shared/date-input';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
-import { useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import {
   ArrowRight,
   Filter,
@@ -16,7 +16,7 @@ import {
   Ticket,
   Banknote,
   ListChecks,
-  Inbox,
+  TrendingUp,
   type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
@@ -27,10 +27,8 @@ import { accountingDay, exact, localDay, summaryMoney } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { DebtExport, DebtReconciliation } from './debt-reconciliation';
 import { CashBreakdown } from './cash-breakdown';
-import { DashboardSalesCharts } from './dashboard-sales-insights';
+import { DashboardSalesCharts, SalesChartPlaceholder } from './dashboard-sales-insights';
 import { ticketPath } from './ticketing-data';
-import { ExceptionDashboardSummary } from '@/features/workspace/exception-summary';
-import { exceptionPermission } from '@/features/workspace/exception-shared';
 
 const DashboardTicketSummary = dynamic(
   () => import('./dashboard-ticket-summary').then((module) => module.DashboardTicketSummary),
@@ -144,6 +142,7 @@ function BalanceRows({
 export function TicketReports({ base, id }: { base: string; id?: string }) {
   const { caps, timezone, company } = useCompany();
   const params = useSearchParams();
+  const detailedReport = usePathname().endsWith('/ticket-dashboard');
   const today = localDay(timezone);
   const [fields, setFields] = useState<Dates>(() => ({
     asOf: params.get('asOf') ?? today,
@@ -227,6 +226,22 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
               >
                 <ListChecks size={16} aria-hidden="true" /> Due List
               </Button>
+              {caps.permissions.includes('travel.ticketing.read') && (
+                <Button asChild variant="outline">
+                  <WorkspaceLink href={base + '/ticketing/receipt-vouchers'}>
+                    <Banknote size={16} /> Payment vouchers
+                  </WorkspaceLink>
+                </Button>
+              )}
+              {['travel.ticketing.read', 'travel.ticketing.cost'].every((permission) =>
+                caps.permissions.includes(permission),
+              ) && (
+                <Button asChild variant="outline">
+                  <WorkspaceLink href={base + '/ticketing/refund'}>
+                    <WalletCards size={16} /> Refunds
+                  </WorkspaceLink>
+                </Button>
+              )}
               {caps.permissions.includes('accounting.journal.approve') && (
                 <Button asChild variant="outline">
                   <WorkspaceLink href={base + '/approvals'}>
@@ -234,18 +249,10 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
                   </WorkspaceLink>
                 </Button>
               )}
-              {caps.permissions.includes(exceptionPermission) && (
-                <Button asChild variant="outline">
-                  <WorkspaceLink href={base + '/exceptions'}>
-                    <Inbox size={16} /> Review exceptions
-                  </WorkspaceLink>
-                </Button>
-              )}
             </>
           )
         }
       />
-      {!id && <ExceptionDashboardSummary base={base} />}
       {!id && openReport && (
         <DashboardReportDialog
           title={openReport === 'tickets' ? 'Ticket Summary' : 'Due List'}
@@ -268,7 +275,8 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
           )}
         </DashboardReportDialog>
       )}
-      <Panel title="Reporting dates">
+      <details className="dashboard-details" open={Boolean(id || detailedReport)}>
+        <summary>Reporting dates</summary>
         <form
           className="report-filters"
           onSubmit={(event) => {
@@ -321,13 +329,18 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
             <Filter size={15} /> Apply dates
           </Button>
         </form>
-      </Panel>
+      </details>
       {state.isFetching && !state.isPending && !state.error && (
         <div role="status" className="route-progress">
           Updating report for the selected dates…
         </div>
       )}
-      {state.isPending && <Notice title="Loading balances" />}
+      {state.isPending &&
+        (id || detailedReport ? (
+          <Notice title="Loading balances" />
+        ) : (
+          <SalesChartPlaceholder loading />
+        ))}
       {state.error &&
         (state.error instanceof ApiError && state.error.code === 'TICKET_REPORT_STALE' ? (
           <Notice title="The report changed" tone="warning">
@@ -347,202 +360,245 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
         ))}
       {!id && data && (
         <>
-          {Object.values(data.debtCoverage).some(
-            (s) => s.numerical === 'classification_conflict',
-          ) && (
-            <Notice title="Control classification requires review" tone="warning">
-              One or more accounts have incompatible control purposes.
-            </Notice>
-          )}
-          {!data.configured && (
-            <Notice title="Reporting configuration incomplete" tone="warning">
-              {data.missing.join(', ')}
-            </Notice>
-          )}
-          {Object.values(data.debtCoverage).some((s) => s.numerical === 'unavailable') && (
-            <Notice
-              title={
-                data.debtAccounts === null
-                  ? 'Ledger reconciliation restricted'
-                  : 'Ledger reconciliation unavailable'
-              }
-              tone="warning"
-            >
-              An account comparison is unavailable for this view.
-            </Notice>
-          )}
-          {Object.values(data.debtCoverage).some((s) => s.numerical === 'difference') && (
-            <Notice title="Control reconciliation difference" tone="warning">
-              Review the customer and supplier account differences below.
-            </Notice>
-          )}
-          {data.salesInsights && (
+          <dl className="dashboard-totals" aria-label="Ticket activity and balances">
+            {(
+              [
+                ['Tickets issued', Ticket, data.sales.count.toLocaleString('en-MY')],
+                [
+                  'Ticket sales',
+                  TrendingUp,
+                  currency + ' ' + summaryMoney(data.sales.amount, currency),
+                ],
+                [
+                  'Payments received',
+                  Banknote,
+                  currency + ' ' + summaryMoney(data.collections.amount, currency),
+                ],
+                [
+                  'Receivables due',
+                  Users,
+                  currency + ' ' + summaryMoney(data.customerReceivables, currency),
+                ],
+                [
+                  'Outstanding payables',
+                  WalletCards,
+                  currency + ' ' + summaryMoney(data.outstandingPayables, currency),
+                ],
+              ] as const
+            ).map(([label, Icon, value]) => (
+              <div key={label}>
+                <dt>
+                  <Icon size={15} aria-hidden="true" />
+                  {label}
+                </dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {data.salesInsights ? (
             <DashboardSalesCharts insights={data.salesInsights} currency={currency} />
+          ) : (
+            <SalesChartPlaceholder />
           )}
-          <div className="metric-section-heading">
-            <h2>Financial overview</h2>
-            <small>
-              {currency} · As of {accountingDay(data.asOf)}
-            </small>
-          </div>
-          <div className="ticket-metrics financial-overview">
-            <Panel title="Cash & Bank Balance" aside={<MetricSymbol icon={Landmark} />}>
-              <div className="ticket-metric" data-testid="ticket-cash">
-                {data.cashBankBalance === null
-                  ? 'Restricted'
-                  : summaryMoney(data.cashBankBalance, currency)}
-              </div>
-              <div className="ticket-inset muted">
-                Company cash, petty cash and bank posting accounts through{' '}
-                {accountingDay(data.asOf)}.
-              </div>
-              {data.cashBankBalance !== null && (
-                <Button
-                  variant="outline"
-                  aria-expanded={showCash}
-                  onClick={() => {
-                    setShowCash(!showCash);
-                  }}
-                >
-                  {showCash ? 'Hide account breakdown' : 'View account breakdown'}
-                </Button>
-              )}
-            </Panel>
-            <Panel title="Customer Receivables" aside={<MetricSymbol icon={Users} />}>
-              <div className="ticket-metric" data-testid="ticket-ar">
-                {summaryMoney(data.customerReceivables, currency)}
-              </div>
-              <div className="ticket-inset muted">
-                Identified ticket debt of billed customers and external B2B agents.
-              </div>
-            </Panel>
-            <Panel title="Outstanding Payables" aside={<MetricSymbol icon={WalletCards} />}>
-              <div className="ticket-metric" data-testid="ticket-ap">
-                {summaryMoney(data.outstandingPayables, currency)}
-              </div>
-              <div className="ticket-inset muted">
-                Identified outstanding ticket supplier items.
-              </div>
-            </Panel>
-            <Panel
-              title={afterPayables ? 'Net After Payables' : 'Total Balance'}
-              aside={<MetricSymbol icon={Scale} />}
-            >
-              <div className="ticket-metric" data-testid="ticket-total">
-                {amount(afterPayables ? data.netAfterPayables : data.totalBalance)}
-              </div>
-              <div className="ticket-switch" role="group" aria-label="Balance view">
-                <button
-                  type="button"
-                  aria-pressed={!afterPayables}
-                  onClick={() => {
-                    setAfterPayables(false);
-                  }}
-                >
-                  Before Payables
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={afterPayables}
-                  onClick={() => {
-                    setAfterPayables(true);
-                  }}
-                >
-                  After Payables
-                </button>
-              </div>
-              <div className="ticket-inset muted">
-                {afterPayables
-                  ? 'Company cash & bank + ticket receivables − ticket supplier payables'
-                  : 'Company cash & bank + ticket receivables'}
-              </div>
-            </Panel>
-          </div>
-          <div className="metric-section-heading">
-            <h2>Transaction activity</h2>
-            <small>
-              {currency} · {accountingDay(data.from)} – {accountingDay(data.to)}
-            </small>
-          </div>
-          <div className="ticket-metrics activity-metrics">
-            <Panel title="Total Ticket Sales" aside={<MetricSymbol icon={Ticket} />}>
-              <div className="ticket-metric" data-testid="ticket-selling">
-                {summaryMoney(data.sales.amount, currency)}
-              </div>
-              <div className="ticket-inset">
-                <strong data-testid="ticket-count">{data.sales.count}</strong> issued tickets ·
-                Activity dates
-              </div>
-            </Panel>
-            <Panel title="Cash collection activity" aside={<MetricSymbol icon={Banknote} />}>
-              <div className="ticket-metric" data-testid="ticket-collected">
-                {summaryMoney(data.collections.amount, currency)}
-              </div>
-              <div className="ticket-inset">
-                <strong>{data.collections.count}</strong> posted cash and bank vouchers · Activity
-                dates
-              </div>
-            </Panel>
-          </div>
-          {showCash && data.cashBankBalance !== null && (
-            <CashBreakdown
+          <details className="dashboard-details" open={detailedReport}>
+            <summary>
+              Financial overview and reconciliation
+              {!data.configured || !data.complete ? ' · Review needed' : ''}
+            </summary>
+            {Object.values(data.debtCoverage).some(
+              (s) => s.numerical === 'classification_conflict',
+            ) && (
+              <Notice title="Control classification requires review" tone="warning">
+                One or more accounts have incompatible control purposes.
+              </Notice>
+            )}
+            {!data.configured && (
+              <Notice title="Reporting configuration incomplete" tone="warning">
+                {data.missing.join(', ')}
+              </Notice>
+            )}
+            {Object.values(data.debtCoverage).some((s) => s.numerical === 'unavailable') && (
+              <Notice
+                title={
+                  data.debtAccounts === null
+                    ? 'Ledger reconciliation restricted'
+                    : 'Ledger reconciliation unavailable'
+                }
+                tone="warning"
+              >
+                An account comparison is unavailable for this view.
+              </Notice>
+            )}
+            {Object.values(data.debtCoverage).some((s) => s.numerical === 'difference') && (
+              <Notice title="Control reconciliation difference" tone="warning">
+                Review the customer and supplier account differences below.
+              </Notice>
+            )}
+            <div className="metric-section-heading">
+              <h2>Financial overview</h2>
+              <small>
+                {currency} · As of {accountingDay(data.asOf)}
+              </small>
+            </div>
+            <div className="ticket-metrics financial-overview">
+              <Panel title="Cash & Bank Balance" aside={<MetricSymbol icon={Landmark} />}>
+                <div className="ticket-metric" data-testid="ticket-cash">
+                  {data.cashBankBalance === null
+                    ? 'Restricted'
+                    : summaryMoney(data.cashBankBalance, currency)}
+                </div>
+                <div className="ticket-inset muted">
+                  Company cash, petty cash and bank posting accounts through{' '}
+                  {accountingDay(data.asOf)}.
+                </div>
+                {data.cashBankBalance !== null && (
+                  <Button
+                    variant="outline"
+                    aria-expanded={showCash}
+                    onClick={() => {
+                      setShowCash(!showCash);
+                    }}
+                  >
+                    {showCash ? 'Hide account breakdown' : 'View account breakdown'}
+                  </Button>
+                )}
+              </Panel>
+              <Panel title="Customer Receivables" aside={<MetricSymbol icon={Users} />}>
+                <div className="ticket-metric" data-testid="ticket-ar">
+                  {summaryMoney(data.customerReceivables, currency)}
+                </div>
+                <div className="ticket-inset muted">
+                  Identified ticket debt of billed customers and external B2B agents.
+                </div>
+              </Panel>
+              <Panel title="Outstanding Payables" aside={<MetricSymbol icon={WalletCards} />}>
+                <div className="ticket-metric" data-testid="ticket-ap">
+                  {summaryMoney(data.outstandingPayables, currency)}
+                </div>
+                <div className="ticket-inset muted">
+                  Identified outstanding ticket supplier items.
+                </div>
+              </Panel>
+              <Panel
+                title={afterPayables ? 'Net After Payables' : 'Total Balance'}
+                aside={<MetricSymbol icon={Scale} />}
+              >
+                <div className="ticket-metric" data-testid="ticket-total">
+                  {amount(afterPayables ? data.netAfterPayables : data.totalBalance)}
+                </div>
+                <div className="ticket-switch" role="group" aria-label="Balance view">
+                  <button
+                    type="button"
+                    aria-pressed={!afterPayables}
+                    onClick={() => {
+                      setAfterPayables(false);
+                    }}
+                  >
+                    Before Payables
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={afterPayables}
+                    onClick={() => {
+                      setAfterPayables(true);
+                    }}
+                  >
+                    After Payables
+                  </button>
+                </div>
+                <div className="ticket-inset muted">
+                  {afterPayables
+                    ? 'Company cash & bank + ticket receivables − ticket supplier payables'
+                    : 'Company cash & bank + ticket receivables'}
+                </div>
+              </Panel>
+            </div>
+            <div className="metric-section-heading">
+              <h2>Transaction activity</h2>
+              <small>
+                {currency} · {accountingDay(data.from)} – {accountingDay(data.to)}
+              </small>
+            </div>
+            <div className="ticket-metrics activity-metrics">
+              <Panel title="Total Ticket Sales" aside={<MetricSymbol icon={Ticket} />}>
+                <div className="ticket-metric" data-testid="ticket-selling">
+                  {summaryMoney(data.sales.amount, currency)}
+                </div>
+                <div className="ticket-inset">
+                  <strong data-testid="ticket-count">{data.sales.count}</strong> issued tickets ·
+                  Activity dates
+                </div>
+              </Panel>
+              <Panel title="Cash collection activity" aside={<MetricSymbol icon={Banknote} />}>
+                <div className="ticket-metric" data-testid="ticket-collected">
+                  {summaryMoney(data.collections.amount, currency)}
+                </div>
+                <div className="ticket-inset">
+                  <strong>{data.collections.count}</strong> posted cash and bank vouchers · Activity
+                  dates
+                </div>
+              </Panel>
+            </div>
+            {showCash && data.cashBankBalance !== null && (
+              <CashBreakdown
+                key={data.companyId + data.version + data.from + data.asOf}
+                data={data}
+                base={base}
+                company={company.legalName}
+              />
+            )}
+            <p>
+              Rankings show positive outstanding ticket items for identified parties. Unattributed
+              balances and valuation accounts are shown in the ledger reconciliation.
+            </p>
+            <div className="split ticket-ranks">
+              <Panel
+                title="Top 100 Receivables"
+                aside={
+                  <WorkspaceLink
+                    className="text-link"
+                    href={base + '/ticket-dashboard/receivables' + queryString(dates)}
+                  >
+                    View all <ArrowRight size={13} />
+                  </WorkspaceLink>
+                }
+              >
+                <BalanceRows
+                  rows={data.receivables}
+                  base={base}
+                  dates={dates}
+                  currency={currency}
+                  label="Top customer balances"
+                />
+              </Panel>
+              <Panel
+                title="Top 15 Payables"
+                aside={
+                  <WorkspaceLink
+                    className="text-link"
+                    href={base + '/ticket-dashboard/payables' + queryString(dates)}
+                  >
+                    View all <ArrowRight size={13} />
+                  </WorkspaceLink>
+                }
+              >
+                <BalanceRows
+                  rows={data.payables}
+                  base={base}
+                  dates={dates}
+                  currency={currency}
+                  label="Top supplier balances"
+                />
+              </Panel>
+            </div>
+            <p className="muted">Management measures · {data.inclusion}</p>
+            <DebtReconciliation
               key={data.companyId + data.version + data.from + data.asOf}
               data={data}
               base={base}
-              company={company.legalName}
+              onFailure={() => void dashboard.refetch()}
             />
-          )}
-          <p>
-            Rankings show positive outstanding ticket items for identified parties. Unattributed
-            balances and valuation accounts are shown in the ledger reconciliation.
-          </p>
-          <div className="split ticket-ranks">
-            <Panel
-              title="Top 100 Receivables"
-              aside={
-                <WorkspaceLink
-                  className="text-link"
-                  href={base + '/ticket-dashboard/receivables' + queryString(dates)}
-                >
-                  View all <ArrowRight size={13} />
-                </WorkspaceLink>
-              }
-            >
-              <BalanceRows
-                rows={data.receivables}
-                base={base}
-                dates={dates}
-                currency={currency}
-                label="Top customer balances"
-              />
-            </Panel>
-            <Panel
-              title="Top 15 Payables"
-              aside={
-                <WorkspaceLink
-                  className="text-link"
-                  href={base + '/ticket-dashboard/payables' + queryString(dates)}
-                >
-                  View all <ArrowRight size={13} />
-                </WorkspaceLink>
-              }
-            >
-              <BalanceRows
-                rows={data.payables}
-                base={base}
-                dates={dates}
-                currency={currency}
-                label="Top supplier balances"
-              />
-            </Panel>
-          </div>
-          <p className="muted">Management measures · {data.inclusion}</p>
-          <DebtReconciliation
-            key={data.companyId + data.version + data.from + data.asOf}
-            data={data}
-            base={base}
-            onFailure={() => void dashboard.refetch()}
-          />
+          </details>
         </>
       )}
       {id && page && (

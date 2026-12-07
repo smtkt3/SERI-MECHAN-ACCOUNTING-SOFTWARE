@@ -45,78 +45,68 @@ function SalesTrend({
         <h3>Sales trend</h3>
         <span>{period === 'yearly' ? 'By month' : 'By day'}</span>
       </header>
-      {data.tickets === 0 ? (
-        <p className="insight-empty">
-          {sample
-            ? 'No sample ticket sales in this period.'
-            : 'No posted ticket sales in this period.'}
-        </p>
-      ) : (
-        <>
-          <div className="insight-readout" aria-live="polite">
-            {active && (
-              <>
-                <span>{bucketLabel(active.date, period)}</span>
-                <strong>
-                  {currency} {summaryMoney(active.amount, currency)}
-                </strong>
-                <span>{count(active.tickets)} tickets</span>
-              </>
-            )}
-          </div>
-          <div className="insight-plot-scroll">
-            <div
-              className="insight-plot"
-              role="group"
-              aria-label={sample ? 'Explore sample sales by date' : 'Explore posted sales by date'}
-              style={{ minWidth: data.buckets.length * 16 }}
-            >
-              {data.buckets.map((b, i) => {
-                const label = bucketLabel(b.date, period);
-                const tick =
-                  period === 'weekly'
-                    ? weekdayLabel.format(new Date(b.date + 'T00:00:00Z'))
-                    : period === 'yearly'
-                      ? label
-                      : b.date.slice(-2);
-                return (
-                  <button
-                    type="button"
-                    key={b.date}
-                    aria-pressed={active?.date === b.date}
-                    aria-label={
-                      label +
-                      ', ' +
-                      currency +
-                      ' ' +
-                      summaryMoney(b.amount, currency) +
-                      ', ' +
-                      count(b.tickets) +
-                      ' tickets'
-                    }
-                    onClick={() => {
-                      setSelected(b.date);
-                    }}
-                    onFocus={() => {
-                      setSelected(b.date);
-                    }}
-                    onMouseEnter={() => {
-                      setSelected(b.date);
-                    }}
-                  >
-                    <span className="insight-bar-track">
-                      <i style={{ height: b.height + '%', minHeight: b.tickets ? 2 : 0 }} />
-                    </span>
-                    <span className="insight-tick">
-                      {period !== 'monthly' || i === 0 || (i + 1) % 5 === 0 ? tick : ''}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </>
-      )}
+      <div className="insight-readout" aria-live="polite">
+        {active && (
+          <>
+            <span>{bucketLabel(active.date, period)}</span>
+            <strong>
+              {currency} {summaryMoney(active.amount, currency)}
+            </strong>
+            <span>{count(active.tickets)} tickets</span>
+          </>
+        )}
+      </div>
+      <div className="insight-plot-scroll">
+        <div
+          className={data.tickets ? 'insight-plot' : 'insight-plot is-empty'}
+          role="group"
+          aria-label={sample ? 'Explore sample sales by date' : 'Explore posted sales by date'}
+          style={{ minWidth: data.buckets.length * 16 }}
+        >
+          {data.buckets.map((b, i) => {
+            const label = bucketLabel(b.date, period);
+            const tick =
+              period === 'weekly'
+                ? weekdayLabel.format(new Date(b.date + 'T00:00:00Z'))
+                : period === 'yearly'
+                  ? label
+                  : b.date.slice(-2);
+            return (
+              <button
+                type="button"
+                key={b.date}
+                aria-pressed={active?.date === b.date}
+                aria-label={
+                  label +
+                  ', ' +
+                  currency +
+                  ' ' +
+                  summaryMoney(b.amount, currency) +
+                  ', ' +
+                  count(b.tickets) +
+                  ' tickets'
+                }
+                onClick={() => {
+                  setSelected(b.date);
+                }}
+                onFocus={() => {
+                  setSelected(b.date);
+                }}
+                onMouseEnter={() => {
+                  setSelected(b.date);
+                }}
+              >
+                <span className="insight-bar-track">
+                  <i style={{ height: b.height + '%', minHeight: b.tickets ? 2 : 0 }} />
+                </span>
+                <span className="insight-tick">
+                  {period !== 'monthly' || i === 0 || (i + 1) % 5 === 0 ? tick : ''}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </article>
   );
 }
@@ -141,7 +131,11 @@ function Rankings({
         <span>Sales · {currency}</span>
       </header>
       {!rows.length ? (
-        <p className="insight-empty">{empty}</p>
+        <div className="insight-empty-rank">
+          <span>{empty}</span>
+          <strong>{summaryMoney('0', currency)}</strong>
+          <div className="insight-empty-track" aria-hidden="true" />
+        </div>
       ) : (
         <ol className="insight-ranking">
           {rows.map((row, i) => (
@@ -187,7 +181,18 @@ function AirlineMix({ rows, currency }: { rows: Slice[]; currency: string }) {
         <span>Share of sales</span>
       </header>
       {!rows.length ? (
-        <p className="insight-empty">No airline sales in this period.</p>
+        <div className="insight-mix">
+          <div className="insight-ring insight-empty-ring" aria-label="0 airlines">
+            <div>
+              <strong>0</strong>
+              <small>airlines</small>
+            </div>
+          </div>
+          <div className="insight-zero-legend">
+            <i aria-hidden="true" />
+            No sales
+          </div>
+        </div>
       ) : (
         <div className="insight-mix">
           <div
@@ -271,11 +276,19 @@ export function DashboardSalesCharts({
         </div>
         <div>
           <dt>Average sale per ticket · {currency}</dt>
-          <dd>{data.average === null ? '—' : summaryMoney(data.average, currency)}</dd>
+          <dd>
+            {data.tickets === 0
+              ? summaryMoney('0', currency)
+              : data.average === null
+                ? '—'
+                : summaryMoney(data.average, currency)}
+          </dd>
         </div>
         <div>
           <dt>B2B share of sales</dt>
-          <dd>{data.agentShare === null ? '—' : data.agentShare + '%'}</dd>
+          <dd>
+            {data.tickets === 0 ? '0%' : data.agentShare === null ? '—' : data.agentShare + '%'}
+          </dd>
         </div>
       </dl>
       <div className="insight-pair insight-top">
@@ -294,15 +307,47 @@ export function DashboardSalesCharts({
           color="#007e73"
           rows={data.agents}
           currency={currency}
-          empty="No B2B agent sales in this period."
+          empty="No ranked agents"
         />
         <Rankings
           title="Top issuing staff"
           color="#9453b6"
           rows={data.staff}
           currency={currency}
-          empty="No staff sales in this period."
+          empty="No ranked staff"
         />
+      </div>
+    </section>
+  );
+}
+
+export function SalesChartPlaceholder({ loading = false }: { loading?: boolean }) {
+  return (
+    <section className="sales-insights" aria-label="Ticket sales insights" aria-busy={loading}>
+      <div className="insight-heading">
+        <h2>
+          <BarChart3 size={19} aria-hidden="true" />
+          Ticket sales insights
+        </h2>
+        <span role="status">{loading ? 'Loading sales' : 'Sales data unavailable'}</span>
+      </div>
+      <div className="insight-pair insight-top">
+        <article className="insight-card">
+          <header>
+            <h3>Sales trend</h3>
+          </header>
+          <div className="insight-plot insight-placeholder-plot" aria-hidden="true" />
+        </article>
+        <article className="insight-card">
+          <header>
+            <h3>Airline sales mix</h3>
+          </header>
+          <div className="insight-mix">
+            <div className="insight-ring insight-empty-ring">
+              <div>—</div>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
   );

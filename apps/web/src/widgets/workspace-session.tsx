@@ -1,6 +1,8 @@
 'use client';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { WorkspaceStartup } from '@/entities/workspace';
+import { permissionKey } from '@/entities/company-queries';
 import { session } from '@/shared/api';
 import { isEndingWorkspaceSession } from '@/shared/end-workspace-session';
 
@@ -18,14 +20,16 @@ export function useSessionState() {
 export function SessionRoot({
   generation,
   synthetic,
+  startup,
   children,
 }: {
   generation: string;
   synthetic: boolean;
+  startup?: WorkspaceStartup;
   children: ReactNode;
 }) {
   return (
-    <ActiveSession key={generation} generation={generation} synthetic={synthetic}>
+    <ActiveSession key={generation} generation={generation} synthetic={synthetic} startup={startup}>
       {children}
     </ActiveSession>
   );
@@ -33,21 +37,43 @@ export function SessionRoot({
 function ActiveSession({
   generation,
   synthetic,
+  startup,
   children,
 }: {
   generation: string;
   synthetic: boolean;
+  startup?: WorkspaceStartup;
   children: ReactNode;
 }) {
-  const [query] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: { retry: false, gcTime: 0, staleTime: 0 },
-          mutations: { retry: false },
-        },
-      }),
-  );
+  const [query] = useState(() => {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, gcTime: 0, staleTime: 0 },
+        mutations: { retry: false },
+      },
+    });
+    if (startup) {
+      client.setQueryData(['profile', generation], startup.profile);
+      client.setQueryData(['companies', generation], startup.companies);
+      const company = startup.companies.items[0];
+      const caps = startup.capabilities;
+      if (
+        company &&
+        caps &&
+        caps.activeScope.tenantId === company.tenantId &&
+        caps.activeScope.companyId === company.id
+      ) {
+        client.setQueryData(
+          permissionKey(generation, startup.profile.id, {
+            tenantId: company.tenantId,
+            companyId: company.id,
+          }),
+          caps,
+        );
+      }
+    }
+    return client;
+  });
   const [active, setActive] = useState(true);
   useEffect(() => {
     const run = new AbortController();

@@ -211,11 +211,12 @@ export function WorkspaceContent({
         : route === 'journals' && id === 'new'
           ? ['accounting.journal.create']
           : page?.permissions;
-  if (verifiedGeneration !== generation || tenant !== company.tenantId || companyId !== company.id)
-    return <LoadingScreen />;
+  const mismatchedRoute =
+    segments.length > 0 && (tenant !== company.tenantId || companyId !== company.id);
+  if (verifiedGeneration !== generation || mismatchedRoute) return <LoadingScreen />;
   return (
     <CompanyScreen
-      key={segments.join('/')}
+      key={[base, ...segments.slice(2)].join('/')}
       base={base}
       route={supplierDetail ? 'ticketing' : route}
       id={supplierDetail ?? id}

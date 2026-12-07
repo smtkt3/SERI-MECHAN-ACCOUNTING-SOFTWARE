@@ -29,6 +29,8 @@ import { useParams, usePathname, useRouter } from 'next/navigation';
 import WorkspaceLink from '@/shared/workspace-link';
 import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
 import { searchPermissions } from '@/features/workspace/permissions';
+import { ExceptionNotifications } from '@/features/workspace/exception-notifications';
+import { exceptionPermission } from '@/features/workspace/exception-shared';
 const RecordSearch = dynamic(() =>
   import('@/features/workspace/record-search').then((module) => module.RecordSearch),
 );
@@ -78,19 +80,22 @@ export function Workspace({ children }: { children: ReactNode }) {
   const [signoutError, setSignoutError] = useState<unknown>();
   const profile = useQuery({
     queryKey: ['profile', generation],
+    refetchOnMount: false,
     queryFn: ({ signal }) => erp<Profile>(generation, 'me', undefined, {}, { signal }),
   });
   const companies = useQuery({
     queryKey: ['companies', generation],
+    refetchOnMount: false,
     queryFn: ({ signal }) =>
       erp<{ items: Company[] }>(generation, 'me/companies', undefined, {}, { signal }),
   });
   const [tenant, companyId, route = '', id] = segments;
-  const company = companies.data?.items.find(
-    (item) => item.id === companyId && item.tenantId === tenant,
-  );
   const fallback = companies.data?.items[0];
   const hasRequestedCompany = tenant !== undefined || companyId !== undefined;
+  const company =
+    !hasRequestedCompany && companies.data?.items.length === 1
+      ? fallback
+      : companies.data?.items.find((item) => item.id === companyId && item.tenantId === tenant);
   useEffect(() => {
     if (!profile.data || !companies.data) return;
     const storageKey = remembered(profile.data.id);
@@ -107,6 +112,7 @@ export function Workspace({ children }: { children: ReactNode }) {
   );
   const caps = useQuery({
     queryKey: permissionKey(generation, profile.data?.id, scope),
+    refetchOnMount: false,
     queryFn: ({ signal }) => erp<Capabilities>(generation, 'me/permissions', scope, {}, { signal }),
     enabled: !!scope && !!profile.data,
   });
@@ -114,7 +120,10 @@ export function Workspace({ children }: { children: ReactNode }) {
     !profile.error &&
     !companies.error &&
     !caps.error &&
-    caps.data?.activeScope.scopeLevel === 'company';
+    !!company &&
+    caps.data?.activeScope.scopeLevel === 'company' &&
+    caps.data.activeScope.companyId === company.id &&
+    caps.data.activeScope.tenantId === company.tenantId;
   const details = useQuery({
     queryKey: ['company-details', generation, profile.data?.id, scope],
     queryFn: ({ signal }) =>
@@ -173,17 +182,7 @@ export function Workspace({ children }: { children: ReactNode }) {
     );
   else
     content = (
-      <CompanySession
-        value={{
-          generation,
-          profile: profile.data,
-          company,
-          scope,
-          caps: caps.data,
-          timezone: details.data?.timezone ?? profile.data.timezone,
-        }}
-        key={profile.data.id + ':' + company.id + ':' + entitlementKey(caps.data, false)}
-      >
+      <>
         {children}
         {canSearch && searchOpen && (
           <RecordSearch
@@ -194,9 +193,9 @@ export function Workspace({ children }: { children: ReactNode }) {
             }}
           />
         )}
-      </CompanySession>
+      </>
     );
-  return (
+  const shell = (
     <div
       className={'shell' + (collapsed ? ' rail-compact' : '')}
       onKeyDown={(event) => {
@@ -335,6 +334,9 @@ export function Workspace({ children }: { children: ReactNode }) {
             )}
           </div>
           <div className="profile">
+            {eligibleScope && permissions.includes(exceptionPermission) && (
+              <ExceptionNotifications base={base} />
+            )}
             {canSearch && (
               <Button
                 type="button"
@@ -378,5 +380,21 @@ export function Workspace({ children }: { children: ReactNode }) {
         </main>
       </div>
     </div>
+  );
+  if (!eligibleScope || !profile.data || !company || !caps.data || !scope) return shell;
+  return (
+    <CompanySession
+      value={{
+        generation,
+        profile: profile.data,
+        company,
+        scope,
+        caps: caps.data,
+        timezone: details.data?.timezone ?? profile.data.timezone,
+      }}
+      key={profile.data.id + ':' + company.id + ':' + entitlementKey(caps.data, false)}
+    >
+      {shell}
+    </CompanySession>
   );
 }

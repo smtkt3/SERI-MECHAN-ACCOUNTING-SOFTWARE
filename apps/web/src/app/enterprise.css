@@ -572,3 +572,6 @@
 }
 .refund-policy-facts dt { font-weight: 600; }
 .refund-policy-facts dd { margin: .25rem 0 0; overflow-wrap: anywhere; }
+
+.exception-bell { position:relative; min-width:40px; }
+.exception-bell b { position:absolute; top:-4px; right:-4px; min-width:17px; border-radius:1em; padding:2px 4px; background:var(--primary, #285fc5); color:white; font-size:10px; line-height:13px; text-align:center; }

@@ -4056,9 +4056,9 @@ test('Exception Inbox persists scoped work and verifies settlement against commi
     expect(resolvedToday.total).toBe(summary.resolvedToday);
     expect(await ticketWitness(manager, saleResult.id)).toEqual(settled);
     await page.goto(base);
-    await expect(page.getByRole('link', { name: /My open tasks/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Exception notifications/ })).toBeVisible();
     await page.getByRole('link', { name: /My open tasks/ }).click();
-    await expect(page).toHaveURL(/\/exceptions\?.*view=my/);
+    await expect(page).toHaveURL(/\/exceptions\?.*openOnly=true/);
     await writeFile(
       info.outputPath('exception-timings.json'),
       JSON.stringify({ timings, requests, browserResources }),

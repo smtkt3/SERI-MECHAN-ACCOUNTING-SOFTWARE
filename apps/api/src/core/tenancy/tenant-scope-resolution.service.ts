@@ -417,8 +417,11 @@ export class TenantScopeResolutionService {
         });
       }
 
-      // Verify company exists within selectedTenantId
-      const companyValid = await this.verifyCompanyOwnership(selectedTenantId, requestedCompanyId);
+      // The membership resolver joins the active company on both tenant and company ID.
+      // Tenant-wide staff without a direct membership still need an ownership lookup.
+      const companyValid =
+        hasCompanyMembership ||
+        (await this.verifyCompanyOwnership(selectedTenantId, requestedCompanyId));
       if (!companyValid) {
         await this.securityAudit.recordStandalone({
           tenantId: selectedTenantId,

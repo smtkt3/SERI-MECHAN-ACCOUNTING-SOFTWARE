@@ -15,6 +15,11 @@ export interface Capabilities {
   roles: string[];
   permissions: string[];
 }
+export interface WorkspaceStartup {
+  profile: Profile;
+  companies: { items: Company[] };
+  capabilities?: Capabilities;
+}
 export interface WorkspaceScope {
   generation: string;
   profile: Profile;

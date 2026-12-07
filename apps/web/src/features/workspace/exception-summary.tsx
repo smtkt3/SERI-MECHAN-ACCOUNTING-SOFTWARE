@@ -11,10 +11,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ExceptionSummary } from '@erp/contracts';
-import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { Notice, Panel } from '@/shared/ui';
+import { Notice } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
-import { exceptionPath, exceptionPermission, exceptionRefreshInterval } from './exception-shared';
 import './exception-inbox.css';
 
 const metrics = [
@@ -61,18 +59,15 @@ const metrics = [
 export function ExceptionSummaryCards({
   summary,
   base,
-  dashboard = false,
   select,
 }: {
   summary: ExceptionSummary;
   base: string;
-  dashboard?: boolean;
   select?: (criteria: URLSearchParams) => void;
 }) {
-  const shown = dashboard ? metrics.filter((metric) => metric.key !== 'open') : metrics;
   return (
     <div className="exception-metrics" role="group" aria-label="Exception summary">
-      {shown.map(({ key, title, icon: Icon, params }) => {
+      {metrics.map(({ key, title, icon: Icon, params }) => {
         const criteria = new URLSearchParams(params);
         const content = (
           <>
@@ -81,9 +76,7 @@ export function ExceptionSummaryCards({
             </span>
             <div>
               <span className="exception-metric-count">{summary[key].toLocaleString('en-MY')}</span>
-              <span className="muted">
-                {dashboard && key === 'assignedToMe' ? 'My open tasks' : title}
-              </span>
+              <span className="muted">{title}</span>
             </div>
           </>
         );
@@ -121,44 +114,5 @@ export function ExceptionCoverageNotice({ summary }: { summary: ExceptionSummary
     </Notice>
   ) : (
     <p className="muted">Counts include currently recorded cases you can access.</p>
-  );
-}
-
-export function ExceptionDashboardSummary({ base }: { base: string }) {
-  const { caps } = useCompany();
-  const authorized = caps.permissions.includes(exceptionPermission);
-  const summary = useCompanyQuery<ExceptionSummary>(
-    exceptionPath + '/summary',
-    {},
-    authorized,
-    () => exceptionRefreshInterval,
-  );
-  if (!authorized) return null;
-  return (
-    <Panel
-      title="Exception Inbox"
-      aside={
-        <WorkspaceLink className="text-link" href={base + '/exceptions'}>
-          View inbox
-        </WorkspaceLink>
-      }
-    >
-      {summary.error ? (
-        <div className="panel-body">
-          <Notice title="Exception counts unavailable" tone="warning" />
-        </div>
-      ) : summary.data ? (
-        <>
-          <div className="panel-body exception-coverage-notice">
-            <ExceptionCoverageNotice summary={summary.data} />
-          </div>
-          <ExceptionSummaryCards base={base} summary={summary.data} dashboard />
-        </>
-      ) : (
-        <p className="panel-body muted" role="status">
-          Loading exception counts…
-        </p>
-      )}
-    </Panel>
   );
 }
