@@ -3,7 +3,7 @@ import { AuthDependencyFailure } from './request-trace';
 import { randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { createClient, type Session } from '@supabase/supabase-js';
-import { webSettings } from './settings';
+import { passwordMinimumLength, webSettings } from './settings';
 
 const lifetime = 8 * 60 * 60;
 const sessionLimit = 1000;
@@ -76,23 +76,26 @@ async function exclusive<T>(entry: Entry, job: () => Promise<T>): Promise<T> {
 export async function completeRecovery(
   input: ({ tokenHash: string } | { accessToken: string }) & { password: string },
 ) {
+  if (Array.from(input.password).length < passwordMinimumLength()) return 'PASSWORD_TOO_SHORT';
   const settings = webSettings();
   const token =
     'tokenHash' in input
       ? (await authClient().auth.verifyOtp({ token_hash: input.tokenHash, type: 'recovery' })).data
           .session?.access_token
       : input.accessToken;
-  if (!token) return false;
+  if (!token) return 'PASSWORD_LINK_INVALID';
   if ('accessToken' in input) {
     const verified = await authClient().auth.getUser(token);
-    if (verified.error || !verified.data.user.id) return false;
+    if (verified.error && (!verified.error.status || verified.error.status >= 500))
+      throw new AuthDependencyFailure('user', verified.error.status);
+    if (verified.error || !verified.data.user.id) return 'PASSWORD_LINK_INVALID';
     const payload = token.split('.')[1];
-    if (!payload) return false;
+    if (!payload) return 'PASSWORD_LINK_INVALID';
     const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
       amr?: { method?: string }[];
     };
     if (!claims.amr?.some((factor) => factor.method === 'otp' || factor.method === 'recovery'))
-      return false;
+      return 'PASSWORD_LINK_INVALID';
   }
   const result = await fetch(new URL('/auth/v1/user', settings.auth), {
     method: 'PUT',
@@ -107,8 +110,13 @@ export async function completeRecovery(
     signal: AbortSignal.timeout(8000),
   });
   if (!result.ok) {
-    await result.body?.cancel();
-    return false;
+    const issue = await result.json().catch(() => null) as { code?: string; error_code?: string } | null;
+    const code = issue?.error_code ?? issue?.code;
+    if (code === 'weak_password') return 'PASSWORD_TOO_WEAK';
+    if (code === 'same_password') return 'PASSWORD_UNCHANGED';
+    if (result.status === 401 || result.status === 403) return 'PASSWORD_LINK_INVALID';
+    if (result.status >= 500) throw new AuthDependencyFailure('user', result.status);
+    return 'PASSWORD_RECOVERY_FAILED';
   }
   const identity = (await result.json()) as { id?: string };
   if (!identity.id) throw new Error('Invalid password recovery response.');
@@ -116,7 +124,7 @@ export async function completeRecovery(
     if (entry.subject === identity.id) sessions.delete(key);
   }
   await authClient().auth.admin.signOut(token, 'global');
-  return true;
+  return null;
 }
 
 export async function signIn(email: string, password: string) {

@@ -71,8 +71,8 @@ async function sessionAction(request: Request) {
       return Response.json(result);
     }
     if (value.action === 'recover') {
-      const done = await completeRecovery(value);
-      return done ? Response.json({ updated: true }) : problem(422, 'PASSWORD_RECOVERY_FAILED');
+      const issue = await completeRecovery(value);
+      return issue ? problem(422, issue) : Response.json({ updated: true });
     }
     const generation = request.headers.get('x-workspace-session');
     if (value.action === 'start-client-demo') {

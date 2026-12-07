@@ -13,6 +13,15 @@ function origin(name: string) {
   return value;
 }
 
+export function passwordMinimumLength() {
+  const value = process.env.ERP_WEB_PASSWORD_MIN_LENGTH ?? '8';
+  const length = Number(value);
+  if (!Number.isInteger(length) || length < 8 || length > 128) {
+    throw new Error('ERP_WEB_PASSWORD_MIN_LENGTH must be an integer between 8 and 128.');
+  }
+  return length;
+}
+
 export function webSettings() {
   const app = origin('ERP_WEB_ORIGIN');
   const auth = origin('ERP_WEB_AUTH_ORIGIN');

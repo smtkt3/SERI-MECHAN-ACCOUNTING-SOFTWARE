@@ -4,7 +4,7 @@ import { Button } from '@erp/ui/button';
 import { Failure, Notice } from '@/shared/ui';
 import { session } from '@/shared/api';
 
-export function ResetPassword() {
+export function ResetPassword({ minimumLength }: { minimumLength: number }) {
   const [invited, setInvited] = useState(false);
   const [proof, setProof] = useState<{ tokenHash: string } | { accessToken: string }>();
   const [busy, setBusy] = useState(false),
@@ -36,6 +36,10 @@ export function ResetPassword() {
       setMessage('The passwords must match.');
       return;
     }
+    if (Array.from(password).length < minimumLength) {
+      setMessage('Use at least ' + minimumLength + ' characters.');
+      return;
+    }
     setMessage('');
     setError(undefined);
     setBusy(true);
@@ -60,11 +64,13 @@ export function ResetPassword() {
           <>
             <label>
               New password
+              <small id="password-length">Use at least {minimumLength} characters.</small>
               <input
                 type="password"
                 name="password"
                 autoComplete="new-password"
-                minLength={8}
+                aria-describedby="password-length"
+                minLength={minimumLength}
                 maxLength={128}
                 required
               />

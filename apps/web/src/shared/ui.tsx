@@ -61,6 +61,11 @@ const errorText: Record<string, string> = {
   TICKET_COMPARE_TOO_MANY_ROWS:
     'Select a shorter date range or one source to compare up to 5,000 tickets.',
   TICKET_COMPARE_TOO_MANY_SOURCES: 'Select a shorter date range to load source choices.',
+  PASSWORD_TOO_SHORT: 'Use the minimum password length shown on this form.',
+  PASSWORD_TOO_WEAK: 'Choose a longer, unique password with a mix of letters, numbers and symbols.',
+  PASSWORD_UNCHANGED: 'Choose a password different from your current password.',
+  PASSWORD_LINK_INVALID: 'This password link is invalid or expired. Request a fresh password email.',
+  PASSWORD_RECOVERY_FAILED: 'Your password could not be saved. Request a fresh password email if this continues.',
   MFA_ASSURANCE_REQUIRED: 'Verify your authenticator to continue.',
   AUTHENTICATOR_ACTION_FAILED:
     'The verification could not be completed. Check the code and try again.',
