@@ -1176,7 +1176,9 @@ test('password-only staff can add and edit all requested Master Entry records', 
       const save = page.getByRole('button', { name: 'Save ' + kind, exact: true });
       await expect(save).toBeEnabled();
       for (const label of [...locked, 'Active']) {
-        const input = page.getByLabel(label, { exact: true });
+        const input = label === 'Account'
+          ? page.getByRole('combobox', { name: label, exact: true })
+          : page.getByLabel(label, { exact: true });
         await expect(input).toBeVisible();
         await expect(input).toBeDisabled();
       }
@@ -1186,8 +1188,8 @@ test('password-only staff can add and edit all requested Master Entry records', 
       if (kind === 'sector') await page.getByLabel('Flight type').selectOption('domestic');
       if (kind === 'carrier') await page.getByLabel('Carrier full name').fill('Rehearsal Airways');
       if (kind === 'route') {
-        await page.getByLabel('Sector', { exact: true }).selectOption({ label: 'RH-SEC · Updated Rehearsal sector' });
-        await page.getByLabel('Carrier', { exact: true }).selectOption({ label: 'RHC · Updated Rehearsal carrier' });
+        await page.getByRole('combobox', { name: 'Sector', exact: true }).selectOption({ label: 'RH-SEC · Updated Rehearsal sector' });
+        await page.getByRole('combobox', { name: 'Carrier', exact: true }).selectOption({ label: 'RHC · Updated Rehearsal carrier' });
       }
       await save.click();
       await expect(page.getByText(subject + ' saved.', { exact: true })).toBeVisible();
@@ -1202,14 +1204,17 @@ test('password-only staff can add and edit all requested Master Entry records', 
     await nav.getByRole('link', { name: 'Customer Info', exact: true }).click();
     await page.getByRole('button', { name: 'New customer', exact: true }).click();
     for (const label of [
-      'Registration date', 'Date of birth', 'Sector', 'Relation', 'Father, spouse or guardian',
-      'Mother’s name', 'Gender', 'Profession', 'Present address', 'Permanent address', 'Note',
+      'Registration date', 'Date of birth', 'Father, spouse or guardian',
+      'Mother’s name', 'Profession', 'Present address', 'Permanent address', 'Note',
       'Save national ID', 'Save passport details', 'Save visa details',
     ]) await expect(page.getByLabel(label, { exact: true })).toBeVisible();
+    for (const name of ['Sector', 'Relation', 'Gender']) {
+      await expect(page.getByRole('combobox', { name, exact: true })).toBeVisible();
+    }
     await page.getByLabel('Code', { exact: true }).fill('RH-CUSTOMER');
     await page.getByLabel('Name', { exact: true }).fill('Rehearsal customer');
     await page.getByLabel('Email', { exact: true }).fill('customer@example.test');
-    await page.getByLabel('Sector', { exact: true }).selectOption({ label: 'RH-SEC · Updated Rehearsal sector' });
+    await page.getByRole('combobox', { name: 'Sector', exact: true }).selectOption({ label: 'RH-SEC · Updated Rehearsal sector' });
     const saveCustomer = page.getByRole('button', { name: 'Save changes', exact: true });
     await saveCustomer.click();
     const row = page.getByRole('row').filter({ hasText: 'RH-CUSTOMER' });
