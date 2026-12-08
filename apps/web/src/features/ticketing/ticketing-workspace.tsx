@@ -763,7 +763,9 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
           </div>
           <div className="summary-cell">
             <dt>Preparer</dt>
-            <dd className="mono">{doc.preparedBy}</dd>
+            <dd className={draft.kind === 'sale' && owns ? undefined : 'mono'}>
+              {draft.kind === 'sale' && owns ? profile.displayName : doc.preparedBy}
+            </dd>
           </div>
           <div className="summary-cell">
             <dt>Independent approver</dt>

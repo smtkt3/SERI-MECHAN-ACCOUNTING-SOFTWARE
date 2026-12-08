@@ -122,8 +122,8 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
     await expect(page.getByLabel('Fiscal year', { exact: true })).not.toHaveAttribute('placeholder', 'From entry date');
 
     const editor = page.locator('.ticket-sale-editor');
-    const receipt = editor.locator('.ticket-sale-form > .panel').first();
-    const tickets = editor.locator('.ticket-sale-form > .panel').nth(1);
+    const receipt = editor.locator('.ticket-sale-main > .panel').first();
+    const tickets = editor.locator('.ticket-sale-main > .panel').nth(1);
     const rail = editor.getByRole('complementary', { name: 'Sale totals and collection' });
     const account = rail.getByRole('button', { name: 'Choose receiving accounts', exact: true });
     const ticketNumber = tickets.getByLabel('Ticket number 1', { exact: true });
@@ -168,6 +168,15 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
 
     await account.click();
     await expect(rail.getByLabel('Receiving account', { exact: true })).toBeVisible();
+    const [receiptWithPayment, ticketsWithPayment, openRail] = await Promise.all([
+      receipt.boundingBox(),
+      tickets.boundingBox(),
+      rail.boundingBox(),
+    ]);
+    if (!receiptWithPayment || !ticketsWithPayment || !openRail)
+      throw new Error('Expected the receipt and expanded payment panels.');
+    expect(openRail.height).toBeGreaterThan(railBox.height);
+    expect(ticketsWithPayment.y - receiptWithPayment.y).toBeCloseTo(ticketBox.y - receiptBox.y, 0);
     await rail.locator('#sale-payment-plan > summary').click();
     await expect(rail.getByLabel('Receiving account', { exact: true })).toBeHidden();
 
@@ -1892,7 +1901,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await nav.getByRole('link', { name: 'Carriers Info' }).click();
   await maker.page.getByRole('button', { name: 'Add carrier' }).click();
   await maker.page.getByLabel('Carrier code').fill('ZX');
-  await maker.page.getByLabel('Carrier name', { exact: true }).fill('Synthetic Air');
+  await maker.page.getByLabel('Carrier name', { exact: true }).fill('232');
   await maker.page.getByRole('button', { name: 'Save carrier' }).click();
   await expect(maker.page.getByRole('row').filter({ hasText: 'ZX' })).toBeVisible();
   await nav.getByRole('link', { name: 'Route Info' }).click();
@@ -1904,7 +1913,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     .selectOption({ label: 'MASTER-SEC · KUL-BKI' });
   await maker.page
     .getByRole('combobox', { name: 'Carrier', exact: true })
-    .selectOption({ label: 'ZX · Synthetic Air' });
+    .selectOption({ label: 'ZX · 232' });
   await maker.page.getByLabel('Cost price', { exact: true }).fill('490');
   await maker.page.getByLabel('Sell price', { exact: true }).fill('610');
   await maker.page.getByLabel('Reference tax amount', { exact: true }).fill('12');
@@ -2139,7 +2148,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       .fill('Synthetic Traveller ' + String(n));
     await maker.page
       .getByLabel('Ticket number ' + String(n), { exact: true })
-      .fill('000000001000' + String(n));
+      .fill(n === 1 ? '232000001001' : '0000000010002');
     if (n === 2) {
       await maker.page.getByLabel('Supplier cost ' + String(n), { exact: true }).fill('500');
       await maker.page.getByLabel('Selling amount ' + String(n), { exact: true }).fill('600');
@@ -2165,7 +2174,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   expect(printedText).toContain('0000000010002');
   expect(printedText).toContain('Ms. Synthetic Traveller 2');
   expect(printedText).not.toMatch(
-    /0000000010001|Synthetic Traveller 1|Supplier cost|Supplier tax|Margin/i,
+    /232000001001|Synthetic Traveller 1|Supplier cost|Supplier tax|Margin/i,
   );
   await maker.page.evaluate(() => {
     window.dispatchEvent(new Event('afterprint'));
@@ -2177,13 +2186,13 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   const thirdTicket = maker.page.getByLabel('Ticket number 3', { exact: true });
   await expect(thirdTicket).toBeFocused();
   await thirdTicket.fill('0000010003');
-  await maker.page.getByLabel('Ticket issuer 3', { exact: true }).fill('001');
+  await expect(maker.page.getByLabel('Ticket issuer 3', { exact: true })).toHaveCount(0);
   await maker.page.getByLabel('Passenger 3', { exact: true }).fill('Temporary test traveller');
   await maker.page.getByRole('button', { name: 'Remove ticket 3', exact: true }).click();
   await expect(thirdTicket).toHaveCount(0);
   await expect(maker.page.getByLabel('Ticket count', { exact: true })).toHaveValue('2');
   await expect(maker.page.getByLabel('Ticket number 1', { exact: true })).toHaveValue(
-    '0000000010001',
+    '232000001001',
   );
   await expect(maker.page.getByLabel('Ticket number 2', { exact: true })).toHaveValue(
     '0000000010002',
@@ -2392,9 +2401,9 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   if (!draftId) throw new Error('Missing saved sale draft');
   const savedSale = await value<TicketDetail>(await maker.api(trade + '/documents/' + draftId));
   expect(savedSale.draft).toMatchObject({
-    businessDate: jan('20'), backdateReason,
+    businessDate: jan('20'), backdateReason, issuedByStaff: 'Demo preparer',
     lines: [
-      { issuer: '000', carrier: 'ZX', supplierTax: '0.0000' },
+      { ticketNumber: '232000001001', issuer: '232', carrier: 'ZX', supplierTax: '0.0000' },
       { issuer: '000', carrier: 'ZX', supplierTax: '0.0000' },
     ],
   });
@@ -2410,7 +2419,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await maker.page.emulateMedia({ media: 'print' });
   const draftCopy = maker.page.locator('.customer-print-copy');
   await expect(draftCopy.getByRole('heading')).toHaveText('Ticket Sale Receipt · Draft');
-  await expect(draftCopy).toContainText('0000000010001');
+  await expect(draftCopy).toContainText('232000001001');
   await expect(draftCopy).toContainText('0000000010002');
   await expect(draftCopy).toContainText('1,200.0000');
   await expect(draftCopy).not.toContainText(/supplier cost|margin/i);
@@ -2678,7 +2687,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     await maker.page.evaluate(() => {
       window.print = () => {
         document.body.dataset.printedTable =
-          document.querySelector('.sale-register table')?.getAttribute('aria-label') ?? '';
+          document.querySelector('.sale-register-table > table')?.getAttribute('aria-label') ?? '';
       };
     });
     await maker.page.getByRole('button', { name: 'List Print · all matches', exact: true }).click();

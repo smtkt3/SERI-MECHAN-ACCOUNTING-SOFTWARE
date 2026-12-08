@@ -79,21 +79,28 @@
 .ticket-sale-editor .ticket-sale-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(260px, 28%, 420px);
-  grid-template-rows: auto auto;
-  grid-template-areas: 'receipt rail' 'lines rail';
+  grid-template-rows: auto;
+  grid-template-areas: 'entry rail';
   align-items: start;
   align-content: start;
   gap: 10px 14px;
   padding: 0;
 }
-.ticket-sale-editor .ticket-sale-form > .panel,
+.ticket-sale-main {
+  grid-area: entry;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+.ticket-sale-editor .ticket-sale-main > .panel,
 .ticket-sale-editor .ticket-sale-rail > .panel {
   border-color: #e2e9f4;
   border-radius: 11px;
   background: #f9fafd;
   box-shadow: 0 1px 3px #12304e0f;
 }
-.ticket-sale-editor .ticket-sale-form > .panel > .panel-heading,
+.ticket-sale-editor .ticket-sale-main > .panel > .panel-heading,
 .ticket-sale-editor .ticket-sale-rail > .panel > .panel-heading {
   min-height: 33px;
   margin: 8px 9px 0;
@@ -303,12 +310,6 @@
   display: block;
   font-size: 0;
   line-height: 0;
-}
-.ticket-sale-editor .ticket-sale-grid .sale-ticket-line .sale-ticket-issuer {
-  display: grid;
-  margin-top: 6px;
-  font-size: 11px;
-  line-height: 1.28;
 }
 .ticket-sale-editor .ticket-sale-grid .sale-ticket-line :is(input, select) {
   display: block;
@@ -567,8 +568,8 @@
 @container ticket-receipt (width < 975px) {
   .ticket-sale-editor .ticket-sale-form {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto auto;
-    grid-template-areas: 'receipt' 'lines' 'rail';
+    grid-template-rows: auto auto;
+    grid-template-areas: 'entry' 'rail';
   }
   .ticket-sale-editor .ticket-sale-rail {
     grid-template-columns: repeat(2, minmax(0, 1fr));

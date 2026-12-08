@@ -88,19 +88,6 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           },
           { ticketNumber: true, caption: 'Ticket number' },
         )}
-        {/^(?:[0-9]{8,12}|[0-9]{14,18})$/.test(row.ticketNumber.trim()) && (
-          <label className="sale-ticket-issuer">
-            Issuer
-            <input
-              aria-label={'Ticket issuer ' + n}
-              maxLength={3}
-              value={row.issuer}
-              onChange={(event) => {
-                change({ issuer: event.target.value.toUpperCase() });
-              }}
-            />
-          </label>
-        )}
       </div>
       <div role="cell" className="sale-ticket-prefix">
         <select
