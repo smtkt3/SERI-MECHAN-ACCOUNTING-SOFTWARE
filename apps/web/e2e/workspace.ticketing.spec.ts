@@ -214,7 +214,8 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
   const maker = await actor(browser, 'preparer', true);
   const { page, base, context, api } = maker;
   try {
-    const { bank } = await lookups(maker);
+    const { customer, supplier, bank } = await lookups(maker);
+    const dashboardBefore = await reports(maker, jan('20'));
     const source = await createSaleSource(maker, 'WALKIN-TEST', 'Walk-in test source');
     await value(await api(trade + '/masters', 'POST', {
       operationId: randomUUID(), kind: 'carrier', code: 'WX', name: '232',
@@ -278,6 +279,59 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     }
     expect((await findCustomers(passenger)).customers).toHaveLength(1);
 
+    const receiptNumber = saved.document.documentNumber;
+    if (!receiptNumber) throw new Error('Missing recorded receipt number');
+    await page.goto(base + '/ticketing');
+    await expect(page.getByRole('table', { name: 'Sale receipts', exact: true })
+      .getByRole('link', { name: receiptNumber })).toBeVisible();
+
+    await page.goto(base + '/cash-customer');
+    const cashPending = page.getByRole('table', { name: 'Receipts pending accounting' });
+    await expect(cashPending.getByRole('link', { name: receiptNumber })).toBeVisible();
+
+    const entryDate = jan('20');
+    const { supplierId: _supplier, settlementReference: _settlement, ...agentDraft } =
+      sale(customer.id, supplier.id, entryDate, '0010000477221', '500', '320');
+    const agentReceipt = await value<Outcome & { documentNumber: string }>(
+      await api(trade + '/documents', 'POST', {
+        operationId: randomUUID(), recordReceipt: true, draft: agentDraft,
+      }),
+    );
+    const agentNumber = agentReceipt.documentNumber;
+    if (!agentNumber) throw new Error('Missing recorded agent receipt number');
+
+    const otherDraft = await value<Outcome>(await api(trade + '/documents', 'POST', {
+      operationId: randomUUID(), draft: sale(customer.id, supplier.id, entryDate, '0010000477222'),
+    }));
+    const register = await value<TicketSaleRegister>(await api(trade + '/sales-register', 'POST', {
+      status: 'pending_accounting', customerId: customer.id,
+    }));
+    expect(register.items.map((row) => row.id)).toContain(agentReceipt.id);
+    expect(register.items.map((row) => row.id)).not.toContain(otherDraft.id);
+
+    await page.goto(base);
+    const activity = page.getByRole('table', { name: 'Receipts pending accounting' });
+    await expect(activity.getByRole('link', { name: receiptNumber })).toBeVisible();
+    await expect(activity.getByRole('link', { name: agentNumber })).toBeVisible();
+    expect((await reports(maker, entryDate)).sales).toEqual(dashboardBefore.sales);
+
+    await page.goto(base + '/agent-statement?' + new URLSearchParams({ from: entryDate, to: entryDate }));
+    await page.getByLabel('Agent', { exact: true }).selectOption(customer.id);
+    await page.getByRole('button', { name: 'Date View' }).click();
+    await expect(activity.getByRole('link', { name: agentNumber })).toBeVisible();
+    await expect(activity.getByRole('link', { name: receiptNumber })).toHaveCount(0);
+    await expect(page.getByText('No posted transactions in this date range.')).toBeVisible();
+
+    await page.getByRole('link', { name: /View all .* in Receipt/ }).click();
+    const receiptHistory = page.getByRole('table', { name: 'Sale receipts', exact: true });
+    await expect(receiptHistory.getByRole('link', { name: agentNumber })).toBeVisible();
+    await expect(receiptHistory.getByRole('link', { name: receiptNumber })).toHaveCount(0);
+    await page.getByRole('checkbox', { name: 'Filter by Receipt number' }).check();
+    await page.getByLabel('Receipt number', { exact: true }).fill(agentNumber);
+    await page.getByRole('button', { name: 'List View', exact: true }).click();
+    await expect(page.getByLabel('Applied filters')).toContainText(agentNumber);
+    await expect(receiptHistory.getByRole('row')).toHaveCount(2);
+
     const failedName = 'Synthetic Walk-in Rollback';
     const failed = await api(trade + '/documents', 'POST', {
       ...input,
@@ -303,9 +357,7 @@ test('Receipt filters stay in place as their fields open and close', async ({ br
     await page.goto(base + '/ticketing');
     await expect(page.getByRole('heading', { name: 'Receipt', exact: true })).toBeVisible();
     await expect(page.getByRole('table', { name: 'Sale receipts', exact: true })).toBeVisible();
-    await expect(page.getByLabel('Applied filters')).toContainText(
-      /Entry date \u00b7 .+ \u2013 .+/,
-    );
+    await expect(page.getByLabel('Applied filters')).not.toContainText('Entry date');
     const options = page.getByRole('group', { name: 'Optional filters' });
     const fields = page.getByRole('group', { name: 'Filter values', includeHidden: true });
     const carrier = options.getByRole('checkbox', { name: 'Filter by Carrier' });
@@ -2768,6 +2820,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     );
     await maker.page.goto(maker.base + '/ticketing');
     await initialRegister;
+    await maker.page.getByRole('checkbox', { name: 'Entry date', exact: true }).check();
     await maker.page.getByLabel('Entry date from').fill(jan('20'));
     await maker.page.getByLabel('Entry date to').fill(jan('22'));
     await maker.page.getByLabel('Filter by PNR').check();
@@ -6471,6 +6524,7 @@ test('operational handoff through posted receipt and supplier payment screens', 
         await expect(filter).toBeChecked();
         await expect(filter).toBeDisabled();
       }
+      await page.getByRole('checkbox', { name: 'Entry date', exact: true }).check();
       await page.getByLabel('Entry date from').fill(jan('20'));
       await page.getByLabel('Entry date to').fill(jan('20'));
       await page.getByRole('button', { name: 'List View', exact: true }).click();

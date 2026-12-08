@@ -38,9 +38,20 @@ interface ReturnView {
   tableY: number;
 }
 type Sale = TicketSaleRegister['items'][number];
-const viewFields = ['from', 'to', 'status', 'category', 'preparer', 'sort', 'pageSize'] as const;
+const viewFields = [
+  'from',
+  'to',
+  'status',
+  'category',
+  'customerId',
+  'partyKind',
+  'receiptNumber',
+  'preparer',
+  'sort',
+  'pageSize',
+] as const;
 const viewSchema = z.object({
-  filter: z.partialRecord(z.enum(viewFields), z.string().max(20)),
+  filter: z.partialRecord(z.enum(viewFields), z.string().max(80)),
   mode: z.enum(['list', 'details']),
   pin: z.boolean(),
 });
@@ -56,9 +67,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
   const start = new Date(today + 'T00:00:00Z');
   start.setUTCDate(start.getUTCDate() - 6);
   const defaults = {
-    from: start.toISOString().slice(0, 10),
-    to: today,
-    preparer: 'me',
+    ...(!reviewer && { preparer: 'me' }),
     pageSize: '50',
   };
   const viewKey = ['receipt-register-view', profile.id, scope.tenantId, scope.companyId].join(':');
@@ -72,11 +81,13 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
     if (returnView && ticketSaleRegisterQuerySchema.safeParse(returnView.filter).success)
       return { ...returnView.filter, ...(!reviewer && { preparer: 'me' }) };
     const requested = {
-      preparer: 'me',
-      from: params.get('from') ?? defaults.from,
-      to: params.get('to') ?? today,
-      pageSize: '50',
-      ...(params.get('status') === 'posted' && { status: 'posted' }),
+      ...defaults,
+      ...Object.fromEntries(
+        ['from', 'to', 'status', 'customerId', 'partyKind', 'receiptNumber'].flatMap((key) => {
+          const value = params.get(key);
+          return value ? [[key, value]] : [];
+        }),
+      ),
     };
     return ticketSaleRegisterQuerySchema.safeParse(requested).success ? requested : defaults;
   });
@@ -242,7 +253,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
         viewFields.flatMap((field) => (filter[field] ? [[field, filter[field]]] : [])),
       );
       localStorage.setItem(viewKey, JSON.stringify({ filter: saved, mode, pin }));
-      setViewMessage('Current applied dates, status, passenger type, preparer and layout saved.');
+      setViewMessage('Current filters and layout saved.');
     } catch {
       setViewMessage('This browser could not save the view.');
     }
@@ -278,6 +289,36 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
     available?: boolean;
     field: ReactNode;
   }[] = [
+    {
+      key: 'receiptNumber',
+      label: 'Receipt number',
+      field: (
+        <input
+          name="receiptNumber"
+          aria-label="Receipt number"
+          required
+          defaultValue={filter.receiptNumber ?? ''}
+          maxLength={80}
+          placeholder="Enter a receipt number"
+        />
+      ),
+    },
+    {
+      key: 'partyKind',
+      label: 'Customer type',
+      field: (
+        <select
+          name="partyKind"
+          aria-label="Customer type"
+          required
+          defaultValue={filter.partyKind ?? ''}
+        >
+          <option value="">Select a customer type</option>
+          <option value="agent">Agent</option>
+          <option value="direct">Direct customer</option>
+        </select>
+      ),
+    },
     {
       key: 'sector',
       label: 'Sector',
@@ -460,6 +501,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
       field: (
         <select name="status" aria-label="Status" required defaultValue={filter.status ?? ''}>
           <option value="">Select a status</option>
+          <option value="pending_accounting">Pending accounting</option>
           <option value="draft">Draft</option>
           <option value="submitted">Submitted</option>
           <option value="approved">Approved</option>
@@ -508,7 +550,9 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
             key === 'customerId'
               ? (buyers.data?.customers.find((row) => row.id === value)?.name ??
                 'Selected customer')
-              : value,
+              : value === 'pending_accounting'
+                ? 'Pending accounting'
+                : value,
         },
       ];
     }),
@@ -534,7 +578,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
     >
       <PageHeading
         title="Receipt"
-        subtitle={'Ticket sale register · ' + company.legalName}
+        subtitle={'Receipt history · ' + company.legalName}
         actions={
           canCreate && (
             <Button asChild>
@@ -570,7 +614,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                     <DateInput
                       type="date"
                       name="from"
-                      defaultValue={filter.from ?? today}
+                      defaultValue={filter.from ?? start.toISOString().slice(0, 10)}
                       required
                       disabled={!withDates}
                     />
@@ -716,9 +760,9 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                   variant="ghost"
                   onClick={() => {
                     setFilter(defaults);
-                    setEnabled({ preparer: true });
+                    setEnabled({ preparer: !reviewer });
                     setPageSize('50');
-                    setWithDates(true);
+                    setWithDates(false);
                     setFormVersion((v) => v + 1);
                     setMode('list');
                     setIssues([]);

@@ -22,6 +22,7 @@ import {
 import { Button } from '@erp/ui/button';
 import type { TicketDashboard, TicketBalanceRow, TicketStatement } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { PendingReceipts } from '@/entities/pending-receipts';
 import { ApiError } from '@/shared/api';
 import { accountingDay, exact, localDay, summaryMoney } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
@@ -275,7 +276,7 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
           )}
         </DashboardReportDialog>
       )}
-      <details className="dashboard-details" open={Boolean(id || detailedReport)}>
+      <details className="dashboard-details" open={Boolean(id) || detailedReport}>
         <summary>Reporting dates</summary>
         <form
           className="report-filters"
@@ -358,6 +359,13 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
         ) : (
           <Failure error={state.error} />
         ))}
+      {!id && <PendingReceipts base={base} />}
+      {page?.party && (
+        <PendingReceipts
+          base={base}
+          filters={{ customerId: page.party.id, from: dates.from, to: dates.to }}
+        />
+      )}
       {!id && data && (
         <>
           <dl className="dashboard-totals" aria-label="Ticket activity and balances">

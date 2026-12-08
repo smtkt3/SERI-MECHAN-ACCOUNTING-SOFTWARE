@@ -18,6 +18,9 @@ function LoadingScreen() {
     </div>
   );
 }
+const PendingReceipts = dynamic(() =>
+  import('@/entities/pending-receipts').then((module) => module.PendingReceipts),
+);
 const Dashboard = dynamic(
   () => import('@/features/workspace/dashboard').then((module) => module.Dashboard),
   { loading: LoadingScreen },
@@ -261,7 +264,10 @@ function CompanyScreen({
       return permissions.includes('travel.reporting.read') ? (
         <TicketReports base={base} />
       ) : (
-        <Dashboard base={base} readinessOnly={false} />
+        <>
+          <Dashboard base={base} readinessOnly={false} />
+          <PendingReceipts base={base} />
+        </>
       );
     case 'readiness':
       return <Dashboard base={base} readinessOnly />;

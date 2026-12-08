@@ -54,11 +54,13 @@ The preparer needs `travel.ticketing.pay` and `travel.ticketing.cost`. Approval 
 
 ## Sale receipt register
 
+Dashboard, Agent Statement and Cash Customer show pending receipts separately from posted balances. A numbered receipt appears as soon as its record is committed. Posting moves it into the existing statement and dashboard accounting measures.
+
 Ticketing → Receipt lists ticket sales. New Receipt opens a sale draft. Data List returns to the register. Receipt Voucher records cash or bank collections against posted receivables through the existing independent voucher workflow.
 
 In Receipt Voucher, find a posted ticket receipt by its receipt number or PNR, or choose a billed customer and select from their open receipts. The selected receipt supplies the sale details and its current net total, paid amount and balance. A new voucher with one payment and one receipt fills the allocation automatically until the operator edits it. Split payments and multiple allocations remain available. Data List shows the receipt voucher register, including saved drafts and posted vouchers. The voucher number is assigned when the existing approval workflow posts the collection.
 
-The register filters by the accounting date shown as Entry date, agent or customer, sector, carrier, source, flight, contact phone, PNR, ticket number, passenger type, document status and the current preparer. The summary shows one row per sale. The detail view shows each ticket on the current page of sales. Both print actions use the current filtered page. Amounts are exact in the document currency. Collected and balance are shown only for posted sales and reflect all posted allocations. Cost and contact details retain their separate read permissions.
+The register shows all permitted entry dates by default. It can filter by entry date, receipt number, agent or customer, customer type, sector, carrier, source, flight, contact phone, PNR, ticket number, passenger type, document status and preparer. The Pending accounting filter shows numbered sales in draft, submitted or approved status. The summary shows one row per sale. The detail view shows each ticket on the current page of sales. Both print actions use the current filtered page. Amounts are exact in the document currency. Collected and balance are shown only for posted sales and reflect all posted allocations. Cost and contact details retain their separate read permissions.
 
 `POST /api/v1/travel/ticketing/sales-register` is a company-scoped read. Its validated JSON body keeps phone filters out of the URL. The route requires ticketing read permission. Phone filtering and the contact field require master read permission, while cost amounts require ticketing cost permission.
 

@@ -14,6 +14,7 @@ import {
   type TicketStatement,
 } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { PendingReceipts } from '@/entities/pending-receipts';
 import { accountingDay, exact, localDay } from '@/shared/format';
 import { Grid } from '@/shared/table';
 import { PageHeading, Panel } from '@/shared/ui';
@@ -152,6 +153,12 @@ export function PartyStatement({ base, supplier }: { base: string; supplier: boo
         error={report.error ?? lookups.error}
         loading={Boolean(selection && report.query.isPending)}
       />
+      {!supplier && selection && (
+        <PendingReceipts
+          base={base}
+          filters={{ customerId: selection.id, from: selection.from, to: selection.to }}
+        />
+      )}
       {data && !report.query.error && (
         <>
           {!data.complete && (
@@ -260,6 +267,7 @@ export function CashCustomer({ base }: { base: string }) {
   const [year, setYear] = useState(today.slice(0, 4));
   const [limitYear, setLimitYear] = useState(true);
   const [receipt, setReceipt] = useState('');
+  const [pendingYear, setPendingYear] = useState('');
   const [applied, setApplied] = useState<Record<string, string>>({
     from: year + '-01-01',
     to: today,
@@ -279,6 +287,7 @@ export function CashCustomer({ base }: { base: string }) {
     const valid = cashCustomerQuerySchema.safeParse(next);
     setInvalid(!valid.success);
     if (!valid.success) return;
+    setPendingYear(limitYear ? year : '');
     if (!report.index && JSON.stringify(applied) === JSON.stringify(next))
       void report.query.refetch();
     setApplied(next);
@@ -361,6 +370,16 @@ export function CashCustomer({ base }: { base: string }) {
       </Panel>
       {invalid && <p role="alert">Enter a valid four-digit calendar year.</p>}
       <ReportStatus error={report.error} loading={report.query.isPending} />
+      {!applied.dueOnly && (
+        <PendingReceipts
+          base={base}
+          filters={{
+            partyKind: 'direct',
+            ...(pendingYear && { from: pendingYear + '-01-01', to: pendingYear + '-12-31' }),
+            ...(applied.receipt && { receiptNumber: applied.receipt }),
+          }}
+        />
+      )}
       {data && !report.query.error && (
         <Panel
           title={applied.dueOnly ? 'Amounts due' : 'Posted direct customer receipts'}

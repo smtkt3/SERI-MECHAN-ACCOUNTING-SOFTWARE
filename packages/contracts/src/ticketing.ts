@@ -505,7 +505,9 @@ export const ticketSaleRegisterQuerySchema = z
       .optional(),
     pnr: text(35).optional(),
     customerId: id.optional(),
-    status: saleRegisterStatus.optional(),
+    partyKind: z.enum(['agent', 'direct']).optional(),
+    status: z.union([saleRegisterStatus, z.literal('pending_accounting')]).optional(),
+    receiptNumber: text(80).optional(),
     ticket: z
       .string()
       .trim()
