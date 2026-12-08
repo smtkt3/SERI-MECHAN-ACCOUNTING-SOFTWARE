@@ -18,16 +18,22 @@ export function useMasterSave() {
   const [error, setError] = useState<unknown>();
   const [message, setMessage] = useState('');
 
-  async function save(path: string, body: object, method = 'POST') {
+  async function save<Result>(
+    path: string,
+    body: object,
+    method = 'POST',
+    onSaved?: (result: Result) => void,
+  ) {
     if (running.current) return false;
     running.current = true;
     setWorking(true);
     setError(undefined);
     setMessage('');
     try {
-      await erp(generation, path, scope, {}, { method, body });
+      const result = await erp<Result>(generation, path, scope, {}, { method, body });
       await refreshAfterChange(path);
       setMessage('Changes saved.');
+      onSaved?.(result);
       return true;
     } catch (cause) {
       setError(cause);

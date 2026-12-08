@@ -9,6 +9,7 @@ import {
   AccountReportingSubcategorySchema,
   CreateAccountRequestSchema,
   CreateFinancialYearRequestSchema,
+  MasterAssetAccountTypeSchema,
   UpdateAccountRequestSchema,
   type TicketLookups,
   type AccountDto,
@@ -34,13 +35,32 @@ const subgroups: Record<AccountClassification, AccountReportingSubcategory[]> = 
   expense: ['direct_cost', 'operating_expense', 'finance_cost', 'other_expense', 'tax_expense'],
 };
 
+const assetTypes = {
+  cash_in_hand: 'Cash',
+  petty_cash: 'Petty cash',
+  bank_account: 'Bank',
+  fixed_asset: 'Fixed asset',
+} satisfies Record<(typeof MasterAssetAccountTypeSchema.options)[number], string>;
+
+function isReceivingCandidate(account: AccountDto, baseCurrency: string) {
+  return (
+    account.status === 'active' &&
+    account.isPostingAccount &&
+    !account.isControlAccount &&
+    account.classification === 'asset' &&
+    account.normalBalance === 'debit' &&
+    ['cash_in_hand', 'petty_cash', 'bank_account'].includes(account.accountSubtype ?? '') &&
+    (!account.currencyCode || account.currencyCode === baseCurrency)
+  );
+}
+
 export function MasterAccounts() {
   const { caps, company, timezone } = useCompany();
   const canMap = caps.permissions.includes('accounting.posting_config.manage');
   const mapping = useCompanyQuery<TicketLookups>(
     'travel/ticketing/lookups',
     {},
-    canMap && caps.permissions.includes('travel.master.read'),
+    caps.permissions.includes('travel.master.read'),
   );
   const [mappingAccount, setMappingAccount] = useState<AccountDto>();
   const mapped = mapping.data?.accounts.find((a) => a.id === mappingAccount?.id);
@@ -66,10 +86,13 @@ export function MasterAccounts() {
     ),
   });
   const selected = form === 'new' ? undefined : form;
+  const selectedType = selected?.accountSubtype ?? '';
+  const selectedMapping = mapping.data?.accounts.find((a) => a.id === selected?.id);
 
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = new FormData(event.currentTarget);
+    const accountSubtype = input.get('subtype') || null;
     const common = {
       name: input.get('name'),
       description: input.get('description'),
@@ -80,22 +103,29 @@ export function MasterAccounts() {
           ...common,
           version: selected.version,
           reason: input.get('reason'),
+          ...(group === 'asset' &&
+            accountSubtype !== selected.accountSubtype && { accountSubtype }),
         })
       : CreateAccountRequestSchema.safeParse({
           ...common,
           code: input.get('code'),
           classification: group,
           normalBalance: input.get('balance'),
-          accountSubtype: input.get('subtype') === '' ? null : input.get('subtype'),
+          accountSubtype,
           isPostingAccount: input.get('posting') === 'on',
         });
     setIssue(parsed.success ? '' : (parsed.error.issues[0]?.message ?? 'Check account details.'));
     if (
       parsed.success &&
-      (await mutation.save(
+      (await mutation.save<AccountDto>(
         selected ? accounts + '/' + selected.id : accounts,
         parsed.data,
         selected ? 'PATCH' : 'POST',
+        (saved) => {
+          if (canMap && isReceivingCandidate(saved, company.baseCurrency) && !selectedMapping) {
+            setMappingAccount(saved);
+          }
+        },
       ))
     )
       setForm(undefined);
@@ -161,6 +191,9 @@ export function MasterAccounts() {
       )}
       {mappingAccount && (
         <Panel title={'Receiving account · ' + mappingAccount.code + ' · ' + mappingAccount.name}>
+          <p className="ticket-inset muted">
+            Save this setup to make the account available in New Receipt from the effective date.
+          </p>
           <form
             key={mappingAccount.id + String(mapped?.mappingFrom)}
             onSubmit={(e) => {
@@ -280,21 +313,47 @@ export function MasterAccounts() {
                         <option value="credit">Credit</option>
                       </select>
                     </label>
-                    {group === 'asset' && (
-                      <label>
-                        Asset account type
-                        <select name="subtype">
-                          <option value="">General</option>
-                          <option value="cash_in_hand">Cash</option>
-                          <option value="bank_account">Bank</option>
-                          <option value="fixed_asset">Fixed asset</option>
-                        </select>
-                      </label>
-                    )}
                     <label className="master-check">
                       <input type="checkbox" name="posting" defaultChecked /> Posting account
                     </label>
                   </>
+                )}
+                {group === 'asset' && (
+                  <label>
+                    Asset account type
+                    <select
+                      name="subtype"
+                      aria-label="Asset account type"
+                      defaultValue={selectedType}
+                    >
+                      {selectedType &&
+                        !MasterAssetAccountTypeSchema.safeParse(selectedType).success && (
+                          <option value={selectedType}>{label(selectedType)}</option>
+                        )}
+                      <option value="" disabled={Boolean(selectedMapping)}>
+                        General
+                      </option>
+                      {MasterAssetAccountTypeSchema.options.map((type) => (
+                        <option
+                          key={type}
+                          value={type}
+                          disabled={
+                            Boolean(selectedMapping) &&
+                            type !== selectedType &&
+                            !(selectedMapping?.method === 'cash' &&
+                              (type === 'cash_in_hand' || type === 'petty_cash'))
+                          }
+                        >
+                          {assetTypes[type]}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedMapping && (
+                      <small>
+                        This account is configured to receive {selectedMapping.method} payments.
+                      </small>
+                    )}
+                  </label>
                 )}
                 <label>
                   Description
@@ -416,22 +475,17 @@ export function MasterAccounts() {
                       </Button>
                     )}
                   {canMap &&
-                    row.status === 'active' &&
-                    row.isPostingAccount &&
-                    !row.isControlAccount &&
-                    row.classification === 'asset' &&
-                    row.normalBalance === 'debit' &&
-                    ['cash_in_hand', 'petty_cash', 'bank_account'].includes(
-                      row.accountSubtype ?? '',
-                    ) &&
-                    (!row.currencyCode || row.currencyCode === company.baseCurrency) && (
+                    isReceivingCandidate(row, company.baseCurrency) && (
                       <Button
                         variant="outline"
                         onClick={() => {
                           setMappingAccount(row);
                         }}
                       >
-                        Configure receiving {row.code}
+                        {mapping.data?.accounts.some((a) => a.id === row.id)
+                          ? 'Configure receiving '
+                          : 'Set up receipt account '}
+                        {row.code}
                       </Button>
                     )}
                   {update && (

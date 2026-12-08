@@ -1236,6 +1236,68 @@ test('password-only staff can add and edit all requested Master Entry records', 
   }
 });
 
+test('Master Entry can correct a bank account and make it selectable on New Receipt', async ({
+  browser,
+}) => {
+  const maker = await actor(browser, 'preparer', true);
+  const { page, base, context, api } = maker;
+  const accountName = 'Synthetic receipt bank correction';
+  try {
+    const registerLoaded = page.waitForResponse((response) =>
+      response.url().includes('/api/erp/accounting/accounts') &&
+      response.request().method() === 'GET' &&
+      response.ok(),
+    );
+    await page.goto(base + '/master-entry/account');
+    await registerLoaded;
+    await page.getByRole('button', { name: 'New account', exact: true }).click();
+    await page.getByLabel('Account code', { exact: true }).fill('119992');
+    await page.getByLabel('Account name', { exact: true }).fill(accountName);
+    const save = page.getByRole('button', { name: 'Save account', exact: true });
+    await save.click();
+    await expect(save).toBeHidden();
+    await page.getByLabel('Search by account code or name').fill('119992');
+    await page.getByRole('button', { name: 'Edit 119992', exact: true }).click();
+    const assetType = page.getByLabel('Asset account type', { exact: true });
+    await expect(assetType).toHaveValue('');
+    await assetType.selectOption('bank_account');
+    await page.getByLabel('Reason for change').fill('Correct the account type to Bank');
+    await save.click();
+    await expect(save).toBeHidden();
+    const setup = page.getByRole('button', { name: 'Save receiving account', exact: true });
+    await expect(setup).toBeVisible();
+    expect((await value<TicketLookups>(await api(trade + '/lookups'))).accounts).not.toContainEqual(
+      expect.objectContaining({ code: '119992' }),
+    );
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Set up receipt account 119992', exact: true }).click();
+    await page.getByLabel('Effective from').fill(jan('01'));
+    await setup.click();
+    await expect(setup).toBeHidden();
+
+    await page.getByRole('button', { name: 'Edit 119992', exact: true }).click();
+    await expect(assetType).toHaveValue('bank_account');
+
+    const { cash } = await lookups(maker);
+    await page.goto(base + '/ticketing');
+    await page.getByRole('link', { name: 'New Receipt', exact: true }).click();
+    const shortcut = page.getByRole('button', { name: 'Choose receiving accounts', exact: true });
+    const picker = page.getByLabel('Receiving account', { exact: true });
+    await expect(picker.locator('optgroup[label="Cash"] option').first()).toBeAttached();
+    await expect(picker.locator('option[value="' + cash.id + '"]')).toBeAttached();
+    await page.locator('#sale-payment-plan > summary').click();
+    await expect(picker).toBeHidden();
+    await shortcut.click();
+    await expect(picker).toBeFocused();
+    await picker.selectOption({ label: '119992 · ' + accountName });
+    await expect(page.getByLabel('Payment method 1')).toHaveValue('bank');
+    await expect(shortcut).toHaveText(accountName);
+    await expect(page.getByText('Bank reference (required)', { exact: true })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
 async function opening(maker: Actor, checker: Actor, bankId: string) {
   const accounts = await value<{ items: { id: string; code: string }[] }>(
     await maker.api('accounting/accounts?search=3111'),
@@ -2115,14 +2177,19 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   let newBank = bank;
   if (!verifyBdt || dailyOperations) {
     const catalog = await maker.context.newPage();
+    const registerLoaded = catalog.waitForResponse((response) =>
+      response.url().includes('/api/erp/accounting/accounts') &&
+      response.request().method() === 'GET' &&
+      response.ok(),
+    );
     await catalog.goto(maker.base + '/master-entry/account');
+    await registerLoaded;
     await catalog.getByRole('button', { name: 'New account' }).click();
     await catalog.getByLabel('Account code', { exact: true }).fill('119991');
     await catalog.getByLabel('Account name', { exact: true }).fill('Synthetic collection bank');
     await catalog.getByLabel('Asset account type').selectOption('bank_account');
     await catalog.getByRole('button', { name: 'Save account', exact: true }).click();
-    await catalog.getByLabel('Search by account code or name').fill('119991');
-    await catalog.getByRole('button', { name: 'Configure receiving 119991' }).click();
+    await expect(catalog.getByRole('button', { name: 'Save receiving account' })).toBeVisible();
     await catalog.getByLabel('Effective from').fill(jan('01'));
     await catalog.screenshot({
       path: testInfo.outputPath('master-receiving-account.png'),

@@ -309,6 +309,19 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
           });
         }
 
+        if (
+          ctx.mfaLevel === 'aal1' &&
+          input.accountSubtype !== undefined &&
+          existing.classification !== 'asset'
+        ) {
+          throw new DomainRuleViolationError({
+            statusCode: 422,
+            slug: 'asset-account-type-required',
+            code: 'ASSET_ACCOUNT_TYPE_REQUIRED',
+            message: 'Asset account type can only be edited for an asset account.',
+          });
+        }
+
         if (input.reportingSubcategory) {
           const check = validateSubcategoryForClassification(
             existing.classification,
@@ -421,6 +434,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
           action: 'account.updated',
           previousValues: {
             name: existing.name,
+            accountSubtype: existing.accountSubtype,
             parentAccountId: existing.parentAccountId,
             isPostingAccount: existing.isPostingAccount,
             isControlAccount: existing.isControlAccount,
@@ -429,6 +443,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
           },
           newValues: {
             name: updated.name,
+            accountSubtype: updated.accountSubtype,
             parentAccountId: updated.parentAccountId,
             hierarchyDepth: updated.hierarchyDepth,
             isPostingAccount: updated.isPostingAccount,

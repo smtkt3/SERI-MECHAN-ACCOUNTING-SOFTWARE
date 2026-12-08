@@ -575,6 +575,13 @@ export const CreateAccountRequestSchema = z
   });
 export type CreateAccountRequest = z.infer<typeof CreateAccountRequestSchema>;
 
+export const MasterAssetAccountTypeSchema = z.enum([
+  'cash_in_hand',
+  'petty_cash',
+  'bank_account',
+  'fixed_asset',
+]);
+
 export const UpdateAccountRequestSchema = z
   .object({
     name: z.string().trim().min(2).max(200).optional(),

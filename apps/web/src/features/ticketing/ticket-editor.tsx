@@ -1196,7 +1196,20 @@ export function TicketEditor({
               totalBdt={totalBdt}
               routePrices={selectedRoute?.details}
               collectionAccount={collectionAccount}
-              openCollection={canPlanCollection ? openPaymentPlan : undefined}
+              openCollection={
+                canPlanCollection
+                  ? () => {
+                      openPaymentPlan();
+                      requestAnimationFrame(() => {
+                        paymentPlan.current
+                          ?.querySelector<HTMLSelectElement>(
+                            'select[aria-label="Receiving account"], select[aria-label="Receiving account 1"]',
+                          )
+                          ?.focus();
+                      });
+                    }
+                  : undefined
+              }
               currency={currency}
               sell={sell}
               cost={cost}

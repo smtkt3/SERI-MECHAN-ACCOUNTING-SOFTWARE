@@ -626,6 +626,16 @@ export function TenderRows({
         (!account.effectiveTo || account.effectiveTo >= date),
     );
   }
+  const accountOptions = (accounts: typeof choices) =>
+    accounts.map((item) => (
+      <option key={item.id} value={item.id}>
+        {item.code} &middot; {item.name}
+      </option>
+    ));
+  const chooseFirstAccount = splitCashAndBank && rows.length === 0;
+  const initialCash = chooseFirstAccount ? eligibleAccounts('cash', valueDate) : [];
+  const initialBank = chooseFirstAccount ? eligibleAccounts('bank', valueDate) : [];
+  const initialDateIssue = chooseFirstAccount && dateProblem(valueDate);
   const unusedCashRow = rows.findIndex(
     (row) => row.method === 'cash' && !row.amount && !row.reference,
   );
@@ -671,6 +681,45 @@ export function TenderRows({
     <div ref={container}>
       <Panel title={compact ? 'Collection' : 'Receiving account and amount'}>
         {lookup.error && <Failure error={lookup.error} />}
+        {chooseFirstAccount && (
+          <div className="voucher-fields">
+            <label>
+              Receiving account
+              <ReadableChoice>
+                <select
+                  aria-label="Receiving account"
+                  value=""
+                  disabled={Boolean(initialDateIssue)}
+                  onChange={(event) => {
+                    const account = choices.find((item) => item.id === event.target.value);
+                    if (!account) return;
+                    onRows([{ ...blank(account.method), accountId: account.id }]);
+                    requestAnimationFrame(() =>
+                      container.current
+                        ?.querySelector<HTMLElement>('[aria-label="Receiving account 1"]')
+                        ?.focus(),
+                    );
+                  }}
+                >
+                  <option value="">Select receiving account</option>
+                  {initialCash.length > 0 && (
+                    <optgroup label="Cash">{accountOptions(initialCash)}</optgroup>
+                  )}
+                  {initialBank.length > 0 && (
+                    <optgroup label="Bank">{accountOptions(initialBank)}</optgroup>
+                  )}
+                </select>
+              </ReadableChoice>
+              {initialDateIssue ? (
+                <small>{initialDateIssue} Use Add payment to enter the date.</small>
+              ) : (
+                lookup.isSuccess && initialCash.length + initialBank.length === 0 && (
+                  <small>No receiving accounts are configured for this transaction date.</small>
+                )
+              )}
+            </label>
+          </div>
+        )}
         {compact && !single && (
           <div className="voucher-fields compact-voucher-payment-summary">
             {compact.summary}
@@ -753,12 +802,6 @@ export function TenderRows({
           }
           const missingReference = isBank && Boolean(row.amount) && !row.reference?.trim();
           const messageId = messagePrefix + '-' + number;
-          const accountOptions = (accounts: typeof choices) =>
-            accounts.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.code} &middot; {item.name}
-              </option>
-            ));
           const paymentDetails = (
             <>
               <Field
