@@ -210,7 +210,7 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
   }
 });
 
-test('saving a walk-in sale creates one direct customer with the receipt', async ({ browser }) => {
+test('saving a walk-in sale creates one direct customer with the receipt', async ({ browser }, info) => {
   const maker = await actor(browser, 'preparer', true);
   const { page, base, context, api } = maker;
   try {
@@ -257,6 +257,28 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await expect(page.getByRole('heading', { name: /^TR-\d{4}-\d{6,}$/ })).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Supplier settlement' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Print Receipt', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Intended Collection' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Document and Posting Details' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Issued Tickets' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Customer statement' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add settlement details' })).toBeVisible();
+    const workflow = page.getByRole('heading', { name: 'Workflow Actions' });
+    const history = page.getByRole('heading', { name: 'Action History' });
+    await page.getByRole('button', { name: 'Collapse navigation' }).click();
+    await page.setViewportSize({ width: 1286, height: 760 });
+    const workflowDesktop = await workflow.boundingBox();
+    const historyDesktop = await history.boundingBox();
+    expect(workflowDesktop?.y).toBe(historyDesktop?.y);
+    expect(historyDesktop?.x).toBeGreaterThan(workflowDesktop?.x ?? 0);
+    await page.screenshot({ path: info.outputPath('saved-receipt-desktop.png'), fullPage: true });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const workflowMobile = await workflow.boundingBox();
+    const historyMobile = await history.boundingBox();
+    expect(historyMobile?.y).toBeGreaterThan(workflowMobile?.y ?? 0);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.screenshot({ path: info.outputPath('saved-receipt-mobile.png'), fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 960 });
     const id = new URL(page.url()).pathname.split('/').at(-1);
     if (!id) throw new Error('Missing walk-in receipt ID');
 
