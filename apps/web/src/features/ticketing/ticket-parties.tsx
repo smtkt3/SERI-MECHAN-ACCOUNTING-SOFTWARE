@@ -95,10 +95,6 @@ export function TicketParties({
     }
   }
   async function edit(party?: TicketParty) {
-    if (party && master && !routine && caps.mfaLevel !== 'aal2') {
-      setMfa(true);
-      return;
-    }
     openRequest.current?.abort();
     const request = new AbortController();
     openRequest.current = request;
@@ -126,7 +122,7 @@ export function TicketParties({
   }
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!routine && caps.mfaLevel !== 'aal2') {
+    if (!master && caps.mfaLevel !== 'aal2') {
       setMfa(true);
       return;
     }
@@ -162,7 +158,7 @@ export function TicketParties({
     if (saved && openRequest.current === editingRequest) close();
   }
   async function deactivate(party: TicketParty) {
-    if (caps.mfaLevel !== 'aal2') {
+    if (!master && caps.mfaLevel !== 'aal2') {
       setMfa(true);
       return;
     }
@@ -325,7 +321,7 @@ export function TicketParties({
                   }
                 >
                   <Save size={15} />
-                  {routine || caps.mfaLevel === 'aal2' ? 'Save changes' : 'Verify to save'}
+                  {master || caps.mfaLevel === 'aal2' ? 'Save changes' : 'Verify to save'}
                 </Button>
                 <Button
                   type="button"
@@ -431,18 +427,13 @@ export function TicketParties({
           </div>
         </Panel>
       )}
-      {mfa && (
+      {!master && mfa && (
         <Authenticator
           generation={generation}
           onClose={() => {
             setMfa(false);
           }}
           onVerified={async () => {
-            if (open && selected && master && openRequest.current) {
-              setProfileLoading(true);
-              setProfileError(undefined);
-              await loadProfile(selected, openRequest.current);
-            }
             await query.invalidateQueries({
               queryKey: permissionKey(generation, profile.id, scope),
             });

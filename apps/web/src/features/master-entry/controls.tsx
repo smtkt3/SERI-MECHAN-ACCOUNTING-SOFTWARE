@@ -1,35 +1,25 @@
 'use client';
-import { permissionKey } from '@/entities/company-queries';
-
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 
 import { useRef, useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
 import type { AccountDto, OffsetPaginatedResult } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { Authenticator } from '@/features/auth/authenticator';
 import { erp } from '@/shared/api';
 import { Failure, Notice } from '@/shared/ui';
 
 export const label = (value: string) => value.replaceAll('_', ' ');
 
 export function useMasterSave() {
-  const { caps, generation, scope, profile, refreshAfterChange } = useCompany();
-  const query = useQueryClient();
+  const { generation, scope, refreshAfterChange } = useCompany();
   const running = useRef(false);
   const [working, setWorking] = useState(false);
-  const [mfa, setMfa] = useState(false);
   const [error, setError] = useState<unknown>();
   const [message, setMessage] = useState('');
 
   async function save(path: string, body: object, method = 'POST') {
     if (running.current) return false;
-    if (caps.mfaLevel !== 'aal2') {
-      setMfa(true);
-      return false;
-    }
     running.current = true;
     setWorking(true);
     setError(undefined);
@@ -55,20 +45,6 @@ export function useMasterSave() {
       <>
         {Boolean(error) && <Failure error={error} />}
         {message && <Notice title={message} />}
-        {mfa && (
-          <Authenticator
-            generation={generation}
-            onClose={() => {
-              setMfa(false);
-            }}
-            onVerified={async () => {
-              await query.invalidateQueries({
-                queryKey: permissionKey(generation, profile.id, scope),
-              });
-              setMfa(false);
-            }}
-          />
-        )}
       </>
     ),
   };

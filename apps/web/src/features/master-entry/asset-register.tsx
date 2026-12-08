@@ -2,8 +2,6 @@
 import { DecimalInput } from '@/shared/decimal-input';
 import { accountingDay } from '@/shared/format';
 import { DateInput } from '@/shared/date-input';
-import { permissionKey } from '@/entities/company-queries';
-
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 
 import { useState, type SubmitEvent } from 'react';
@@ -14,16 +12,12 @@ import { ApiError } from '@/shared/api';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { AccountPicker, PrintRegister, RegisterTable } from './controls';
 import { TicketFeedback, useTicketCommand } from '@/features/ticketing/ticketing-data';
-import { Authenticator } from '@/features/auth/authenticator';
-import { useQueryClient } from '@tanstack/react-query';
 
 const path = 'assets/register';
 
 export function MasterAssetRegister() {
-  const { company, caps, generation, profile, scope } = useCompany();
-  const query = useQueryClient();
+  const { company, caps } = useCompany();
   const command = useTicketCommand('asset-register', path + '/operations/');
-  const [mfa, setMfa] = useState(false);
   const [form, setForm] = useState<AssetEntry | 'new'>();
   const [accounts, setAccounts] = useState({ debit: '', credit: '' });
   const [filters, setFilters] = useState({ from: '', to: '', status: '', search: '' });
@@ -72,10 +66,6 @@ export function MasterAssetRegister() {
     });
     setIssue(parsed.success ? '' : (parsed.error.issues[0]?.message ?? 'Check the asset details.'));
     if (!parsed.success) return;
-    if (caps.mfaLevel !== 'aal2') {
-      setMfa(true);
-      return;
-    }
     if (await command.run('asset-save', path, parsed.data)) setForm(undefined);
   }
 
@@ -305,20 +295,6 @@ export function MasterAssetRegister() {
           </div>
         )}
       </Panel>
-      {mfa && (
-        <Authenticator
-          generation={generation}
-          onClose={() => {
-            setMfa(false);
-          }}
-          onVerified={async () => {
-            await query.invalidateQueries({
-              queryKey: permissionKey(generation, profile.id, scope),
-            });
-            setMfa(false);
-          }}
-        />
-      )}
     </div>
   );
 }

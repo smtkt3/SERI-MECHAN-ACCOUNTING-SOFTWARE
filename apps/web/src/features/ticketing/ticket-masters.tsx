@@ -1,11 +1,8 @@
 'use client';
 import { DecimalInput } from '@/shared/decimal-input';
-import { permissionKey } from '@/entities/company-queries';
-
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 
 import { useState, type SubmitEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { Plus, Save } from 'lucide-react';
 import {
   masterDetailsSchema,
@@ -16,7 +13,6 @@ import {
 } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { Authenticator } from '@/features/auth/authenticator';
 import {
   AccountPicker,
   label,
@@ -54,8 +50,7 @@ const fields: Record<TicketMasterKind, MasterField[]> = {
 };
 
 export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
-  const { caps, company, generation, profile, scope } = useCompany();
-  const query = useQueryClient();
+  const { caps, company } = useCompany();
   const [search, setSearch] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [editor, setEditor] = useState<TicketMasterEntry | 'new'>();
@@ -64,7 +59,6 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
   const [carrierSearch, setCarrierSearch] = useState('');
   const [issue, setIssue] = useState('');
   const [notice, setNotice] = useState('');
-  const [mfa, setMfa] = useState(false);
   const command = useTicketCommand('master-' + kind, path + '/operations/');
   const after = history.at(-1);
   const nameQuery = useDebouncedValue(search.trim());
@@ -158,10 +152,6 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
     });
     if (!parsed.success) {
       setIssue(parsed.error.issues[0]?.message ?? 'Check the entered fields.');
-      return;
-    }
-    if (!routine && caps.mfaLevel !== 'aal2') {
-      setMfa(true);
       return;
     }
     if (
@@ -329,12 +319,11 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                 </label>
               </div>
               <div className="ticket-action-row">
-                {routine && <Button type="button" variant="outline" onClick={() => setMfa(true)}>Verify for all fields</Button>}
                 <Button
                   type="submit"
                   disabled={command.working || Boolean(command.pending && !command.pending.absent)}
                 >
-                  <Save size={16} /> {routine || caps.mfaLevel === 'aal2' ? 'Save ' + kind : 'Verify to save'}
+                  <Save size={16} /> {'Save ' + kind}
                 </Button>
                 <Button
                   type="button"
@@ -432,20 +421,6 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
           </div>
         )}
       </Panel>
-      {mfa && (
-        <Authenticator
-          generation={generation}
-          onClose={() => {
-            setMfa(false);
-          }}
-          onVerified={async () => {
-            await query.invalidateQueries({
-              queryKey: permissionKey(generation, profile.id, scope),
-            });
-            setMfa(false);
-          }}
-        />
-      )}
     </div>
   );
 }
