@@ -39,6 +39,7 @@ import {
   type CollectionSource,
   ticketDraftSchema,
   ticketSaleDraftSchema,
+  walkInSaleDraftSchema,
   type FinancialYearDto,
   type TicketLookups,
   type TicketMasterEntry,
@@ -136,14 +137,30 @@ const saleReceiptDetailsSchema = ticketSaleDraftSchema.omit({
   supplierId: true,
   settlementReference: true,
 });
+const walkInReceiptDetailsSchema = walkInSaleDraftSchema.omit({
+  supplierId: true,
+  settlementReference: true,
+});
 const savedSourceOption = 'saved-source';
 
-function parseSaleReceiptDetails({
-  supplierId: _supplierId,
-  settlementReference: _reference,
-  ...details
-}: TicketSaleDraft) {
-  return saleReceiptDetailsSchema.safeParse(details);
+function parseSaleDetails(
+  { supplierId, settlementReference, customerId, ...sale }: TicketSaleDraft,
+  receiptOnly: boolean,
+  createWalkInCustomer: boolean,
+) {
+  const details = {
+    ...sale,
+    ...(createWalkInCustomer ? {} : { customerId }),
+    ...(!receiptOnly && {
+      supplierId: supplierId === '' ? undefined : supplierId,
+      settlementReference,
+    }),
+  };
+  if (createWalkInCustomer)
+    return receiptOnly
+      ? walkInReceiptDetailsSchema.safeParse(details)
+      : walkInSaleDraftSchema.safeParse(details);
+  return receiptOnly ? saleReceiptDetailsSchema.safeParse(details) : ticketDraftSchema.safeParse(details);
 }
 
 function changeRow<T>(values: T[], index: number, changes: Partial<T>) {
@@ -168,7 +185,7 @@ export function TicketEditor({
   iurFileId,
 }: EditorProps) {
   const router = useRouter();
-  const { company, timezone, dirty, caps, generation, profile } = useCompany();
+  const { company, timezone, dirty, caps, generation, profile, refreshAfterChange } = useCompany();
   useEffect(
     () => () => {
       dirty(false);
@@ -340,6 +357,8 @@ export function TicketEditor({
   const availableCredit = customer?.availableCredit;
   const [walkInMode, setWalkIn] = useState<boolean>();
   const walkIn = walkInMode ?? customer?.kind === 'direct';
+  const canCreateWalkIn = !documentId && !sabreObservationId && !iurFileId &&
+    caps.permissions.includes('travel.master.manage');
   const customers =
     lookups.data?.customers.filter((p) => p.active && p.kind === (walkIn ? 'direct' : 'agent')) ??
     [];
@@ -473,14 +492,14 @@ export function TicketEditor({
       setValidation(['Select a supplier.']);
       return undefined;
     }
-    const parsed =
-      draft.kind === 'sale' && receiptOnly
-        ? parseSaleReceiptDetails(draft)
-        : ticketDraftSchema.safeParse(
-            draft.kind === 'sale'
-              ? { ...draft, supplierId: draft.supplierId === '' ? undefined : draft.supplierId }
-              : draft,
-          );
+    const createWalkInCustomer = walkIn && !draft.customerId && canCreateWalkIn;
+    if (draft.kind === 'sale' && !draft.customerId && !createWalkInCustomer) {
+      setValidation([walkIn ? 'Select a direct customer.' : 'Select an agent.']);
+      return undefined;
+    }
+    const parsed = draft.kind === 'sale'
+      ? parseSaleDetails(draft, receiptOnly, createWalkInCustomer)
+      : ticketDraftSchema.safeParse(draft);
     if (!parsed.success) {
       setValidation(
         parsed.error.issues.map((issue) => {
@@ -567,6 +586,7 @@ export function TicketEditor({
   const saveDraft = async (draft: TicketDraft) => {
     const checked = validate(draft);
     if (!checked) return;
+    const createWalkInCustomer = checked.kind === 'sale' && !('customerId' in checked);
     const result = await command.run(
       documentId ? 'revise' : 'create',
       iurFileId
@@ -576,6 +596,7 @@ export function TicketEditor({
           : ticketPath + '/documents' + (documentId ? '/' + documentId : ''),
       {
         draft: checked,
+        ...(createWalkInCustomer && { createWalkInCustomer: true }),
         ...(kind === 'sale' && plan.payments.length && { collectionPlan: plan }),
         ...(kind === 'receipt' &&
           planRevision &&
@@ -587,7 +608,10 @@ export function TicketEditor({
       },
       documentId ? 'PATCH' : 'POST',
     );
-    if (result) go(result.id);
+    if (result) {
+      if (createWalkInCustomer) await refreshAfterChange(ticketPath + '/parties');
+      go(result.id);
+    }
   };
   function submitReceipt(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -915,7 +939,9 @@ export function TicketEditor({
                               >
                                 {options(
                                   selectedCustomers,
-                                  walkIn ? 'Select direct customer' : 'Select agent',
+                                  walkIn
+                                    ? (canCreateWalkIn ? 'Create customer on save' : 'Select direct customer')
+                                    : 'Select agent',
                                 )}
                               </select>
                             </ReadableChoice>

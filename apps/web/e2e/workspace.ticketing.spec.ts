@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exerciseRefundPolicy } from './refund-policy-review';
 import { test, expect, type Browser, type APIResponse, type Page } from '@playwright/test';
-import { ticketSaleDraftSchema, type RefundRuleDraft } from '@erp/contracts';
+import { ticketSaleDraftSchema, walkInSaleCreateSchema, type RefundRuleDraft } from '@erp/contracts';
 import type {
   BspDetail,
   BspOverview,
@@ -204,6 +204,87 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
     await page.keyboard.press('Escape');
     await expect(nav).toBeHidden();
     await page.screenshot({ path: info.outputPath('new-receipt-mobile.png'), fullPage: true });
+  } finally {
+    await context.close();
+  }
+});
+
+test('saving a walk-in sale creates one direct customer with the receipt', async ({ browser }) => {
+  const maker = await actor(browser, 'preparer', true);
+  const { page, base, context, api } = maker;
+  try {
+    const { supplier, bank } = await lookups(maker);
+    const source = await createSaleSource(maker, 'WALKIN-TEST', 'Walk-in test source');
+    await value(await api(trade + '/masters', 'POST', {
+      operationId: randomUUID(), kind: 'carrier', code: 'WX', name: '232',
+    }));
+    const passenger = 'Synthetic Walk-in Traveller';
+    const findCustomers = (name: string) =>
+      api(trade + '/lookups?' + new URLSearchParams({ search: name }))
+        .then((response) => value<TicketLookups>(response));
+
+    await page.goto(base + '/ticketing/new-sale');
+    await page.getByLabel('Issuing branch').selectOption({ index: 1 });
+    await page.getByLabel('Source', { exact: true }).selectOption(source);
+    await page.getByRole('checkbox', { name: 'Walk-in customer' }).check();
+    await expect(page.getByLabel('Billed customer')).toHaveValue('');
+    await expect(page.getByLabel('Billed customer')).toContainText('Create customer on save');
+    await page.getByLabel('Sector', { exact: true }).fill('KUL-DAC');
+    await page.getByLabel('Default carrier').selectOption('WX');
+    await page.getByLabel('PNR', { exact: true }).fill('WALK01');
+    await page.getByLabel('Ticket number 1').fill('232000012345');
+    await page.getByLabel('Passenger 1').fill(passenger);
+    await page.getByLabel('Supplier cost 1').fill('1200');
+    await page.getByLabel('Selling amount 1').fill('1300');
+
+    await page.getByRole('button', { name: 'Choose receiving accounts' }).click();
+    await page.getByLabel('Receiving account', { exact: true }).selectOption(bank.id);
+    await page.getByLabel('Payment reference 1').fill('WALKIN-BANK-01');
+    await page.getByLabel('Payment amount 1').fill('1300');
+    await page.getByRole('button', { name: 'Check details', exact: true }).click();
+    await expect(page.getByText('Receipt details checked', { exact: true })).toBeVisible();
+    expect((await findCustomers(passenger)).customers).toHaveLength(0);
+
+    const saveResponse = page.waitForResponse(
+      (response) => response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/erp/' + trade + '/documents',
+    );
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await confirmSaleSettlement(page, 'WALKIN-SUPPLIER-01', supplier.id);
+    const response = await saveResponse;
+    if (!response.ok()) throw new Error('Walk-in receipt save failed: ' + await response.text());
+    const input = walkInSaleCreateSchema.parse(response.request().postDataJSON());
+    await page.waitForURL(/\/ticketing\/[a-f0-9-]{36}$/);
+    await expect(page.getByRole('button', { name: 'Print Receipt', exact: true })).toBeVisible();
+    const id = new URL(page.url()).pathname.split('/').at(-1);
+    if (!id) throw new Error('Missing walk-in receipt ID');
+
+    const saved = await value<TicketDetail>(await api(trade + '/documents/' + id));
+    const matches = (await findCustomers(passenger)).customers;
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toMatchObject({ id: saved.document.customerId, kind: 'direct', name: passenger });
+    expect(saved.document).toMatchObject({ customer: passenger, status: 'draft', journalId: null });
+    expect(saved.collectionPlan?.payments).toMatchObject([{ accountId: bank.id, amount: '1300.0000' }]);
+
+    const replays = await Promise.all([
+      api(trade + '/documents', 'POST', input),
+      api(trade + '/documents', 'POST', input),
+    ]);
+    for (const response of replays) expect(await value<Outcome>(response)).toMatchObject({ id });
+    expect((await findCustomers(passenger)).customers).toHaveLength(1);
+
+    const failedName = 'Synthetic Walk-in Rollback';
+    const failed = await api(trade + '/documents', 'POST', {
+      ...input,
+      operationId: randomUUID(),
+      draft: {
+        ...input.draft,
+        supplierId: randomUUID(),
+        lines: input.draft.lines.map((line) => ({ ...line, passenger: failedName })),
+      },
+    });
+    expect(failed.status()).toBe(422);
+    expect((await findCustomers(failedName)).customers).toHaveLength(0);
   } finally {
     await context.close();
   }
