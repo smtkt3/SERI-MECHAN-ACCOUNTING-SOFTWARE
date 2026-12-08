@@ -18,7 +18,7 @@ import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { Authenticator } from '@/features/auth/authenticator';
 import { exact } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
-import { TicketFeedback, ticketPath, routineEntryPath, useRoutineDirectory, useTicketCommand } from './ticketing-data';
+import { TicketFeedback, ticketPath, routineEntryPath, useTicketCommand } from './ticketing-data';
 import { ApiError, erp } from '@/shared/api';
 import { PartyProfileFields, readProfile } from './party-profile-fields';
 import { PrintRegister } from '@/features/master-entry/controls';
@@ -72,7 +72,6 @@ export function TicketParties({
   );
   const command = useTicketCommand(kind ? 'party-' + kind : 'party');
   const manage = caps.permissions.includes('travel.master.manage');
-  const routine = useRoutineDirectory(master && manage && caps.mfaLevel === 'aal1');
   function close() {
     openRequest.current?.abort();
     setPrivateProfile({ version: 0, profile: {} });
@@ -82,7 +81,7 @@ export function TicketParties({
     try {
       const record = await erp<PartyProfileRecord>(
         generation,
-        (routine ? routineEntryPath : ticketPath) + '/parties/' + party.id + '/profile',
+        (master ? routineEntryPath : ticketPath) + '/parties/' + party.id + '/profile',
         scope,
         {},
         { signal: request.signal },
@@ -150,10 +149,10 @@ export function TicketParties({
       return;
     }
     const saved = await command.run(
-      routine ? 'routine-party' : selected ? 'party-edit' : 'party-create',
-      routine ? routineEntryPath + '/parties' : ticketPath + '/parties' + (selected ? '/' + selected.id : ''),
-      { ...parsed.data, ...(routine && selected && { id: selected.id }) },
-      !routine && selected ? 'PATCH' : 'POST',
+      master ? 'routine-party' : selected ? 'party-edit' : 'party-create',
+      master ? routineEntryPath + '/parties' : ticketPath + '/parties' + (selected ? '/' + selected.id : ''),
+      { ...parsed.data, ...(master && selected && { id: selected.id }) },
+      !master && selected ? 'PATCH' : 'POST',
     );
     if (saved && openRequest.current === editingRequest) close();
   }

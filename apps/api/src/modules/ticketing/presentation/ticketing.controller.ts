@@ -29,7 +29,7 @@ import {
 } from '@erp/contracts';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
-import { RequireMinScope, RequirePermission } from '../../../core/authorization/decorators';
+import { CheckMfaInUseCase, RequireMinScope, RequirePermission } from '../../../core/authorization/decorators';
 import {
   CurrentAuth,
   type AuthenticatedRequestContext,
@@ -142,7 +142,7 @@ export class TicketingController {
 
   @Post('masters/routine/parties')
   @RequirePermission('travel.master.read')
-  @ApiOperation({ summary: 'Save an authorised HQ rehearsal party and encrypted profile' })
+  @ApiOperation({ summary: 'Save an authorised Master Entry agent or customer and encrypted profile' })
   routineParty(@CurrentAuth() ctx: AuthenticatedRequestContext,
     @Body(new ZodValidationPipe(routinePartyFormSchema)) input: z.output<typeof routinePartyFormSchema>) {
     const { id, ...party } = input;
@@ -151,7 +151,7 @@ export class TicketingController {
 
   @Get('masters/routine/parties/:id/profile')
   @RequirePermission('travel.master.read')
-  @ApiOperation({ summary: 'Read a managed party profile during the HQ rehearsal' })
+  @ApiOperation({ summary: 'Read an authorised Master Entry agent or customer profile' })
   routineProfile(@CurrentAuth() ctx: AuthenticatedRequestContext,
     @Param(idPipe) { id }: z.output<typeof ticketIdSchema>) {
     return this.service.partyProfile(ctx, id, true);
@@ -177,6 +177,7 @@ export class TicketingController {
   }
 
   @Post('masters')
+  @CheckMfaInUseCase()
   @ApiOperation({ summary: 'Add a scoped master entry with an idempotent operation identifier' })
   @RequirePermission('travel.master.manage')
   createMaster(
@@ -188,6 +189,7 @@ export class TicketingController {
   }
 
   @Patch('masters')
+  @CheckMfaInUseCase()
   @RequirePermission('travel.master.manage')
   @ApiOperation({ summary: 'Save a versioned update to a company master record' })
   editMaster(
@@ -199,6 +201,7 @@ export class TicketingController {
   }
 
   @Get('masters/operations/:id')
+  @CheckMfaInUseCase()
   @ApiOperation({ summary: 'Reconcile a master entry save for its original actor' })
   @RequirePermission('travel.master.manage')
   masterOperation(
@@ -209,6 +212,7 @@ export class TicketingController {
   }
 
   @Post('receiving-accounts')
+  @CheckMfaInUseCase()
   @RequirePermission('accounting.posting_config.manage')
   @ApiOperation({
     summary: 'Configure a scoped cash or bank receiving account and its effective date',

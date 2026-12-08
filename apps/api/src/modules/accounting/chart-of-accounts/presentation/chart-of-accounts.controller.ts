@@ -26,6 +26,7 @@ import {
 } from '@erp/contracts';
 import { ZodValidationPipe } from '../../../../common/pipes/zod-validation.pipe';
 import {
+  CheckMfaInUseCase,
   RequireMfa,
   RequireMinScope,
   RequirePermission,
@@ -82,10 +83,9 @@ export class ChartOfAccountsController {
   @Patch(':id')
   @RequirePermission('accounting.account.update')
   @RequireMinScope('company')
-  @RequireMfa()
+  @CheckMfaInUseCase()
   @ApiOperation({
-    summary:
-      'Update account attributes or reparent within hierarchy (concurrency-safe cycle & depth protection; MFA AAL2)',
+    summary: 'Update account details. Changes outside Master Entry fields require AAL2.',
   })
   async update(
     @CurrentAuth() ctx: AuthenticatedRequestContext,

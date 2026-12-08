@@ -1156,31 +1156,32 @@ test('password-only staff can add and edit an agent during the directory rehears
 });
 
 test('password-only staff can add and edit all requested Master Entry records', async ({ browser }) => {
-  test.skip(process.env.ERP_TEST_DIRECTORY_REHEARSAL !== '1');
   const { page, context, api } = await actor(browser, 'preparer', true);
   page.setDefaultTimeout(12_000);
   const nav = page.locator('#workspace-navigation');
+  const bank = (await value<TicketLookups>(await api(trade + '/lookups'))).accounts.find((item) => item.method === 'bank');
+  if (!bank) throw new Error('Synthetic bank missing');
   try {
     await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
 
     const catalogs = [
-      { kind: 'sector', title: 'Sectors Info', code: 'RH-SEC', name: 'Rehearsal sector', locked: ['Reference tax rate (%)'] },
-      { kind: 'carrier', title: 'Carriers Info', code: 'RHC', name: 'Rehearsal carrier', locked: [] },
-      { kind: 'route', title: 'Route Info', code: 'RH-ROUTE', name: 'Rehearsal route', locked: ['Cost price', 'Sell price', 'Reference tax amount'] },
-      { kind: 'source', title: 'Sources Info', code: 'RH-SOURCE', name: 'Rehearsal source', locked: ['Account'] },
+      { kind: 'sector', title: 'Sectors Info', code: 'RH-SEC', name: 'Rehearsal sector', fields: ['Reference tax rate (%)'] },
+      { kind: 'carrier', title: 'Carriers Info', code: 'RHC', name: 'Rehearsal carrier', fields: [] },
+      { kind: 'route', title: 'Route Info', code: 'RH-ROUTE', name: 'Rehearsal route', fields: ['Cost price', 'Sell price', 'Reference tax amount'] },
+      { kind: 'source', title: 'Sources Info', code: 'RH-SOURCE', name: 'Rehearsal source', fields: ['Account'] },
     ];
-    for (const { kind, title, code, name, locked } of catalogs) {
+    for (const { kind, title, code, name, fields } of catalogs) {
       const subject = kind.charAt(0).toUpperCase() + kind.slice(1);
       await nav.getByRole('link', { name: title, exact: true }).click();
       await page.getByRole('button', { name: 'Add ' + kind, exact: true }).click();
       const save = page.getByRole('button', { name: 'Save ' + kind, exact: true });
       await expect(save).toBeEnabled();
-      for (const label of [...locked, 'Active']) {
+      for (const label of [...fields, 'Active']) {
         const input = label === 'Account'
           ? page.getByRole('combobox', { name: label, exact: true })
           : page.getByLabel(label, { exact: true });
         await expect(input).toBeVisible();
-        await expect(input).toBeDisabled();
+        await expect(input).toBeEnabled();
       }
       await page.getByLabel(subject + ' code', { exact: true }).fill(code);
       const nameField = page.getByLabel(subject + ' name', { exact: true });
@@ -1191,6 +1192,7 @@ test('password-only staff can add and edit all requested Master Entry records', 
         await page.getByRole('combobox', { name: 'Sector', exact: true }).selectOption({ label: 'RH-SEC · Updated Rehearsal sector' });
         await page.getByRole('combobox', { name: 'Carrier', exact: true }).selectOption({ label: 'RHC · Updated Rehearsal carrier' });
       }
+      if (kind === 'source') await page.getByRole('combobox', { name: 'Account', exact: true }).selectOption(bank.id);
       await save.click();
       await expect(page.getByText(subject + ' saved.', { exact: true })).toBeVisible();
       const edit = page.getByRole('button', { name: 'Edit ' + code, exact: true });
@@ -3429,10 +3431,14 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   const maker = await actor(browser, 'preparer');
   const controller = await actor(browser, 'checker');
   const reader = await actor(browser, 'reader');
-  await maker.stepUp();
-  await controller.stepUp();
   const page = maker.page;
-  const entry = '/master-entry/';
+  async function openEntry(actor: Actor, entry: string, apiPath: string) {
+    const loaded = actor.page.waitForResponse((response) =>
+      response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/api/erp/' + apiPath),
+    );
+    await actor.page.goto(actor.base + '/master-entry/' + entry);
+    await loaded;
+  }
   const actorSuffix = randomUUID().slice(0, 8).toUpperCase();
   const generated = (prefix: string) => prefix + '-' + actorSuffix;
   const createCatalog = async (
@@ -3440,7 +3446,7 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
     name: string,
     details?: () => Promise<void>,
   ) => {
-    await page.goto(maker.base + entry + kind);
+    await openEntry(maker, kind, trade + '/masters');
     await page.getByRole('button', { name: 'Add ' + kind }).click();
     const title = kind.charAt(0).toUpperCase() + kind.slice(1);
     const code = generated(title.toUpperCase());
@@ -3498,6 +3504,13 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   const choices = await value<TicketLookups>(await maker.api(trade + '/lookups'));
   const bank = choices.accounts.find((item) => item.method === 'bank');
   if (!bank) throw new Error('Synthetic bank missing');
+  const mapped = await controller.api(trade + '/receiving-accounts', 'POST', {
+    operationId: randomUUID(),
+    accountId: bank.id,
+    effectiveFrom: bank.effectiveFrom ?? jan('01'),
+    defaultCash: false,
+  });
+  expect(mapped.status(), await mapped.text()).toBe(201);
   const source = await createCatalog('source', 'Synthetic Booking Desk', async () => {
     await page.getByRole('combobox', { name: 'Account', exact: true }).selectOption(bank.id);
   });
@@ -3512,7 +3525,7 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
     ),
   ).toEqual([]);
 
-  await page.goto(maker.base + entry + 'agent');
+  await openEntry(maker, 'agent', trade + '/lookups');
   await page.getByRole('button', { name: 'Add agent' }).click();
   await page.getByLabel('Code', { exact: true }).fill(generated('AGENT'));
   await page.getByLabel('Name', { exact: true }).fill('Synthetic Master Agent');
@@ -3522,7 +3535,7 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByRole('row').filter({ hasText: generated('AGENT') })).toBeVisible();
 
-  await page.goto(maker.base + entry + 'customer');
+  await openEntry(maker, 'customer', trade + '/lookups');
   await page.getByRole('button', { name: 'New customer' }).click();
   await page.getByLabel('Code', { exact: true }).fill(generated('CUSTOMER'));
   await page.getByLabel('Name', { exact: true }).fill('Synthetic Profile Customer');
@@ -3550,7 +3563,9 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   await page.getByLabel('Note', { exact: true }).fill('Synthetic customer follow-up');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByRole('heading', { name: 'Edit Synthetic Profile Customer' })).toBeHidden();
-  expect(await value<PartyProfileRecord>(await maker.api(profilePath))).toMatchObject({
+  expect((await maker.api(profilePath)).status()).toBe(403);
+  const masterProfilePath = trade + '/masters/routine/parties/' + customer.id + '/profile';
+  expect(await value<PartyProfileRecord>(await maker.api(masterProfilePath))).toMatchObject({
     version: 2,
     profile: {
       passport: { number: generated('TEST-PASSPORT') },
@@ -3563,7 +3578,7 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   await page.screenshot({ path: testInfo.outputPath('customer-register.png'), fullPage: true });
 
   const finance = controller.page;
-  await finance.goto(controller.base + entry + 'account');
+  await openEntry(controller, 'account', 'accounting/accounts');
   await finance.getByRole('button', { name: 'New account' }).click();
   const accountCode = '18' + String(Date.now()).slice(-6);
   await finance.getByLabel('Account code', { exact: true }).fill(accountCode);
@@ -3587,7 +3602,7 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   ).items[0];
   if (!account) throw new Error('Synthetic asset account was missing');
 
-  await page.goto(maker.base + entry + 'asset');
+  await openEntry(maker, 'asset', 'assets/register');
   await page.getByRole('button', { name: 'New asset' }).click();
   await page.getByLabel('Asset name', { exact: true }).fill('Synthetic Workstation');
   await page.getByLabel('Purchase date', { exact: true }).fill(jan('01'));
@@ -3603,7 +3618,7 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   await page.getByRole('button', { name: 'Save asset' }).click();
   await expect(assetRow).toContainText('archived');
 
-  await finance.goto(controller.base + entry + 'fiscal-year');
+  await openEntry(controller, 'fiscal-year', 'accounting/financial-years');
   await finance.getByRole('button', { name: 'New fiscal year' }).click();
   const yearCode = generated('FY');
   const future = String(Number(year) + 3);
@@ -3613,8 +3628,10 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   await finance.getByLabel('To month').fill(future + '-12');
   await finance.getByRole('button', { name: 'Save fiscal year' }).click();
   const yearRow = finance.getByRole('row').filter({ hasText: yearCode });
-  await expect(yearRow).toContainText(future + '-12-31');
+  await expect(yearRow).toContainText('31 Dec ' + future);
+  await expect(yearRow).toContainText('draft');
   await yearRow.getByRole('button', { name: 'View periods' }).click();
+  await controller.stepUp();
   await finance.getByRole('button', { name: 'Generate draft periods' }).click();
   await expect(finance.locator('[aria-label="Accounting periods"]').getByRole('row')).toHaveCount(
     13,

@@ -149,7 +149,7 @@ export class TicketingService {
   }
 
   configureReceivingAccount(ctx: AuthenticatedRequestContext, input: object) {
-    const scope = requireJournalCompany(ctx, 'accounting.posting_config.manage', true);
+    const scope = requireJournalCompany(ctx, 'accounting.posting_config.manage', ctx.mfaLevel === 'unknown');
     return this.repo.write(scope, 'receiving-account', null, input);
   }
 
@@ -194,13 +194,13 @@ export class TicketingService {
     const scope = requireJournalCompany(
       ctx,
       manage ? 'travel.master.manage' : 'travel.master.read',
-      manage && !mode.startsWith('routine-'),
+      manage && ctx.mfaLevel === 'unknown',
     );
     return this.repo.master(scope, mode, input);
   }
 
-  saveParty(ctx: AuthenticatedRequestContext, id: string | null, input: TicketPartyInput, rehearsal = false) {
-    const scope = requireJournalCompany(ctx, 'travel.master.manage', !rehearsal);
+  saveParty(ctx: AuthenticatedRequestContext, id: string | null, input: TicketPartyInput, masterEntry = false) {
+    const scope = requireJournalCompany(ctx, 'travel.master.manage', !masterEntry || ctx.mfaLevel === 'unknown');
     if (
       (input.profile === undefined) !== (input.expectedProfileVersion === undefined) ||
       (input.profile && input.kind === 'supplier') ||
@@ -212,11 +212,12 @@ export class TicketingService {
         slug: 'party-profile-invalid',
         message: 'Check the party type and private profile version.',
       });
-    return this.repo.writeParty(scope, id, input);
+    return this.repo.writeParty(scope, id, input, masterEntry);
   }
 
-  partyProfile(ctx: AuthenticatedRequestContext, id: string, rehearsal = false) {
-    return this.repo.readPartyProfile(requireJournalCompany(ctx, 'travel.master.manage', !rehearsal), id);
+  partyProfile(ctx: AuthenticatedRequestContext, id: string, masterEntry = false) {
+    const scope = requireJournalCompany(ctx, 'travel.master.manage', !masterEntry || ctx.mfaLevel === 'unknown');
+    return this.repo.readPartyProfile(scope, id, masterEntry);
   }
 
   write(

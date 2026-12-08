@@ -536,20 +536,23 @@ describe(
       });
       expect(invalidFy.statusCode).toBe(422);
 
-      const initialFyDenied = await api.inject({
+      const initialFyRes = await api.inject({
         method: 'POST',
         url: '/api/v1/accounting/financial-years',
         headers: authHeaders(ctrlA1Password, TENANT_A, COMPANY_A1),
         payload: {
-          code: 'FY2024-INITIAL',
+          code: 'FY2023-INITIAL',
           name: 'Initial transition year',
-          startDate: '2024-01-01',
-          endDate: '2024-12-31',
+          startDate: '2023-01-01',
+          endDate: '2023-12-31',
           isInitialTransitionYear: true,
         },
       });
-      expect(initialFyDenied.statusCode).toBe(403);
-      expect(initialFyDenied.json<{ code: string }>().code).toBe('MFA_ASSURANCE_REQUIRED');
+      expect(initialFyRes.statusCode).toBe(201);
+      expect(initialFyRes.json<FinancialYearDto>()).toMatchObject({
+        status: 'draft',
+        isInitialTransitionYear: true,
+      });
 
       // 2b. Create an ordinary draft with a password session and verify protected operations.
       const fy2024Res = await api.inject({

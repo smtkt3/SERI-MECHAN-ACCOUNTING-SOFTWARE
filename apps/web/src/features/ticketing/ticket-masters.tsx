@@ -20,7 +20,7 @@ import {
   RegisterTable,
 } from '@/features/master-entry/controls';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
-import { TicketFeedback, ticketPath, routineEntryPath, useRoutineDirectory, useTicketCommand } from './ticketing-data';
+import { TicketFeedback, ticketPath, useTicketCommand } from './ticketing-data';
 
 export const masterTitles: Record<TicketMasterKind, string> = {
   carrier: 'Carriers Info',
@@ -82,13 +82,11 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
     link,
   );
   const manage = caps.permissions.includes('travel.master.manage');
-  const routine = useRoutineDirectory(manage && caps.mfaLevel === 'aal1');
   const showCost = caps.permissions.includes('travel.ticketing.cost');
   const subject = kind.charAt(0).toUpperCase() + kind.slice(1);
   const current = editor === 'new' ? undefined : editor;
   const records = catalog.data?.slice(0, 50);
   const configuredFields = fields[kind].filter(([key]) => key !== 'costPrice' || showCost);
-  const editFields = routine ? configuredFields.filter(([, , type]) => type !== 'decimal') : configuredFields;
   const listFields = configuredFields.filter(([key]) => key !== 'fax' && key !== 'address');
 
   function edit(entry?: TicketMasterEntry) {
@@ -105,7 +103,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
     setIssue('');
     const data = new FormData(event.currentTarget);
     const details: Record<string, string> = {};
-    for (const [key] of editFields) {
+    for (const [key] of configuredFields) {
       const value = data.get(key);
       if (typeof value === 'string' && value.trim()) details[key] = value.trim();
     }
@@ -130,7 +128,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
       const flightType = data.get('flightType');
       if (typeof flightType === 'string') details.flightType = flightType;
     }
-    if (kind === 'source' && !routine) details.accountId = accountId;
+    if (kind === 'source') details.accountId = accountId;
     const validated = masterDetailsSchema.safeParse(details);
     if (!validated.success) {
       const first = validated.error.issues[0];
@@ -146,7 +144,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
       kind,
       name: data.get('name'),
       code: data.get('code'),
-      ...(!routine && { active: data.get('active') === 'on' }),
+      active: data.get('active') === 'on',
       details: validated.data,
       ...(sector && { sector }),
     });
@@ -156,10 +154,10 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
     }
     if (
       await command.run(
-        routine ? 'routine-master' : current ? 'master-edit' : 'master-create',
-        routine ? routineEntryPath : path,
+        current ? 'master-edit' : 'master-create',
+        path,
         { ...parsed.data, ...(current && { id: current.id, expectedVersion: current.version }) },
-        current && !routine ? 'PATCH' : 'POST',
+        current ? 'PATCH' : 'POST',
       )
     ) {
       setEditor(undefined);
@@ -287,7 +285,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                     {type === 'textarea' ? (
                       <textarea name={key} maxLength={500} defaultValue={current?.details?.[key]} />
                     ) : type === 'decimal' ? (
-                      <DecimalInput disabled={routine} name={key} maxLength={200} defaultValue={current?.details?.[key]} />
+                      <DecimalInput name={key} maxLength={200} defaultValue={current?.details?.[key]} />
                     ) : (
                       <input
                         name={key}
@@ -311,10 +309,10 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                   </label>
                 )}
                 {kind === 'source' && (
-                  <AccountPicker title="Account" value={accountId} onChange={setAccountId} disabled={routine} />
+                  <AccountPicker title="Account" value={accountId} onChange={setAccountId} />
                 )}
                 <label className="master-check">
-                  <input disabled={routine} name="active" type="checkbox" defaultChecked={current?.active ?? true} />{' '}
+                  <input name="active" type="checkbox" defaultChecked={current?.active ?? true} />{' '}
                   Active
                 </label>
               </div>

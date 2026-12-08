@@ -10,7 +10,6 @@ import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
 import {
   RequireMinScope,
   RequirePermission,
-  RequireMfa,
 } from '../../../core/authorization/decorators';
 import {
   CurrentAuth,
@@ -36,7 +35,6 @@ export class AssetRegisterController {
   }
 
   @Post()
-  @RequireMfa()
   @RequirePermission('accounting.journal.create')
   @ApiOperation({ summary: 'Save a versioned asset register entry' })
   save(

@@ -398,11 +398,13 @@ export class PrismaTicketingRepository implements TicketingRepository {
     action: TicketWrite,
     id: string | null,
     input: object,
+    masterEntry = false,
   ) {
     try {
       return await this.db.runInTenantTransaction(
         this.scoped(scope),
         async (tx) => {
+          if (masterEntry) await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
           const [row] = await tx.$queryRaw<
             {
               result: TicketMutationResult & { command?: unknown; receipt?: JournalPostingReceipt };
@@ -431,14 +433,16 @@ export class PrismaTicketingRepository implements TicketingRepository {
     scope: ResolvedCompanyAccountingContext,
     id: string | null,
     input: TicketPartyInput,
+    masterEntry: boolean,
   ) {
     const { profile, expectedProfileVersion, ...party } = input;
-    if (!profile) return this.write(scope, id ? 'party-edit' : 'party-create', id, party);
+    if (!profile) return this.write(scope, id ? 'party-edit' : 'party-create', id, party, masterEntry);
     const cipher = new PartyProfileCipher(this.config.raw.MASTER_ENTRY_PROFILE_KEY);
     try {
       return await this.db.runInTenantTransaction(
         this.scoped(scope),
         async (tx) => {
+          if (masterEntry) await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
           const payload = {
             ...party,
             expectedProfileVersion,
@@ -475,13 +479,14 @@ export class PrismaTicketingRepository implements TicketingRepository {
     }
   }
 
-  async readPartyProfile(scope: ResolvedCompanyAccountingContext, id: string) {
+  async readPartyProfile(scope: ResolvedCompanyAccountingContext, id: string, masterEntry: boolean) {
     try {
-      const [row] = await this.db.runInTenantTransaction(this.scoped(scope), (tx) =>
-        tx.$queryRaw<{ result: { version: number; sealed: string | null } }[]>(Prisma.sql`
+      const [row] = await this.db.runInTenantTransaction(this.scoped(scope), async (tx) => {
+        if (masterEntry) await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
+        return tx.$queryRaw<{ result: { version: number; sealed: string | null } }[]>(Prisma.sql`
           SELECT travel.party_profile(${scope.actorSubject},${scope.mfaLevel},${id}::uuid,NULL,NULL,NULL) AS result
-        `),
-      );
+        `);
+      });
       if (!row) throw new Error('The party profile could not be read.');
       const { version, sealed } = row.result;
       return {

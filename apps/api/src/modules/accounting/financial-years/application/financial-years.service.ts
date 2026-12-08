@@ -33,7 +33,7 @@ export class FinancialYearsService {
   ): Promise<FinancialYearDto> {
     const scope = assertCompanyAccountingAccess(ctx, {
       requiredPermission: 'accounting.financial_year.manage',
-      requireMfa: input.isInitialTransitionYear || ctx.mfaLevel === 'unknown',
+      requireMfa: ctx.mfaLevel === 'unknown',
     });
     return this.repo.createFinancialYear(scope, input);
   }

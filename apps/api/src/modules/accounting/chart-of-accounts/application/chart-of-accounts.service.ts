@@ -72,9 +72,12 @@ export class ChartOfAccountsService {
     accountId: string,
     input: UpdateAccountRequest,
   ): Promise<AccountDto> {
+    const masterEntryFields = new Set(['name', 'description', 'reportingSubcategory', 'reason', 'version']);
+    const requiresMfa = ctx.mfaLevel === 'unknown' ||
+      Object.keys(input).some((field) => !masterEntryFields.has(field));
     const scope = assertCompanyAccountingAccess(ctx, {
       requiredPermission: 'accounting.account.update',
-      requireMfa: true,
+      requireMfa: requiresMfa,
     });
     return this.repo.updateAccount(scope, accountId, input);
   }

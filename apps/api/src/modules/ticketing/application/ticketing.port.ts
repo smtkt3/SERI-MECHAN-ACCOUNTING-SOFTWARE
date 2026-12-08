@@ -122,10 +122,12 @@ export interface TicketingRepository {
     scope: ResolvedCompanyAccountingContext,
     id: string | null,
     input: TicketPartyInput,
+    masterEntry: boolean,
   ): Promise<TicketMutationResult>;
   readPartyProfile(
     scope: ResolvedCompanyAccountingContext,
     id: string,
+    masterEntry: boolean,
   ): Promise<PartyProfileRecord>;
   read(
     scope: ResolvedCompanyAccountingContext,

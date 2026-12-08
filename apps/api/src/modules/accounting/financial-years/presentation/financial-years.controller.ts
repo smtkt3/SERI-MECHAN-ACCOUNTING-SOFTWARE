@@ -49,7 +49,7 @@ export class FinancialYearsController {
   @RequireMinScope('company')
   @CheckMfaInUseCase()
   @ApiOperation({
-    summary: 'Create a non-overlapping fiscal-year draft. Initial transition years require AAL2.',
+    summary: 'Create a non-overlapping company fiscal-year draft',
   })
   async create(
     @CurrentAuth() ctx: AuthenticatedRequestContext,

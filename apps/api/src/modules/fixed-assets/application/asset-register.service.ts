@@ -42,7 +42,7 @@ export class AssetRegisterService {
     this.authorization.assertAuthorized(ctx, {
       permission: 'accounting.journal.create',
       isWrite: true,
-      requireMfa: true,
+      requireMfa: scope.aal === 'unknown',
     });
     return this.repository.save(scope, input);
   }
