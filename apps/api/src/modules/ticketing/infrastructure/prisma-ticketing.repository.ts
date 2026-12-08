@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@erp/database';
 import type {
@@ -8,6 +9,7 @@ import type {
   TicketCompareQuery,
   TicketIssuanceQuery,
   TicketSaleRegisterQuery,
+  WalkInSaleCreate,
 } from '@erp/contracts';
 import {
   postingCommandSchema,
@@ -405,28 +407,76 @@ export class PrismaTicketingRepository implements TicketingRepository {
         this.scoped(scope),
         async (tx) => {
           if (masterEntry) await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
-          const [row] = await tx.$queryRaw<
-            {
-              result: TicketMutationResult & { command?: unknown; receipt?: JournalPostingReceipt };
-            }[]
-          >(Prisma.sql`SELECT travel.ticketing_write(
-          ${scope.actorSubject}, ${scope.mfaLevel}, ${scope.correlationId},
-          ${action}, ${id}::uuid, ${JSON.stringify(input)}::jsonb) AS result`);
-          if (!row?.result) throw new Error('The ticketing command returned no result.');
-          const { command, receipt, ...safe } = row.result;
-          if (receipt) {
-            verifyJournalEffects(postingCommandSchema.parse(command), receipt);
-            await tx.$executeRaw(
-              Prisma.sql`SET CONSTRAINTS accounting.check_committed_journal, travel.ticket_document_commit IMMEDIATE`,
-            );
-          }
-          return safe;
+          return this.writeTicketCommand(tx, scope, action, id, input);
         },
         { isolationLevel: 'ReadCommitted' },
       );
     } catch (error) {
       throw failure(error);
     }
+  }
+
+  async createWalkInSale(scope: ResolvedCompanyAccountingContext, input: WalkInSaleCreate) {
+    const { operationId, draft, collectionPlan } = input;
+    const passenger = draft.lines[0];
+    if (!passenger) throw new Error('A validated walk-in sale requires a passenger.');
+
+    // The customer and receipt have separate audit operations. Both keys stay stable on retry.
+    const hash = createHash('sha256')
+      .update('walk-in-customer:' + scope.actorUserId + ':' + operationId)
+      .digest('hex');
+    const partyOperation = [hash.slice(0, 8), hash.slice(8, 12), '8' + hash.slice(13, 16),
+      'a' + hash.slice(17, 20), hash.slice(20, 32)].join('-');
+    try {
+      return await this.db.runInTenantTransaction(
+        this.scoped(scope),
+        async (tx) => {
+          await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
+          const party = await this.writeTicketCommand(tx, scope, 'party-create', null, {
+            operationId: partyOperation,
+            kind: 'direct',
+            code: 'WALKIN-' + hash.slice(0, 32).toUpperCase(),
+            name: passenger.passenger,
+            termsDays: 0,
+            creditLimit: null,
+          });
+          await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','off',true)`);
+          return this.writeTicketCommand(tx, scope, 'create', null, {
+            operationId,
+            draft: { ...draft, customerId: party.id },
+            collectionPlan,
+          });
+        },
+        { isolationLevel: 'ReadCommitted' },
+      );
+    } catch (error) {
+      throw failure(error);
+    }
+  }
+
+  private async writeTicketCommand(
+    tx: Prisma.TransactionClient,
+    scope: ResolvedCompanyAccountingContext,
+    action: TicketWrite,
+    id: string | null,
+    input: object,
+  ) {
+    const [row] = await tx.$queryRaw<
+      {
+        result: TicketMutationResult & { command?: unknown; receipt?: JournalPostingReceipt };
+      }[]
+    >(Prisma.sql`SELECT travel.ticketing_write(
+    ${scope.actorSubject}, ${scope.mfaLevel}, ${scope.correlationId},
+    ${action}, ${id}::uuid, ${JSON.stringify(input)}::jsonb) AS result`);
+    if (!row?.result) throw new Error('The ticketing command returned no result.');
+    const { command, receipt, ...safe } = row.result;
+    if (receipt) {
+      verifyJournalEffects(postingCommandSchema.parse(command), receipt);
+      await tx.$executeRaw(
+        Prisma.sql`SET CONSTRAINTS accounting.check_committed_journal, travel.ticket_document_commit IMMEDIATE`,
+      );
+    }
+    return safe;
   }
 
   async writeParty(

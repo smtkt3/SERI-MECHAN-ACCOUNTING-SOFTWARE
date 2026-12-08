@@ -289,6 +289,15 @@ export const ticketCreateSchema = z.strictObject({
     .strictObject({ saleId: id, revision: version, expectedOutstanding: positive.optional() })
     .optional(),
 });
+export const walkInSaleDraftSchema = saleEntryDraftSchema.omit({ customerId: true });
+export const walkInSaleCreateSchema = z.strictObject({
+  ...operation,
+  createWalkInCustomer: z.literal(true),
+  draft: walkInSaleDraftSchema,
+  collectionPlan: collectionPlanSchema.optional(),
+});
+export type WalkInSaleCreate = z.output<typeof walkInSaleCreateSchema>;
+export const ticketDocumentCreateSchema = z.union([ticketCreateSchema, walkInSaleCreateSchema]);
 export const ticketReviseSchema = ticketCreateSchema.extend({ expectedVersion: version });
 export const ticketVersionSchema = z.strictObject({ ...operation, expectedVersion: version });
 export const ticketApprovalSchema = ticketVersionSchema.extend({

@@ -22,6 +22,7 @@ import {
   type TicketPartyInput,
   type TicketReportQuery,
   type TicketSaleRegisterQuery,
+  type WalkInSaleCreate,
 } from '@erp/contracts';
 import type { PermissionCode } from '@erp/permissions';
 import { z } from 'zod';
@@ -218,6 +219,13 @@ export class TicketingService {
   partyProfile(ctx: AuthenticatedRequestContext, id: string, masterEntry = false) {
     const scope = requireJournalCompany(ctx, 'travel.master.manage', !masterEntry || ctx.mfaLevel === 'unknown');
     return this.repo.readPartyProfile(scope, id, masterEntry);
+  }
+
+  createWalkInSale(ctx: AuthenticatedRequestContext, input: WalkInSaleCreate) {
+    requireJournalCompany(ctx, 'travel.ticketing.draft');
+    requireJournalCompany(ctx, 'travel.ticketing.cost');
+    const scope = requireJournalCompany(ctx, 'travel.master.manage', ctx.mfaLevel === 'unknown');
+    return this.repo.createWalkInSale(scope, input);
   }
 
   write(

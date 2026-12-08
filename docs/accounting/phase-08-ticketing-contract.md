@@ -28,6 +28,8 @@ Writes use a UUID operation ID. Document transitions include the expected versio
 
 Permissions separate master read/manage, draft/collect, approval, posting, cost and reporting. Cost permission gates sale write/review, supplier amount and tax fields in sale enquiry, the source journal, and GL views that would expose restricted amounts. The reporting permission grants company-level payable aggregates and supplier statements. A restricted requester gets an explicit denial instead of a partial GL or trial balance. The migration adds permission definitions without assigning them to existing roles.
 
+For a new manual walk-in sale, `POST /api/v1/travel/ticketing/documents` also accepts `createWalkInCustomer: true` with a sale draft that omits `customerId`. The operation requires the existing sale-draft, ticket-cost and customer-management permissions. It creates a direct customer using the first ticket's passenger name and saves the linked draft in the same transaction. A retry with the original operation key returns the same receipt.
+
 ## Journal and allocation calculations
 
 | Effect                    | Basis                                                                                                                                      |

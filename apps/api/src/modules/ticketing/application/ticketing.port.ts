@@ -7,6 +7,7 @@ import type {
   TicketCompareQuery,
   TicketIssuanceQuery,
   TicketSaleRegisterQuery,
+  WalkInSaleCreate,
 } from '@erp/contracts';
 import type { ResolvedCompanyAccountingContext } from '../../accounting';
 import type {
@@ -118,6 +119,7 @@ export interface TicketingRepository {
     id: string | null,
     input: object,
   ): Promise<TicketMutationResult>;
+  createWalkInSale(scope: ResolvedCompanyAccountingContext, input: WalkInSaleCreate): Promise<TicketMutationResult>;
   writeParty(
     scope: ResolvedCompanyAccountingContext,
     id: string | null,

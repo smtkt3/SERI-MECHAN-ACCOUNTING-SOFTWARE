@@ -11,7 +11,7 @@ import {
   ticketApprovalSchema,
   ticketCompareDatesSchema,
   ticketCompareQuerySchema,
-  ticketCreateSchema,
+  ticketDocumentCreateSchema,
   ticketIdSchema,
   ticketListSchema,
   ticketIssuanceQuerySchema,
@@ -296,8 +296,10 @@ export class TicketingController {
   @RequirePermission('travel.ticketing.read')
   create(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
-    @Body(new ZodValidationPipe(ticketCreateSchema)) input: z.output<typeof ticketCreateSchema>,
+    @Body(new ZodValidationPipe(ticketDocumentCreateSchema))
+    input: z.output<typeof ticketDocumentCreateSchema>,
   ) {
+    if ('createWalkInCustomer' in input) return this.service.createWalkInSale(ctx, input);
     return this.service.write(ctx, 'create', null, input, input.draft);
   }
 
