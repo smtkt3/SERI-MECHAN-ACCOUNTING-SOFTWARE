@@ -464,6 +464,29 @@ export interface TicketMasterEntry {
   version?: number;
   details?: MasterDetails;
 }
+const receiptOption = z.object({
+  id,
+  kind: ticketMasterKindSchema,
+  code: text(40),
+  name: text(80),
+  sector: text(80).nullable(),
+  details: z.object({
+    carrierId: masterDetailsSchema.shape.carrierId,
+    sectorId: masterDetailsSchema.shape.sectorId,
+    flightType: masterDetailsSchema.shape.flightType,
+    costPrice: masterDetailsSchema.shape.costPrice,
+    sellPrice: masterDetailsSchema.shape.sellPrice,
+    taxAmount: masterDetailsSchema.shape.taxAmount,
+  }).optional(),
+});
+export const ticketReceiptOptionsSchema = z.strictObject({
+  sources: z.array(receiptOption).max(250),
+  routes: z.array(receiptOption).max(250),
+  carriers: z.array(receiptOption).max(250),
+  sectors: z.array(receiptOption).max(250),
+});
+export type TicketReceiptOptions = z.output<typeof ticketReceiptOptionsSchema>;
+
 export const ticketReportQuerySchema = z
   .strictObject({
     asOf: day,

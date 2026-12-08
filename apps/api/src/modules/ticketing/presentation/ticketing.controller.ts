@@ -167,6 +167,13 @@ export class TicketingController {
     return this.service.master(ctx, 'routine-operation', { operationId: id });
   }
 
+  @Get('masters/receipt-options')
+  @RequirePermission('travel.master.read')
+  @ApiOperation({ summary: 'Read the source, route, carrier and sector options for a receipt' })
+  receiptOptions(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.master(ctx, 'receipt-options', {});
+  }
+
   @Get('masters')
   @ApiOperation({ summary: 'List the company route, carrier, sector, source or hotel catalog' })
   @RequirePermission('travel.master.read')

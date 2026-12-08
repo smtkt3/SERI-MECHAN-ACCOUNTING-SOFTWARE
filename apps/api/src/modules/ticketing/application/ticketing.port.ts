@@ -18,7 +18,7 @@ import type {
 } from './sabre.port';
 
 export const TICKET_REPOSITORY = Symbol('TICKET_REPOSITORY');
-export type TicketMasterMode = 'list' | 'create' | 'edit' | 'operation' | 'routine-status' | 'routine-save' | 'routine-operation';
+export type TicketMasterMode = 'list' | 'receipt-options' | 'create' | 'edit' | 'operation' | 'routine-status' | 'routine-save' | 'routine-operation';
 export type CommercialVoucherMode = 'list' | 'detail' | 'save';
 export type TicketCompareMode = 'sources' | 'rows';
 export type TicketRefundAction =

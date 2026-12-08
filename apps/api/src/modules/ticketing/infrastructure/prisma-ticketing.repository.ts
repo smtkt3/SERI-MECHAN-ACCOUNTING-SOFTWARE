@@ -154,6 +154,11 @@ const errors: Record<string, [number, string]> = {
   TICKET_DOCUMENT_INCOMPLETE: [422, 'Complete the required ticket or voucher details.'],
   TICKET_PARTY_KIND_FIXED: [422, 'A party’s original customer or supplier type must be preserved.'],
 };
+function isCatalogTimeout(error: unknown) {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === 'P2024' || code === 'P2028';
+}
+
 function failure(error: unknown) {
   if (error instanceof DomainRuleViolationError) return error;
   const raw = error as {
@@ -376,22 +381,46 @@ export class PrismaTicketingRepository implements TicketingRepository {
   }
 
   async master(scope: ResolvedCompanyAccountingContext, mode: TicketMasterMode, input: object) {
+    const catalogRead = mode === 'list' || mode === 'receipt-options';
+    const master = (operation: TicketMasterMode, values: object) => Prisma.sql`travel.ticket_master(
+      ${scope.actorSubject}, ${scope.mfaLevel}, ${scope.correlationId},
+      ${operation}, ${JSON.stringify(values)}::jsonb)`;
+    const query = mode === 'receipt-options'
+      ? Prisma.sql`SELECT jsonb_build_object(
+          'sources', ${master('list', { kind: 'source' })},
+          'routes', ${master('list', { kind: 'route' })},
+          'carriers', ${master('list', { kind: 'carrier' })},
+          'sectors', ${master('list', { kind: 'sector' })}
+        ) AS result`
+      : Prisma.sql`SELECT ${master(mode, input)} AS result`;
+    const run = (retry = false) => this.db.runInTenantTransaction(
+      this.scoped(scope),
+      async (tx) => {
+        const [row] = await tx.$queryRaw<{ result: unknown }[]>(query);
+        if (!row) throw new Error('The master entry command returned no result.');
+        return row.result;
+      },
+      { isolationLevel: 'ReadCommitted', ...(retry && { maxWaitMs: 2_000, timeoutMs: 8_000 }) },
+    );
+
+    const started = performance.now();
     try {
-      return await this.db.runInTenantTransaction(
-        this.scoped(scope),
-        async (tx) => {
-          const [row] = await tx.$queryRaw<
-            { result: unknown }[]
-          >(Prisma.sql`SELECT travel.ticket_master(
-            ${scope.actorSubject}, ${scope.mfaLevel}, ${scope.correlationId},
-            ${mode}, ${JSON.stringify(input)}::jsonb) AS result`);
-          if (!row) throw new Error('The master entry command returned no result.');
-          return row.result;
-        },
-        { isolationLevel: 'ReadCommitted' },
-      );
+      return await run();
     } catch (error) {
-      throw failure(error);
+      if (!catalogRead || !isCatalogTimeout(error)) throw failure(error);
+      // Retry a short acquisition failure once while still inside the request budget.
+      if (performance.now() - started < 6_500) {
+        try {
+          return await run(true);
+        } catch (retryError) {
+          if (!isCatalogTimeout(retryError)) throw failure(retryError);
+        }
+      }
+      throw new DomainRuleViolationError({
+        statusCode: 503,
+        code: 'TICKET_CATALOG_BUSY',
+        message: 'The receipt options are temporarily busy. Try loading them again.',
+      });
     }
   }
 

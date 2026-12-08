@@ -11,6 +11,7 @@ import {
   ticketRefundSourceSchema,
   ticketRefundSourcesSchema,
   ticketSaleRegisterSchema,
+  ticketReceiptOptionsSchema,
   ticketIssuanceSummarySchema,
   cashCustomerReportSchema,
   ticketReportDefaultsSchema,
@@ -190,14 +191,15 @@ export class TicketingService {
     return ticketRefundCompareDatabaseSchema.parse(await this.repo.compareRefunds(scope, dates));
   }
 
-  master(ctx: AuthenticatedRequestContext, mode: TicketMasterMode, input: object) {
-    const manage = mode !== 'list';
+  async master(ctx: AuthenticatedRequestContext, mode: TicketMasterMode, input: object) {
+    const manage = mode !== 'list' && mode !== 'receipt-options';
     const scope = requireJournalCompany(
       ctx,
       manage ? 'travel.master.manage' : 'travel.master.read',
       manage && ctx.mfaLevel === 'unknown',
     );
-    return this.repo.master(scope, mode, input);
+    const result = await this.repo.master(scope, mode, input);
+    return mode === 'receipt-options' ? ticketReceiptOptionsSchema.parse(result) : result;
   }
 
   saveParty(ctx: AuthenticatedRequestContext, id: string | null, input: TicketPartyInput, masterEntry = false) {

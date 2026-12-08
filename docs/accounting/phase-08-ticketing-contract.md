@@ -54,6 +54,8 @@ The preparer needs `travel.ticketing.pay` and `travel.ticketing.cost`. Approval 
 
 ## Sale receipt register
 
+The receipt editor loads active sources, routes, carriers and sectors through one company-scoped request at `GET /api/v1/travel/ticketing/masters/receipt-options`. The catalog read uses the existing Master Entry read permission and retries short transaction timeouts once within the request budget.
+
 Dashboard, Agent Statement and Cash Customer show pending receipts separately from posted balances. A numbered receipt appears as soon as its record is committed. Posting moves it into the existing statement and dashboard accounting measures.
 
 Ticketing → Receipt lists ticket sales. New Receipt opens a sale draft. Data List returns to the register. Receipt Voucher records cash or bank collections against posted receivables through the existing independent voucher workflow.
