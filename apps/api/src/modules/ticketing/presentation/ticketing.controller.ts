@@ -91,7 +91,9 @@ export class TicketingController {
   @Post('sales-register')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'List company ticket sale receipts and their current collection balances',
+    summary: 'Search company ticket sale receipts and view collection balances',
+    description:
+      'Filter by receiptNumber, partyKind, or status. Use pending_accounting for numbered receipts awaiting posting.',
   })
   @RequirePermission('travel.ticketing.read')
   salesRegister(
