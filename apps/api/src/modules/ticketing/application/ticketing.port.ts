@@ -52,6 +52,7 @@ export type TicketRead =
 
 export interface TicketMutationResult {
   id: string;
+  documentNumber?: string;
   journalId?: string;
   replayed?: boolean;
 }

@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exerciseRefundPolicy } from './refund-policy-review';
 import { test, expect, type Browser, type APIResponse, type Page } from '@playwright/test';
-import { ticketSaleDraftSchema, walkInSaleCreateSchema, type RefundRuleDraft } from '@erp/contracts';
+import { ticketSaleDraftSchema, recordWalkInSaleSchema, type RefundRuleDraft } from '@erp/contracts';
 import type {
   BspDetail,
   BspOverview,
@@ -132,7 +132,8 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
     for (const group of ['Branch & Source', 'Receipt', 'Dates', 'Agent & Balance', 'Route & Sector', 'Ticket Meta']) {
       await expect(receipt.getByRole('heading', { name: group, exact: true })).toBeVisible();
     }
-    await expect(tickets.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible();
+    await expect(tickets.getByRole('button', { name: 'Submit', exact: true })).toBeVisible();
+    await expect(tickets.getByRole('button', { name: 'Save draft', exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Business date', { exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Backdate reason', { exact: true })).toHaveCount(0);
     await expect(tickets.getByRole('button', { name: 'Accounting details for ticket 1' })).toHaveCount(0);
@@ -213,7 +214,7 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
   const maker = await actor(browser, 'preparer', true);
   const { page, base, context, api } = maker;
   try {
-    const { supplier, bank } = await lookups(maker);
+    const { bank } = await lookups(maker);
     const source = await createSaleSource(maker, 'WALKIN-TEST', 'Walk-in test source');
     await value(await api(trade + '/masters', 'POST', {
       operationId: randomUUID(), kind: 'carrier', code: 'WX', name: '232',
@@ -241,20 +242,19 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await page.getByLabel('Receiving account', { exact: true }).selectOption(bank.id);
     await page.getByLabel('Payment reference 1').fill('WALKIN-BANK-01');
     await page.getByLabel('Payment amount 1').fill('1300');
-    await page.getByRole('button', { name: 'Check details', exact: true }).click();
-    await expect(page.getByText('Receipt details checked', { exact: true })).toBeVisible();
     expect((await findCustomers(passenger)).customers).toHaveLength(0);
 
     const saveResponse = page.waitForResponse(
       (response) => response.request().method() === 'POST' &&
         new URL(response.url()).pathname === '/api/erp/' + trade + '/documents',
     );
-    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
-    await confirmSaleSettlement(page, 'WALKIN-SUPPLIER-01', supplier.id);
+    await page.getByRole('button', { name: 'Submit', exact: true }).click();
     const response = await saveResponse;
     if (!response.ok()) throw new Error('Walk-in receipt save failed: ' + await response.text());
-    const input = walkInSaleCreateSchema.parse(response.request().postDataJSON());
+    const input = recordWalkInSaleSchema.parse(response.request().postDataJSON());
     await page.waitForURL(/\/ticketing\/[a-f0-9-]{36}$/);
+    await expect(page.getByRole('heading', { name: /^TR-\d{4}-\d{6,}$/ })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Supplier settlement' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Print Receipt', exact: true })).toBeVisible();
     const id = new URL(page.url()).pathname.split('/').at(-1);
     if (!id) throw new Error('Missing walk-in receipt ID');
@@ -264,22 +264,29 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     expect(matches).toHaveLength(1);
     expect(matches[0]).toMatchObject({ id: saved.document.customerId, kind: 'direct', name: passenger });
     expect(saved.document).toMatchObject({ customer: passenger, status: 'draft', journalId: null });
+    expect(saved.draft).toMatchObject({ settlementReference: '' });
+    if (saved.draft.kind !== 'sale') throw new Error('Expected a recorded sale');
+    expect(saved.draft.supplierId).toBeUndefined();
     expect(saved.collectionPlan?.payments).toMatchObject([{ accountId: bank.id, amount: '1300.0000' }]);
 
     const replays = await Promise.all([
       api(trade + '/documents', 'POST', input),
       api(trade + '/documents', 'POST', input),
     ]);
-    for (const response of replays) expect(await value<Outcome>(response)).toMatchObject({ id });
+    for (const response of replays) {
+      expect(await value<Outcome>(response)).toMatchObject({ id, documentNumber: saved.document.documentNumber });
+    }
     expect((await findCustomers(passenger)).customers).toHaveLength(1);
 
     const failedName = 'Synthetic Walk-in Rollback';
     const failed = await api(trade + '/documents', 'POST', {
       ...input,
       operationId: randomUUID(),
+      collectionPlan: {
+        payments: input.collectionPlan?.payments.map((payment) => ({ ...payment, amount: '1400' })),
+      },
       draft: {
         ...input.draft,
-        supplierId: randomUUID(),
         lines: input.draft.lines.map((line) => ({ ...line, passenger: failedName })),
       },
     });
@@ -1334,9 +1341,8 @@ test('password-only staff can add and edit an agent during the directory rehears
       'Ticket number 1': '0010000001234', 'Passenger 1': 'Synthetic Traveller',
       'Supplier cost 1': '80', 'Selling amount 1': '100',
     })) await page.getByLabel(label, { exact: true }).fill(val);
-    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
-    await confirmSaleSettlement(page, 'RH-01');
-    await expect(page.getByRole('heading', { name: 'Ticket sale', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Submit', exact: true }).click();
+    await expect(page.getByRole('heading', { name: /^TR-/ })).toBeVisible();
     const id = new URL(page.url()).pathname.split('/').at(-1);
     const saved = await value<TicketDetail>(await maker.api(trade + '/documents/' + id));
     expect(saved.document).toMatchObject({ status: 'draft', journalId: null, customerId });
@@ -1615,7 +1621,7 @@ async function finishUi(maker: Actor, checker: Actor, loseResponse = false) {
   await expect(
     maker.page.getByRole('heading', { name: 'Resolved accounting review' }),
   ).toBeVisible();
-  await maker.page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await maker.page.getByRole('button', { name: /^(Submit|Send for accounting review)$/ }).click();
   await expect(maker.page.getByText('Awaiting approval', { exact: true })).toBeVisible();
   const url = maker.page.url();
   await checker.page.goto(url);
@@ -1668,7 +1674,7 @@ async function finishUi(maker: Actor, checker: Actor, loseResponse = false) {
     const receipt = await value<TicketDetail>(await maker.api(trade + '/documents/' + receiptId));
     expect(receipt.document.journalId).toBe(committed?.journalId);
   }
-  await expect(maker.page.getByRole('heading', { name: /^(TS|RV|SP|SC)-DEMO-J/ })).toBeVisible();
+  await expect(maker.page.getByRole('heading', { name: /^(?:(TS|RV|SP|SC)-DEMO-J|TR-)/ })).toBeVisible();
   return url;
 }
 
@@ -1710,15 +1716,22 @@ test('the operations workspace traces a saved sale and surfaces supplier excepti
     await page.getByRole('button', { name: 'Validate and add rows' }).click();
     await expect(page.getByLabel('Ticket number 1', { exact: true })).toHaveValue(serial);
     await page.getByLabel('Selling amount 1').press('Control+Enter');
+    await expect(page.getByRole('heading', { name: /^TR-/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Add settlement details' }).click();
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
     await confirmSaleSettlement(page, 'OPS-' + serial, supplier.id, backdateReason);
+    await expect(page.getByRole('button', { name: 'Send for accounting review' })).toBeVisible();
     await page.waitForURL(/\/ticketing\/[a-f0-9-]{36}$/);
     const draftUrl = page.url();
     const draftId = new URL(draftUrl).pathname.split('/').at(-1);
     if (!draftId) throw new Error('Expected a saved ticket draft.');
+    const recorded = await value<TicketDetail>(await maker.api(trade + '/documents/' + draftId));
+    const recordedNumber = recorded.document.documentNumber;
+    if (!recordedNumber) throw new Error('Missing receipt number after submission.');
     await page.goto(maker.base + '/ticketing?status=draft&preparer=me');
     await expect(page.getByText('My saved ticket drafts', { exact: true })).toBeVisible();
     await expect(
-      page.getByRole('link', { name: 'Draft ' + draftId.slice(-6), exact: true }),
+      page.getByRole('link', { name: recordedNumber, exact: true }),
     ).toBeVisible();
     const pinReceipt = page.getByRole('button', { name: 'Pin receipt number' });
     await pinReceipt.click();
@@ -1726,12 +1739,12 @@ test('the operations workspace traces a saved sale and surfaces supplier excepti
     await page.getByRole('button', { name: 'Save current view' }).click();
     await expect(page.getByText('Current applied dates, status, passenger type, preparer and layout saved.', { exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByRole('link', { name: 'Draft ' + draftId.slice(-6), exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: recordedNumber, exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Load saved view' }).click();
     await expect(page.getByText('Saved view applied.', { exact: true })).toBeVisible();
     await expect(pinReceipt).toHaveAttribute('aria-pressed', 'true');
 
-    const version = await approveTicket(maker, checker, draftId);
+    const version = await approveTicket(maker, checker, draftId, recorded.document.version);
     const posted = await value<Outcome>(
       await maker.api(trade + '/documents/' + draftId + '/post', 'POST', {
         operationId: randomUUID(),
@@ -2188,7 +2201,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     'href',
     maker.base + '/ticketing?return=1',
   );
-  await maker.page.getByRole('button', { name: 'Check details', exact: true }).click();
+  await maker.page.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(maker.page.getByText('Check the entered details', { exact: true })).toBeVisible();
   await maker.page.getByLabel('Issuing branch').selectOption('01937000-0000-7000-8002-000000000001');
   const billedCustomer = maker.page.getByLabel('Billed customer', { exact: true });
@@ -2417,8 +2430,6 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   );
   await bankReference.fill('SYN-BANK-300');
   await expect(bankReference).not.toHaveAttribute('aria-invalid', 'true');
-  await maker.page.getByRole('button', { name: 'Check details', exact: true }).click();
-  await expect(maker.page.getByText('Receipt details checked', { exact: true })).toBeVisible();
   await maker.page.evaluate(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
   });
@@ -2475,14 +2486,14 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   expect(layout.lastFieldBottom).toBeLessThanOrEqual(layout.visibleBottom);
   expect(layout.horizontalOverflow).toBeLessThanOrEqual(0);
   await maker.page.setViewportSize({ width: 1440, height: 1000 });
-  await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
-  await confirmSaleSettlement(maker.page, 'SUP-ABC-01', supplier.id, backdateReason);
-  await expect(maker.page.getByRole('heading', { name: 'Ticket sale', exact: true })).toBeVisible();
+  await maker.page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await expect(maker.page.getByRole('heading', { name: /^TR-\d{4}-\d{6,}$/ })).toBeVisible();
+  await expect(maker.page.getByRole('dialog', { name: 'Supplier settlement' })).toHaveCount(0);
   const draftId = new URL(maker.page.url()).pathname.split('/').at(-1);
   if (!draftId) throw new Error('Missing saved sale draft');
   const savedSale = await value<TicketDetail>(await maker.api(trade + '/documents/' + draftId));
   expect(savedSale.draft).toMatchObject({
-    businessDate: jan('20'), backdateReason, issuedByStaff: 'Demo preparer',
+    businessDate: jan('20'), issuedByStaff: 'Demo preparer', settlementReference: '',
     lines: [
       { ticketNumber: '232000001001', issuer: '232', carrier: 'ZX', supplierTax: '0.0000' },
       { issuer: '000', carrier: 'ZX', supplierTax: '0.0000' },
@@ -2499,13 +2510,21 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await expect(maker.page.locator('body')).toHaveAttribute('data-printed-receipt', 'yes');
   await maker.page.emulateMedia({ media: 'print' });
   const draftCopy = maker.page.locator('.customer-print-copy');
-  await expect(draftCopy.getByRole('heading')).toHaveText('Ticket Sale Receipt · Draft');
+  await expect(draftCopy.getByRole('heading')).toContainText(savedSale.document.documentNumber ?? 'missing receipt number');
+  await expect(draftCopy.getByRole('heading')).toContainText('Pending accounting');
   await expect(draftCopy).toContainText('232000001001');
   await expect(draftCopy).toContainText('0000000010002');
   await expect(draftCopy).toContainText('1,200.0000');
   await expect(draftCopy).not.toContainText(/supplier cost|margin/i);
   await maker.page.emulateMedia({ media: 'screen' });
+  await maker.page.getByRole('button', { name: 'Add settlement details' }).click();
+  await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await confirmSaleSettlement(maker.page, 'SUP-ABC-01', supplier.id, backdateReason);
+  await expect(maker.page.getByRole('button', { name: 'Send for accounting review' })).toBeVisible();
   const saleUrl = await finishUi(maker, checker);
+  const postedSale = await value<TicketDetail>(await maker.api(trade + '/documents/' + draftId));
+  expect(postedSale.document.documentNumber).toBe(savedSale.document.documentNumber);
+  expect(postedSale.document.journalId).toBeTruthy();
   const saleId = new URL(saleUrl).pathname.split('/').at(-1);
   if (!saleId) throw new Error('Missing posted sale link');
   if (dailyOperations) {
@@ -2708,7 +2727,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       const grid = maker.page.getByRole('table', {
         name: label === 'Agent' ? 'Agent Statement transactions' : 'Source Statement transactions',
       });
-      await expect(grid.getByRole('link').filter({ hasText: /TS-/ }).first()).toHaveAttribute(
+      await expect(grid.getByRole('link').filter({ hasText: /T[RS]-/ }).first()).toHaveAttribute(
         'href',
         maker.base + '/ticketing/' + saleId,
       );
@@ -2835,7 +2854,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
         .selectOption(bank.id);
       await maker.page.getByLabel('Payment reference').fill('SYNTHETIC-PAY-' + day);
       await maker.page.getByLabel('Payment outflow').fill(amount);
-      await maker.page.getByLabel(/^Allocate TS-/).fill(amount);
+      await maker.page.getByLabel(/^Allocate T[RS]-/).fill(amount);
       await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
       await finishUi(maker, checker, day === '24');
       await captureStage(day, saleId);
@@ -2942,7 +2961,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       await maker.page.getByRole('link', { name: /SP-DEMO-J.*000006/ }).click();
       await maker.page.getByRole('link', { name: 'Correct accounting entry' }).click();
       await maker.page.getByLabel('Correction date').fill(jan('26'));
-      if (partial) await maker.page.getByLabel(/^Correction for TS-/).fill('100');
+      if (partial) await maker.page.getByLabel(/^Correction for T[RS]-/).fill('100');
       else await maker.page.getByLabel('Correction mode').selectOption('full_remaining');
       await maker.page
         .getByLabel('Correction reason')
@@ -2973,7 +2992,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       await expect(maker.page.getByLabel('Payment reference')).toHaveValue(correctionNumber);
       const replacement = partial ? '100' : '400';
       await maker.page.getByLabel('Payment outflow').fill(replacement);
-      await maker.page.getByLabel(/^Allocate TS-/).fill(replacement);
+      await maker.page.getByLabel(/^Allocate T[RS]-/).fill(replacement);
       await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
       const replacementUrl = await finishUi(maker, checker);
       const stages = [];
@@ -6565,7 +6584,7 @@ test('operational handoff through posted receipt and supplier payment screens', 
         .selectOption(bank.id);
       await d.page.getByLabel('Payment reference').fill('HANDOFF-' + amount);
       await d.page.getByLabel('Payment outflow').fill(amount);
-      await d.page.getByLabel(/^Allocate TS-/).fill(amount);
+      await d.page.getByLabel(/^Allocate T[RS]-/).fill(amount);
       const id = await save(d);
       const payment = await value<TicketDetail>(await d.api(trade + '/documents/' + id));
       expect(payment.document.status).toBe('posted');

@@ -32,6 +32,8 @@ import {
 import { Button } from '@erp/ui/button';
 import {
   collectionPlanSchema,
+  recordedSaleDraftSchema,
+  recordedWalkInSaleDraftSchema,
   IsoDateStringSchema,
   type ExchangeRateDto,
   type OffsetPaginatedResult,
@@ -147,7 +149,13 @@ function parseSaleDetails(
   { supplierId, settlementReference, customerId, ...sale }: TicketSaleDraft,
   receiptOnly: boolean,
   createWalkInCustomer: boolean,
+  recordingReceipt: boolean,
 ) {
+  if (recordingReceipt) {
+    return createWalkInCustomer
+      ? recordedWalkInSaleDraftSchema.safeParse(sale)
+      : recordedSaleDraftSchema.safeParse({ ...sale, customerId });
+  }
   const details = {
     ...sale,
     ...(createWalkInCustomer ? {} : { customerId }),
@@ -357,8 +365,8 @@ export function TicketEditor({
   const availableCredit = customer?.availableCredit;
   const [walkInMode, setWalkIn] = useState<boolean>();
   const walkIn = walkInMode ?? customer?.kind === 'direct';
-  const canCreateWalkIn = !documentId && !sabreObservationId && !iurFileId &&
-    caps.permissions.includes('travel.master.manage');
+  const recordingReceipt = kind === 'sale' && !documentId && !sabreObservationId && !iurFileId;
+  const canCreateWalkIn = recordingReceipt && caps.permissions.includes('travel.master.manage');
   const customers =
     lookups.data?.customers.filter((p) => p.active && p.kind === (walkIn ? 'direct' : 'agent')) ??
     [];
@@ -488,7 +496,7 @@ export function TicketEditor({
       setValidation(['Select the issuing branch.']);
       return undefined;
     }
-    if (!receiptOnly && draft.kind === 'sale' && !draft.supplierId && !routineDraft) {
+    if (!recordingReceipt && !receiptOnly && draft.kind === 'sale' && !draft.supplierId && !routineDraft) {
       setValidation(['Select a supplier.']);
       return undefined;
     }
@@ -498,7 +506,7 @@ export function TicketEditor({
       return undefined;
     }
     const parsed = draft.kind === 'sale'
-      ? parseSaleDetails(draft, receiptOnly, createWalkInCustomer)
+      ? parseSaleDetails(draft, receiptOnly, createWalkInCustomer, recordingReceipt)
       : ticketDraftSchema.safeParse(draft);
     if (!parsed.success) {
       setValidation(
@@ -597,6 +605,7 @@ export function TicketEditor({
       {
         draft: checked,
         ...(createWalkInCustomer && { createWalkInCustomer: true }),
+        ...(recordingReceipt && { recordReceipt: true }),
         ...(kind === 'sale' && plan.payments.length && { collectionPlan: plan }),
         ...(kind === 'receipt' &&
           planRevision &&
@@ -615,7 +624,7 @@ export function TicketEditor({
   };
   function submitReceipt(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (draft.kind === 'receipt') {
+    if (draft.kind === 'receipt' || recordingReceipt) {
       void saveDraft(draft);
     } else if (validate(draft, true)) {
       setSettlementOpen(true);
@@ -656,7 +665,7 @@ export function TicketEditor({
   };
   const editorActions = (
     <>
-      {draft.kind === 'sale' && (
+      {draft.kind === 'sale' && !recordingReceipt && (
         <Button
           type="button"
           variant="outline"
@@ -670,10 +679,13 @@ export function TicketEditor({
       <Button
         type="submit"
         aria-keyshortcuts="Control+Enter Meta+Enter"
-        title="Save draft (Ctrl+Enter or Cmd+Enter)"
+        title={(recordingReceipt ? 'Submit' : 'Save draft') + ' (Ctrl+Enter or Cmd+Enter)'}
         disabled={command.working || Boolean(command.pending && !command.pending.absent)}
       >
-        <Save size={16} /> {command.working ? 'Saving draft…' : 'Save draft'}
+        <Save size={16} />{' '}
+        {recordingReceipt
+          ? (command.working ? 'Submitting…' : 'Submit')
+          : (command.working ? 'Saving draft…' : 'Save draft')}
       </Button>
     </>
   );
@@ -851,7 +863,7 @@ export function TicketEditor({
                           <input
                             aria-label="Receipt number"
                             readOnly
-                            value={documentNumber ?? 'On posting'}
+                            value={documentNumber ?? (recordingReceipt ? 'On submission' : 'On posting')}
                           />
                         </label>
                         <label>

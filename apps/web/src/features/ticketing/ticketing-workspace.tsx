@@ -17,7 +17,7 @@ import {
   Ticket,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
-import { ticketDraftSchema, type TicketDetail, type TicketDocument } from '@erp/contracts';
+import { ticketDraftSchema, ticketSaleEditDraftSchema, type TicketDetail, type TicketDocument } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { Authenticator } from '@/features/auth/authenticator';
 import { accountingDay, eventTime, exact } from '@/shared/format';
@@ -382,7 +382,10 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
     saleItem &&
     /[1-9]/.test(saleItem.remaining),
   );
-  const parsed = ticketDraftSchema.safeParse(draft);
+  const recordedReceipt = doc.kind === 'sale' && doc.status === 'draft' && Boolean(doc.documentNumber);
+  const awaitingSettlement = recordedReceipt && draft.kind === 'sale' &&
+    (!draft.supplierId || !draft.settlementReference);
+  const parsed = recordedReceipt ? ticketSaleEditDraftSchema.safeParse(draft) : ticketDraftSchema.safeParse(draft);
   if (
     editing &&
     owns &&
@@ -413,7 +416,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
       <TicketEditor
         base={base}
         kind={parsed.data.kind}
-        savedPlan={plan ?? undefined}
+        savedPlan={plan ? { payer: plan.payer, payments: plan.payments } : undefined}
         initial={parsed.data}
         documentId={id}
         documentNumber={doc.documentNumber ?? undefined}
@@ -462,12 +465,14 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
         <section className="customer-print-copy">
           <h1>
             {draft.kind === 'sale' ? 'Ticket Sale Receipt' : 'Receipt voucher'}
-            {draft.kind === 'sale' && doc.status === 'draft' ? ' · Draft' : ''}
+            {draft.kind === 'sale' && doc.status === 'draft'
+              ? (recordedReceipt ? ' · Pending accounting' : ' · Draft')
+              : ''}
             {doc.documentNumber ? ' · ' + doc.documentNumber : ''}
           </h1>
           {draft.kind === 'sale' && <p>{company.legalName}</p>}
           <p>
-            {doc.customer} · {accountingDay(doc.accountingDate)} · {doc.status}
+            {doc.customer} · {accountingDay(doc.accountingDate)} · {recordedReceipt ? 'Recorded' : doc.status}
           </p>
           {draft.kind === 'sale' ? (
             <>
@@ -575,7 +580,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
         subtitle={doc.customer + ' · ' + doc.currency + ' · ' + accountingDay(doc.accountingDate)}
         actions={
           <>
-            <Status value={doc.status} />
+            <Status value={recordedReceipt ? 'Pending accounting' : doc.status} />
             {doc.kind === 'receipt' && caps.permissions.includes('travel.ticketing.collect') && (
               <Button asChild variant="outline">
                 <WorkspaceLink href={ticketingHref(base, 'new-receipt')}>
@@ -801,9 +806,11 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
             <span>
               Purchase source <b>{draft.purchaseSource}</b>
             </span>
-            <span>
-              Settlement reference <b>{draft.settlementReference}</b>
-            </span>
+            {draft.settlementReference && (
+              <span>
+                Settlement reference <b>{draft.settlementReference}</b>
+              </span>
+            )}
             <span>
               Travel date <b>{accountingDay(draft.travelDate)}</b>
             </span>
@@ -1014,10 +1021,11 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
               }}
               disabled={unresolved}
             >
-              <FilePlus2 size={16} /> Edit draft
+              <FilePlus2 size={16} />{' '}
+              {awaitingSettlement ? 'Add settlement details' : recordedReceipt ? 'Edit receipt' : 'Edit draft'}
             </Button>
           )}
-          {canCheck && (
+          {canCheck && !awaitingSettlement && (
             <Button
               variant="outline"
               disabled={disabled('check')}
@@ -1026,9 +1034,9 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
               Check
             </Button>
           )}
-          {owns && draftAccess && doc.status === 'draft' && (
+          {owns && draftAccess && doc.status === 'draft' && !awaitingSettlement && (
             <Button disabled={disabled('submit')} onClick={() => void send('submit')}>
-              Submit
+              {recordedReceipt ? 'Send for accounting review' : 'Submit'}
             </Button>
           )}
           {canApprove && choice && (

@@ -83,7 +83,7 @@ export const SaleRows = memo(function SaleRows({
             <td className="amount">{displayMoney(row.outstanding, row.currency)}</td>
             <td>{row.preparedBy ?? '—'}</td>
             <td>
-              <Status value={row.status} />
+              <Status value={row.documentNumber && row.status === 'draft' ? 'Pending accounting' : row.status} />
             </td>
           </tr>
         ))}

@@ -233,7 +233,7 @@ export class TicketingService {
     action: TicketWrite,
     id: string | null,
     input: object,
-    draft?: TicketDraft,
+    draft?: Pick<TicketDraft, 'kind'>,
   ) {
     const permission: PermissionCode =
       action === 'approve'

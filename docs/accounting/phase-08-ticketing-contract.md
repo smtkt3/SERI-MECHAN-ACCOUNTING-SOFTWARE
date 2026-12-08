@@ -30,6 +30,8 @@ Permissions separate master read/manage, draft/collect, approval, posting, cost 
 
 For a new manual walk-in sale, `POST /api/v1/travel/ticketing/documents` also accepts `createWalkInCustomer: true` with a sale draft that omits `customerId`. The operation requires the existing sale-draft, ticket-cost and customer-management permissions. It creates a direct customer using the first ticket's passenger name and saves the linked draft in the same transaction. A retry with the original operation key returns the same receipt.
 
+A new manual ticket sale may use `recordReceipt: true` on the create request, including with walk-in customer creation. The gateway records the sale and assigns a company-scoped `TR-YYYY-NNNNNN` number in the same transaction. Supplier settlement details can be entered from the saved receipt before submitting the accounting revision for independent review. The receipt number remains the same when posting assigns a separate journal number.
+
 ## Journal and allocation calculations
 
 | Effect                    | Basis                                                                                                                                      |
@@ -60,7 +62,7 @@ The register filters by the accounting date shown as Entry date, agent or custom
 
 `POST /api/v1/travel/ticketing/sales-register` is a company-scoped read. Its validated JSON body keeps phone filters out of the URL. The route requires ticketing read permission. Phone filtering and the contact field require master read permission, while cost amounts require ticketing cost permission.
 
-The draft form can apply entered supplier cost, included tax and selling price to a selected ticket. Its optional fare calculation deducts the entered commission from fare and adds the entered tax. It accepts an exact result within the supported cost precision. It leaves the selling price explicit and applies the quotation only when the operator selects Apply to ticket. The receipt number is assigned on posting.
+The draft form can apply entered supplier cost, included tax and selling price to a selected ticket. Its optional fare calculation deducts the entered commission from fare and adds the entered tax. It accepts an exact result within the supported cost precision. It leaves the selling price explicit and applies the quotation only when the operator selects Apply to ticket. Manual receipts receive a number on recording. Legacy drafts and imports receive a number on posting.
 
 ## Ticket Compare
 

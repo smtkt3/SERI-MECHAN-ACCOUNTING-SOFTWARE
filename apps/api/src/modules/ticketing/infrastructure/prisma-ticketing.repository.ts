@@ -445,6 +445,7 @@ export class PrismaTicketingRepository implements TicketingRepository {
             operationId,
             draft: { ...draft, customerId: party.id },
             collectionPlan,
+            ...('recordReceipt' in input && { recordReceipt: input.recordReceipt }),
           });
         },
         { isolationLevel: 'ReadCommitted' },

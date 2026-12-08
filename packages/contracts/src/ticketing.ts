@@ -267,6 +267,9 @@ export interface SupplierPayableItem {
   reference: string;
 }
 const saleEntryDraftSchema = ticketSaleDraftSchema.extend({ supplierId: id.optional() });
+export const ticketSaleEditDraftSchema = saleEntryDraftSchema.extend({
+  settlementReference: ticketSaleDraftSchema.shape.settlementReference.or(z.literal('')),
+});
 export const ticketDraftSchema = z.discriminatedUnion('kind', [
   saleEntryDraftSchema,
   ticketReceiptDraftSchema,
@@ -296,8 +299,23 @@ export const walkInSaleCreateSchema = z.strictObject({
   draft: walkInSaleDraftSchema,
   collectionPlan: collectionPlanSchema.optional(),
 });
-export type WalkInSaleCreate = z.output<typeof walkInSaleCreateSchema>;
-export const ticketDocumentCreateSchema = z.union([ticketCreateSchema, walkInSaleCreateSchema]);
+export const recordedSaleDraftSchema = saleEntryDraftSchema.omit({ supplierId: true, settlementReference: true });
+export const recordedWalkInSaleDraftSchema = recordedSaleDraftSchema.omit({ customerId: true });
+export const recordSaleSchema = ticketCreateSchema.omit({ planSource: true }).extend({
+  recordReceipt: z.literal(true),
+  draft: recordedSaleDraftSchema,
+});
+export const recordWalkInSaleSchema = walkInSaleCreateSchema.extend({
+  recordReceipt: z.literal(true),
+  draft: recordedWalkInSaleDraftSchema,
+});
+export type WalkInSaleCreate = z.output<typeof walkInSaleCreateSchema | typeof recordWalkInSaleSchema>;
+export const ticketDocumentCreateSchema = z.union([
+  ticketCreateSchema,
+  walkInSaleCreateSchema,
+  recordSaleSchema,
+  recordWalkInSaleSchema,
+]);
 export const ticketReviseSchema = ticketCreateSchema.extend({ expectedVersion: version });
 export const ticketVersionSchema = z.strictObject({ ...operation, expectedVersion: version });
 export const ticketApprovalSchema = ticketVersionSchema.extend({
