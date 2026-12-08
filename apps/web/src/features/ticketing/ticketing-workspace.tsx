@@ -461,8 +461,11 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
       {(draft.kind === 'sale' || draft.kind === 'receipt') && (
         <section className="customer-print-copy">
           <h1>
-            {draft.kind === 'sale' ? 'Ticket sale' : 'Receipt voucher'} · {doc.documentNumber}
+            {draft.kind === 'sale' ? 'Ticket Sale Receipt' : 'Receipt voucher'}
+            {draft.kind === 'sale' && doc.status === 'draft' ? ' · Draft' : ''}
+            {doc.documentNumber ? ' · ' + doc.documentNumber : ''}
           </h1>
+          {draft.kind === 'sale' && <p>{company.legalName}</p>}
           <p>
             {doc.customer} · {accountingDay(doc.accountingDate)} · {doc.status}
           </p>
@@ -583,10 +586,10 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
             <Button variant="outline" onClick={() => void detail.refetch()}>
               <RefreshCw size={15} /> Refresh
             </Button>
-            {doc.status === 'posted' && (
+            {(doc.kind === 'sale' || doc.status === 'posted') && (
               <Button variant="outline" onClick={print}>
                 <Printer size={15} />{' '}
-                {doc.kind === 'receipt' || doc.kind === 'sale' ? 'Print customer copy' : 'Print'}
+                {doc.kind === 'sale' ? 'Print Receipt' : doc.kind === 'receipt' ? 'Print customer copy' : 'Print'}
               </Button>
             )}
             {doc.status === 'posted' &&

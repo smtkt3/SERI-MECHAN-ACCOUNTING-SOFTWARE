@@ -124,7 +124,6 @@ function issuerFromTicketNumber(value: string) {
   return /^(\d{3})\d{10}$/.exec(value.trim())?.[1] ?? '';
 }
 
-const accountingLineFields = ['issuer', 'carrier', 'flight', 'supplierTax'];
 const saleReceiptDetailsSchema = ticketSaleDraftSchema.omit({
   supplierId: true,
   settlementReference: true,
@@ -288,7 +287,6 @@ export function TicketEditor({
   const [validation, setValidation] = useState<string[]>([]);
   const [formChecked, setFormChecked] = useState(false);
   const [settlementOpen, setSettlementOpen] = useState(false);
-  const [expandedTickets, setExpandedTickets] = useState<number[]>([]);
   const { printTicket, ticketPrintCopy } = useSaleTicketPrint();
   const [defaultCarrier, setDefaultCarrier] = useState<string>();
   const paymentPlan = useRef<HTMLDetailsElement>(null);
@@ -324,11 +322,6 @@ export function TicketEditor({
     },
     [touchTickets],
   );
-  const toggleTicketDetails = useCallback((index: number) => {
-    setExpandedTickets((previous) =>
-      previous.includes(index) ? previous.filter((value) => value !== index) : [...previous, index],
-    );
-  }, []);
   const command = useTicketCommand(
     documentId ??
       (iurFileId ? 'iur-' + iurFileId : undefined) ??
@@ -379,11 +372,6 @@ export function TicketEditor({
           lines: remaining.length ? remaining : [{ ...line(), carrier: activeCarrier }],
         };
       });
-      setExpandedTickets((previous) =>
-        previous
-          .filter((value) => value !== index)
-          .map((value) => (value > index ? value - 1 : value)),
-      );
       touchTickets();
     },
     [activeCarrier, touchTickets],
@@ -396,11 +384,6 @@ export function TicketEditor({
   const pastePanelId = useId();
   const pasteTrigger = useRef<HTMLButtonElement>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
-  const showSaleDates =
-    draft.kind === 'sale' &&
-    (draft.accountingDate !== today ||
-      draft.businessDate !== draft.accountingDate ||
-      Boolean(draft.backdateReason || iurFileId || sabreObservationId));
   const modal = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (onClose) modal.current?.showModal();
@@ -451,6 +434,17 @@ export function TicketEditor({
   }
   function validate(draft: TicketDraft, receiptOnly = false) {
     setValidation([]);
+    if (draft.kind === 'sale') {
+      draft = {
+        ...draft,
+        lines: draft.lines.map((row) => ({
+          ...row,
+          issuer: row.issuer || issuerFromTicketNumber(row.ticketNumber),
+          carrier: row.carrier || activeCarrier,
+          supplierTax: row.supplierTax || '0',
+        })),
+      };
+    }
     if (draft.kind === 'sale' && all.data?.branches?.length && !draft.branchId) {
       setValidation(['Select the issuing branch.']);
       return undefined;
@@ -463,22 +457,13 @@ export function TicketEditor({
       draft.kind === 'sale' && receiptOnly
         ? parseSaleReceiptDetails(draft)
         : ticketDraftSchema.safeParse(
-            draft.kind === 'sale' ? { ...draft, supplierId: draft.supplierId || undefined } : draft,
+            draft.kind === 'sale'
+              ? { ...draft, supplierId: draft.supplierId === '' ? undefined : draft.supplierId }
+              : draft,
           );
     if (!parsed.success) {
-      const issues = parsed.error.issues;
-      const rows = issues.flatMap(({ path }) =>
-        path[0] === 'lines' &&
-        typeof path[1] === 'number' &&
-        accountingLineFields.includes(String(path[2]))
-          ? [path[1]]
-          : [],
-      );
-      if (rows.length) {
-        setExpandedTickets((previous) => [...new Set([...previous, ...rows])]);
-      }
       setValidation(
-        issues.map((issue) => {
+        parsed.error.issues.map((issue) => {
           const [field, row, name] = issue.path;
           if (field === 'purchaseSource') {
             return sources.isSuccess && sourceOptions.length === 0
@@ -486,7 +471,11 @@ export function TicketEditor({
               : 'Select a source.';
           }
           if (field === 'lines' && typeof row === 'number') {
-            return 'Ticket ' + String(row + 1) + ' / ' + String(name) + ': ' + issue.message;
+            const ticket = 'Ticket ' + String(row + 1) + ' — ';
+            if (name === 'carrier') return ticket + 'Select the carrier in Receipt Details.';
+            if (name === 'issuer') return ticket + 'Enter an issuer code with two or three letters or digits.';
+            if (name === 'ticketNumber') return ticket + 'Enter a ticket number with 8 to 18 digits.';
+            return ticket + String(name) + ': ' + issue.message;
           }
           return issue.path.join(' / ') + ': ' + issue.message;
         }),
@@ -844,8 +833,15 @@ export function TicketEditor({
                       {input(
                         'Accounting date',
                         draft.accountingDate,
-                        (v) => {
-                          keyField('accountingDate', v);
+                        (accountingDate) => {
+                          set({
+                            ...draft,
+                            accountingDate,
+                            businessDate:
+                              draft.businessDate === draft.accountingDate
+                                ? accountingDate
+                                : draft.businessDate,
+                          });
                         },
                         { date: true, caption: 'Entry date' },
                       )}
@@ -1006,7 +1002,7 @@ export function TicketEditor({
                               applyCarrier(draft, event.target.value);
                             }}
                           >
-                            <option value="">Enter on ticket</option>
+                            <option value="">Select carrier</option>
                             {carriers.data
                               ?.filter((entry) => /^[A-Z0-9]{2,3}$/.test(entry.code))
                               .map((entry) => (
@@ -1053,21 +1049,6 @@ export function TicketEditor({
                   </section>
                 </div>
               </div>
-              {showSaleDates && (
-                <div className="ticket-fields">
-                  {input(
-                    'Business date',
-                    draft.businessDate,
-                    (v) => {
-                      keyField('businessDate', v);
-                    },
-                    { date: true },
-                  )}
-                  {input('Backdate reason', draft.backdateReason ?? '', (v) => {
-                    keyField('backdateReason', v || undefined);
-                  })}
-                </div>
-              )}
             </Panel>
             <Panel
               title="Ticket Details"
@@ -1189,7 +1170,6 @@ export function TicketEditor({
                       row={row}
                       index={index}
                       bdtPrice={bdtPrices[index]}
-                      expanded={expandedTickets.includes(index)}
                       canEditPrefix={!iurFileId && !sabreObservationId}
                       canRemove={
                         draft.lines.length > 1 ||
@@ -1205,7 +1185,6 @@ export function TicketEditor({
                       }
                       onChange={changeTicket}
                       onRemove={removeTicket}
-                      onToggleDetails={toggleTicketDetails}
                       onPrint={(position) => {
                         const ticket = draft.lines[position];
                         if (!ticket) return;
@@ -1349,8 +1328,11 @@ export function TicketEditor({
         <SaleSettlementDialog
           draft={draft}
           suppliers={all.data?.suppliers.filter((supplier) => supplier.active) ?? []}
-          supplierOptional={Boolean(routineDraft)}
-          close={() => setSettlementOpen(false)}
+          supplierOptional={routineDraft}
+          backdated={draft.accountingDate < today}
+          close={() => {
+            setSettlementOpen(false);
+          }}
           save={(settlement) => {
             const next = { ...draft, ...settlement };
             set(next);
