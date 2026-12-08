@@ -30,6 +30,7 @@ import {
   type CollectionPlan,
   type CollectionSource,
   ticketDraftSchema,
+  ticketSaleDraftSchema,
   type FinancialYearDto,
   type TicketLookups,
   type TicketMasterEntry,
@@ -50,6 +51,7 @@ import { PasteTickets } from './paste-tickets';
 import { SaleTicketRow, hasPassengerName } from './sale-ticket-row';
 import { useSaleTicketPrint } from './sale-ticket-print';
 import { SaleEntryRail } from './sale-entry-rail';
+import { SaleSettlementDialog } from './sale-settlement-dialog';
 import { receiptBdtPrice, sumReceiptBdtPrices } from './receipt-bdt';
 import { input } from './entry-field';
 import { useRouter } from 'next/navigation';
@@ -115,6 +117,19 @@ function issuerFromTicketNumber(value: string) {
 }
 
 const accountingLineFields = ['issuer', 'carrier', 'flight', 'supplierTax'];
+const saleReceiptDetailsSchema = ticketSaleDraftSchema.omit({
+  supplierId: true,
+  settlementReference: true,
+});
+const savedSourceOption = 'saved-source';
+
+function parseSaleReceiptDetails({
+  supplierId: _supplierId,
+  settlementReference: _reference,
+  ...details
+}: TicketSaleDraft) {
+  return saleReceiptDetailsSchema.safeParse(details);
+}
 
 function changeRow<T>(values: T[], index: number, changes: Partial<T>) {
   return values.map((value, position) => (position === index ? { ...value, ...changes } : value));
@@ -264,6 +279,7 @@ export function TicketEditor({
   );
   const [validation, setValidation] = useState<string[]>([]);
   const [formChecked, setFormChecked] = useState(false);
+  const [settlementOpen, setSettlementOpen] = useState(false);
   const [expandedTickets, setExpandedTickets] = useState<number[]>([]);
   const { printTicket, ticketPrintCopy } = useSaleTicketPrint();
   const [defaultCarrier, setDefaultCarrier] = useState<string>();
@@ -322,6 +338,8 @@ export function TicketEditor({
   const selectedCustomers =
     customer && !customers.some((p) => p.id === customer.id) ? [customer, ...customers] : customers;
   const sourceOptions = sources.data ?? [];
+  const savedSourceName =
+    initial?.kind === 'sale' && !initial.sourceId ? initial.purchaseSource : undefined;
   const routeOptions = routes.data ?? [];
   const historicSource =
     draft.kind === 'sale' &&
@@ -423,19 +441,22 @@ export function TicketEditor({
     if (onSaved && documentId === id) onSaved();
     else router.push(base + '/ticketing/' + id);
   }
-  function validate() {
+  function validate(draft: TicketDraft, receiptOnly = false) {
     setValidation([]);
     if (draft.kind === 'sale' && all.data?.branches?.length && !draft.branchId) {
       setValidation(['Select the issuing branch.']);
       return undefined;
     }
-    if (draft.kind === 'sale' && !draft.supplierId && !routineDraft) {
+    if (!receiptOnly && draft.kind === 'sale' && !draft.supplierId && !routineDraft) {
       setValidation(['Select a supplier.']);
       return undefined;
     }
-    const parsed = ticketDraftSchema.safeParse(
-      draft.kind === 'sale' ? { ...draft, supplierId: draft.supplierId || undefined } : draft,
-    );
+    const parsed =
+      draft.kind === 'sale' && receiptOnly
+        ? parseSaleReceiptDetails(draft)
+        : ticketDraftSchema.safeParse(
+            draft.kind === 'sale' ? { ...draft, supplierId: draft.supplierId || undefined } : draft,
+          );
     if (!parsed.success) {
       const issues = parsed.error.issues;
       const rows = issues.flatMap(({ path }) =>
@@ -451,6 +472,11 @@ export function TicketEditor({
       setValidation(
         issues.map((issue) => {
           const [field, row, name] = issue.path;
+          if (field === 'purchaseSource') {
+            return sources.isSuccess && sourceOptions.length === 0
+              ? 'Add a source in Master Entry → Sources Info, then select it.'
+              : 'Select a source.';
+          }
           if (field === 'lines' && typeof row === 'number') {
             return 'Ticket ' + String(row + 1) + ' / ' + String(name) + ': ' + issue.message;
           }
@@ -521,9 +547,8 @@ export function TicketEditor({
     }
     return parsed.data;
   }
-  const save = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const checked = validate();
+  const saveDraft = async (draft: TicketDraft) => {
+    const checked = validate(draft);
     if (!checked) return;
     const result = await command.run(
       documentId ? 'revise' : 'create',
@@ -547,6 +572,14 @@ export function TicketEditor({
     );
     if (result) go(result.id);
   };
+  function submitReceipt(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (draft.kind === 'receipt') {
+      void saveDraft(draft);
+    } else if (validate(draft, true)) {
+      setSettlementOpen(true);
+    }
+  }
   const sell = totalMoney(
     draft.kind === 'sale'
       ? draft.lines.map((row) => row.sell)
@@ -675,7 +708,7 @@ export function TicketEditor({
       )}
       <form
         className={draft.kind === 'sale' ? 'ticket-sale-form' : 'stack receipt-voucher-form'}
-        onSubmit={(event) => void save(event)}
+        onSubmit={submitReceipt}
         onInvalidCapture={(event) => {
           const disclosure = (event.target as HTMLElement).closest('details');
           if (disclosure) disclosure.open = true;
@@ -768,21 +801,26 @@ export function TicketEditor({
                   <ReadableChoice>
                     <select
                       aria-label="Source"
-                      value={draft.sourceId ?? ''}
+                      value={draft.sourceId ?? (draft.purchaseSource ? savedSourceOption : '')}
                       onChange={(event) => {
-                        const selected = sourceOptions.find(
-                          (entry) => entry.id === event.target.value,
-                        );
+                        const sourceId = event.target.value;
+                        const selected = sourceOptions.find((entry) => entry.id === sourceId);
                         set({
                           ...draft,
                           sourceId: selected?.id,
-                          purchaseSource: selected?.name ?? '',
+                          purchaseSource:
+                            sourceId === savedSourceOption
+                              ? (savedSourceName ?? '')
+                              : (selected?.name ?? ''),
                         });
                       }}
                     >
                       {options(
                         historicSource ? [historicSource, ...sourceOptions] : sourceOptions,
-                        'Enter source manually',
+                        'Select source',
+                      )}
+                      {savedSourceName && (
+                        <option value={savedSourceOption}>Saved · {savedSourceName}</option>
                       )}
                     </select>
                   </ReadableChoice>
@@ -951,57 +989,21 @@ export function TicketEditor({
                   />
                 </label>
               </div>
-              <div className="ticket-fields">
-                <label>
-                  <span>Supplier {!routineDraft && <span aria-hidden="true">*</span>}</span>
-                  <ReadableChoice>
-                    <select
-                      aria-label="Supplier"
-                      value={draft.supplierId ?? ''}
-                      onChange={(event) => {
-                        set({ ...draft, supplierId: event.target.value });
-                      }}
-                    >
-                      {options(
-                        all.data?.suppliers.filter((p) => p.active) ?? [],
-                        routineDraft ? 'Select before submission' : 'Select supplier',
-                      )}
-                    </select>
-                  </ReadableChoice>
-                </label>
-                {input(
-                  'Settlement reference',
-                  draft.settlementReference,
-                  (settlementReference) => {
-                    set({ ...draft, settlementReference });
-                  },
-                  { caption: 'Settlement reference *' },
-                )}
-                {!draft.sourceId &&
-                  input(
-                    'Purchase source',
-                    draft.purchaseSource,
-                    (purchaseSource) => {
-                      set({ ...draft, purchaseSource });
+              {showSaleDates && (
+                <div className="ticket-fields">
+                  {input(
+                    'Business date',
+                    draft.businessDate,
+                    (v) => {
+                      keyField('businessDate', v);
                     },
-                    { caption: 'Purchase source *' },
+                    { date: true },
                   )}
-                {showSaleDates && (
-                  <>
-                    {input(
-                      'Business date',
-                      draft.businessDate,
-                      (v) => {
-                        keyField('businessDate', v);
-                      },
-                      { date: true },
-                    )}
-                    {input('Backdate reason', draft.backdateReason ?? '', (v) => {
-                      keyField('backdateReason', v || undefined);
-                    })}
-                  </>
-                )}
-              </div>
+                  {input('Backdate reason', draft.backdateReason ?? '', (v) => {
+                    keyField('backdateReason', v || undefined);
+                  })}
+                </div>
+              )}
             </Panel>
             <Panel
               title="Ticket Details"
@@ -1281,7 +1283,7 @@ export function TicketEditor({
               type="button"
               variant="outline"
               onClick={() => {
-                setFormChecked(Boolean(validate()));
+                setFormChecked(Boolean(validate(draft, true)));
               }}
             >
               <CircleCheck size={16} /> Check details
@@ -1297,6 +1299,19 @@ export function TicketEditor({
           </Button>
         </div>
       </form>
+      {draft.kind === 'sale' && settlementOpen && (
+        <SaleSettlementDialog
+          draft={draft}
+          suppliers={all.data?.suppliers.filter((supplier) => supplier.active) ?? []}
+          supplierOptional={Boolean(routineDraft)}
+          close={() => setSettlementOpen(false)}
+          save={(settlement) => {
+            const next = { ...draft, ...settlement };
+            set(next);
+            void saveDraft(next);
+          }}
+        />
+      )}
     </div>
   );
   return onClose ? (

@@ -1,4 +1,10 @@
 /* Receipt operations share the workspace type scale and touch targets. */
+.sale-settlement-dialog {
+  padding: 0;
+}
+.sale-settlement-dialog > .panel {
+  border: 0;
+}
 .ticket-sale-form,
 .ticket-sale-form:has(.sale-payment-plan) {
   display: grid;
