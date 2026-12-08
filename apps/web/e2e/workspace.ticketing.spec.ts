@@ -4962,6 +4962,9 @@ test('Sabre imports preserve source evidence, reconcile manual sales and avoid d
   expect((await reader.api(trade + '/sabre/' + stage.id + '/diagnostic')).status()).toBe(403);
   expect((await reader.api(trade + '/sabre/' + stage.id)).status()).toBe(404);
   await page.getByRole('link', { name: 'Review in New Receipt' }).click();
+  await page
+    .getByRole('combobox', { name: 'Issuing branch', exact: true })
+    .selectOption({ label: 'KUL-HQ - Kuala Lumpur HQ (Synthetic)' }, { timeout: 10_000 });
   await expect(page.getByLabel('Ticket number 1')).toHaveValue('0090000019011');
   await expect(page.getByLabel('Ticket number 2')).toHaveValue('0090000019012');
   await expect(page.getByLabel('Billed customer')).toHaveValue('');
@@ -5542,6 +5545,9 @@ test('IUR folder delivers once, classifies parties and saves a reviewed receipt'
       .getByRole('link', { name: 'Review IUR' })
       .click();
     await maker.page.getByRole('checkbox', { name: /original ticket sale/ }).check();
+    await maker.page
+      .getByRole('combobox', { name: 'Issuing branch', exact: true })
+      .selectOption({ label: 'KUL-HQ - Kuala Lumpur HQ (Synthetic)' }, { timeout: 10_000 });
     await expect(maker.page.getByLabel('Billed customer')).toBeDisabled();
     await maker.page.getByLabel('Source', { exact: true }).selectOption(receiptSource);
     await openTicketAccountingDetails(maker.page, 1);
