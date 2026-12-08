@@ -520,6 +520,8 @@ describe(
       const api = getApp();
       const ctrlA1 = await signToken(PHASE04_USERS.A1_CONTROLLER.subject, 'aal2');
 
+      const ctrlA1Password = await signToken(PHASE04_USERS.A1_CONTROLLER.subject, 'aal1');
+
       // 2a. Invalid date range rejected (422)
       const invalidFy = await api.inject({
         method: 'POST',
@@ -534,11 +536,26 @@ describe(
       });
       expect(invalidFy.statusCode).toBe(422);
 
-      // 2b. Create leap-year 2024 financial year & idempotently generate 12 monthly + 1 adjustment periods
+      const initialFyDenied = await api.inject({
+        method: 'POST',
+        url: '/api/v1/accounting/financial-years',
+        headers: authHeaders(ctrlA1Password, TENANT_A, COMPANY_A1),
+        payload: {
+          code: 'FY2024-INITIAL',
+          name: 'Initial transition year',
+          startDate: '2024-01-01',
+          endDate: '2024-12-31',
+          isInitialTransitionYear: true,
+        },
+      });
+      expect(initialFyDenied.statusCode).toBe(403);
+      expect(initialFyDenied.json<{ code: string }>().code).toBe('MFA_ASSURANCE_REQUIRED');
+
+      // 2b. Create an ordinary draft with a password session and verify protected operations.
       const fy2024Res = await api.inject({
         method: 'POST',
         url: '/api/v1/accounting/financial-years',
-        headers: authHeaders(ctrlA1, TENANT_A, COMPANY_A1),
+        headers: authHeaders(ctrlA1Password, TENANT_A, COMPANY_A1),
         payload: {
           code: 'FY2024',
           name: 'Leap Financial Year 2024',
@@ -548,6 +565,23 @@ describe(
       });
       expect(fy2024Res.statusCode).toBe(201);
       const fy2024 = fy2024Res.json<FinancialYearDto>();
+      expect(fy2024.status).toBe('draft');
+      const openDenied = await api.inject({
+        method: 'PATCH',
+        url: '/api/v1/accounting/financial-years/' + fy2024.id + '/status',
+        headers: authHeaders(ctrlA1Password, TENANT_A, COMPANY_A1),
+        payload: { status: 'open', version: fy2024.version, reason: 'Verify the opening control' },
+      });
+      expect(openDenied.statusCode).toBe(403);
+      expect(openDenied.json<{ code: string }>().code).toBe('MFA_ASSURANCE_REQUIRED');
+      const generateDenied = await api.inject({
+        method: 'POST',
+        url: '/api/v1/accounting/financial-years/' + fy2024.id + '/generate-periods',
+        headers: authHeaders(ctrlA1Password, TENANT_A, COMPANY_A1),
+        payload: { strategy: 'monthly', initialStatus: 'draft' },
+      });
+      expect(generateDenied.statusCode).toBe(403);
+      expect(generateDenied.json<{ code: string }>().code).toBe('MFA_ASSURANCE_REQUIRED');
 
       const gen1 = await api.inject({
         method: 'POST',

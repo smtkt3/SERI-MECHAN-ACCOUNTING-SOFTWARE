@@ -13,6 +13,7 @@ import {
 } from '@erp/contracts';
 import { ZodValidationPipe } from '../../../../common/pipes/zod-validation.pipe';
 import {
+  CheckMfaInUseCase,
   RequireMfa,
   RequireMinScope,
   RequirePermission,
@@ -46,8 +47,10 @@ export class FinancialYearsController {
   @HttpCode(HttpStatus.CREATED)
   @RequirePermission('accounting.financial_year.manage')
   @RequireMinScope('company')
-  @RequireMfa()
-  @ApiOperation({ summary: 'Create a non-overlapping company financial year (MFA AAL2)' })
+  @CheckMfaInUseCase()
+  @ApiOperation({
+    summary: 'Create a non-overlapping fiscal-year draft. Initial transition years require AAL2.',
+  })
   async create(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Body(new ZodValidationPipe(CreateFinancialYearRequestSchema))

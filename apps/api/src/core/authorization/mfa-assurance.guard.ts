@@ -29,18 +29,17 @@ export class MfaAssuranceGuard implements CanActivate {
       return true;
     }
 
-    const explicitMfa =
-      this.reflector.getAllAndOverride<boolean | undefined>(REQUIRE_MFA_KEY, [
-        context.getHandler(),
-        context.getClass(),
-      ]) ?? false;
+    const explicitMfa = this.reflector.getAllAndOverride<boolean | undefined>(REQUIRE_MFA_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
     const requiredPermission = this.reflector.getAllAndOverride<PermissionCode | undefined>(
       REQUIRED_PERMISSION_KEY,
       [context.getHandler(), context.getClass()],
     );
 
     const requiresMfa =
-      explicitMfa ||
+      explicitMfa ??
       (requiredPermission !== undefined && permissionRequiresMfa(requiredPermission));
 
     if (!requiresMfa || this.config.mfaEnforcementMode !== 'enforced') {

@@ -46,3 +46,6 @@ export const RequireMinScope = (scope: ActiveDatabaseScopeTier): MethodDecorator
  * Explicitly enforces verified MFA assurance (`aal2`) on sensitive endpoints.
  */
 export const RequireMfa = (): MethodDecorator => SetMetadata(REQUIRE_MFA_KEY, true);
+
+/** The authenticated use case enforces operation-specific assurance after input validation. */
+export const CheckMfaInUseCase = (): MethodDecorator => SetMetadata(REQUIRE_MFA_KEY, false);
