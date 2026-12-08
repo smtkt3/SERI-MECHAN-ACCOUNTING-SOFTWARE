@@ -30,3 +30,4 @@
 | [ADR-024](./ADR-024-dependency-upgrade-strategy.md)          | Stable Dependency Pinning & Controlled Upgrade Governance             | Accepted | Rejects RC/alpha/beta; documents TS 6 -> 7 & Node 24 -> 26 paths |
 | [ADR-025](./ADR-025-web-session-and-api-transport.md)        | Web session and API transport                                         | Accepted | Same-origin Next.js BFF with an opaque server session            |
 | [ADR-026](./ADR-026-local-hq-finance-onboarding.md) | First finance staff for the local HQ replacement | Accepted | Company-scoped enrollment and temporary setup access |
+| [ADR-032](./ADR-032-direct-posting-for-confirmed-ticket-sales.md) | Direct posting for confirmed ticket sales | Accepted | Independently approved company policy and scoped posting service |

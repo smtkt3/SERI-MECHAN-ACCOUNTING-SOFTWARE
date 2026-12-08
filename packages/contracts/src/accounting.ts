@@ -224,6 +224,24 @@ export type FinancialDimensionType = z.infer<typeof FinancialDimensionTypeSchema
 
 // --- 1. Company Financial Configuration & Policy Versions ---
 
+const directTicketSalePolicySchema = z.discriminatedUnion('enabled', [
+  z.strictObject({ enabled: z.literal(false) }),
+  z.strictObject({
+    enabled: z.literal(true),
+    branchIds: z.array(z.uuid()).min(1).max(100),
+    roleCodes: z.array(z.string().trim().min(1).max(80)).min(1).max(50),
+    sources: z
+      .record(
+        z.uuid(),
+        z.strictObject({
+          supplierId: z.uuid(),
+          reference: z.literal('confirmed_ticket_digest_v1'),
+        }),
+      )
+      .refine((values) => Object.keys(values).length > 0 && Object.keys(values).length <= 100),
+  }),
+]);
+
 export const UpdateFinancialConfigurationRequestSchema = z
   .object({
     accountingFramework: AccountingFrameworkSchema.optional(),
@@ -234,7 +252,12 @@ export const UpdateFinancialConfigurationRequestSchema = z
     fxRatePolicy: FxRatePolicyModeSchema.optional(),
     principalVsAgentPolicy: PrincipalAgentPolicyModeSchema.optional(),
     effectiveFrom: IsoDateStringSchema.nullable().optional(),
-    policyPayload: z.record(z.string(), z.unknown()).optional(),
+    policyPayload: z
+      .intersection(
+        z.record(z.string(), z.unknown()),
+        z.object({ ticketDirectSaleV1: directTicketSalePolicySchema.optional() }),
+      )
+      .optional(),
     reason: z.string().trim().min(5).max(500),
     version: z.number().int().positive().optional(),
   })

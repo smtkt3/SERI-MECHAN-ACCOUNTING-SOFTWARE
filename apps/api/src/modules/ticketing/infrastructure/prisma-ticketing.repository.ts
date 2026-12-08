@@ -143,6 +143,10 @@ const errors: Record<string, [number, string]> = {
     422,
     'Provide one funding account and payment reference. Only positive base-currency allocations against the selected supplier are supported.',
   ],
+  TICKET_DIRECT_POLICY_INACTIVE: [422, 'Direct posting requires a current, independently approved ticket sale policy for this date.'],
+  TICKET_DIRECT_BRANCH_NOT_ENABLED: [422, 'Direct posting has not been enabled for the selected issuing branch.'],
+  TICKET_DIRECT_SOURCE_NOT_CONFIGURED: [422, 'Finance must link this ticket source to an active supplier before you can post the receipt.'],
+  TICKET_DIRECT_ROLE_NOT_ENABLED: [403, 'Your assigned role does not allow direct ticket sale posting.'],
   TICKET_SETTLEMENT_UNSUPPORTED: [422, 'This release supports supplier-credit settlement only.'],
   TICKET_PAYMENT_UNSUPPORTED: [422, 'This release records actual cash and bank collections only.'],
   TICKET_RECEIVING_ACCOUNT_INELIGIBLE: [

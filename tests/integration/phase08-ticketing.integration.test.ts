@@ -2488,6 +2488,138 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     },
   );
 
+
+  it.skipIf(process.env.ERP_TEST_CONFIRMED_TICKET_SALE !== '1')(
+    'posts confirmed receipts with company policy, exact replay and atomic journals',
+    async () => {
+      const ordinary = await session('preparer', false);
+      const sources = ok(await ordinary(prefix + '/masters?kind=source')) as { id: string }[];
+      const configured = sources[0];
+      if (!configured || !issuingBranch) throw Error('Missing confirmed-sale fixture configuration');
+      const day = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");
+      const { supplierId, settlementReference, ...draft } = sale('0000987600101', day);
+      void supplierId;
+      void settlementReference;
+      const path = prefix + '/documents';
+      const input = { ...op(), recordReceipt: true, draft: { ...draft, sourceId: configured.id } };
+      const expectedBefore = accountingCounts();
+
+      expectCode(
+        await ordinary(path, 'POST', { ...input, draft: { ...draft, sourceId: randomUUID() } }),
+        422,
+        'TICKET_DIRECT_SOURCE_NOT_CONFIGURED',
+      );
+      expectCode(await other(path, 'POST', input), 403, 'TICKET_DIRECT_ROLE_NOT_ENABLED');
+      expect(accountingCounts()).toBe(expectedBefore);
+
+      sql(
+        "CREATE FUNCTION travel.fixture_reject_direct_commit() RETURNS trigger LANGUAGE plpgsql AS $fault$ BEGIN RAISE EXCEPTION 'fixture rejects direct commit'; END $fault$; CREATE TRIGGER fixture_reject_direct_commit BEFORE UPDATE ON travel.ticket_documents FOR EACH ROW WHEN (NEW.direct_posting AND NEW.status='posted') EXECUTE FUNCTION travel.fixture_reject_direct_commit();",
+      );
+      try {
+        expect((await ordinary(path, 'POST', input)).status).toBe(500);
+        expect(accountingCounts()).toBe(expectedBefore);
+        expect(ok(await ordinary(prefix + '/operations/' + input.operationId))).toEqual({
+          outcome: 'absent',
+        });
+      } finally {
+        sql(
+          'DROP TRIGGER fixture_reject_direct_commit ON travel.ticket_documents; DROP FUNCTION travel.fixture_reject_direct_commit();',
+        );
+      }
+
+      const [first, second] = await Promise.all([
+        ordinary(path, 'POST', input),
+        ordinary(path, 'POST', input),
+      ]);
+      const posted = ok(first, 201) as Result & { documentNumber: string };
+      expect(ok(second, 201)).toMatchObject({
+        id: posted.id,
+        journalId: posted.journalId,
+        documentNumber: posted.documentNumber,
+      });
+      expect(posted.documentNumber).toMatch(/^TR-\d{4}-\d{6}$/);
+      expect(posted.journalId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(ok(await ordinary(prefix + '/operations/' + input.operationId))).toMatchObject({
+        outcome: 'committed',
+        id: posted.id,
+        journalId: posted.journalId,
+      });
+      expect((ok(await ordinary(document(posted.id))) as TicketDetail).document).toMatchObject({
+        status: 'posted',
+        documentNumber: posted.documentNumber,
+        journalId: posted.journalId,
+        approvedBy: null,
+      });
+
+      expect(
+        ok(await ordinary(prefix + '/sales-register', 'POST', { receiptNumber: posted.documentNumber })),
+      ).toMatchObject({
+        items: [{ id: posted.id, status: 'posted', collected: '0.0000', outstanding: '100.0000' }],
+      });
+      const counts = accountingCounts();
+      expectCode(
+        await ordinary(path, 'POST', { ...input, ...op() }),
+        409,
+        'TICKET_DUPLICATE_OCCURRENCE',
+      );
+      expect(accountingCounts()).toBe(counts);
+
+      const period = '?from=' + day + '&to=' + day + '&asOf=' + day;
+      const customerStatement = ok(
+        await ordinary(prefix + '/statements/' + customer + period),
+      ) as TicketStatement;
+      const supplierStatement = ok(
+        await ordinary(prefix + '/statements/' + supplier + period),
+      ) as TicketStatement;
+      expect(customerStatement.entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            documentId: posted.id,
+            debit: '100.0000',
+            remaining: '100.0000',
+          }),
+        ]),
+      );
+      expect(supplierStatement.entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ documentId: posted.id, credit: '80.0000', remaining: '80.0000' }),
+        ]),
+      );
+      const board = ok(await ordinary(prefix + '/reports/dashboard' + period)) as TicketDashboard;
+      expect(board.sales.count).toBeGreaterThan(0);
+
+      const { customerId: existingCustomer, ...walkIn } = input.draft;
+      void existingCustomer;
+      const walkInResult = ok(
+        await ordinary(path, 'POST', {
+          ...op(),
+          recordReceipt: true,
+          createWalkInCustomer: true,
+          draft: {
+            ...walkIn,
+            lines: walkIn.lines.map((line) => ({ ...line, ticketNumber: '0000987600103' })),
+          },
+        }),
+        201,
+      ) as Result;
+      expect(walkInResult.journalId).toMatch(/^[0-9a-f-]{36}$/);
+      expect((ok(await ordinary(document(walkInResult.id))) as TicketDetail).document.status).toBe('posted');
+
+      const legacy = ok(
+        await maker(path, 'POST', { ...op(), draft: sale('0000987600102') }),
+        201,
+      ) as Result;
+      expect((ok(await maker(document(legacy.id))) as TicketDetail).document.status).toBe('draft');
+
+      const authority = sql(
+        "SELECT jsonb_build_array(a.approved_by_id IS NULL,a.ticket_sale_policy_id IS NOT NULL,(SELECT sum(base_debit)=sum(base_credit) FROM accounting.journal_lines l WHERE l.journal_id=j.id)) FROM accounting.journal_entries j JOIN accounting.posting_authorizations a ON a.id=j.authorization_id WHERE j.id='" +
+          posted.journalId +
+          "'",
+      );
+      expect(JSON.parse(authority)).toEqual([true, true, true]);
+    },
+  );
+
   it('preserves exact idempotent outcomes and rolls back after source and engine writes', async () => {
     const filing = sale('0000000001001');
     const payload = { ...op(), draft: filing };

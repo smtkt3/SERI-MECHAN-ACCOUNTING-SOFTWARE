@@ -322,6 +322,7 @@ model TicketDocument {
   currency                 String                    @db.Char(3)
   preparedBy               String                    @map("prepared_by") @db.Uuid
   preparedSubject          String                    @map("prepared_subject") @db.VarChar(255)
+  directPosting            Boolean                   @default(false) @map("direct_posting")
   approvedBy               String?                   @map("approved_by") @db.Uuid
   approvedSubject          String?                   @map("approved_subject") @db.VarChar(255)
   executorId               String?                   @map("executor_id") @db.Uuid

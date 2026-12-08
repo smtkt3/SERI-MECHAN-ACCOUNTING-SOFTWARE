@@ -461,6 +461,27 @@ async function configuration() {
     await bind(checker, 'finance_controller', second);
   }
   const ticketingPolicy = await configureTicketingFixture(admin, tenant, primary.id, start);
+  if (process.env.ERP_TEST_CONFIRMED_TICKET_SALE === '1') {
+    const source = uid();
+    const { rows: [branch] } = await run(
+      "SELECT id FROM platform.branches WHERE tenant_id=$1 AND company_id=$2 AND status='active' ORDER BY code LIMIT 1",
+      [tenant, primary.id],
+    );
+    const { rows: [supplier] } = await run(
+      "SELECT id FROM travel.ticket_parties WHERE tenant_id=$1 AND company_id=$2 AND kind='supplier' AND code='DEMO-SOURCE'",
+      [tenant, primary.id],
+    );
+    await run(
+      "INSERT INTO travel.ticket_master_entries(id,tenant_id,company_id,kind,code,name,created_by,correlation,operation_id,fingerprint) VALUES($1,$2,$3,'source','DIRECT-SYN','Synthetic direct receipt source',$4,'direct-sale-fixture',$5,$6)",
+      [source, tenant, primary.id, preparer.id, uid(), '0'.repeat(64)],
+    );
+    ticketingPolicy.ticketDirectSaleV1 = {
+      enabled: true,
+      branchIds: [branch.id],
+      roleCodes: ['senior_accountant'],
+      sources: { [source]: { supplierId: supplier.id, reference: 'confirmed_ticket_digest_v1' } },
+    };
+  }
   await run(
     "INSERT INTO accounting.financial_years(id,tenant_id,company_id,code,name,start_date,end_date,status,updated_at) VALUES($1,$2,$3,'P07','Browser fixture financial year',$4,$5,'open',now())",
     [fy, tenant, primary.id, start, end],

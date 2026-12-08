@@ -254,6 +254,7 @@ model AccountingPolicyVersion {
   baseCurrency       Currency                @relation("PolicyBaseCurrency", fields: [baseCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_base_currency")
   reportingCurrency  Currency?               @relation("PolicyReportingCurrency", fields: [reportingCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_reporting_currency")
   journalEntryPolicy JournalEntry[]          @relation("JournalEntry_policy")
+  ticketSaleAuthorizations PostingAuthorization[]
 
   @@unique([tenantId, companyId, id], map: "uq_accounting_policy_versions_scope_id")
   @@unique([tenantId, companyId, policyVersion], map: "uq_accounting_policy_versions_company_ver")

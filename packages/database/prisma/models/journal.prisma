@@ -4,7 +4,8 @@ model PostingAuthorization {
   tenantId     String    @map("tenant_id") @db.Uuid
   companyId    String    @map("company_id") @db.Uuid
   preparedById String    @map("prepared_by_id") @db.Uuid
-  approvedById String    @map("approved_by_id") @db.Uuid
+  approvedById String?   @map("approved_by_id") @db.Uuid
+  ticketSalePolicyId String? @map("ticket_sale_policy_id") @db.Uuid
   executorId   String?   @map("executor_id") @db.Uuid
   evidenceRef  String    @map("evidence_ref") @db.VarChar(150)
   requestHash  String    @map("request_hash") @db.VarChar(64)
@@ -14,7 +15,8 @@ model PostingAuthorization {
 
   company                            Company                 @relation("PostingAuthorization_company", fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_company")
   maker                              User                    @relation("PostingAuthorization_maker", fields: [preparedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_maker")
-  checker                            User                    @relation("PostingAuthorization_checker", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_checker")
+  checker                            User?                   @relation("PostingAuthorization_checker", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_checker")
+  ticketSalePolicy                   AccountingPolicyVersion? @relation(fields: [tenantId, companyId, ticketSalePolicyId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_ticket_sale_policy")
   executor                           User?                   @relation("PostingAuthorization_executor", fields: [executorId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_posting_authorization_executor")
   manualWorkflows                    JournalWorkflow[]
   workflowEvents                     JournalWorkflowEvent[]
