@@ -30,7 +30,7 @@ Permissions separate master read/manage, draft/collect, approval, posting, cost 
 
 For a new manual walk-in sale, `POST /api/v1/travel/ticketing/documents` also accepts `createWalkInCustomer: true` with a sale draft that omits `customerId`. The operation requires the existing sale-draft, ticket-cost and customer-management permissions. It creates a direct customer using the first ticket's passenger name and saves the linked draft in the same transaction. A retry with the original operation key returns the same receipt.
 
-A new manual ticket sale may use `recordReceipt: true` on the create request, including with walk-in customer creation. The gateway records the sale and assigns a company-scoped `TR-YYYY-NNNNNN` number in the same transaction. Supplier settlement details can be entered from the saved receipt before submitting the accounting revision for independent review. The receipt number remains the same when posting assigns a separate journal number.
+A new manual ticket sale may use `recordReceipt: true` on the create request, including with walk-in customer creation. The gateway records the sale and assigns a company-scoped `TR-YYYY-NNNNNN` number in the same transaction. Supplier settlement details can be entered from the saved receipt before submitting the accounting revision for independent review. The receipt number remains the same when posting assigns a separate journal number. An optional customer phone is saved with the sale revision and is searchable by authorised staff. The form can prefill it from the selected customer. Creating a walk-in customer saves the phone on both records. Editing the receipt phone for an existing customer affects that receipt.
 
 ## Journal and allocation calculations
 

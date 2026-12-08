@@ -296,6 +296,7 @@ export class TicketingController {
   }
 
   @Post('documents')
+  @ApiOperation({ summary: 'Record or draft a ticketing document with an optional sale contact phone' })
   @RequirePermission('travel.ticketing.read')
   create(
     @CurrentAuth() ctx: AuthenticatedRequestContext,

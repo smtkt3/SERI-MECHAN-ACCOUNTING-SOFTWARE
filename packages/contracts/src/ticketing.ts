@@ -145,9 +145,17 @@ const dates = {
   notes: text(500).optional(),
 };
 
+export const saleCustomerPhoneSchema = z
+  .string()
+  .trim()
+  .max(35)
+  .regex(/^\+?[0-9(). -]+$/)
+  .refine((value) => /^\d{7,15}$/.test(value.replace(/\D/g, '')));
+
 export const ticketSaleDraftSchema = z.strictObject({
   ...dates,
   kind: z.literal('sale'),
+  customerPhone: saleCustomerPhoneSchema.nullish(),
   branchId: id.optional(),
   settlement: z.literal('supplier_credit'),
   supplierId: id,

@@ -221,6 +221,7 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
       operationId: randomUUID(), kind: 'carrier', code: 'WX', name: '232',
     }));
     const passenger = 'Synthetic Walk-in Traveller';
+    const phone = '+60 12-000 7788';
     const findCustomers = (name: string) =>
       api(trade + '/lookups?' + new URLSearchParams({ search: name }))
         .then((response) => value<TicketLookups>(response));
@@ -244,6 +245,12 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await page.getByLabel('Payment reference 1').fill('WALKIN-BANK-01');
     await page.getByLabel('Payment amount 1').fill('1300');
     expect((await findCustomers(passenger)).customers).toHaveLength(0);
+    const customerPhone = page.getByLabel('Customer phone', { exact: true });
+    await expect(customerPhone).toHaveAttribute('type', 'tel');
+    await customerPhone.fill('1234');
+    await page.getByRole('button', { name: 'Submit', exact: true }).click();
+    await expect(page.getByText('Enter a customer phone number with 7 to 15 digits.')).toBeVisible();
+    await customerPhone.fill(phone);
 
     const saveResponse = page.waitForResponse(
       (response) => response.request().method() === 'POST' &&
@@ -285,7 +292,7 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     const saved = await value<TicketDetail>(await api(trade + '/documents/' + id));
     const matches = (await findCustomers(passenger)).customers;
     expect(matches).toHaveLength(1);
-    expect(matches[0]).toMatchObject({ id: saved.document.customerId, kind: 'direct', name: passenger });
+    expect(matches[0]).toMatchObject({ id: saved.document.customerId, kind: 'direct', name: passenger, phone });
     expect(saved.document).toMatchObject({ customer: passenger, status: 'draft', journalId: null });
     expect(saved.history).toEqual(
       expect.arrayContaining([
@@ -295,7 +302,8 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
       ]),
     );
     await expect(page.getByRole('cell', { name: 'Demo preparer', exact: true })).toBeVisible();
-    expect(saved.draft).toMatchObject({ settlementReference: '' });
+    expect(saved.draft).toMatchObject({ settlementReference: '', customerPhone: phone });
+    await expect(page.getByText(phone, { exact: true })).toBeVisible();
     if (saved.draft.kind !== 'sale') throw new Error('Expected a recorded sale');
     expect(saved.draft.supplierId).toBeUndefined();
     expect(saved.collectionPlan?.payments).toMatchObject([{ accountId: bank.id, amount: '1300.0000' }]);
@@ -311,6 +319,10 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
 
     const receiptNumber = saved.document.documentNumber;
     if (!receiptNumber) throw new Error('Missing recorded receipt number');
+    const matchedPhone = await value<TicketSaleRegister>(await api(trade + '/sales-register', 'POST', {
+      phone: '120007788', receiptNumber,
+    }));
+    expect(matchedPhone.items).toEqual([expect.objectContaining({ id, contactPhone: phone })]);
     await page.goto(base + '/ticketing');
     await expect(page.getByRole('table', { name: 'Sale receipts', exact: true })
       .getByRole('link', { name: receiptNumber })).toBeVisible();
@@ -322,13 +334,19 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     const entryDate = jan('20');
     const { supplierId: _supplier, settlementReference: _settlement, ...agentDraft } =
       sale(customer.id, supplier.id, entryDate, '0010000477221', '500', '320');
+    const agentPhone = '+60 10-000 5566';
     const agentReceipt = await value<Outcome & { documentNumber: string }>(
       await api(trade + '/documents', 'POST', {
-        operationId: randomUUID(), recordReceipt: true, draft: agentDraft,
+        operationId: randomUUID(), recordReceipt: true, draft: { ...agentDraft, customerPhone: agentPhone },
       }),
     );
     const agentNumber = agentReceipt.documentNumber;
     if (!agentNumber) throw new Error('Missing recorded agent receipt number');
+    const agentRegister = await value<TicketSaleRegister>(await api(trade + '/sales-register', 'POST', {
+      receiptNumber: agentNumber, phone: '100005566',
+    }));
+    expect(agentRegister.items).toEqual([expect.objectContaining({ id: agentReceipt.id, contactPhone: agentPhone })]);
+    expect((await lookups(maker)).customer.phone).toBe(customer.phone);
 
     const otherDraft = await value<Outcome>(await api(trade + '/documents', 'POST', {
       operationId: randomUUID(), draft: sale(customer.id, supplier.id, entryDate, '0010000477222'),

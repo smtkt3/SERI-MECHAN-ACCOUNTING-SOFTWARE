@@ -40,6 +40,7 @@ import {
   type CollectionPlan,
   type CollectionSource,
   ticketDraftSchema,
+  saleCustomerPhoneSchema,
   ticketSaleDraftSchema,
   walkInSaleDraftSchema,
   type FinancialYearDto,
@@ -363,6 +364,8 @@ export function TicketEditor({
     (lookups.data?.customers ?? []).find((p) => p.id === draft.customerId) ??
     all.data?.customers.find((p) => p.id === draft.customerId);
   const availableCredit = customer?.availableCredit;
+  const captureCustomerPhone = showMasters && !sabreObservationId && !iurFileId;
+  const customerRecordPhone = saleCustomerPhoneSchema.safeParse(customer?.phone).data;
   const [walkInMode, setWalkIn] = useState<boolean>();
   const walkIn = walkInMode ?? customer?.kind === 'direct';
   const recordingReceipt = kind === 'sale' && !documentId && !sabreObservationId && !iurFileId;
@@ -480,6 +483,9 @@ export function TicketEditor({
     if (draft.kind === 'sale') {
       draft = {
         ...draft,
+        ...(captureCustomerPhone && draft.customerPhone === undefined && customerRecordPhone && {
+          customerPhone: customerRecordPhone,
+        }),
         issuedByStaff: draft.issuedByStaff ?? (profile.displayName.trim().slice(0, 120) || undefined),
         lines: draft.lines.map((row) => {
           const carrier = row.carrier || activeCarrier;
@@ -512,6 +518,7 @@ export function TicketEditor({
       setValidation(
         parsed.error.issues.map((issue) => {
           const [field, row, name] = issue.path;
+          if (field === 'customerPhone') return 'Enter a customer phone number with 7 to 15 digits.';
           if (field === 'purchaseSource') {
             return sources.isSuccess && sourceOptions.length === 0
               ? 'Add a source in Master Entry → Sources Info, then select it.'
@@ -866,6 +873,25 @@ export function TicketEditor({
                             value={documentNumber ?? (recordingReceipt ? 'On submission' : 'On posting')}
                           />
                         </label>
+                        {captureCustomerPhone && (
+                          <label>
+                            Customer phone
+                            <input
+                              type="tel"
+                              autoComplete="off"
+                              maxLength={35}
+                              placeholder="+60 12-345 6789"
+                              value={
+                                draft.customerPhone === undefined
+                                  ? customerRecordPhone ?? ''
+                                  : draft.customerPhone ?? ''
+                              }
+                              onChange={(event) => {
+                                set({ ...draft, customerPhone: event.target.value.trim() ? event.target.value : null });
+                              }}
+                            />
+                          </label>
+                        )}
                         <label>
                           <input
                             type="checkbox"
@@ -876,7 +902,7 @@ export function TicketEditor({
                               setWalkIn(selected);
                               setSearch('');
                               if (customer && (customer.kind === 'direct') !== selected) {
-                                set({ ...draft, customerId: '' });
+                                set({ ...draft, customerId: '', customerPhone: undefined });
                               }
                             }}
                           />
@@ -946,7 +972,7 @@ export function TicketEditor({
                                     (item) => item.id === event.target.value,
                                   );
                                   setWalkIn(party ? party.kind === 'direct' : walkIn);
-                                  set({ ...draft, customerId: event.target.value });
+                                  set({ ...draft, customerId: event.target.value, customerPhone: undefined });
                                 }}
                               >
                                 {options(

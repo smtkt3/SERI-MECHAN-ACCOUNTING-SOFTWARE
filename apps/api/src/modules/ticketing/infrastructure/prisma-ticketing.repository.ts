@@ -437,6 +437,7 @@ export class PrismaTicketingRepository implements TicketingRepository {
             kind: 'direct',
             code: 'WALKIN-' + hash.slice(0, 32).toUpperCase(),
             name: passenger.passenger,
+            ...(draft.customerPhone && { phone: draft.customerPhone }),
             termsDays: 0,
             creditLimit: null,
           });

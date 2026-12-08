@@ -47,7 +47,8 @@ export function SaleReceiptPostingDetails({
   selling: string;
 }) {
   const { caps, profile, timezone } = useCompany();
-  const { document: doc, saleItem } = detail;
+  const { document: doc, draft, saleItem } = detail;
+  const customerPhone = draft.kind === 'sale' ? draft.customerPhone : null;
   const date = doc.accountingDate;
   const statementDates = new URLSearchParams({
     from: date.slice(0, 4) + '-01-01',
@@ -73,6 +74,7 @@ export function SaleReceiptPostingDetails({
             <dl>
               <Detail icon={UserRound} label="Billed customer">
                 {doc.customer}
+                {customerPhone && <span className="receipt-customer-phone">{customerPhone}</span>}
               </Detail>
               <Detail icon={CalendarDays} label="Accounting date">
                 {accountingDay(date)}
