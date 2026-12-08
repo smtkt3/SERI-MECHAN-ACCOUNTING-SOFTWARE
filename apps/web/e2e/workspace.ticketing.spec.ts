@@ -2602,7 +2602,14 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
         },
       ],
     });
+    const initialRegister = maker.page.waitForResponse(
+      (response) =>
+        response.url().includes('/sales-register') &&
+        response.request().method() === 'POST' &&
+        response.ok(),
+    );
     await maker.page.goto(maker.base + '/ticketing');
+    await initialRegister;
     await maker.page.getByLabel('Entry date from').fill(jan('20'));
     await maker.page.getByLabel('Entry date to').fill(jan('22'));
     await maker.page.getByLabel('Filter by PNR').check();
