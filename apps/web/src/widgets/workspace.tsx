@@ -5,7 +5,6 @@ import { useQuery } from '@tanstack/react-query';
 import {
   BookOpenCheck,
   Building2,
-  ChartNoAxesColumnIncreasing,
   ChevronRight,
   LogOut,
   Menu,
@@ -42,27 +41,19 @@ export function Workspace({ children }: { children: ReactNode }) {
   const segments = params.segments ?? [];
   const router = useRouter();
   const pathname = usePathname();
-  const [navCompact, setNavCompact] = useState(false);
-  const [receiptNavigation, setReceiptNavigation] = useState(false);
-  const receiptFocus = segments[2] === 'ticketing' && segments[3] === 'new-sale';
-  const collapsed = receiptFocus ? !receiptNavigation : navCompact;
+  const [collapsed, setCollapsed] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    setNavCompact(localStorage.getItem('erp-nav-compact') === '1');
+    setCollapsed(localStorage.getItem('erp-nav-compact') === '1');
   }, []);
   useEffect(() => {
     setMobile(false);
     setSearchOpen(false);
-    setReceiptNavigation(false);
   }, [pathname]);
   function toggleRail() {
-    if (receiptFocus) {
-      setReceiptNavigation(!receiptNavigation);
-    } else {
-      setNavCompact(!navCompact);
-      localStorage.setItem('erp-nav-compact', navCompact ? '0' : '1');
-    }
+    setCollapsed(!collapsed);
+    localStorage.setItem('erp-nav-compact', collapsed ? '0' : '1');
   }
 
   const { generation, synthetic, query, startup } = useSessionState();
@@ -226,7 +217,7 @@ export function Workspace({ children }: { children: ReactNode }) {
     );
   const shell = (
     <div
-      className={'shell' + (receiptFocus ? ' receipt-workspace' : '') + (collapsed ? ' rail-compact' : '')}
+      className={'shell' + (collapsed ? ' rail-compact' : '')}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && mobile) {
           setMobile(false);
@@ -328,9 +319,7 @@ export function Workspace({ children }: { children: ReactNode }) {
               aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
               aria-controls="workspace-navigation"
             >
-              {receiptFocus && collapsed ? (
-                <ChartNoAxesColumnIncreasing size={15} />
-              ) : collapsed ? (
+              {collapsed ? (
                 <PanelLeftOpen size={19} />
               ) : (
                 <PanelLeftClose size={19} />

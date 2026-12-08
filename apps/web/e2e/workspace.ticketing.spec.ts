@@ -101,59 +101,95 @@ const year = new Intl.DateTimeFormat('en-MY', {
 const jan = (day: string) => year + '-01-' + day;
 const backdateReason = 'Synthetic acceptance accounting evidence';
 
-test('New Receipt matches the compact desktop layout and reflows on mobile', async ({ browser }, info) => {
+test('New Receipt keeps the workspace navigation and matches the register inputs', async ({ browser }, info) => {
   const { page, base, context } = await actor(browser, 'preparer', true);
   try {
-    await page.setViewportSize({ width: 1272, height: 704 });
-    await page.goto(base + '/ticketing/new-sale');
+    await page.setViewportSize({ width: 1272, height: 800 });
+    await page.goto(base + '/ticketing');
+    await expect(page.getByRole('heading', { name: 'Receipt', exact: true })).toBeVisible();
+    const nav = page.getByRole('complementary', { name: 'Workspace navigation', exact: true });
+    const registerDate = page.getByLabel('Entry date from', { exact: true });
+    const [registerNavBox, registerDateBox] = await Promise.all([
+      nav.boundingBox(),
+      registerDate.boundingBox(),
+    ]);
+    if (!registerNavBox || !registerDateBox) throw new Error('Expected the receipt register and sidebar.');
+
+    await page.getByRole('link', { name: 'New Receipt', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'New Receipt', exact: true })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Issuing branch' }).locator('option').nth(1))
       .toBeAttached();
     await expect(page.getByLabel('Fiscal year', { exact: true })).not.toHaveAttribute('placeholder', 'From entry date');
 
     const editor = page.locator('.ticket-sale-editor');
-    const nav = page.getByRole('complementary', { name: 'Workspace navigation', exact: true });
     const receipt = editor.locator('.ticket-sale-form > .panel').first();
     const tickets = editor.locator('.ticket-sale-form > .panel').nth(1);
     const rail = editor.getByRole('complementary', { name: 'Sale totals and collection' });
-    await expect(nav).toBeHidden();
+    const account = rail.getByRole('button', { name: 'Choose receiving accounts', exact: true });
+    const ticketNumber = tickets.getByLabel('Ticket number 1', { exact: true });
+    await expect(nav).toBeVisible();
+    expect((await nav.boundingBox())?.width).toBeCloseTo(registerNavBox.width, 0);
     for (const group of ['Branch & Source', 'Receipt', 'Dates', 'Agent & Balance', 'Route & Sector', 'Ticket Meta']) {
       await expect(receipt.getByRole('heading', { name: group, exact: true })).toBeVisible();
     }
     await expect(tickets.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible();
-    const [receiptBox, railBox, ticketBox, noteBox, invoiceBox, saveBox] = await Promise.all([
+    const controls = [
+      receipt.getByLabel('Accounting date', { exact: true }),
+      receipt.getByRole('combobox', { name: 'Issuing branch', exact: true }),
+      receipt.locator('.readable-choice')
+        .filter({ has: page.getByRole('combobox', { name: 'Source', exact: true }) })
+        .locator('.choice-face'),
+      receipt.getByLabel('PNR', { exact: true }),
+      receipt.getByLabel('Notes', { exact: true }),
+      ticketNumber,
+      rail.getByLabel('Fare', { exact: true }),
+      account,
+    ];
+    for (const control of controls) {
+      await expect(control).toBeVisible();
+      expect((await control.boundingBox())?.height).toBeCloseTo(registerDateBox.height, 0);
+    }
+
+    const [receiptBox, railBox, ticketBox] = await Promise.all([
       receipt.boundingBox(),
       rail.boundingBox(),
       tickets.boundingBox(),
-      receipt.getByLabel('Notes', { exact: true }).boundingBox(),
-      receipt.getByLabel('Invoice reference', { exact: true }).boundingBox(),
-      tickets.getByRole('button', { name: 'Save draft', exact: true }).boundingBox(),
     ]);
-    if (!receiptBox || !railBox || !ticketBox || !noteBox || !invoiceBox || !saveBox) {
-      throw new Error('Expected the receipt cards and controls to be rendered.');
-    }
-    await page.screenshot({ path: info.outputPath('new-receipt-1272x704.png') });
-    expect(receiptBox.x).toBeCloseTo(30, 0);
-    expect(Math.abs(railBox.x - 902)).toBeLessThan(4);
-    expect(Math.abs(receiptBox.y - 134)).toBeLessThan(3);
-    expect(Math.abs(receiptBox.y - railBox.y)).toBeLessThan(2);
-    expect(Math.abs(ticketBox.y - 511)).toBeLessThan(4);
-    expect(ticketBox.x).toBeCloseTo(receiptBox.x, 0);
+    if (!receiptBox || !railBox || !ticketBox) throw new Error('Expected the receipt panels.');
+    expect(receiptBox.y).toBeCloseTo(railBox.y, 0);
+    expect(receiptBox.x + receiptBox.width).toBeLessThan(railBox.x);
     expect(ticketBox.y).toBeGreaterThanOrEqual(receiptBox.y + receiptBox.height);
-    expect(Math.abs(noteBox.y - invoiceBox.y)).toBeLessThan(3);
-    expect(saveBox.y + saveBox.height).toBeLessThanOrEqual(704);
-    const account = rail.getByRole('button', { name: 'Choose receiving accounts', exact: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1272);
+    await page.screenshot({ path: info.outputPath('new-receipt-desktop.png'), fullPage: true });
+
     await account.click();
     await expect(rail.getByLabel('Receiving account', { exact: true })).toBeVisible();
     await rail.locator('#sale-payment-plan > summary').click();
     await expect(rail.getByLabel('Receiving account', { exact: true })).toBeHidden();
 
-    await page.getByRole('button', { name: 'Expand navigation', exact: true }).click();
+    await page.getByRole('button', { name: 'Collapse navigation', exact: true }).click();
     await expect(nav).toBeVisible();
+    await expect.poll(async () => (await nav.boundingBox())?.width ?? 0).toBeLessThan(registerNavBox.width);
+    await page.getByRole('link', { name: 'Data List', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Receipt', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Expand navigation', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Expand navigation', exact: true }).click();
+    await page.getByRole('link', { name: 'New Receipt', exact: true }).click();
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(nav).toBeVisible();
+    await expect(ticketNumber).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
+
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(receipt).toBeVisible();
-    await expect(tickets.getByLabel('Ticket number 1', { exact: true })).toBeVisible();
+    await expect(ticketNumber).toBeVisible();
+    expect((await ticketNumber.boundingBox())?.height).toBeCloseTo(registerDateBox.height, 0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByRole('button', { name: 'Toggle navigation', exact: true }).click();
+    await expect(nav).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(nav).toBeHidden();
     await page.screenshot({ path: info.outputPath('new-receipt-mobile.png'), fullPage: true });
   } finally {
     await context.close();
