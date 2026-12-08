@@ -75,6 +75,7 @@ const scopedReads = new Set([
   ticketing + '/lookups',
   ticketing + '/collection-sources',
   ticketing + '/masters',
+  ticketing + '/masters/receipt-options',
   ticketing + '/masters/routine',
   ticketing + '/documents',
   ticketing + '/vouchers',

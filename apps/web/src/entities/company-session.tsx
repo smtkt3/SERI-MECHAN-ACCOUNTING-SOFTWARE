@@ -128,6 +128,7 @@ export function useCompanyQuery<T>(
     'accounting/currencies',
     'accounting/financial-years',
     'travel/ticketing/masters',
+    'travel/ticketing/masters/receipt-options',
     'travel/ticketing/lookups',
   ].includes(path);
   const query = useQuery<T>({

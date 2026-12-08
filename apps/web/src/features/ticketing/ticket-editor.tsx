@@ -46,6 +46,7 @@ import {
   type FinancialYearDto,
   type TicketLookups,
   type TicketMasterEntry,
+  type TicketReceiptOptions,
   type TicketSaleDraft,
   type TicketReceiptDraft,
 } from '@erp/contracts';
@@ -270,28 +271,18 @@ export function TicketEditor({
     planAccountIds.length > 1
       ? String(planAccountIds.length) + ' receiving accounts'
       : all.data?.accounts.find((account) => account.id === planAccountIds[0])?.name;
+  const recordingReceipt = kind === 'sale' && !documentId && !sabreObservationId && !iurFileId;
   const showMasters = kind === 'sale' && caps.permissions.includes('travel.master.read');
-  const routineDraft = useRoutineDirectory(showMasters && caps.permissions.includes('travel.master.manage') && caps.permissions.includes('travel.ticketing.draft'));
-  const sources = useCompanyQuery<TicketMasterEntry[]>(
-    ticketPath + '/masters',
-    { kind: 'source' },
+  const routineDraft = useRoutineDirectory(
+    showMasters && !recordingReceipt &&
+      caps.permissions.includes('travel.master.manage') && caps.permissions.includes('travel.ticketing.draft'),
+  );
+  const receiptOptions = useCompanyQuery<TicketReceiptOptions>(
+    ticketPath + '/masters/receipt-options',
+    {},
     showMasters,
   );
-  const routes = useCompanyQuery<TicketMasterEntry[]>(
-    ticketPath + '/masters',
-    { kind: 'route' },
-    showMasters,
-  );
-  const carriers = useCompanyQuery<TicketMasterEntry[]>(
-    ticketPath + '/masters',
-    { kind: 'carrier' },
-    showMasters,
-  );
-  const sectors = useCompanyQuery<TicketMasterEntry[]>(
-    ticketPath + '/masters',
-    { kind: 'sector' },
-    showMasters && Boolean(draft.kind === 'sale' && draft.routeId),
-  );
+  const carriers = receiptOptions.data?.carriers;
   const mayReadBdtRate = caps.permissions.includes('accounting.currency.read');
   const baseToBdtRates = useCompanyQuery<OffsetPaginatedResult<ExchangeRateDto>>(
     'accounting/exchange-rates',
@@ -341,10 +332,10 @@ export function TicketEditor({
         if (current.kind !== 'sale') return current;
         const ticket = current.lines[index];
         if (!ticket) return current;
-        const previousStockIssuer = ticketStockIssuer(ticket.ticketNumber, ticket.carrier, carriers.data);
+        const previousStockIssuer = ticketStockIssuer(ticket.ticketNumber, ticket.carrier, carriers);
         const inferredIssuer =
           patch.ticketNumber !== undefined && (!ticket.issuer || ticket.issuer === previousStockIssuer)
-            ? { issuer: ticketStockIssuer(patch.ticketNumber, ticket.carrier, carriers.data) }
+            ? { issuer: ticketStockIssuer(patch.ticketNumber, ticket.carrier, carriers) }
             : {};
         return {
           ...current,
@@ -353,7 +344,7 @@ export function TicketEditor({
       });
       touchTickets();
     },
-    [carriers.data, touchTickets],
+    [carriers, touchTickets],
   );
   const command = useTicketCommand(
     documentId ??
@@ -368,17 +359,16 @@ export function TicketEditor({
   const customerRecordPhone = saleCustomerPhoneSchema.safeParse(customer?.phone).data;
   const [walkInMode, setWalkIn] = useState<boolean>();
   const walkIn = walkInMode ?? customer?.kind === 'direct';
-  const recordingReceipt = kind === 'sale' && !documentId && !sabreObservationId && !iurFileId;
   const canCreateWalkIn = recordingReceipt && caps.permissions.includes('travel.master.manage');
   const customers =
     lookups.data?.customers.filter((p) => p.active && p.kind === (walkIn ? 'direct' : 'agent')) ??
     [];
   const selectedCustomers =
     customer && !customers.some((p) => p.id === customer.id) ? [customer, ...customers] : customers;
-  const sourceOptions = sources.data ?? [];
+  const sourceOptions = receiptOptions.data?.sources ?? [];
   const savedSourceName =
     initial?.kind === 'sale' && !initial.sourceId ? initial.purchaseSource : undefined;
-  const routeOptions = routes.data ?? [];
+  const routeOptions = receiptOptions.data?.routes ?? [];
   const historicSource =
     draft.kind === 'sale' &&
     draft.sourceId &&
@@ -393,10 +383,10 @@ export function TicketEditor({
       : undefined;
   const selectedRoute =
     draft.kind === 'sale' ? routeOptions.find((route) => route.id === draft.routeId) : undefined;
-  const routeCarrier = carriers.data?.find(
+  const routeCarrier = carriers?.find(
     (entry) => entry.id === selectedRoute?.details?.carrierId,
   )?.code;
-  const flightType = sectors.data?.find((entry) => entry.id === selectedRoute?.details?.sectorId)
+  const flightType = receiptOptions.data?.sectors.find((entry) => entry.id === selectedRoute?.details?.sectorId)
     ?.details?.flightType;
   const activeCarrier = defaultCarrier ?? routeCarrier ?? '';
   const removeTicket = useCallback(
@@ -443,8 +433,8 @@ export function TicketEditor({
                   ...row,
                   carrier,
                   issuer:
-                    !row.issuer || row.issuer === ticketStockIssuer(row.ticketNumber, row.carrier, carriers.data)
-                      ? ticketStockIssuer(row.ticketNumber, carrier, carriers.data)
+                    !row.issuer || row.issuer === ticketStockIssuer(row.ticketNumber, row.carrier, carriers)
+                      ? ticketStockIssuer(row.ticketNumber, carrier, carriers)
                       : row.issuer,
                 }
               : row,
@@ -492,7 +482,7 @@ export function TicketEditor({
           return {
             ...row,
             carrier,
-            issuer: row.issuer || ticketStockIssuer(row.ticketNumber, carrier, carriers.data),
+            issuer: row.issuer || ticketStockIssuer(row.ticketNumber, carrier, carriers),
             supplierTax: row.supplierTax || '0',
           };
         }),
@@ -520,7 +510,7 @@ export function TicketEditor({
           const [field, row, name] = issue.path;
           if (field === 'customerPhone') return 'Enter a customer phone number with 7 to 15 digits.';
           if (field === 'purchaseSource') {
-            return sources.isSuccess && sourceOptions.length === 0
+            return receiptOptions.isSuccess && sourceOptions.length === 0
               ? 'Add a source in Master Entry → Sources Info, then select it.'
               : 'Select a source.';
           }
@@ -773,8 +763,15 @@ export function TicketEditor({
         }}
       />
       {lookups.error && <Failure error={lookups.error} />}
-      {(sources.error ?? routes.error ?? carriers.error) && (
-        <Failure error={sources.error ?? routes.error ?? carriers.error} />
+      {receiptOptions.error && (
+        <div className="stack">
+          <Failure error={receiptOptions.error} />
+          <div>
+            <Button variant="outline" onClick={() => void receiptOptions.refetch()}>
+              Retry loading receipt options
+            </Button>
+          </div>
+        </div>
       )}
       {validation.length > 0 && (
         <Notice title="Check the entered details" tone="error">
@@ -1015,12 +1012,12 @@ export function TicketEditor({
                             <select
                               aria-label="Route"
                               value={draft.routeId ?? ''}
-                              disabled={showMasters && carriers.isFetching}
+                              disabled={showMasters && receiptOptions.isFetching}
                               onChange={(event) => {
                                 const selected = routeOptions.find(
                                   (entry) => entry.id === event.target.value,
                                 );
-                                const carrier = carriers.data?.find(
+                                const carrier = carriers?.find(
                                   (entry) => entry.id === selected?.details?.carrierId,
                                 )?.code;
                                 applyCarrier(
@@ -1088,7 +1085,7 @@ export function TicketEditor({
                               }}
                             >
                               <option value="">Select carrier</option>
-                              {carriers.data
+                              {carriers
                                 ?.filter((entry) => /^[A-Z0-9]{2,3}$/.test(entry.code))
                                 .map((entry) => (
                                   <option key={entry.id} value={entry.code}>

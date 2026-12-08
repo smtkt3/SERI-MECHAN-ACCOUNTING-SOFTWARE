@@ -115,8 +115,18 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
     ]);
     if (!registerNavBox || !registerDateBox) throw new Error('Expected the receipt register and sidebar.');
 
+    const catalogRequests = new Set<string>();
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith('/api/erp/' + trade + '/masters')) catalogRequests.add(path);
+    });
+    const optionsResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/erp/' + trade + '/masters/receipt-options',
+    );
     await page.getByRole('link', { name: 'New Receipt', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'New Receipt', exact: true })).toBeVisible();
+    expect((await optionsResponse).ok()).toBe(true);
+    expect([...catalogRequests]).toEqual(['/api/erp/' + trade + '/masters/receipt-options']);
     await expect(page.getByRole('combobox', { name: 'Issuing branch' }).locator('option').nth(1))
       .toBeAttached();
     await expect(page.getByLabel('Fiscal year', { exact: true })).not.toHaveAttribute('placeholder', 'From entry date');
