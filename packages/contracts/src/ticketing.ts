@@ -634,7 +634,7 @@ export interface TicketDetail {
   allocationSources?: Record<string, string>;
   document: TicketDocument;
   draft: TicketSaleView | TicketReceiptDraft | SupplierPaymentDraft | SupplierCorrectionDraft;
-  history: { action: string; actorId: string; occurredAt: string }[];
+  history: { action: string; actorId: string; actorName?: string | null; occurredAt: string }[];
   saleItem: { id: string; remaining: string } | null;
   terms: TicketParty | null;
   canCheck: boolean;

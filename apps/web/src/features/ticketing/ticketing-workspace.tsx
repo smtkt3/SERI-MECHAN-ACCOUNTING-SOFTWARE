@@ -1216,7 +1216,10 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                     <td>
                       <Status value={entry.action} />
                     </td>
-                    <td className="mono">{entry.actorId}</td>
+                    <td>
+                      {entry.actorName ??
+                        (entry.actorId === profile.id ? profile.displayName : 'Name unavailable')}
+                    </td>
                   </tr>
                 ))}
               </tbody>

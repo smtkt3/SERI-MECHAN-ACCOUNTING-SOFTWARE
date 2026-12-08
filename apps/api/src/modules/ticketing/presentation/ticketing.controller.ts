@@ -286,6 +286,7 @@ export class TicketingController {
   }
 
   @Get('documents/:id')
+  @ApiOperation({ summary: 'Read a ticketing document and its company-scoped actor display names' })
   @RequirePermission('travel.ticketing.read')
   document(
     @CurrentAuth() ctx: AuthenticatedRequestContext,

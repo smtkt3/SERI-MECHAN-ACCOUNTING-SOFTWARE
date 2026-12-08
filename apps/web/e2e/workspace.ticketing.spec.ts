@@ -287,6 +287,14 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     expect(matches).toHaveLength(1);
     expect(matches[0]).toMatchObject({ id: saved.document.customerId, kind: 'direct', name: passenger });
     expect(saved.document).toMatchObject({ customer: passenger, status: 'draft', journalId: null });
+    expect(saved.history).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: 'create', actorId: saved.document.preparedBy, actorName: 'Demo preparer',
+        }),
+      ]),
+    );
+    await expect(page.getByRole('cell', { name: 'Demo preparer', exact: true })).toBeVisible();
     expect(saved.draft).toMatchObject({ settlementReference: '' });
     if (saved.draft.kind !== 'sale') throw new Error('Expected a recorded sale');
     expect(saved.draft.supplierId).toBeUndefined();
@@ -2599,6 +2607,16 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   const postedSale = await value<TicketDetail>(await maker.api(trade + '/documents/' + draftId));
   expect(postedSale.document.documentNumber).toBe(savedSale.document.documentNumber);
   expect(postedSale.document.journalId).toBeTruthy();
+  expect(postedSale.history).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ action: 'create', actorName: 'Demo preparer' }),
+      expect.objectContaining({ action: 'approve', actorName: 'Demo checker' }),
+    ]),
+  );
+  const approvalRow = maker.page.getByRole('row').filter({
+    has: maker.page.getByRole('cell', { name: /^approve$/i }),
+  });
+  await expect(approvalRow.getByRole('cell', { name: 'Demo checker', exact: true })).toBeVisible();
   const saleId = new URL(saleUrl).pathname.split('/').at(-1);
   if (!saleId) throw new Error('Missing posted sale link');
   if (dailyOperations) {

@@ -588,8 +588,24 @@ export class PrismaTicketingRepository implements TicketingRepository {
             // Prefer set joins for this aggregate and avoid compiling its small lookup subqueries.
             await tx.$executeRaw`SELECT set_config('enable_nestloop','off',true), set_config('jit','off',true)`;
           }
-          return tx.$queryRaw<{ result: unknown }[]>(Prisma.sql`SELECT travel.ticketing_read(
-          ${scope.actorSubject}, ${scope.mfaLevel}, ${view}, ${id}::uuid, ${JSON.stringify(input)}::jsonb) AS result`);
+          const ticketRead = Prisma.sql`travel.ticketing_read(
+            ${scope.actorSubject}, ${scope.mfaLevel}, ${view}, ${id}::uuid, ${JSON.stringify(input)}::jsonb)`;
+          if (view === 'document') {
+            return tx.$queryRaw<{ result: unknown }[]>(Prisma.sql`
+              WITH authorized_document AS MATERIALIZED (SELECT ${ticketRead} AS result)
+              SELECT jsonb_set(document.result, '{history}', history.events, false) AS result
+              FROM authorized_document document
+              CROSS JOIN LATERAL (
+                SELECT coalesce(jsonb_agg(
+                  entry.event || jsonb_build_object('actorName', nullif(btrim(actor.display_name), ''))
+                  ORDER BY entry.position
+                ), '[]'::jsonb) AS events
+                FROM jsonb_array_elements(document.result->'history') WITH ORDINALITY AS entry(event, position)
+                LEFT JOIN platform.users actor ON actor.id=(entry.event->>'actorId')::uuid
+              ) history
+            `);
+          }
+          return tx.$queryRaw<{ result: unknown }[]>(Prisma.sql`SELECT ${ticketRead} AS result`);
         },
         { isolationLevel: view === 'operation' ? 'ReadCommitted' : 'RepeatableRead' },
       );
