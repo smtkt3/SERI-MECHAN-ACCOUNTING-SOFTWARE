@@ -27,6 +27,7 @@ export function SaleEntryRail({
   totalBdt,
   routePrices,
   collectionAccount,
+  collectionOpen,
   openCollection,
   children,
   currency,
@@ -39,6 +40,7 @@ export function SaleEntryRail({
   totalBdt?: string;
   routePrices?: Pick<MasterDetails, 'costPrice' | 'sellPrice' | 'taxAmount'>;
   collectionAccount?: string;
+  collectionOpen?: boolean;
   openCollection?: () => void;
   children?: ReactNode;
   currency: string;
@@ -261,6 +263,7 @@ export function SaleEntryRail({
                   className="sale-subtotal-account"
                   aria-label="Choose receiving accounts"
                   aria-controls="sale-payment-plan"
+                  aria-expanded={collectionOpen}
                   onClick={openCollection}
                 >
                   {collectionAccount ?? 'Choose receiving account'}

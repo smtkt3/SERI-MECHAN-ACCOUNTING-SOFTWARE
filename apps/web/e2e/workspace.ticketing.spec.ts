@@ -1133,7 +1133,6 @@ test('password-only staff can add and edit an agent during the directory rehears
     await customer.selectOption({ label: 'REHEARSAL-AGENT · Updated directory agent' });
     const customerId = await customer.inputValue();
     await page.getByLabel('Issuing branch').selectOption({ index: 1 });
-    await openSaleAccountingDetails(page);
     await page.getByLabel('Purchase source', { exact: true }).fill('Synthetic desk');
     await page.getByLabel('Settlement reference', { exact: true }).fill('RH-01');
     await page.getByLabel('Sector', { exact: true }).fill('KUL-PEN');
@@ -1285,12 +1284,17 @@ test('Master Entry can correct a bank account and make it selectable on New Rece
     const picker = page.getByLabel('Receiving account', { exact: true });
     await expect(picker.locator('optgroup[label="Cash"] option').first()).toBeAttached();
     await expect(picker.locator('option[value="' + cash.id + '"]')).toBeAttached();
-    await page.locator('#sale-payment-plan > summary').click();
     await expect(picker).toBeHidden();
+    await expect(page.getByLabel('Supplier', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Settlement reference', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Backdate reason', { exact: true })).toBeHidden();
+    await expect(page.getByText('Accounting details', { exact: true })).toHaveCount(0);
     await shortcut.click();
     await expect(picker).toBeFocused();
     await picker.selectOption({ label: '119992 · ' + accountName });
-    await expect(page.getByLabel('Payment method 1')).toHaveValue('bank');
+    await expect(page.getByLabel('Payment method 1')).toHaveCount(0);
+    await expect(page.getByLabel('Payment amount 1')).toBeFocused();
+    await expect(page.getByLabel('Actual payer')).toHaveCount(0);
     await expect(shortcut).toHaveText(accountName);
     await expect(page.getByText('Bank reference (required)', { exact: true })).toBeVisible();
   } finally {
@@ -1378,17 +1382,6 @@ async function reports(maker: Actor, asOf: string, from = jan('01')) {
       trade + '/reports/dashboard?' + new URLSearchParams({ asOf, from, to: asOf }).toString(),
     ),
   );
-}
-
-async function openSaleAccountingDetails(page: Page) {
-  const details = page.locator('details').filter({
-    has: page.getByText('Accounting details', { exact: true }),
-  });
-  const summary = details.locator('summary');
-  const supplier = details.getByLabel('Supplier', { exact: true });
-  await expect(summary).toBeVisible();
-  if (!(await supplier.isVisible())) await summary.click();
-  await expect(supplier).toBeVisible();
 }
 
 async function openTicketAccountingDetails(page: Page, row: number) {
@@ -1486,20 +1479,15 @@ test('the operations workspace traces a saved sale and surfaces supplier excepti
     await checker.stepUp();
     await page.goto(maker.base + '/ticketing/new-sale');
     await page.getByLabel('Issuing branch').selectOption('01937000-0000-7000-8002-000000000001');
-    const additional = page
-      .locator('details')
-      .filter({ has: page.getByText('Accounting details', { exact: true }) });
-    await expect(additional.locator('summary')).toBeVisible();
-    await expect(additional.getByLabel('Backdate reason')).toBeHidden();
-    await additional.locator('summary').click();
-    await additional.getByLabel('Backdate reason').fill('short');
-    await additional.locator('summary').click();
+    const backdate = page.getByLabel('Backdate reason', { exact: true });
+    await expect(backdate).toBeHidden();
+    await page.getByLabel('Accounting date', { exact: true }).fill(day);
+    await expect(backdate).toBeVisible();
+    await backdate.fill('short');
     await page.getByRole('button', { name: 'Check details', exact: true }).click();
-    await expect(additional.getByLabel('Backdate reason')).toBeVisible();
-    await expect(additional.getByLabel('Backdate reason')).toHaveValue('short');
+    await expect(backdate).toHaveValue('short');
     await page.getByLabel('Billed customer').selectOption(customer.id);
     await page.getByLabel('Supplier', { exact: true }).selectOption(supplier.id);
-    await page.getByLabel('Accounting date', { exact: true }).fill(day);
     await page.getByLabel('Business date', { exact: true }).fill(day);
     await page.getByLabel('Travel date').fill(jan('28'));
     await page.getByLabel('Backdate reason').fill(backdateReason);
@@ -2008,7 +1996,6 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await walkIn.uncheck();
   await expect(billedCustomer).toHaveValue('');
   await billedCustomer.selectOption(agent.id);
-  await openSaleAccountingDetails(maker.page);
   await maker.page.getByLabel('Supplier', { exact: true }).selectOption(supplier.id);
   await maker.page.getByLabel('Accounting date', { exact: true }).fill(jan('20'));
   await maker.page.getByLabel('Business date', { exact: true }).fill(jan('20'));
@@ -2152,22 +2139,19 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     await expect(rate).toContainText('1 MYR = 31.875 BDT (15 Jan ' + year + ')');
     await expect(total).toHaveText('38,250.00');
   }
-  const receiptVoucher = maker.page.getByRole('button', {
-    name: 'Receipt voucher',
+  const accountShortcut = maker.page.getByRole('button', {
+    name: 'Choose receiving accounts',
     exact: true,
   });
-  const bankDetails = maker.page.locator('#sale-payment-plan > summary');
-  await expect(receiptVoucher).toHaveAttribute('aria-expanded', 'true');
+  const receivingAccount = maker.page.getByLabel('Receiving account', { exact: true });
+  await expect(receivingAccount).toBeHidden();
+  await accountShortcut.click();
+  await expect(receivingAccount).toBeFocused();
+  await expect(maker.page.getByLabel('Actual payer')).toHaveCount(0);
   await maker.page.locator('.ticket-sale-rail').screenshot({
     path: testInfo.outputPath('receipt-right-column.png'),
   });
-  await bankDetails.click();
-  await expect(receiptVoucher).toHaveAttribute('aria-expanded', 'false');
-  await receiptVoucher.click();
-  await expect(receiptVoucher).toHaveAttribute('aria-expanded', 'true');
-  await expect(maker.page.getByText('Bank details', { exact: true })).toBeFocused();
   await expect(maker.page.getByLabel('PNR', { exact: true })).toHaveValue('MULTI1');
-  await maker.page.getByLabel('Actual payer').fill('Synthetic Payer');
   await maker.page.getByRole('button', { name: 'Split cash and bank', exact: true }).click();
   await expect(maker.page.getByLabel('Payment method 1')).toHaveValue('cash');
   await expect(maker.page.getByLabel('Payment method 2')).toHaveValue('bank');
@@ -2197,10 +2181,11 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     });
     await catalog.getByRole('button', { name: 'Save receiving account' }).click();
     await expect(catalog.getByRole('button', { name: 'Save receiving account' })).toBeHidden();
-    await maker.page.getByRole('button', { name: 'Refresh accounts', exact: true }).click();
-    await maker.page
-      .getByLabel('Receiving account 2')
-      .selectOption({ label: '119991 · Synthetic collection bank' });
+    const bankPicker = maker.page.getByLabel('Receiving account 2', { exact: true });
+    await expect(
+      bankPicker.locator('option', { hasText: '119991 · Synthetic collection bank' }),
+    ).toBeAttached();
+    await bankPicker.selectOption({ label: '119991 · Synthetic collection bank' });
     await expect(maker.page.getByLabel('PNR', { exact: true })).toHaveValue('MULTI1');
     await expect(maker.page.getByLabel('Payment amount 1')).toHaveValue('400');
     await maker.page.screenshot({
@@ -2328,7 +2313,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     await maker.page.getByRole('dialog').getByLabel(label, { exact: true }).fill(jan('21'));
   }
   await maker.page.getByRole('dialog').getByLabel('Backdate reason').fill(backdateReason);
-  await expect(maker.page.getByLabel('Actual payer')).toHaveValue('Synthetic Payer');
+  await expect(maker.page.getByLabel('Actual payer')).toHaveValue('');
   await expect(maker.page.getByLabel('Receiving account 1')).toHaveValue(cash.id);
   await expect(maker.page.getByLabel('Payment amount 1')).toHaveValue(/^400(?:\.0+)?$/);
   await expect(maker.page.getByLabel('Receiving account 2')).toHaveValue(splitBank.id);
@@ -4958,7 +4943,6 @@ test('Sabre imports preserve source evidence, reconcile manual sales and avoid d
   await page.screenshot({ path: testInfo.outputPath('sabre-mapping-review.png'), fullPage: true });
 
   await page.getByLabel('Billed customer').selectOption(customer.id);
-  await openSaleAccountingDetails(page);
   await page.getByLabel('Supplier', { exact: true }).selectOption(supplier.id);
   await page
     .getByLabel('Source', { exact: true })
@@ -5533,7 +5517,6 @@ test('IUR folder delivers once, classifies parties and saves a reviewed receipt'
       .click();
     await maker.page.getByRole('checkbox', { name: /original ticket sale/ }).check();
     await expect(maker.page.getByLabel('Billed customer')).toBeDisabled();
-    await openSaleAccountingDetails(maker.page);
     await maker.page.getByLabel('Supplier', { exact: true }).selectOption(supplier.id);
     await openTicketAccountingDetails(maker.page, 1);
     for (const [label, amount] of Object.entries({

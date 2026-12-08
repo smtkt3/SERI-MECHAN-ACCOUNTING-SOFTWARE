@@ -583,7 +583,7 @@ export function TenderRows({
   balance,
   onRows,
   base,
-  splitCashAndBank = false,
+  salePlan = false,
   compact,
 }: {
   rows: Payment[];
@@ -593,7 +593,7 @@ export function TenderRows({
   balance?: string;
   onRows: (rows: Payment[]) => void;
   base: string;
-  splitCashAndBank?: boolean;
+  salePlan?: boolean;
   compact?: { summary: ReactNode; note: ReactNode; showTools: boolean };
 }) {
   const { caps } = useCompany();
@@ -632,10 +632,26 @@ export function TenderRows({
         {item.code} &middot; {item.name}
       </option>
     ));
-  const chooseFirstAccount = splitCashAndBank && rows.length === 0;
+  const chooseFirstAccount = salePlan && rows.length === 0;
   const initialCash = chooseFirstAccount ? eligibleAccounts('cash', valueDate) : [];
   const initialBank = chooseFirstAccount ? eligibleAccounts('bank', valueDate) : [];
   const initialDateIssue = chooseFirstAccount && dateProblem(valueDate);
+  const noInitialAccounts =
+    chooseFirstAccount &&
+    !initialDateIssue &&
+    lookup.isSuccess &&
+    initialCash.length === 0 &&
+    initialBank.length === 0;
+  const manageAccounts = caps.permissions.includes('accounting.account.read') && (
+    <a
+      className="text-link"
+      href={base + '/master-entry/account'}
+      target="_blank"
+      rel="noreferrer"
+    >
+      Manage receiving accounts
+    </a>
+  );
   const unusedCashRow = rows.findIndex(
     (row) => row.method === 'cash' && !row.amount && !row.reference,
   );
@@ -681,6 +697,13 @@ export function TenderRows({
     <div ref={container}>
       <Panel title={compact ? 'Collection' : 'Receiving account and amount'}>
         {lookup.error && <Failure error={lookup.error} />}
+        {salePlan && lookup.isError && (
+          <div className="actions panel-actions">
+            <Button type="button" variant="outline" onClick={() => void lookup.refetch()}>
+              Retry accounts
+            </Button>
+          </div>
+        )}
         {chooseFirstAccount && (
           <div className="voucher-fields">
             <label>
@@ -696,7 +719,7 @@ export function TenderRows({
                     onRows([{ ...blank(account.method), accountId: account.id }]);
                     requestAnimationFrame(() =>
                       container.current
-                        ?.querySelector<HTMLElement>('[aria-label="Receiving account 1"]')
+                        ?.querySelector<HTMLElement>('[aria-label="Payment amount 1"]')
                         ?.focus(),
                     );
                   }}
@@ -713,11 +736,10 @@ export function TenderRows({
               {initialDateIssue ? (
                 <small>{initialDateIssue} Use Add payment to enter the date.</small>
               ) : (
-                lookup.isSuccess && initialCash.length + initialBank.length === 0 && (
-                  <small>No receiving accounts are configured for this transaction date.</small>
-                )
+                noInitialAccounts && <small>No receiving accounts for this transaction date.</small>
               )}
             </label>
+            {noInitialAccounts && manageAccounts}
           </div>
         )}
         {compact && !single && (
@@ -726,7 +748,21 @@ export function TenderRows({
             {compact.note}
           </div>
         )}
-        {showTools && (
+        {chooseFirstAccount && initialCash.length > 0 && initialBank.length > 0 && (
+          <div className="actions panel-actions">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                const defaultCash = initialCash.find((account) => account.defaultCash);
+                onRows([{ ...blank('cash'), accountId: defaultCash?.id ?? '' }, blank('bank')]);
+              }}
+            >
+              Split cash and bank
+            </Button>
+          </div>
+        )}
+        {showTools && !salePlan && (
           <div className="actions panel-actions">
             <Button
               type="button"
@@ -736,34 +772,10 @@ export function TenderRows({
             >
               Pay by cash
             </Button>
-            {splitCashAndBank && rows.length === 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={lookup.isFetching}
-                onClick={() => {
-                  const cashAccount = eligibleAccounts('cash', valueDate).find(
-                    (account) => account.defaultCash,
-                  );
-                  onRows([{ ...blank('cash'), accountId: cashAccount?.id ?? '' }, blank('bank')]);
-                }}
-              >
-                Split cash and bank
-              </Button>
-            )}
             <Button type="button" variant="outline" onClick={() => void lookup.refetch()}>
               Refresh accounts
             </Button>
-            {caps.permissions.includes('accounting.account.read') && (
-              <a
-                className="text-link"
-                href={base + '/master-entry/account'}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Manage receiving accounts
-              </a>
-            )}
+            {manageAccounts}
           </div>
         )}
         {showTools && notice && <p role="status">{notice}</p>}
@@ -771,7 +783,8 @@ export function TenderRows({
           const number = String(index + 1);
           const cashAccounts = eligibleAccounts('cash', row.valueDate);
           const bankAccounts = eligibleAccounts('bank', row.valueDate);
-          const options = single
+          const bothMethods = single || (salePlan && rows.length === 1);
+          const options = bothMethods
             ? [...cashAccounts, ...bankAccounts]
             : row.method === 'cash'
               ? cashAccounts
@@ -796,7 +809,7 @@ export function TenderRows({
             } else if (options.length === 0) {
               accountHint =
                 'No eligible ' +
-                (single ? 'receiving' : row.method) +
+                (bothMethods ? 'receiving' : row.method) +
                 ' account for this transaction date. Check the receiving account mapping.';
             }
           }
@@ -815,16 +828,18 @@ export function TenderRows({
                   paymentLine(index, { valueDate });
                 }}
               />
-              <Field
-                label={'Payment reference ' + number}
-                caption={isBank ? 'Bank reference (required)' : 'Cash reference'}
-                required={isBank}
-                issueId={missingReference ? messageId + '-reference' : undefined}
-                value={row.reference}
-                change={(reference) => {
-                  paymentLine(index, { reference: reference || undefined });
-                }}
-              />
+              {(!salePlan || isBank || row.reference) && (
+                <Field
+                  label={'Payment reference ' + number}
+                  caption={isBank ? 'Bank reference (required)' : 'Cash reference'}
+                  required={isBank}
+                  issueId={missingReference ? messageId + '-reference' : undefined}
+                  value={row.reference}
+                  change={(reference) => {
+                    paymentLine(index, { reference: reference || undefined });
+                  }}
+                />
+              )}
             </>
           );
           return (
@@ -835,7 +850,7 @@ export function TenderRows({
               key={index}
             >
               {single && compact?.summary}
-              {!single && (
+              {!bothMethods && (
                 <label>
                   Method
                   <select
@@ -855,7 +870,7 @@ export function TenderRows({
                 </label>
               )}
               <label>
-                {single ? 'Receive Account' : isBank ? 'Bank account' : 'Cash account'}
+                {single ? 'Receive Account' : bothMethods ? 'Account' : isBank ? 'Bank account' : 'Cash account'}
                 <ReadableChoice>
                   <select
                     aria-label={'Receiving account ' + number}
@@ -875,7 +890,7 @@ export function TenderRows({
                     }}
                   >
                     <option value="">
-                      {single
+                      {bothMethods
                         ? 'Select receiving account'
                         : isBank
                           ? 'Select bank account'
@@ -888,7 +903,7 @@ export function TenderRows({
                           : 'Previously selected account'}
                       </option>
                     )}
-                    {single ? (
+                    {bothMethods ? (
                       <>
                         {cashAccounts.length > 0 && (
                           <optgroup label="Cash">{accountOptions(cashAccounts)}</optgroup>
@@ -934,6 +949,7 @@ export function TenderRows({
                   <Trash2 size={15} />
                 </Button>
               )}
+              {salePlan && accountHint && manageAccounts}
               {dateIssue && <small id={messageId + '-date'}>{dateIssue}</small>}
               {missingReference && (
                 <small id={messageId + '-reference'}>
@@ -943,7 +959,7 @@ export function TenderRows({
             </div>
           );
         })}
-        {showTools && (
+        {showTools && (!salePlan || rows.length > 0 || initialDateIssue || noInitialAccounts) && (
           <div className="actions panel-actions">
             <Button
               type="button"

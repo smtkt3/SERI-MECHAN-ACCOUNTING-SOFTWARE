@@ -57,8 +57,20 @@
 .ticket-sale-form .receipt-reference-fields .sale-receipt-note {
   grid-column: auto;
 }
-.ticket-sale-form .receipt-voucher-shortcut {
-  padding: 9px 12px 0;
+.receipt-customer-field {
+  min-width: 0;
+}
+.receipt-customer-search {
+  margin-top: 4px;
+}
+.receipt-customer-search > summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+.receipt-customer-search[open] > summary {
+  margin-bottom: 4px;
 }
 .ticket-sale-form .ticket-fields > label {
   min-width: 0;
@@ -180,8 +192,7 @@
   border: 0;
   box-shadow: none;
 }
-.ticket-sale-rail :is(.ticket-rail-fields, .ticket-rail-actions, .voucher-fields) > label,
-.ticket-sale-rail .sale-payment-plan > .panel > label {
+.ticket-sale-rail :is(.ticket-rail-fields, .ticket-rail-actions, .voucher-fields) > label {
   display: grid;
   align-content: start;
   gap: 4px;
@@ -314,16 +325,15 @@
   grid-area: auto;
 }
 .ticket-sale-rail .sale-payment-plan .panel {
+  border: 0;
+  box-shadow: none;
   background: var(--paper);
 }
 .ticket-sale-rail .sale-payment-plan .panel-heading {
-  min-height: 0;
-  padding: 8px 12px 2px;
-  border: 0;
-  background: transparent;
+  display: none;
 }
-.ticket-sale-rail .sale-payment-plan > .panel > :is(p, label) {
-  margin: 5px 12px 8px;
+.ticket-sale-rail .sale-payment-plan .voucher-fields > label:only-of-type {
+  grid-column: 1 / -1;
 }
 .ticket-sale-rail .sale-payment-plan .voucher-fields {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -333,13 +343,6 @@
 }
 .ticket-sale-rail .sale-payment-plan .voucher-row > small {
   grid-column: 1 / -1;
-}
-.ticket-sale-rail .sale-payment-plan .panel .panel {
-  border: 0;
-  box-shadow: none;
-}
-.ticket-sale-rail .sale-payment-plan .panel .panel > .panel-heading {
-  display: none;
 }
 .ticket-sale-rail .sale-payment-plan .actions {
   flex-wrap: wrap;
@@ -361,21 +364,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 5px 10px;
-}
-.sale-additional-details {
-  border-top: 1px solid var(--border, #d9e2eb);
-}
-.sale-additional-details > summary {
-  width: fit-content;
-  max-width: 100%;
-  padding: 8px 12px;
-  cursor: pointer;
-  font-weight: 600;
-}
-.receipt-accounting-needed {
-  margin-inline-start: 8px;
-  color: var(--muted);
-  font-weight: 450;
 }
 .ticket-sale-form :is(input, select, textarea, button, summary):focus {
   scroll-margin-block: 85px 28px;
