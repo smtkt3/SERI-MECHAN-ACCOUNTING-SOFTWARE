@@ -131,7 +131,7 @@ export const SaleTicketRow = memo(function SaleTicketRow({
               readOnly
               inputMode="decimal"
               value={bdtPrice === undefined ? '' : exact(bdtPrice)}
-              placeholder="\u2014"
+              placeholder="—"
             />
           </label>
         </div>

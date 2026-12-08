@@ -158,17 +158,27 @@ export function PageHeading({
   title,
   subtitle,
   actions,
+  icon,
 }: {
   title: string;
   subtitle?: string;
   actions?: ReactNode;
+  icon?: ReactNode;
 }) {
+  const copy = (
+    <div>
+      <h1>{title}</h1>
+      {subtitle && <p>{subtitle}</p>}
+    </div>
+  );
   return (
     <header className="page-heading">
-      <div>
-        <h1>{title}</h1>
-        {subtitle && <p>{subtitle}</p>}
-      </div>
+      {icon ? (
+        <div className="page-heading-with-icon">
+          <span className="page-heading-icon" aria-hidden="true">{icon}</span>
+          {copy}
+        </div>
+      ) : copy}
       {actions && <div className="actions">{actions}</div>}
     </header>
   );
@@ -177,16 +187,18 @@ export function Panel({
   title,
   children,
   aside,
+  icon,
 }: {
   title?: string;
   children: ReactNode;
   aside?: ReactNode;
+  icon?: ReactNode;
 }) {
   return (
     <section className="panel">
       {title && (
         <header className="panel-heading">
-          <h2>{title}</h2>
+          <h2>{icon}{title}</h2>
           {aside}
         </header>
       )}

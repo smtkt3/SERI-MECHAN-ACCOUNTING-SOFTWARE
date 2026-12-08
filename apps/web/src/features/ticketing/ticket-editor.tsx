@@ -14,11 +14,19 @@ import {
 } from 'react';
 import {
   ArrowDownToLine,
+  Building2,
+  CalendarDays,
   CircleCheck,
   ClipboardPaste,
+  History,
   List,
   Plus,
+  ReceiptText,
+  Route,
   Save,
+  Tag,
+  Ticket,
+  Users,
   X,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
@@ -613,15 +621,39 @@ export function TicketEditor({
   const keyField = (name: keyof Omit<TicketDraft, 'kind'>, value: string | undefined) => {
     set({ ...draft, [name]: value });
   };
+  const editorActions = (
+    <>
+      {draft.kind === 'sale' && (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setFormChecked(Boolean(validate(draft, true)));
+          }}
+        >
+          <CircleCheck size={16} /> Check details
+        </Button>
+      )}
+      <Button
+        type="submit"
+        aria-keyshortcuts="Control+Enter Meta+Enter"
+        title="Save draft (Ctrl+Enter or Cmd+Enter)"
+        disabled={command.working || Boolean(command.pending && !command.pending.absent)}
+      >
+        <Save size={16} /> {command.working ? 'Saving draft…' : 'Save draft'}
+      </Button>
+    </>
+  );
   const content = !allowed ? (
     <Notice title="Access restricted" tone="error">
       This company role cannot prepare the document.
     </Notice>
   ) : (
-    <div className="stack">
+    <div className={draft.kind === 'sale' ? 'stack ticket-sale-editor' : 'stack'}>
       {ticketPrintCopy}
       <PageHeading
         title={title}
+        icon={draft.kind === 'sale' ? <ReceiptText size={23} aria-hidden /> : undefined}
         subtitle={
           (draft.kind === 'sale' ? 'Ticket sale · ' : '') + company.legalName + ' · ' + currency
         }
@@ -675,7 +707,7 @@ export function TicketEditor({
                       : '/ticketing/receipt-vouchers?drafts=me')
                   }
                 >
-                  Recover saved drafts
+                  {draft.kind === 'sale' && <History size={15} aria-hidden />} Recover saved drafts
                 </WorkspaceLink>
               )}
             </>
@@ -724,270 +756,302 @@ export function TicketEditor({
       >
         {draft.kind === 'sale' ? (
           <>
-            <Panel title="Receipt Details">
-              <div className="ticket-fields receipt-entry-fields">
-                <label>
-                  Issuing branch
-                  <select
-                    value={draft.branchId ?? ''}
-                    onChange={(e) => { set({ ...draft, branchId: e.target.value || undefined }); }}
-                  >
-                    <option value="">Select branch</option>
-                    {all.data?.branches?.map((branch) => (
-                      <option key={branch.id} value={branch.id}>
-                        {branch.code} - {branch.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Receipt number
-                  <input
-                    aria-label="Receipt number"
-                    readOnly
-                    value={documentNumber ?? 'On posting'}
-                  />
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={walkIn}
-                    disabled={Boolean(iurFileId && initial?.customerId)}
-                    onChange={(e) => {
-                      const selected = e.target.checked;
-                      setWalkIn(selected);
-                      setSearch('');
-                      if (customer && (customer.kind === 'direct') !== selected) {
-                        set({ ...draft, customerId: '' });
-                      }
-                    }}
-                  />
-                  Walk-in customer
-                </label>
-                {input(
-                  'Accounting date',
-                  draft.accountingDate,
-                  (v) => {
-                    keyField('accountingDate', v);
-                  },
-                  { date: true, caption: 'Entry date' },
-                )}
-                <label>
-                  Fiscal year
-                  <input
-                    aria-label="Fiscal year"
-                    readOnly
-                    value={year?.code ?? ''}
-                    title={
-                      year
-                        ? accountingDay(year.startDate) + ' \u2013 ' + accountingDay(year.endDate)
-                        : undefined
-                    }
-                    placeholder={years.data ? 'No matching year' : 'From entry date'}
-                  />
-                </label>
-                {input(
-                  'Travel date',
-                  draft.travelDate,
-                  (travelDate) => {
-                    set({ ...draft, travelDate });
-                  },
-                  { date: true, caption: 'Travel date *' },
-                )}
-                <label>
-                  <span>
-                    Source <span aria-hidden="true">*</span>
-                  </span>
-                  <ReadableChoice>
-                    <select
-                      aria-label="Source"
-                      value={draft.sourceId ?? (draft.purchaseSource ? savedSourceOption : '')}
-                      onChange={(event) => {
-                        const sourceId = event.target.value;
-                        const selected = sourceOptions.find((entry) => entry.id === sourceId);
-                        set({
-                          ...draft,
-                          sourceId: selected?.id,
-                          purchaseSource:
-                            sourceId === savedSourceOption
-                              ? (savedSourceName ?? '')
-                              : (selected?.name ?? ''),
-                        });
-                      }}
-                    >
-                      {options(
-                        historicSource ? [historicSource, ...sourceOptions] : sourceOptions,
-                        'Select source',
+            <Panel title="Receipt Details" icon={<ReceiptText size={18} aria-hidden />}>
+              <div className="receipt-detail-body">
+                <div className="receipt-section-row receipt-section-entry">
+                  <section className="receipt-group">
+                    <h3><Building2 size={15} aria-hidden /> Branch &amp; Source</h3>
+                    <div className="receipt-group-fields receipt-branch-fields">
+                      <label>
+                        Issuing branch
+                        <select
+                          value={draft.branchId ?? ''}
+                          onChange={(e) => { set({ ...draft, branchId: e.target.value || undefined }); }}
+                        >
+                          <option value="">Select branch</option>
+                          {all.data?.branches?.map((branch) => (
+                            <option key={branch.id} value={branch.id}>
+                              {branch.code} - {branch.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        <span>
+                          Source <span aria-hidden="true">*</span>
+                        </span>
+                        <ReadableChoice>
+                          <select
+                            aria-label="Source"
+                            value={draft.sourceId ?? (draft.purchaseSource ? savedSourceOption : '')}
+                            onChange={(event) => {
+                              const sourceId = event.target.value;
+                              const selected = sourceOptions.find((entry) => entry.id === sourceId);
+                              set({
+                                ...draft,
+                                sourceId: selected?.id,
+                                purchaseSource:
+                                  sourceId === savedSourceOption
+                                    ? (savedSourceName ?? '')
+                                    : (selected?.name ?? ''),
+                              });
+                            }}
+                          >
+                            {options(
+                              historicSource ? [historicSource, ...sourceOptions] : sourceOptions,
+                              'Select source',
+                            )}
+                            {savedSourceName && (
+                              <option value={savedSourceOption}>Saved · {savedSourceName}</option>
+                            )}
+                          </select>
+                        </ReadableChoice>
+                      </label>
+                    </div>
+                  </section>
+                  <section className="receipt-group">
+                    <h3><ReceiptText size={15} aria-hidden /> Receipt</h3>
+                    <div className="receipt-group-fields receipt-number-fields">
+                      <label>
+                        Receipt number
+                        <input
+                          aria-label="Receipt number"
+                          readOnly
+                          value={documentNumber ?? 'On posting'}
+                        />
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={walkIn}
+                          disabled={Boolean(iurFileId && initial?.customerId)}
+                          onChange={(e) => {
+                            const selected = e.target.checked;
+                            setWalkIn(selected);
+                            setSearch('');
+                            if (customer && (customer.kind === 'direct') !== selected) {
+                              set({ ...draft, customerId: '' });
+                            }
+                          }}
+                        />
+                        Walk-in customer
+                      </label>
+                    </div>
+                  </section>
+                  <section className="receipt-group">
+                    <h3><CalendarDays size={15} aria-hidden /> Dates</h3>
+                    <div className="receipt-group-fields receipt-date-fields">
+                      {input(
+                        'Accounting date',
+                        draft.accountingDate,
+                        (v) => {
+                          keyField('accountingDate', v);
+                        },
+                        { date: true, caption: 'Entry date' },
                       )}
-                      {savedSourceName && (
-                        <option value={savedSourceOption}>Saved · {savedSourceName}</option>
+                      <label>
+                        Fiscal year
+                        <input
+                          aria-label="Fiscal year"
+                          readOnly
+                          value={year?.code ?? ''}
+                          title={
+                            year
+                              ? accountingDay(year.startDate) + ' \u2013 ' + accountingDay(year.endDate)
+                              : undefined
+                          }
+                          placeholder={years.data ? 'No matching year' : 'From entry date'}
+                        />
+                      </label>
+                      {input(
+                        'Travel date',
+                        draft.travelDate,
+                        (travelDate) => {
+                          set({ ...draft, travelDate });
+                        },
+                        { date: true, caption: 'Travel date *' },
                       )}
-                    </select>
-                  </ReadableChoice>
-                </label>
-              </div>
-              <div className="ticket-fields receipt-party-fields">
-                <div className="receipt-customer-field">
-                  <label>
-                    <span>
-                      {walkIn ? 'Direct customer' : 'Agent'} <span aria-hidden="true">*</span>
-                    </span>
-                    <ReadableChoice>
-                      <select
-                        aria-label="Billed customer"
-                        disabled={Boolean(iurFileId && initial?.customerId)}
-                        value={draft.customerId}
-                        onChange={(event) => {
-                          const party = selectedCustomers.find(
-                            (item) => item.id === event.target.value,
-                          );
-                          setWalkIn(party ? party.kind === 'direct' : walkIn);
-                          set({ ...draft, customerId: event.target.value });
-                        }}
-                      >
-                        {options(
-                          selectedCustomers,
-                          walkIn ? 'Select direct customer' : 'Select agent',
-                        )}
-                      </select>
-                    </ReadableChoice>
-                  </label>
-                  {!(iurFileId && initial?.customerId) && (
-                    <details className="receipt-customer-search">
-                      <summary>{walkIn ? 'Find customer' : 'Find agent'}</summary>
-                      {input('Search by code or name', search, setSearch)}
-                    </details>
-                  )}
+                    </div>
+                  </section>
                 </div>
-                <label>
-                  Limit balance
-                  <input
-                    readOnly
-                    value={availableCredit ? currency + ' ' + exact(availableCredit) : '\u2014'}
-                  />
-                </label>
-                <label>
-                  Sale margin
-                  <input readOnly value={currency + ' ' + summaryMoney(difference, currency)} />
-                </label>
-                <label>
-                  <span>
-                    Route <span aria-hidden="true">*</span>
-                  </span>
-                  <ReadableChoice>
-                    <select
-                      aria-label="Route"
-                      value={draft.routeId ?? ''}
-                      disabled={showMasters && carriers.isFetching}
-                      onChange={(event) => {
-                        const selected = routeOptions.find(
-                          (entry) => entry.id === event.target.value,
-                        );
-                        const carrier = carriers.data?.find(
-                          (entry) => entry.id === selected?.details?.carrierId,
-                        )?.code;
-                        applyCarrier(
-                          {
-                            ...draft,
-                            routeId: selected?.id,
-                            route: selected?.name,
-                            sector: selected?.sector ?? '',
+                <div className="receipt-section-row receipt-section-party">
+                  <section className="receipt-group">
+                    <h3><Users size={15} aria-hidden /> Agent &amp; Balance</h3>
+                    <div className="receipt-group-fields receipt-party-fields">
+                      <div className="receipt-customer-field">
+                        <label>
+                          <span>
+                            {walkIn ? 'Direct customer' : 'Agent'} <span aria-hidden="true">*</span>
+                          </span>
+                          <ReadableChoice>
+                            <select
+                              aria-label="Billed customer"
+                              disabled={Boolean(iurFileId && initial?.customerId)}
+                              value={draft.customerId}
+                              onChange={(event) => {
+                                const party = selectedCustomers.find(
+                                  (item) => item.id === event.target.value,
+                                );
+                                setWalkIn(party ? party.kind === 'direct' : walkIn);
+                                set({ ...draft, customerId: event.target.value });
+                              }}
+                            >
+                              {options(
+                                selectedCustomers,
+                                walkIn ? 'Select direct customer' : 'Select agent',
+                              )}
+                            </select>
+                          </ReadableChoice>
+                        </label>
+                        {!(iurFileId && initial?.customerId) && (
+                          <details className="receipt-customer-search">
+                            <summary>{walkIn ? 'Find customer' : 'Find agent'}</summary>
+                            {input('Search by code or name', search, setSearch)}
+                          </details>
+                        )}
+                      </div>
+                      <label>
+                        Limit balance
+                        <input
+                          readOnly
+                          value={availableCredit ? currency + ' ' + exact(availableCredit) : '\u2014'}
+                        />
+                      </label>
+                      <label>
+                        Sale margin
+                        <input readOnly value={currency + ' ' + summaryMoney(difference, currency)} />
+                      </label>
+                    </div>
+                  </section>
+                  <section className="receipt-group">
+                    <h3><Route size={15} aria-hidden /> Route &amp; Sector</h3>
+                    <div className="receipt-group-fields receipt-route-fields">
+                      <label>
+                        <span>
+                          Route <span aria-hidden="true">*</span>
+                        </span>
+                        <ReadableChoice>
+                          <select
+                            aria-label="Route"
+                            value={draft.routeId ?? ''}
+                            disabled={showMasters && carriers.isFetching}
+                            onChange={(event) => {
+                              const selected = routeOptions.find(
+                                (entry) => entry.id === event.target.value,
+                              );
+                              const carrier = carriers.data?.find(
+                                (entry) => entry.id === selected?.details?.carrierId,
+                              )?.code;
+                              applyCarrier(
+                                {
+                                  ...draft,
+                                  routeId: selected?.id,
+                                  route: selected?.name,
+                                  sector: selected?.sector ?? '',
+                                },
+                                carrier && /^[A-Z0-9]{2,3}$/.test(carrier) ? carrier : '',
+                              );
+                            }}
+                          >
+                            {options(
+                              historicRoute ? [historicRoute, ...routeOptions] : routeOptions,
+                              'Enter route / sector manually',
+                            )}
+                          </select>
+                        </ReadableChoice>
+                      </label>
+                      {draft.routeId ? (
+                        <label>
+                          Sector
+                          <input aria-label="Sector" readOnly value={draft.sector} />
+                        </label>
+                      ) : (
+                        input(
+                          'Sector',
+                          draft.sector,
+                          (sector) => {
+                            set({ ...draft, sector });
                           },
-                          carrier && /^[A-Z0-9]{2,3}$/.test(carrier) ? carrier : '',
-                        );
-                      }}
-                    >
-                      {options(
-                        historicRoute ? [historicRoute, ...routeOptions] : routeOptions,
-                        'Enter route / sector manually',
+                          { caption: 'Sector *' },
+                        )
                       )}
-                    </select>
-                  </ReadableChoice>
-                </label>
-                {draft.routeId ? (
-                  <label>
-                    Sector
-                    <input aria-label="Sector" readOnly value={draft.sector} />
-                  </label>
-                ) : (
-                  input(
-                    'Sector',
-                    draft.sector,
-                    (sector) => {
-                      set({ ...draft, sector });
-                    },
-                    { caption: 'Sector *' },
-                  )
-                )}
-              </div>
-              <div className="ticket-fields receipt-reference-fields">
-                <label>
-                  Type
-                  <input
-                    aria-label="Flight type"
-                    readOnly
-                    value={
-                      flightType === 'international'
-                        ? 'International'
-                        : flightType === 'domestic'
-                          ? 'Domestic'
-                          : ''
-                    }
-                  />
-                </label>
-                <label>
-                  Carrier
-                  <ReadableChoice>
-                    <select
-                      aria-label="Default carrier"
-                      value={activeCarrier}
-                      onChange={(event) => {
-                        applyCarrier(draft, event.target.value);
-                      }}
-                    >
-                      <option value="">Enter on ticket</option>
-                      {carriers.data
-                        ?.filter((entry) => /^[A-Z0-9]{2,3}$/.test(entry.code))
-                        .map((entry) => (
-                          <option key={entry.id} value={entry.code}>
-                            {entry.code} &middot; {entry.name}
-                          </option>
-                        ))}
-                    </select>
-                  </ReadableChoice>
-                </label>
-                {input(
-                  'PNR',
-                  draft.pnr,
-                  (pnr) => {
-                    set({ ...draft, pnr });
-                  },
-                  { caption: 'PNR *' },
-                )}
-                <label>
-                  Tickets
-                  <input aria-label="Ticket count" readOnly value={draft.lines.length} />
-                </label>
-                {input(
-                  'Invoice reference',
-                  draft.invoiceReference ?? '',
-                  (invoiceReference) => {
-                    set({ ...draft, invoiceReference: invoiceReference || undefined });
-                  },
-                  { caption: 'Tax invoice reference' },
-                )}
-                <label className="sale-receipt-note">
-                  Note
-                  <textarea
-                    aria-label="Notes"
-                    value={draft.notes ?? ''}
-                    rows={1}
-                    maxLength={500}
-                    onChange={(event) => {
-                      keyField('notes', event.target.value || undefined);
-                    }}
-                  />
-                </label>
+                    </div>
+                  </section>
+                </div>
+                <div className="receipt-section-row receipt-section-reference">
+                  <section className="receipt-group">
+                    <h3><Tag size={15} aria-hidden /> Ticket Meta</h3>
+                    <div className="receipt-group-fields receipt-reference-fields">
+                      <label>
+                        Type
+                        <input
+                          aria-label="Flight type"
+                          readOnly
+                          value={
+                            flightType === 'international'
+                              ? 'International'
+                              : flightType === 'domestic'
+                                ? 'Domestic'
+                                : ''
+                          }
+                        />
+                      </label>
+                      <label>
+                        Carrier
+                        <ReadableChoice>
+                          <select
+                            aria-label="Default carrier"
+                            value={activeCarrier}
+                            onChange={(event) => {
+                              applyCarrier(draft, event.target.value);
+                            }}
+                          >
+                            <option value="">Enter on ticket</option>
+                            {carriers.data
+                              ?.filter((entry) => /^[A-Z0-9]{2,3}$/.test(entry.code))
+                              .map((entry) => (
+                                <option key={entry.id} value={entry.code}>
+                                  {entry.code} &middot; {entry.name}
+                                </option>
+                              ))}
+                          </select>
+                        </ReadableChoice>
+                      </label>
+                      {input(
+                        'PNR',
+                        draft.pnr,
+                        (pnr) => {
+                          set({ ...draft, pnr });
+                        },
+                        { caption: 'PNR *' },
+                      )}
+                      <label>
+                        Tickets
+                        <input aria-label="Ticket count" readOnly value={draft.lines.length} />
+                      </label>
+                      {input(
+                        'Invoice reference',
+                        draft.invoiceReference ?? '',
+                        (invoiceReference) => {
+                          set({ ...draft, invoiceReference: invoiceReference || undefined });
+                        },
+                        { caption: 'Tax invoice reference' },
+                      )}
+                      <label className="sale-receipt-note">
+                        Note
+                        <textarea
+                          aria-label="Notes"
+                          value={draft.notes ?? ''}
+                          rows={1}
+                          maxLength={500}
+                          onChange={(event) => {
+                            keyField('notes', event.target.value || undefined);
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </section>
+                </div>
               </div>
               {showSaleDates && (
                 <div className="ticket-fields">
@@ -1007,6 +1071,7 @@ export function TicketEditor({
             </Panel>
             <Panel
               title="Ticket Details"
+              icon={<Ticket size={19} aria-hidden />}
               aside={
                 <div className="ticket-header-actions">
                   {!sabreObservationId && !iurFileId && (
@@ -1159,6 +1224,7 @@ export function TicketEditor({
                   ))}
                 </div>
               </div>
+              <div className="ticket-sale-action">{editorActions}</div>
             </Panel>
             <SaleEntryRail
               draft={draft}
@@ -1277,27 +1343,7 @@ export function TicketEditor({
             }
           />
         )}
-        <div className={draft.kind === 'sale' ? 'ticket-sale-action' : 'voucher-save'}>
-          {draft.kind === 'sale' && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setFormChecked(Boolean(validate(draft, true)));
-              }}
-            >
-              <CircleCheck size={16} /> Check details
-            </Button>
-          )}
-          <Button
-            type="submit"
-            aria-keyshortcuts="Control+Enter Meta+Enter"
-            title="Save draft (Ctrl+Enter or Cmd+Enter)"
-            disabled={command.working || Boolean(command.pending && !command.pending.absent)}
-          >
-            <Save size={16} /> {command.working ? 'Saving draft…' : 'Save draft'}
-          </Button>
-        </div>
+        {draft.kind === 'receipt' && <div className="voucher-save">{editorActions}</div>}
       </form>
       {draft.kind === 'sale' && settlementOpen && (
         <SaleSettlementDialog

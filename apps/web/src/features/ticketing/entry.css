@@ -1,378 +1,723 @@
-/* Receipt operations share the workspace type scale and touch targets. */
+/* Ticket receipt layout. Receipt Voucher and the register keep their own density. */
 .sale-settlement-dialog {
   padding: 0;
 }
 .sale-settlement-dialog > .panel {
   border: 0;
 }
-.ticket-sale-form,
-.ticket-sale-form:has(.sale-payment-plan) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(300px, 27%, 405px);
-  grid-template-rows: auto auto 1fr;
-  grid-template-areas: 'receipt rail' 'lines rail' 'save rail';
-  gap: 10px 14px;
-  align-items: start;
-  padding-bottom: 1.5rem;
+.ticket-sale-editor {
+  --receipt-ink: #102447;
+  --receipt-border: #c7d2e2;
+  --receipt-divider: #dce5f0;
+  --receipt-heading: #eaf0fa;
+  --receipt-field: #fbfcfe;
+  --receipt-readonly: #eff3f8;
+  --receipt-blue: #075bea;
+  --receipt-control-height: 28px;
+  container: ticket-receipt / inline-size;
+  gap: 11px;
+  color: var(--receipt-ink);
 }
-.ticket-sale-form .ticket-sale-rail {
-  --sale-rail-field-height: var(--dense-height, 38px);
-  align-content: start;
-  gap: 8px;
-}
-.ticket-sale-form .ticket-fields {
-  grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr));
-  gap: 7px 10px;
-  padding: 9px 12px;
-}
-.ticket-sale-form .ticket-fields label:has(> input[type='checkbox']) {
-  display: flex;
-  align-self: end;
-  align-items: center;
-  gap: 8px;
+.ticket-sale-editor > .page-heading {
+  align-items: flex-start;
+  gap: 8px 14px;
+  margin: 0;
+  padding: 2px 9px 0 8px;
   min-height: 44px;
 }
-.ticket-sale-form .ticket-fields input[type='checkbox'] {
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
-  min-height: 16px;
-  margin: 0;
+.ticket-sale-editor .page-heading-with-icon {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.ticket-sale-editor .page-heading-icon {
+  display: grid;
+  flex: 0 0 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 8px;
+  background: #dce9fe;
+  color: #0758e7;
+}
+.ticket-sale-editor .page-heading h1 {
+  margin-bottom: 1px;
+  font-size: 26px;
+  font-weight: 775;
+  letter-spacing: -0.035em;
+  color: var(--receipt-ink);
+}
+.ticket-sale-editor .page-heading p {
+  font-size: 11px;
+  line-height: 1.45;
+}
+.ticket-sale-editor .page-heading .actions {
+  gap: 17px;
+  padding-top: 2px;
+}
+.ticket-sale-editor .page-heading .button {
+  min-height: 31px;
+  padding-inline: 13px;
+  gap: 8px;
+  background: #fbfcfe;
+  border-color: #d4deed;
+  font-size: 11px;
+  box-shadow: 0 1px 2px #1024470c;
+}
+.ticket-sale-editor .page-heading a[href$='/ticketing/sabre'] {
+  min-width: 154px;
+}
+.ticket-sale-editor .page-heading .text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #024ee1;
+}
+
+.ticket-sale-editor .ticket-sale-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 29.2%, 420px);
+  grid-template-rows: auto 1fr;
+  grid-template-areas: 'receipt rail' 'lines rail';
+  gap: 8px 14px;
   padding: 0;
 }
-.ticket-sale-form .ticket-fields :is(input:not([type='checkbox']), select, textarea),
-.sale-register .sale-register-fields :is(input:not([type='checkbox']), select),
-.receipt-voucher-form .voucher-fields :is(input:not([type='checkbox']), select) {
-  min-height: 40px;
-  height: auto;
-  max-width: 100%;
+.ticket-sale-editor .ticket-sale-form > .panel,
+.ticket-sale-editor .ticket-sale-rail > .panel {
+  border-color: #e2e9f4;
+  border-radius: 11px;
+  background: #f9fafd;
+  box-shadow: 0 1px 3px #12304e0f;
 }
-.ticket-sale-form .receipt-entry-fields {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+.ticket-sale-editor .ticket-sale-form > .panel > .panel-heading,
+.ticket-sale-editor .ticket-sale-rail > .panel > .panel-heading {
+  min-height: 33px;
+  margin: 8px 9px 0;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--receipt-heading);
 }
-.ticket-sale-form .receipt-party-fields {
-  grid-template-columns:
-    minmax(0, 1.65fr) minmax(0, 0.85fr) minmax(0, 0.85fr) minmax(0, 1.5fr)
-    minmax(0, 1.15fr);
+.ticket-sale-editor .ticket-sale-form .panel-heading h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--receipt-ink);
+  font-size: 14px;
+  line-height: 1.25;
+  font-weight: 750;
 }
-.ticket-sale-form .receipt-reference-fields {
-  grid-template-columns:
-    minmax(0, 0.75fr) minmax(0, 1.05fr) minmax(0, 1.15fr) minmax(0, 0.5fr) minmax(0, 1.3fr)
-    minmax(0, 1.8fr);
+.receipt-detail-body {
+  padding: 0 9px 8px 13px;
 }
-.ticket-sale-form .receipt-reference-fields .sale-receipt-note {
-  grid-column: auto;
+.receipt-section-row {
+  display: grid;
+  gap: 16px;
+  padding: 7px 5px 9px;
+}
+.receipt-section-entry {
+  grid-template-columns: minmax(0, .98fr) minmax(0, 1.015fr) minmax(0, 2.2fr);
+  column-gap: 29px;
+  padding-bottom: 10px;
+}
+.receipt-section-party {
+  position: relative;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+  column-gap: 31px;
+}
+.receipt-section-party::before {
+  content: '';
+  position: absolute;
+  inset: 8px auto 8px 50.4%;
+  border-inline-start: 1px solid var(--receipt-divider);
+}
+.receipt-section-row + .receipt-section-row {
+  border-top: 1px solid var(--receipt-divider);
+}
+.receipt-group {
+  min-width: 0;
+}
+.receipt-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 20px;
+  margin: 0 0 2px;
+  font-size: 11.5px;
+  font-weight: 750;
+  line-height: 1.25;
+}
+.receipt-section-entry h3 {
+  min-height: 25px;
+  margin-bottom: 3px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--receipt-divider);
+}
+.receipt-group-fields {
+  display: grid;
+  align-items: start;
+  gap: 5px 9px;
+}
+.receipt-date-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.receipt-party-fields {
+  grid-template-columns: minmax(0, 2.12fr) minmax(0, .93fr) minmax(0, 1fr);
+}
+.receipt-route-fields {
+  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+}
+.receipt-reference-fields {
+  grid-template-columns: minmax(0, .76fr) minmax(0, 1.04fr) minmax(0, .98fr)
+    minmax(0, .42fr) minmax(0, 1.2fr) minmax(0, 1.47fr);
 }
 .receipt-customer-field {
   min-width: 0;
 }
 .receipt-customer-search {
-  margin-top: 4px;
+  margin-top: 3px;
 }
 .receipt-customer-search > summary {
   width: fit-content;
   cursor: pointer;
-  color: var(--muted);
-  font-size: 12px;
+  color: #405675;
+  font-size: 10px;
+  line-height: 1.3;
 }
 .receipt-customer-search[open] > summary {
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
-.ticket-sale-form .ticket-fields > label {
+.ticket-sale-editor .ticket-sale-form label {
+  color: var(--receipt-ink);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.28;
+  gap: 2px;
+}
+.ticket-sale-editor .receipt-number-fields label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 20px;
+  margin-top: 1px;
+  font-weight: 500;
+}
+.ticket-sale-editor .receipt-number-fields input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+.ticket-sale-editor .ticket-sale-form :is(input:not([type='checkbox']), select, textarea),
+.ticket-sale-editor .readable-choice .choice-face {
   min-width: 0;
+  min-height: var(--receipt-control-height);
+  height: var(--receipt-control-height);
+  padding: 3px 9px;
+  border-color: var(--receipt-border);
+  border-radius: 6px;
+  background: var(--receipt-field);
+  color: var(--receipt-ink);
+  font-size: 11px;
+  line-height: 1.25;
+  font-weight: 480;
 }
-.ticket-sale-form .ticket-sale-grid {
-  --ticket-columns: 1.4rem minmax(59px, 0.76fr) minmax(104px, 1.37fr) minmax(56px, 0.62fr)
-    minmax(92px, 1.65fr) minmax(68px, 0.85fr) minmax(57px, 0.77fr) minmax(62px, 0.8fr)
-    minmax(108px, auto);
+.ticket-sale-editor .ticket-sale-form input[readonly] {
+  background: var(--receipt-readonly);
+}
+.ticket-sale-editor .ticket-sale-form input[readonly]::placeholder {
+  color: #63758e;
+  opacity: 1;
+}
+.ticket-sale-editor .receipt-party-fields input[readonly] {
+  font-weight: 650;
+}
+.ticket-sale-editor .receipt-reference-fields .sale-receipt-note {
+  grid-column: auto;
+}
+.ticket-sale-editor .receipt-reference-fields textarea {
+  min-height: 29px;
+  height: 29px;
+}
+.ticket-sale-editor .receipt-date-fields input[type='date'] {
+  padding-inline-end: 7px;
+}
+.ticket-sale-editor .ticket-fields {
+  padding: 8px 13px;
+  gap: 8px;
+}
+
+.ticket-sale-editor .ticket-sale-form .ticket-sale-grid {
+  --ticket-columns: 22px minmax(59px, .8fr) minmax(86px, 1.2fr)
+    minmax(56px, .66fr) minmax(97px, 1.54fr) minmax(62px, .86fr)
+    minmax(53px, .74fr) minmax(53px, .73fr) minmax(112px, 1.27fr);
   min-width: 0;
+  margin: 9px 10px 12px;
+  border: 1px solid var(--receipt-divider);
+  border-radius: 6px;
+  background: #fcfdff;
 }
-.ticket-sale-form .ticket-sale-grid :is(.sale-ticket-headings, .sale-ticket-line) {
+.ticket-sale-editor .ticket-sale-grid :is(.sale-ticket-headings, .sale-ticket-line) {
   display: grid;
   grid-template-columns: var(--ticket-columns);
   align-items: center;
-  gap: 6px 8px;
-  padding: 7px 11px;
+  gap: 6px 7px;
+  padding: 5px 7px;
 }
-.ticket-bdt-rate {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  color: var(--muted);
-  font-size: 12px;
+.ticket-sale-editor .ticket-sale-grid .sale-ticket-headings {
+  min-height: 25px;
+  border-radius: 5px 5px 0 0;
+  background: var(--receipt-heading);
+  font-size: 9.5px;
+  font-weight: 750;
 }
-.ticket-sale-grid .sale-ticket-headings {
-  background: var(--surface-subtle, #f1f5fa);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-}
-.ticket-sale-grid :is(.sale-ticket-line, .sale-ticket-accounting-row) {
-  border-bottom: 1px solid var(--border);
-}
-.ticket-sale-grid .sale-ticket-line > div {
-  min-width: 0;
-}
-.ticket-sale-grid .sale-ticket-serial {
-  color: var(--muted);
+.ticket-sale-editor .sale-ticket-headings > :is(:first-child, :nth-child(7), :nth-child(8), :last-child) {
   text-align: center;
 }
-.ticket-sale-form .ticket-sale-grid .sale-ticket-line label {
+.ticket-sale-editor .ticket-sale-grid .sale-ticket-line {
+  min-height: 38px;
+}
+.ticket-sale-editor .ticket-sale-grid :is(.sale-ticket-line, .sale-ticket-accounting-row) + .sale-ticket-line {
+  border-top: 1px solid var(--receipt-divider);
+}
+.ticket-sale-editor .ticket-sale-grid .sale-ticket-line > div {
+  min-width: 0;
+}
+.ticket-sale-editor .ticket-sale-grid .sale-ticket-serial {
+  text-align: center;
+  font-size: 11px;
+}
+.ticket-sale-editor .ticket-sale-grid .sale-ticket-line label {
   display: block;
   font-size: 0;
   line-height: 0;
 }
-.ticket-sale-form .ticket-sale-grid :is(input, select) {
+.ticket-sale-editor .ticket-sale-grid .sale-ticket-line :is(input, select) {
   display: block;
-  width: 100%;
-  min-width: 0;
-  min-height: 36px;
-  font-size: 12px;
-  line-height: 1.4;
+  min-height: 27px;
+  height: 27px;
+  padding-inline: 6px;
 }
-.ticket-sale-form .ticket-sale-grid .sale-ticket-prefix select {
-  padding-inline: 5px;
+.ticket-sale-editor .ticket-sale-grid input[inputmode='decimal'] {
+  text-align: end;
 }
-.ticket-sale-form .ticket-sale-grid input[inputmode='decimal'] {
-  text-align: right;
+.ticket-sale-editor .sale-ticket-accounting-row {
+  padding: 6px 8px 9px;
+  border-top: 1px solid var(--receipt-divider);
 }
-.ticket-sale-grid .sale-ticket-accounting-row {
-  padding: 6px 11px 9px;
-}
-.ticket-sale-grid .sale-ticket-row-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.ticket-sale-grid .sale-ticket-row-actions .button {
-  min-height: 36px;
-  gap: 4px;
-  padding-inline: 5px;
-  font-size: 11px;
-}
-.ticket-sale-grid .sale-ticket-row-actions .button:has(svg.lucide-trash-2):not(:disabled) {
-  color: var(--danger, #b42318);
-}
-.ticket-sale-grid .sale-ticket-accounting-row[hidden] {
+.ticket-sale-editor .sale-ticket-accounting-row[hidden] {
   display: none;
 }
-.ticket-sale-grid .sale-ticket-accounting-fields {
+.ticket-sale-editor .sale-ticket-accounting-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
-  gap: 8px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr));
+  gap: 6px 8px;
   margin: 0;
-  padding: 8px;
-  border: 1px solid var(--border);
+  padding: 7px;
+  border: 1px solid var(--receipt-divider);
   border-radius: 6px;
-  background: var(--surface-subtle, var(--canvas));
+  background: #f2f6fc;
 }
-.ticket-sale-grid .sale-ticket-accounting-fields label {
-  display: grid;
-  font-size: 12px;
-  line-height: 1.4;
+.ticket-sale-editor .sale-ticket-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
 }
-.ticket-sale-rail .panel-heading,
-.ticket-sale-rail .ticket-rail-disclosure > summary {
-  min-height: 38px;
-  padding: 7px 12px;
-  background: var(--canvas);
+.ticket-sale-editor .sale-ticket-row-actions .button {
+  min-height: 27px;
+  padding-inline: 3px;
+  gap: 3px;
+  font-size: 9px;
+  font-weight: 550;
 }
-.ticket-sale-rail .ticket-rail-disclosure {
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--card-radius, 8px);
-  background: var(--paper);
+.ticket-sale-editor .sale-ticket-row-actions svg {
+  width: 12px;
+  height: 12px;
 }
-.ticket-sale-rail .ticket-rail-disclosure > summary {
-  border-radius: inherit;
-  cursor: pointer;
+.ticket-sale-editor .ticket-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ticket-sale-editor .ticket-header-actions .button {
+  min-height: 25px;
+  padding-inline: 8px;
+  gap: 5px;
+  font-size: 9.5px;
+  background: #fcfdff;
+  border-color: #d1ddef;
+}
+.ticket-sale-editor .ticket-header-actions svg {
+  width: 13px;
+  height: 13px;
+}
+.ticket-sale-editor .ticket-bdt-rate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+  color: #425474;
+  font-size: 8.5px;
+}
+.ticket-sale-editor .ticket-bdt-rate a {
+  color: #034fe1;
   font-weight: 650;
 }
-.ticket-sale-rail .ticket-rail-disclosure[open] > summary {
-  border-bottom: 1px solid var(--border);
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
+.ticket-sale-editor .ticket-sale-action {
+  position: static;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 7px 8px;
+  border-top: 1px solid var(--receipt-divider);
+  background: #f6f8fc;
 }
-.ticket-sale-rail .ticket-rail-disclosure > .panel {
-  border: 0;
-  box-shadow: none;
-}
-.ticket-sale-rail :is(.ticket-rail-fields, .ticket-rail-actions, .voucher-fields) > label {
-  display: grid;
-  align-content: start;
-  gap: 4px;
-  min-width: 0;
+.ticket-sale-editor .ticket-sale-action .button {
+  min-width: 135px;
+  min-height: 38px;
   font-size: 12px;
-  font-weight: 600;
+  box-shadow: 0 1px 2px #10244713;
 }
-.ticket-sale-form .ticket-sale-rail :is(input:not([type='checkbox']), select),
-.ticket-sale-rail .readable-choice .choice-face {
-  width: 100%;
-  min-width: 0;
-  min-height: var(--sale-rail-field-height);
+.ticket-sale-editor .ticket-sale-action .button[data-variant='primary'],
+.ticket-sale-editor .ticket-rail-actions .ticket-price-apply {
+  border-color: var(--receipt-blue);
+  background: var(--receipt-blue);
+  color: #fff;
 }
-.ticket-sale-rail .ticket-rail-fields {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 10px;
-  padding: 8px 12px;
+.ticket-sale-editor .ticket-sale-action .button[data-variant='primary']:hover:enabled,
+.ticket-sale-editor .ticket-rail-actions .ticket-price-apply:hover:enabled {
+  background: #064dc6;
 }
-.ticket-sale-rail .ticket-rail-fields input {
+
+.ticket-sale-editor .ticket-sale-rail {
+  align-content: start;
+  gap: 8px;
+}
+.ticket-sale-editor .receipt-currency {
+  padding: 2px 9px;
+  border: 1px solid var(--receipt-divider);
+  border-radius: 9px;
+  background: #edf2f9;
+  color: #3b4d68;
+  font-size: 10px;
+  font-weight: 700;
+}
+.ticket-sale-editor .ticket-rail-fields {
+  gap: 8px 11px;
+  padding: 7px 13px 10px;
+}
+.ticket-sale-editor .ticket-rail-fields input {
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
-.ticket-sale-rail .ticket-commission-field {
+.ticket-sale-editor .ticket-commission-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
 }
-.ticket-sale-rail .ticket-commission-field input {
+.ticket-sale-editor .ticket-commission-field input {
   border-start-end-radius: 0;
   border-end-end-radius: 0;
 }
-.ticket-sale-rail .ticket-commission-unit {
+.ticket-sale-editor .ticket-commission-unit {
   display: grid;
   align-self: end;
-  min-height: var(--sale-rail-field-height);
+  min-height: var(--receipt-control-height);
   place-items: center;
   padding-inline: 9px;
-  border: 1px solid var(--border-strong, var(--border));
+  border: 1px solid var(--receipt-border);
   border-inline-start: 0;
-  border-start-end-radius: var(--field-radius, 6px);
-  border-end-end-radius: var(--field-radius, 6px);
-  background: var(--canvas);
-  color: var(--muted);
+  border-start-end-radius: 6px;
+  border-end-end-radius: 6px;
+  background: var(--receipt-readonly);
+  font-size: 11px;
 }
-.ticket-sale-rail .ticket-rail-actions {
+.ticket-sale-editor .ticket-rail-actions {
   gap: 6px;
-  padding: 0 12px 10px;
+  padding: 0 13px 11px;
 }
-.ticket-sale-rail .ticket-rail-actions > .button {
+.ticket-sale-editor .ticket-rail-actions > .button {
   width: 100%;
-  min-height: var(--sale-rail-field-height);
+  min-height: 32px;
+  font-size: 11px;
 }
-.ticket-sale-rail .ticket-rail-actions > .ticket-price-apply {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--paper);
-}
-.ticket-sale-rail .ticket-rail-actions > .ticket-price-apply:hover:enabled {
-  border-color: var(--primary-dark);
-  background: var(--primary-dark);
-}
-.ticket-sale-rail .ticket-sale-subtotals {
-  display: grid;
+.ticket-sale-editor .ticket-sale-subtotals {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 10px;
+  gap: 5px 14px;
   margin: 0;
-  padding: 8px 12px 10px;
+  padding: 6px 13px 10px;
 }
-.ticket-sale-rail .ticket-sale-subtotals > div {
+.ticket-sale-editor .ticket-sale-subtotals > div {
   display: grid;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
-.ticket-sale-rail .ticket-sale-subtotals dt {
-  color: var(--muted);
-  font-size: 12px;
+.ticket-sale-editor .ticket-sale-subtotals dt {
+  color: #3b4d68;
+  font-size: 9.5px;
   font-weight: 600;
+  line-height: 1.2;
 }
-.ticket-sale-rail .ticket-sale-subtotals dd {
+.ticket-sale-editor .ticket-sale-subtotals dd {
   display: grid;
   align-items: center;
-  min-height: var(--sale-rail-field-height);
+  min-height: 24px;
   min-width: 0;
   margin: 0;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--field-radius, 6px);
-  background: var(--canvas);
+  padding: 1px 7px;
+  border: 1px solid var(--receipt-divider);
+  border-radius: 6px;
+  background: #edf1f6;
+  font-size: 12px;
+  font-weight: 750;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   text-align: end;
 }
-.ticket-sale-rail .ticket-sale-subtotals > .sale-subtotal-wide {
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 48%);
-  align-items: center;
-  gap: 10px;
+.ticket-sale-editor .ticket-sale-subtotals .receipt-total-emphasis dd {
+  background: #dce8fc;
+  color: #064fe3;
+  font-size: 14px;
 }
-.ticket-sale-rail .ticket-sale-subtotals dd:has(> .sale-subtotal-account) {
+.ticket-sale-editor .ticket-sale-subtotals > .sale-subtotal-wide {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 51%);
+  align-items: center;
+  gap: 8px;
+}
+.ticket-sale-editor .ticket-sale-subtotals dd:has(> .sale-subtotal-account) {
   padding: 0;
   border: 0;
   background: transparent;
 }
-.ticket-sale-rail .sale-subtotal-account {
+.ticket-sale-editor .sale-subtotal-account {
   width: 100%;
-  min-height: var(--sale-rail-field-height);
-  justify-content: flex-start;
-  padding: 4px 8px;
-  font-size: 12px;
+  min-height: 27px;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 3px 8px;
+  border-color: var(--receipt-border);
+  background: var(--receipt-field);
+  font-size: 9.5px;
   line-height: 1.25;
   text-align: start;
   white-space: normal;
-  overflow-wrap: anywhere;
 }
-.ticket-sale-rail .ticket-sale-subtotals > .receipt-total-emphasis dd {
-  background: var(--selected, var(--canvas));
-  color: var(--primary-dark);
+.ticket-sale-editor .sale-subtotal-account svg {
+  flex-shrink: 0;
 }
-.ticket-sale-form .ticket-sale-action {
-  position: static;
-  justify-self: end;
-  align-self: start;
-  gap: 8px;
-  padding: 8px;
-  border: 1px solid var(--border, #d9e2eb);
-  border-radius: 8px;
-  background: var(--surface, white);
+.ticket-sale-editor .sale-subtotal-bdt {
+  padding: 4px 5px;
+  border: 1px solid var(--receipt-divider);
+  border-radius: 6px;
+  background: #edf1f6;
 }
-.ticket-sale-form .sale-payment-plan {
+.ticket-sale-editor .sale-subtotal-bdt dt {
+  color: var(--receipt-ink);
+  font-size: 10px;
+  font-weight: 750;
+}
+.ticket-sale-editor .sale-payment-plan {
   grid-area: auto;
-}
-.ticket-sale-rail .sale-payment-plan .panel {
-  border: 0;
-  box-shadow: none;
+  min-width: 0;
+  border: 1px solid var(--receipt-divider);
+  border-radius: 8px;
   background: var(--paper);
 }
-.ticket-sale-rail .sale-payment-plan .panel-heading {
+.ticket-sale-editor .sale-payment-plan:not([open]) {
   display: none;
 }
-.ticket-sale-rail .sale-payment-plan .voucher-fields > label:only-of-type {
-  grid-column: 1 / -1;
+.ticket-sale-editor .sale-payment-plan > summary {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--receipt-divider);
+  background: var(--receipt-heading);
+  color: var(--receipt-ink);
+  cursor: pointer;
+  font-weight: 650;
 }
-.ticket-sale-rail .sale-payment-plan .voucher-fields {
+.ticket-sale-editor .sale-payment-plan .panel {
+  border: 0;
+  box-shadow: none;
+}
+.ticket-sale-editor .sale-payment-plan .panel-heading {
+  display: none;
+}
+.ticket-sale-editor .sale-payment-plan .voucher-fields {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 8px 10px;
-  padding: 8px 12px;
+  gap: 7px 9px;
+  padding: 7px 12px;
 }
-.ticket-sale-rail .sale-payment-plan .voucher-row > small {
+.ticket-sale-editor .sale-payment-plan .voucher-fields > label:only-of-type,
+.ticket-sale-editor .sale-payment-plan .voucher-row > small {
   grid-column: 1 / -1;
 }
-.ticket-sale-rail .sale-payment-plan .actions {
-  flex-wrap: wrap;
+.ticket-sale-editor .sale-payment-plan .actions {
   gap: 6px;
   padding: 6px 12px;
 }
-.ticket-sale-rail .sale-payment-plan .actions .button {
-  min-height: var(--sale-rail-field-height);
-  padding-inline: 9px;
-}
-.ticket-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 5px 8px;
-}
-.ticket-sale-form .panel-heading:has(.ticket-header-actions) {
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px 10px;
+.ticket-sale-editor .sale-payment-plan .actions .button {
+  min-height: 30px;
+  padding-inline: 8px;
+  font-size: 11px;
 }
 .ticket-sale-form :is(input, select, textarea, button, summary):focus {
   scroll-margin-block: 85px 28px;
+}
+@container ticket-receipt (max-width: 1070px) {
+  .ticket-sale-editor .ticket-sale-form {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    grid-template-areas: 'receipt' 'lines' 'rail';
+  }
+  .ticket-sale-editor .ticket-sale-rail {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ticket-sale-editor .sale-payment-plan {
+    grid-column: 1 / -1;
+  }
+}
+@container ticket-receipt (max-width: 690px) {
+  .ticket-sale-editor .ticket-sale-rail,
+  .receipt-section-party,
+  .receipt-section-reference {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .receipt-section-entry {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+  }
+  .receipt-section-entry > :last-child {
+    grid-column: 1 / -1;
+  }
+  .receipt-section-party::before {
+    display: none;
+  }
+  .receipt-reference-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ticket-sale-editor .receipt-reference-fields .sale-receipt-note {
+    grid-column: 1 / -1;
+  }
+  .ticket-sale-editor .ticket-sale-grid .sale-ticket-headings {
+    display: none;
+  }
+  .ticket-sale-editor .ticket-sale-grid .sale-ticket-line {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+    padding: 8px;
+  }
+  .ticket-sale-editor .ticket-sale-grid .sale-ticket-line label {
+    display: grid;
+    font-size: 11px;
+    line-height: 1.28;
+  }
+  .ticket-sale-editor .sale-ticket-grid .sale-ticket-serial {
+    grid-column: 1 / -1;
+    text-align: left;
+    font-weight: 650;
+  }
+  .ticket-sale-editor .sale-ticket-grid .sale-ticket-serial::before {
+    content: 'Ticket ';
+  }
+  .ticket-sale-editor .sale-ticket-grid .sale-ticket-type::before,
+  .ticket-sale-editor .sale-ticket-grid .sale-ticket-prefix::before {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 11px;
+    font-weight: 650;
+  }
+  .ticket-sale-editor .sale-ticket-grid .sale-ticket-type::before {
+    content: 'Type';
+  }
+  .ticket-sale-editor .sale-ticket-grid .sale-ticket-prefix::before {
+    content: 'Prefix';
+  }
+  .ticket-sale-editor .ticket-sale-action .button {
+    min-width: 0;
+  }
+}
+@media screen and (min-width: 761px) {
+  .receipt-workspace.shell.rail-compact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .receipt-workspace.rail-compact > .sidebar {
+    display: none;
+  }
+  .receipt-workspace .main-side {
+    background: #f3f6fc;
+  }
+  .receipt-workspace .topbar {
+    min-height: 39px;
+    padding: 2px 12px 5px 38px;
+    gap: 11px;
+    background: #fbfcfe;
+    border-bottom-color: #dbe4f1;
+    box-shadow: 0 2px 5px #1532560e;
+  }
+  .receipt-workspace .company-control {
+    gap: 12px;
+  }
+  .receipt-workspace .topbar .button,
+  .receipt-workspace .topbar .company-control select {
+    min-height: 30px;
+    border-color: #d4deed;
+    font-size: 11px;
+    padding: 3px 9px;
+  }
+  .receipt-workspace .topbar .rail-toggle[aria-expanded='false'] {
+    position: relative;
+    min-height: 26px;
+    width: 26px;
+    margin-inline-end: 15px;
+    padding: 0;
+    border-color: #075bea;
+    background: #075bea;
+    color: #fff;
+  }
+  .receipt-workspace .topbar .rail-toggle[aria-expanded='false']::after {
+    content: '';
+    position: absolute;
+    inset: 3px -15px 3px auto;
+    border-inline-end: 1px solid #d9e3f1;
+  }
+  .receipt-workspace .topbar .rail-toggle[aria-expanded='false'] svg {
+    color: #fff;
+  }
+  .receipt-workspace .topbar .profile span {
+    font-size: 11px;
+  }
+  .receipt-workspace .topbar .initial {
+    width: 26px;
+    height: 26px;
+  }
+  .receipt-workspace .content {
+    max-width: none;
+    padding: 13px 10px 10px 30px;
+  }
+  .receipt-workspace .breadcrumbs {
+    margin: 0 0 7px 8px;
+    line-height: 15px;
+    font-size: 10px;
+  }
+}
+@media screen and (min-width: 1101px) {
+  .receipt-workspace .topbar .workspace-search-button {
+    width: 214px;
+    justify-content: flex-start;
+  }
+  .receipt-workspace .topbar .workspace-search-button kbd {
+    margin-inline-start: auto;
+  }
+  .receipt-workspace .topbar .profile > [aria-label='Sign out'] {
+    width: 76px;
+    gap: 5px;
+    padding-inline: 6px;
+  }
+}
+.sale-register .sale-register-fields :is(input:not([type='checkbox']), select),
+.receipt-voucher-form .voucher-fields :is(input:not([type='checkbox']), select) {
+  min-height: 40px;
+  height: auto;
+  max-width: 100%;
 }
 .sale-register .sale-register-fields {
   display: flex;
@@ -523,71 +868,7 @@
   padding: 3px 7px;
   overflow-wrap: anywhere;
 }
-@media (max-width: 1340px) {
-  .ticket-sale-form,
-  .ticket-sale-form:has(.sale-payment-plan) {
-    display: flex;
-    flex-direction: column;
-  }
-  .ticket-sale-form > * {
-    width: 100%;
-  }
-}
-@media (max-width: 800px) {
-  .ticket-sale-form :is(.receipt-entry-fields, .receipt-party-fields, .receipt-reference-fields) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .ticket-sale-form .receipt-reference-fields .sale-receipt-note {
-    grid-column: 1 / -1;
-  }
-}
 @media (max-width: 1040px) {
-  .ticket-sale-form .ticket-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .ticket-sale-form .sale-receipt-note {
-    grid-column: 1/-1;
-  }
-  .ticket-sale-form .ticket-sale-grid .sale-ticket-headings {
-    display: none;
-  }
-  .ticket-sale-form .ticket-sale-grid .sale-ticket-line {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-    padding: 11px 12px;
-  }
-  .ticket-sale-form .ticket-sale-grid .sale-ticket-line label {
-    display: grid;
-    gap: 3px;
-    font-size: 12px;
-    line-height: 1.4;
-  }
-  .ticket-sale-grid .sale-ticket-type::before,
-  .ticket-sale-grid .sale-ticket-prefix::before {
-    display: block;
-    margin-bottom: 3px;
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .ticket-sale-grid .sale-ticket-serial {
-    text-align: left;
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .ticket-sale-grid .sale-ticket-serial::before {
-    content: 'Ticket ';
-  }
-  .ticket-sale-grid .sale-ticket-type::before {
-    content: 'Type';
-  }
-  .ticket-sale-grid .sale-ticket-prefix::before {
-    content: 'Prefix';
-  }
-  .ticket-sale-form .ticket-sale-grid :is(input, select) {
-    min-height: 40px;
-  }
   .sale-register .sale-register-fields > .register-date-range,
   .sale-register .sale-register-fields > .register-user-filter {
     flex-basis: 100%;
@@ -595,12 +876,6 @@
   .sale-register .register-filter-grid,
   .sale-register .register-filter-field {
     width: 100%;
-  }
-  .sale-register .register-filter-field {
-    flex-basis: 100%;
-  }
-  .ticket-sale-form .ticket-sale-action {
-    justify-content: flex-end;
   }
 }
 @media print {

@@ -101,6 +101,65 @@ const year = new Intl.DateTimeFormat('en-MY', {
 const jan = (day: string) => year + '-01-' + day;
 const backdateReason = 'Synthetic acceptance accounting evidence';
 
+test('New Receipt matches the compact desktop layout and reflows on mobile', async ({ browser }, info) => {
+  const { page, base, context } = await actor(browser, 'preparer', true);
+  try {
+    await page.setViewportSize({ width: 1272, height: 704 });
+    await page.goto(base + '/ticketing/new-sale');
+    await expect(page.getByRole('heading', { name: 'New Receipt', exact: true })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Issuing branch' }).locator('option').nth(1))
+      .toBeAttached();
+    await expect(page.getByLabel('Fiscal year', { exact: true })).not.toHaveAttribute('placeholder', 'From entry date');
+
+    const editor = page.locator('.ticket-sale-editor');
+    const nav = page.getByRole('complementary', { name: 'Workspace navigation', exact: true });
+    const receipt = editor.locator('.ticket-sale-form > .panel').first();
+    const tickets = editor.locator('.ticket-sale-form > .panel').nth(1);
+    const rail = editor.getByRole('complementary', { name: 'Sale totals and collection' });
+    await expect(nav).toBeHidden();
+    for (const group of ['Branch & Source', 'Receipt', 'Dates', 'Agent & Balance', 'Route & Sector', 'Ticket Meta']) {
+      await expect(receipt.getByRole('heading', { name: group, exact: true })).toBeVisible();
+    }
+    await expect(tickets.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible();
+    const [receiptBox, railBox, ticketBox, noteBox, invoiceBox, saveBox] = await Promise.all([
+      receipt.boundingBox(),
+      rail.boundingBox(),
+      tickets.boundingBox(),
+      receipt.getByLabel('Notes', { exact: true }).boundingBox(),
+      receipt.getByLabel('Invoice reference', { exact: true }).boundingBox(),
+      tickets.getByRole('button', { name: 'Save draft', exact: true }).boundingBox(),
+    ]);
+    if (!receiptBox || !railBox || !ticketBox || !noteBox || !invoiceBox || !saveBox) {
+      throw new Error('Expected the receipt cards and controls to be rendered.');
+    }
+    await page.screenshot({ path: info.outputPath('new-receipt-1272x704.png') });
+    expect(receiptBox.x).toBeCloseTo(30, 0);
+    expect(Math.abs(railBox.x - 902)).toBeLessThan(4);
+    expect(Math.abs(receiptBox.y - 134)).toBeLessThan(3);
+    expect(Math.abs(receiptBox.y - railBox.y)).toBeLessThan(2);
+    expect(Math.abs(ticketBox.y - 511)).toBeLessThan(4);
+    expect(ticketBox.x).toBeCloseTo(receiptBox.x, 0);
+    expect(ticketBox.y).toBeGreaterThanOrEqual(receiptBox.y + receiptBox.height);
+    expect(Math.abs(noteBox.y - invoiceBox.y)).toBeLessThan(3);
+    expect(saveBox.y + saveBox.height).toBeLessThanOrEqual(704);
+    const account = rail.getByRole('button', { name: 'Choose receiving accounts', exact: true });
+    await account.click();
+    await expect(rail.getByLabel('Receiving account', { exact: true })).toBeVisible();
+    await rail.locator('#sale-payment-plan > summary').click();
+    await expect(rail.getByLabel('Receiving account', { exact: true })).toBeHidden();
+
+    await page.getByRole('button', { name: 'Expand navigation', exact: true }).click();
+    await expect(nav).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(receipt).toBeVisible();
+    await expect(tickets.getByLabel('Ticket number 1', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.screenshot({ path: info.outputPath('new-receipt-mobile.png'), fullPage: true });
+  } finally {
+    await context.close();
+  }
+});
+
 test('Receipt filters stay in place as their fields open and close', async ({ browser }, info) => {
   const { page, base, context } = await actor(browser, 'developer');
   try {

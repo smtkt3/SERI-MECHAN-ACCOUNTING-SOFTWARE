@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   BookOpenCheck,
   Building2,
+  ChartNoAxesColumnIncreasing,
   ChevronRight,
   LogOut,
   Menu,
@@ -41,19 +42,27 @@ export function Workspace({ children }: { children: ReactNode }) {
   const segments = params.segments ?? [];
   const router = useRouter();
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
+  const [navCompact, setNavCompact] = useState(false);
+  const [receiptNavigation, setReceiptNavigation] = useState(false);
+  const receiptFocus = segments[2] === 'ticketing' && segments[3] === 'new-sale';
+  const collapsed = receiptFocus ? !receiptNavigation : navCompact;
   const sidebarRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    setCollapsed(localStorage.getItem('erp-nav-compact') === '1');
+    setNavCompact(localStorage.getItem('erp-nav-compact') === '1');
   }, []);
   useEffect(() => {
     setMobile(false);
     setSearchOpen(false);
+    setReceiptNavigation(false);
   }, [pathname]);
   function toggleRail() {
-    setCollapsed(!collapsed);
-    localStorage.setItem('erp-nav-compact', collapsed ? '0' : '1');
+    if (receiptFocus) {
+      setReceiptNavigation(!receiptNavigation);
+    } else {
+      setNavCompact(!navCompact);
+      localStorage.setItem('erp-nav-compact', navCompact ? '0' : '1');
+    }
   }
 
   const { generation, synthetic, query, startup } = useSessionState();
@@ -217,7 +226,7 @@ export function Workspace({ children }: { children: ReactNode }) {
     );
   const shell = (
     <div
-      className={'shell' + (collapsed ? ' rail-compact' : '')}
+      className={'shell' + (receiptFocus ? ' receipt-workspace' : '') + (collapsed ? ' rail-compact' : '')}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && mobile) {
           setMobile(false);
@@ -272,8 +281,7 @@ export function Workspace({ children }: { children: ReactNode }) {
         <WorkspaceNavigation
           onExpandRail={() => {
             if (collapsed && window.matchMedia('(min-width: 761px)').matches) {
-              setCollapsed(false);
-              localStorage.setItem('erp-nav-compact', '0');
+              toggleRail();
             }
           }}
           base={base}
@@ -320,7 +328,13 @@ export function Workspace({ children }: { children: ReactNode }) {
               aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
               aria-controls="workspace-navigation"
             >
-              {collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+              {receiptFocus && collapsed ? (
+                <ChartNoAxesColumnIncreasing size={15} />
+              ) : collapsed ? (
+                <PanelLeftOpen size={19} />
+              ) : (
+                <PanelLeftClose size={19} />
+              )}
             </Button>
             <Building2 size={17} aria-hidden="true" />
             {companies.data?.items.length ? (

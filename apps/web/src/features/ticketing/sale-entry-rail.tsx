@@ -1,6 +1,7 @@
 'use client';
 import { ReadableChoice } from '@/shared/readable-choice';
 import { useState, type ReactNode } from 'react';
+import { Calculator, ChevronDown, Layers } from 'lucide-react';
 import { ticketSaleDraftSchema, type MasterDetails, type TicketSaleDraft } from '@erp/contracts';
 import {
   formatFixedDecimal,
@@ -120,7 +121,11 @@ export function SaleEntryRail({
   }
   return (
     <aside className="ticket-sale-rail" aria-label="Sale totals and collection">
-      <Panel title="Route cost &amp; sell calculator" aside={<span>{currency}</span>}>
+      <Panel
+        title="Route cost &amp; sell calculator"
+        icon={<Calculator size={17} aria-hidden />}
+        aside={<span className="receipt-currency">{currency}</span>}
+      >
         <div className="ticket-rail-fields">
           {input('Fare', fare, setFare, { money: true })}
           <div className="ticket-commission-field">
@@ -194,7 +199,7 @@ export function SaleEntryRail({
             className="ticket-price-apply"
             onClick={applyPrices}
           >
-            Update cost and sell price
+            <Calculator size={14} aria-hidden /> Update cost and sell price
           </Button>
           {usableRouteQuote && (
             <Button
@@ -214,7 +219,11 @@ export function SaleEntryRail({
           {applied && <p role="status">{applied}</p>}
         </div>
       </Panel>
-      <Panel title="Subtotal" aside={<span>{currency}</span>}>
+      <Panel
+        title="Subtotal"
+        icon={<Layers size={18} aria-hidden />}
+        aside={<span className="receipt-currency">{currency}</span>}
+      >
         <dl className="ticket-sale-subtotals" aria-live="polite">
           <div>
             <dt>Tax</dt>
@@ -267,11 +276,12 @@ export function SaleEntryRail({
                   onClick={openCollection}
                 >
                   {collectionAccount ?? 'Choose receiving account'}
+                  <ChevronDown size={13} aria-hidden />
                 </Button>
               </dd>
             </div>
           )}
-          <div className="sale-subtotal-wide">
+          <div className="sale-subtotal-wide sale-subtotal-bdt">
             <dt>Total BDT</dt>
             <dd>{totalBdt === undefined ? '\u2014' : exact(totalBdt)}</dd>
           </div>
