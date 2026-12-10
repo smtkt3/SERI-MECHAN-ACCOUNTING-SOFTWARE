@@ -2498,9 +2498,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       const configured = sources[0];
       if (!configured || !issuingBranch) throw Error('Missing confirmed-sale fixture configuration');
       const day = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");
-      const { supplierId, settlementReference, ...draft } = sale('0000987600101', day);
-      void supplierId;
-      void settlementReference;
+      const { supplierId: _supplierId, settlementReference: _settlementReference, ...draft } = sale('0000987600101', day);
       const path = prefix + '/documents';
       const input = { ...op(), recordReceipt: true, draft: { ...draft, sourceId: configured.id } };
       const expectedBefore = accountingCounts();
@@ -2589,8 +2587,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       const board = ok(await ordinary(prefix + '/reports/dashboard' + period)) as TicketDashboard;
       expect(board.sales.count).toBeGreaterThan(0);
 
-      const { customerId: existingCustomer, ...walkIn } = input.draft;
-      void existingCustomer;
+      const { customerId: _existingCustomer, ...walkIn } = input.draft;
       const walkInResult = ok(
         await ordinary(path, 'POST', {
           ...op(),
@@ -2612,6 +2609,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       ) as Result;
       expect((ok(await maker(document(legacy.id))) as TicketDetail).document.status).toBe('draft');
 
+      if (!posted.journalId) throw Error('Expected the confirmed sale journal');
       const authority = sql(
         "SELECT jsonb_build_array(a.approved_by_id IS NULL,a.ticket_sale_policy_id IS NOT NULL,(SELECT sum(base_debit)=sum(base_credit) FROM accounting.journal_lines l WHERE l.journal_id=j.id)) FROM accounting.journal_entries j JOIN accounting.posting_authorizations a ON a.id=j.authorization_id WHERE j.id='" +
           posted.journalId +
@@ -2646,9 +2644,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         ...(method === 'bank' && { reference: 'SYNTH-BANK-ADR-034' }),
       });
       const command = (number: string, payments: ReturnType<typeof payment>[]) => {
-        const { supplierId, settlementReference, ...draft } = sale(number, day, direct);
-        void supplierId;
-        void settlementReference;
+        const { supplierId: _supplierId, settlementReference: _settlementReference, ...draft } = sale(number, day, direct);
         return {
           ...op(), recordReceipt: true, draft: { ...draft, sourceId: source.id },
           ...(payments.length && { collectionPlan: { payments } }),
