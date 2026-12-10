@@ -135,7 +135,7 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
     const receipt = editor.locator('.ticket-sale-main > .panel').first();
     const tickets = editor.locator('.ticket-sale-main > .panel').nth(1);
     const rail = editor.getByRole('complementary', { name: 'Sale totals and collection' });
-    const account = rail.getByRole('button', { name: 'Choose receiving accounts', exact: true });
+    const account = rail.getByRole('combobox', { name: 'Receiving account', exact: true });
     const ticketNumber = tickets.getByLabel('Ticket number 1', { exact: true });
     await expect(nav).toBeVisible();
     expect((await nav.boundingBox())?.width).toBeCloseTo(registerNavBox.width, 0);
@@ -158,7 +158,7 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
       receipt.getByLabel('Notes', { exact: true }),
       ticketNumber,
       rail.getByLabel('Fare', { exact: true }),
-      account,
+      rail.locator('.sale-subtotal-account .choice-face'),
     ];
     for (const control of controls) {
       await expect(control).toBeVisible();
@@ -177,8 +177,18 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1272);
     await page.screenshot({ path: info.outputPath('new-receipt-desktop.png'), fullPage: true });
 
+    const payment = rail.locator('#sale-payment-plan');
+    const bank = account.locator('optgroup[label="Bank"] option').first();
+    await expect(account.locator('optgroup[label="Cash"] option').first()).toBeAttached();
+    await expect(bank).toBeAttached();
+    await expect(payment).toBeHidden();
     await account.click();
-    await expect(rail.getByLabel('Receiving account', { exact: true })).toBeVisible();
+    await expect(payment).toBeHidden();
+    await account.press('Escape');
+    await account.selectOption(await bank.getAttribute('value') ?? '');
+    await expect(payment).toHaveJSProperty('open', true);
+    await expect(payment.getByLabel('Payment reference 1')).toBeVisible();
+    await expect(payment.getByRole('button', { name: 'Split cash and bank' })).toBeVisible();
     const [receiptWithPayment, ticketsWithPayment, openRail] = await Promise.all([
       receipt.boundingBox(),
       tickets.boundingBox(),
@@ -189,7 +199,8 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
     expect(openRail.height).toBeGreaterThan(railBox.height);
     expect(ticketsWithPayment.y - receiptWithPayment.y).toBeCloseTo(ticketBox.y - receiptBox.y, 0);
     await rail.locator('#sale-payment-plan > summary').click();
-    await expect(rail.getByLabel('Receiving account', { exact: true })).toBeHidden();
+    await expect(payment.getByLabel('Payment amount 1')).toBeHidden();
+    await expect(account).toBeVisible();
 
     await page.getByRole('button', { name: 'Collapse navigation', exact: true }).click();
     await expect(nav).toBeVisible();
@@ -233,7 +244,7 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     const passenger = 'Synthetic Walk-in Traveller';
     const phone = '+60 12-000 7788';
     const findCustomers = (name: string) =>
-      api(trade + '/lookups?' + new URLSearchParams({ search: name }))
+      api(trade + '/lookups?' + new URLSearchParams({ search: name }).toString())
         .then((response) => value<TicketLookups>(response));
 
     await page.goto(base + '/ticketing/new-sale');
@@ -250,7 +261,6 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await page.getByLabel('Supplier cost 1').fill('1200');
     await page.getByLabel('Selling amount 1').fill('1300');
 
-    await page.getByRole('button', { name: 'Choose receiving accounts' }).click();
     await page.getByLabel('Receiving account', { exact: true }).selectOption(bank.id);
     await page.getByLabel('Payment reference 1').fill('WALKIN-BANK-01');
     await page.getByLabel('Payment amount 1').fill('1300');
@@ -373,7 +383,7 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await expect(activity.getByRole('link', { name: agentNumber })).toBeVisible();
     expect((await reports(maker, entryDate)).sales).toEqual(dashboardBefore.sales);
 
-    await page.goto(base + '/agent-statement?' + new URLSearchParams({ from: entryDate, to: entryDate }));
+    await page.goto(base + '/agent-statement?' + new URLSearchParams({ from: entryDate, to: entryDate }).toString());
     await page.getByLabel('Agent', { exact: true }).selectOption(customer.id);
     await page.getByRole('button', { name: 'Date View' }).click();
     await expect(activity.getByRole('link', { name: agentNumber })).toBeVisible();
@@ -1454,7 +1464,8 @@ test('password-only staff can add and edit an agent during the directory rehears
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
     await expect(page.getByRole('heading', { name: /^TR-/ })).toBeVisible();
     const id = new URL(page.url()).pathname.split('/').at(-1);
-    const saved = await value<TicketDetail>(await maker.api(trade + '/documents/' + id));
+    expect(id).toBeTruthy();
+    const saved = await value<TicketDetail>(await maker.api(trade + '/documents/' + String(id)));
     expect(saved.document).toMatchObject({ status: 'draft', journalId: null, customerId });
     expect(saved.draft).toMatchObject({ customerId, lines: [{ ticketNumber: '0010000001234' }] });
   } finally {
@@ -1535,8 +1546,8 @@ test('password-only staff can add and edit all requested Master Entry records', 
     await expect(saveCustomer).toHaveCount(0);
     const lookups = await value<TicketLookups>(await api(trade + '/lookups?search=RH-CUSTOMER'));
     const customer = lookups.customers.find(party => party.code === 'RH-CUSTOMER');
-    expect(customer?.id).toBeTruthy();
-    expect(await value<PartyProfileRecord>(await api(trade + '/masters/routine/parties/' + customer?.id + '/profile')))
+    if (!customer) throw new Error('Expected the saved customer in receipt lookups.');
+    expect(await value<PartyProfileRecord>(await api(trade + '/masters/routine/parties/' + customer.id + '/profile')))
       .toMatchObject({ version: 2, profile: { email: 'updated@example.test', sectorId: expect.any(String) } });
   } finally {
     await context.close();
@@ -1588,24 +1599,22 @@ test('Master Entry can correct a bank account and make it selectable on New Rece
     const { cash } = await lookups(maker);
     await page.goto(base + '/ticketing');
     await page.getByRole('link', { name: 'New Receipt', exact: true }).click();
-    const shortcut = page.getByRole('button', { name: 'Choose receiving accounts', exact: true });
     const picker = page.getByLabel('Receiving account', { exact: true });
     await expect(picker.locator('optgroup[label="Cash"] option').first()).toBeAttached();
     await expect(picker.locator('option[value="' + cash.id + '"]')).toBeAttached();
-    await expect(picker).toBeHidden();
+    await expect(picker).toBeVisible();
+    await expect(page.locator('#sale-payment-plan')).toBeHidden();
     for (const name of ['Supplier', 'Settlement reference', 'Purchase source']) {
       await expect(page.getByLabel(name, { exact: true })).toHaveCount(0);
     }
     await expect(page.getByLabel('Source', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Backdate reason', { exact: true })).toBeHidden();
     await expect(page.getByText('Accounting details', { exact: true })).toHaveCount(0);
-    await shortcut.click();
-    await expect(picker).toBeFocused();
     await picker.selectOption({ label: '119992 · ' + accountName });
     await expect(page.getByLabel('Payment method 1')).toHaveCount(0);
     await expect(page.getByLabel('Payment amount 1')).toBeFocused();
     await expect(page.getByLabel('Actual payer')).toHaveCount(0);
-    await expect(shortcut).toHaveText(accountName);
+    await expect(picker.locator('option:checked')).toHaveText('119992 · ' + accountName);
     await expect(page.getByText('Bank reference (required)', { exact: true })).toBeVisible();
   } finally {
     await context.close();
@@ -2459,23 +2468,19 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     await expect(rate).toContainText('1 MYR = 31.875 BDT (15 Jan ' + year + ')');
     await expect(total).toHaveText('38,250.00');
   }
-  const accountShortcut = maker.page.getByRole('button', {
-    name: 'Choose receiving accounts',
-    exact: true,
-  });
   const receivingAccount = maker.page.getByLabel('Receiving account', { exact: true });
-  await expect(receivingAccount).toBeHidden();
-  await accountShortcut.click();
-  await expect(receivingAccount).toBeFocused();
+  await expect(receivingAccount).toBeVisible();
+  await expect(maker.page.locator('#sale-payment-plan')).toBeHidden();
+  await receivingAccount.selectOption(cash.id);
+  await expect(maker.page.getByLabel('Payment amount 1')).toBeFocused();
   await expect(maker.page.getByLabel('Actual payer')).toHaveCount(0);
   await maker.page.locator('.ticket-sale-rail').screenshot({
     path: testInfo.outputPath('receipt-right-column.png'),
   });
   await expect(maker.page.getByLabel('PNR', { exact: true })).toHaveValue('MULTI1');
   await maker.page.getByRole('button', { name: 'Split cash and bank', exact: true }).click();
-  await expect(maker.page.getByLabel('Payment method 1')).toHaveValue('cash');
   await expect(maker.page.getByLabel('Payment method 2')).toHaveValue('bank');
-  await expect(maker.page.getByLabel('Receiving account 1')).toHaveValue(cash.id);
+  await expect(receivingAccount).toHaveValue(cash.id);
   await maker.page.getByLabel('Payment amount 1').fill('400');
   const dailyOperations = process.env.ERP_TEST_DAILY_OPERATIONS === '1';
   let newBank = bank;
@@ -2677,7 +2682,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   }
   await maker.page.getByRole('dialog').getByLabel('Backdate reason').fill(backdateReason);
   await expect(maker.page.getByLabel('Actual payer')).toHaveValue('');
-  await expect(maker.page.getByLabel('Receiving account 1')).toHaveValue(cash.id);
+  await expect(receivingAccount).toHaveValue(cash.id);
   await expect(maker.page.getByLabel('Payment amount 1')).toHaveValue(/^400(?:\.0+)?$/);
   await expect(maker.page.getByLabel('Receiving account 2')).toHaveValue(splitBank.id);
   await expect(maker.page.getByLabel('Payment amount 2')).toHaveValue(/^300(?:\.0+)?$/);

@@ -516,20 +516,19 @@
   background: transparent;
 }
 .ticket-sale-editor .sale-subtotal-account {
-  width: 100%;
-  min-height: var(--receipt-control-height);
-  justify-content: space-between;
-  gap: 5px;
-  padding: 3px 8px;
-  border-color: var(--receipt-border);
-  background: var(--receipt-field);
+  display: grid;
+  gap: 4px;
   font-size: 12px;
-  line-height: 1.25;
   text-align: start;
-  white-space: normal;
 }
-.ticket-sale-editor .sale-subtotal-account svg {
-  flex-shrink: 0;
+.ticket-sale-editor .sale-subtotal-account .choice-face {
+  height: auto;
+  padding-block: 4px;
+  font-size: inherit;
+  font-weight: 650;
+}
+.ticket-sale-editor .sale-subtotal-account small {
+  font-weight: 500;
 }
 .ticket-sale-editor .sale-subtotal-bdt {
   padding: 4px 5px;
@@ -549,8 +548,8 @@
   border-radius: 8px;
   background: var(--paper);
 }
-.ticket-sale-editor .sale-payment-plan:not([open]) {
-  display: none;
+.ticket-sale-editor .sale-payment-plan:not([open]) > summary {
+  border-bottom: 0;
 }
 .ticket-sale-editor .sale-payment-plan > summary {
   padding: 7px 12px;

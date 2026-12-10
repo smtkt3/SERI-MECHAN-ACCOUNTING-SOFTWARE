@@ -59,7 +59,7 @@ import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { accountingDay, exact, localDay, summaryMoney } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, totalMoney, useRoutineDirectory, useTicketCommand } from './ticketing-data';
-import { ReceiptVoucherFields, TenderRows } from './receipt-voucher-fields';
+import { ReceiptVoucherFields, SaleReceivingAccount, TenderRows } from './receipt-voucher-fields';
 import { PasteTickets } from './paste-tickets';
 import { SaleTicketRow, hasPassengerName } from './sale-ticket-row';
 import { useSaleTicketPrint } from './sale-ticket-print';
@@ -266,11 +266,6 @@ export function TicketEditor({
     {},
     kind === 'sale' && caps.permissions.includes('travel.master.read'),
   );
-  const planAccountIds = [...new Set(plan.payments.map((row) => row.accountId).filter(Boolean))];
-  const collectionAccount =
-    planAccountIds.length > 1
-      ? String(planAccountIds.length) + ' receiving accounts'
-      : all.data?.accounts.find((account) => account.id === planAccountIds[0])?.name;
   const recordingReceipt = kind === 'sale' && !documentId && !sabreObservationId && !iurFileId;
   const showMasters = kind === 'sale' && caps.permissions.includes('travel.master.read');
   const routineDraft = useRoutineDirectory(
@@ -1299,21 +1294,24 @@ export function TicketEditor({
               planned={planned}
               totalBdt={totalBdt}
               routePrices={selectedRoute?.details}
-              collectionAccount={collectionAccount}
-              collectionOpen={paymentPlanOpen}
-              openCollection={
-                canPlanCollection
-                  ? () => {
-                      openPaymentPlan();
+              receivingAccount={
+                canPlanCollection && (
+                  <SaleReceivingAccount
+                    payment={plan.payments[0]}
+                    currency={draft.currency}
+                    accountingDate={draft.accountingDate}
+                    valueDate={draft.businessDate}
+                    onSelect={(payment) => {
+                      updatePlan({ ...plan, payments: [payment, ...plan.payments.slice(1)] });
+                      setPaymentPlanOpen(true);
                       requestAnimationFrame(() => {
                         paymentPlan.current
-                          ?.querySelector<HTMLSelectElement>(
-                            'select[aria-label="Receiving account"], select[aria-label="Receiving account 1"]',
-                          )
+                          ?.querySelector<HTMLInputElement>('[aria-label="Payment amount 1"]')
                           ?.focus();
                       });
-                    }
-                  : undefined
+                    }}
+                  />
+                )
               }
               currency={currency}
               sell={sell}
@@ -1322,7 +1320,7 @@ export function TicketEditor({
                 set({ ...draft, lines: changeRow(draft.lines, index, prices) });
               }}
             >
-              {canPlanCollection && (
+              {canPlanCollection && plan.payments.length > 0 && (
                 <details
                   className="sale-payment-plan ticket-rail-disclosure"
                   id="sale-payment-plan"

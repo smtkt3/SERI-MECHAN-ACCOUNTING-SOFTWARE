@@ -575,6 +575,131 @@ export function ReceiptVoucherFields({
   );
 }
 
+type ReceivingAccount = TicketLookups['accounts'][number];
+
+function paymentDateIssue(date: string, accountingDate: string) {
+  if (!date) return 'Enter the transaction date.';
+  if (!accountingDate) return 'Enter the receipt entry date.';
+  if (date > accountingDate) return 'Use a transaction date on or before the receipt entry date.';
+  return undefined;
+}
+
+function eligibleReceivingAccounts(
+  accounts: ReceivingAccount[],
+  date: string,
+  accountingDate: string,
+) {
+  if (paymentDateIssue(date, accountingDate)) return [];
+  return accounts.filter(
+    (account) =>
+      (account.effectiveFrom ?? '') <= date &&
+      (!account.effectiveTo || account.effectiveTo >= date),
+  );
+}
+
+function accountOptions(accounts: ReceivingAccount[]) {
+  return accounts.map((item) => (
+    <option key={item.id} value={item.id}>
+      {item.code} &middot; {item.name}
+    </option>
+  ));
+}
+
+function GroupedAccountOptions({ accounts }: { accounts: ReceivingAccount[] }) {
+  const cash = accounts.filter((account) => account.method === 'cash');
+  const bank = accounts.filter((account) => account.method === 'bank');
+  return (
+    <>
+      {cash.length > 0 && <optgroup label="Cash">{accountOptions(cash)}</optgroup>}
+      {bank.length > 0 && <optgroup label="Bank">{accountOptions(bank)}</optgroup>}
+    </>
+  );
+}
+
+export function SaleReceivingAccount({
+  payment,
+  currency,
+  valueDate,
+  accountingDate,
+  onSelect,
+}: {
+  payment?: Payment;
+  currency: string;
+  valueDate: string;
+  accountingDate: string;
+  onSelect: (payment: Payment) => void;
+}) {
+  const { caps } = useCompany();
+  const lookup = useCompanyQuery<TicketLookups>(
+    ticketPath + '/lookups',
+    {},
+    caps.permissions.includes('travel.master.read'),
+  );
+  const [otherDate, setOtherDate] = useState<string>();
+  const issueId = useId();
+  const date = payment?.valueDate ?? otherDate ?? valueDate;
+  const choices = lookup.isError ? [] : (lookup.data?.accounts ?? []);
+  const options = eligibleReceivingAccounts(choices, date, accountingDate);
+  const accountId = payment?.accountId ?? '';
+  const saved = accountId && !options.some((account) => account.id === accountId);
+  const dateIssue = paymentDateIssue(date, accountingDate);
+  const hint =
+    dateIssue ??
+    (lookup.isSuccess && saved
+      ? 'The selected account is unavailable for this transaction date. Select another account.'
+      : lookup.isSuccess && !options.length
+        ? 'No receiving accounts for this transaction date.'
+        : undefined);
+  const previousAccount = choices.find((account) => account.id === accountId);
+  return (
+    <div className="sale-subtotal-account">
+      <ReadableChoice>
+        <select
+          aria-label="Receiving account"
+          aria-controls={payment ? 'sale-payment-plan' : undefined}
+          aria-describedby={hint ? issueId : undefined}
+          aria-invalid={Boolean(saved && lookup.isSuccess) || undefined}
+          disabled={Boolean(dateIssue) || !options.length}
+          value={accountId}
+          onChange={(event) => {
+            const account = options.find((option) => option.id === event.target.value);
+            if (!account) return;
+            onSelect({
+              accountId: account.id,
+              method: account.method,
+              currency: payment?.currency ?? currency,
+              valueDate: date,
+              amount: payment?.amount ?? '',
+            });
+            setOtherDate(undefined);
+          }}
+        >
+          <option value="" disabled>
+            {lookup.isLoading ? 'Loading accounts…' : 'Choose receiving account'}
+          </option>
+          {saved && (
+            <option value={accountId} disabled>
+              {previousAccount
+                ? previousAccount.code + ' · ' + previousAccount.name
+                : 'Previously selected account'}
+            </option>
+          )}
+          <GroupedAccountOptions accounts={options} />
+        </select>
+      </ReadableChoice>
+      {hint && <small id={issueId}>{hint}</small>}
+      {!payment && (otherDate !== undefined || (lookup.isSuccess && !options.length)) && (
+        <Field label="Payment transaction date" type="date" value={date} change={setOtherDate} />
+      )}
+      {lookup.isError && (
+        <Button type="button" variant="outline" onClick={() => void lookup.refetch()}>
+          Retry accounts
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function TenderRows({
   rows,
   currency,
@@ -611,37 +736,15 @@ export function TenderRows({
   function paymentLine(index: number, patch: Partial<Payment>) {
     onRows(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   }
-  function dateProblem(date: string) {
-    if (!date) return 'Enter the transaction date.';
-    if (!accountingDate) return 'Enter the receipt entry date.';
-    if (date > accountingDate) return 'Use a transaction date on or before the receipt entry date.';
-    return undefined;
-  }
-  function eligibleAccounts(method: Payment['method'], date: string) {
-    if (dateProblem(date)) return [];
-    return choices.filter(
-      (account) =>
-        account.method === method &&
-        (account.effectiveFrom ?? '') <= date &&
-        (!account.effectiveTo || account.effectiveTo >= date),
+  const dateProblem = (date: string) => paymentDateIssue(date, accountingDate);
+  const eligibleAccounts = (method: Payment['method'], date: string) =>
+    eligibleReceivingAccounts(choices, date, accountingDate).filter(
+      (account) => account.method === method,
     );
-  }
-  const accountOptions = (accounts: typeof choices) =>
-    accounts.map((item) => (
-      <option key={item.id} value={item.id}>
-        {item.code} &middot; {item.name}
-      </option>
-    ));
-  const chooseFirstAccount = salePlan && rows.length === 0;
-  const initialCash = chooseFirstAccount ? eligibleAccounts('cash', valueDate) : [];
-  const initialBank = chooseFirstAccount ? eligibleAccounts('bank', valueDate) : [];
-  const initialDateIssue = chooseFirstAccount && dateProblem(valueDate);
-  const noInitialAccounts =
-    chooseFirstAccount &&
-    !initialDateIssue &&
-    lookup.isSuccess &&
-    initialCash.length === 0 &&
-    initialBank.length === 0;
+  const firstPayment = salePlan && rows.length === 1 ? rows[0] : undefined;
+  const splitMethod = firstPayment?.method === 'bank' ? 'cash' : 'bank';
+  const splitAccounts = firstPayment && eligibleAccounts(splitMethod, firstPayment.valueDate);
+
   const manageAccounts = caps.permissions.includes('accounting.account.read') && (
     <a
       className="text-link"
@@ -704,58 +807,27 @@ export function TenderRows({
             </Button>
           </div>
         )}
-        {chooseFirstAccount && (
-          <div className="voucher-fields">
-            <label>
-              Receiving account
-              <ReadableChoice>
-                <select
-                  aria-label="Receiving account"
-                  value=""
-                  disabled={Boolean(initialDateIssue)}
-                  onChange={(event) => {
-                    const account = choices.find((item) => item.id === event.target.value);
-                    if (!account) return;
-                    onRows([{ ...blank(account.method), accountId: account.id }]);
-                    requestAnimationFrame(() =>
-                      container.current
-                        ?.querySelector<HTMLElement>('[aria-label="Payment amount 1"]')
-                        ?.focus(),
-                    );
-                  }}
-                >
-                  <option value="">Select receiving account</option>
-                  {initialCash.length > 0 && (
-                    <optgroup label="Cash">{accountOptions(initialCash)}</optgroup>
-                  )}
-                  {initialBank.length > 0 && (
-                    <optgroup label="Bank">{accountOptions(initialBank)}</optgroup>
-                  )}
-                </select>
-              </ReadableChoice>
-              {initialDateIssue ? (
-                <small>{initialDateIssue} Use Add payment to enter the date.</small>
-              ) : (
-                noInitialAccounts && <small>No receiving accounts for this transaction date.</small>
-              )}
-            </label>
-            {noInitialAccounts && manageAccounts}
-          </div>
-        )}
         {compact && !single && (
           <div className="voucher-fields compact-voucher-payment-summary">
             {compact.summary}
             {compact.note}
           </div>
         )}
-        {chooseFirstAccount && initialCash.length > 0 && initialBank.length > 0 && (
+        {firstPayment?.accountId && splitAccounts && splitAccounts.length > 0 && (
           <div className="actions panel-actions">
             <Button
               type="button"
               variant="outline"
               onClick={() => {
-                const defaultCash = initialCash.find((account) => account.defaultCash);
-                onRows([{ ...blank('cash'), accountId: defaultCash?.id ?? '' }, blank('bank')]);
+                const defaultCash = splitAccounts.find((account) => account.defaultCash);
+                onRows([
+                  firstPayment,
+                  {
+                    ...blank(splitMethod),
+                    valueDate: firstPayment.valueDate,
+                    accountId: defaultCash?.id ?? '',
+                  },
+                ]);
               }}
             >
               Split cash and bank
@@ -781,14 +853,11 @@ export function TenderRows({
         {showTools && notice && <p role="status">{notice}</p>}
         {rows.map((row, index) => {
           const number = String(index + 1);
-          const cashAccounts = eligibleAccounts('cash', row.valueDate);
-          const bankAccounts = eligibleAccounts('bank', row.valueDate);
-          const bothMethods = single || (salePlan && rows.length === 1);
+          const primarySalePayment = salePlan && index === 0;
+          const bothMethods = single;
           const options = bothMethods
-            ? [...cashAccounts, ...bankAccounts]
-            : row.method === 'cash'
-              ? cashAccounts
-              : bankAccounts;
+            ? eligibleReceivingAccounts(choices, row.valueDate, accountingDate)
+            : eligibleAccounts(row.method, row.valueDate);
           const isBank = row.method === 'bank';
           const dateIssue = dateProblem(row.valueDate);
           const showDetails =
@@ -850,7 +919,7 @@ export function TenderRows({
               key={index}
             >
               {single && compact?.summary}
-              {!bothMethods && (
+              {!primarySalePayment && !bothMethods && (
                 <label>
                   Method
                   <select
@@ -869,56 +938,51 @@ export function TenderRows({
                   </select>
                 </label>
               )}
-              <label>
-                {single ? 'Receive Account' : bothMethods ? 'Account' : isBank ? 'Bank account' : 'Cash account'}
-                <ReadableChoice>
-                  <select
-                    aria-label={'Receiving account ' + number}
-                    aria-invalid={Boolean(accountHint) || undefined}
-                    aria-describedby={accountHint ? messageId + '-account' : undefined}
-                    disabled={Boolean(dateIssue)}
-                    value={row.accountId}
-                    onChange={(event) => {
-                      const accountId = event.target.value;
-                      const account = options.find((entry) => entry.id === accountId);
-                      paymentLine(
-                        index,
-                        account && account.method !== row.method
-                          ? { accountId, method: account.method, reference: undefined }
-                          : { accountId },
-                      );
-                    }}
-                  >
-                    <option value="">
-                      {bothMethods
-                        ? 'Select receiving account'
-                        : isBank
-                          ? 'Select bank account'
-                          : 'Select cash account'}
-                    </option>
-                    {accountUnavailable && (
-                      <option value={row.accountId} disabled>
-                        {previousAccount
-                          ? previousAccount.code + ' - ' + previousAccount.name
-                          : 'Previously selected account'}
+              {!primarySalePayment && (
+                <label>
+                  {single ? 'Receive Account' : bothMethods ? 'Account' : isBank ? 'Bank account' : 'Cash account'}
+                  <ReadableChoice>
+                    <select
+                      aria-label={'Receiving account ' + number}
+                      aria-invalid={Boolean(accountHint) || undefined}
+                      aria-describedby={accountHint ? messageId + '-account' : undefined}
+                      disabled={Boolean(dateIssue)}
+                      value={row.accountId}
+                      onChange={(event) => {
+                        const accountId = event.target.value;
+                        const account = options.find((entry) => entry.id === accountId);
+                        paymentLine(
+                          index,
+                          account && account.method !== row.method
+                            ? { accountId, method: account.method, reference: undefined }
+                            : { accountId },
+                        );
+                      }}
+                    >
+                      <option value="">
+                        {bothMethods
+                          ? 'Select receiving account'
+                          : isBank
+                            ? 'Select bank account'
+                            : 'Select cash account'}
                       </option>
-                    )}
-                    {bothMethods ? (
-                      <>
-                        {cashAccounts.length > 0 && (
-                          <optgroup label="Cash">{accountOptions(cashAccounts)}</optgroup>
-                        )}
-                        {bankAccounts.length > 0 && (
-                          <optgroup label="Bank">{accountOptions(bankAccounts)}</optgroup>
-                        )}
-                      </>
-                    ) : (
-                      accountOptions(options)
-                    )}
-                  </select>
-                </ReadableChoice>
-                {accountHint && <small id={messageId + '-account'}>{accountHint}</small>}
-              </label>
+                      {accountUnavailable && (
+                        <option value={row.accountId} disabled>
+                          {previousAccount
+                            ? previousAccount.code + ' - ' + previousAccount.name
+                            : 'Previously selected account'}
+                        </option>
+                      )}
+                      {bothMethods ? (
+                        <GroupedAccountOptions accounts={options} />
+                      ) : (
+                        accountOptions(options)
+                      )}
+                    </select>
+                  </ReadableChoice>
+                  {accountHint && <small id={messageId + '-account'}>{accountHint}</small>}
+                </label>
+              )}
               {!single && paymentDetails}
               <Field
                 label={'Payment amount ' + number}
@@ -949,7 +1013,7 @@ export function TenderRows({
                   <Trash2 size={15} />
                 </Button>
               )}
-              {salePlan && accountHint && manageAccounts}
+              {salePlan && !primarySalePayment && accountHint && manageAccounts}
               {dateIssue && <small id={messageId + '-date'}>{dateIssue}</small>}
               {missingReference && (
                 <small id={messageId + '-reference'}>
@@ -959,7 +1023,7 @@ export function TenderRows({
             </div>
           );
         })}
-        {showTools && (!salePlan || rows.length > 0 || initialDateIssue || noInitialAccounts) && (
+        {showTools && (
           <div className="actions panel-actions">
             <Button
               type="button"

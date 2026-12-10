@@ -1,7 +1,7 @@
 'use client';
 import { ReadableChoice } from '@/shared/readable-choice';
 import { useState, type ReactNode } from 'react';
-import { Calculator, ChevronDown, Layers } from 'lucide-react';
+import { Calculator, Layers } from 'lucide-react';
 import { ticketSaleDraftSchema, type MasterDetails, type TicketSaleDraft } from '@erp/contracts';
 import {
   formatFixedDecimal,
@@ -27,9 +27,7 @@ export function SaleEntryRail({
   planned,
   totalBdt,
   routePrices,
-  collectionAccount,
-  collectionOpen,
-  openCollection,
+  receivingAccount,
   children,
   currency,
   sell,
@@ -40,9 +38,7 @@ export function SaleEntryRail({
   planned: string;
   totalBdt?: string;
   routePrices?: Pick<MasterDetails, 'costPrice' | 'sellPrice' | 'taxAmount'>;
-  collectionAccount?: string;
-  collectionOpen?: boolean;
-  openCollection?: () => void;
+  receivingAccount?: ReactNode;
   children?: ReactNode;
   currency: string;
   sell: string;
@@ -262,23 +258,10 @@ export function SaleEntryRail({
               )}
             </dd>
           </div>
-          {openCollection && (
+          {receivingAccount && (
             <div className="sale-subtotal-wide">
               <dt>Account</dt>
-              <dd>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="sale-subtotal-account"
-                  aria-label="Choose receiving accounts"
-                  aria-controls="sale-payment-plan"
-                  aria-expanded={collectionOpen}
-                  onClick={openCollection}
-                >
-                  {collectionAccount ?? 'Choose receiving account'}
-                  <ChevronDown size={13} aria-hidden />
-                </Button>
-              </dd>
+              <dd>{receivingAccount}</dd>
             </div>
           )}
           <div className="sale-subtotal-wide sale-subtotal-bdt">
