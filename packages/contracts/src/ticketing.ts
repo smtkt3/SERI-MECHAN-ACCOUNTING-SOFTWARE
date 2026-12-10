@@ -145,6 +145,13 @@ const dates = {
   notes: text(500).optional(),
 };
 
+export const ticketCollectionApprovalSchema = z.strictObject({
+  operationId: z.uuid(),
+  policyVersionId: z.uuid(),
+  enabled: z.boolean(),
+  reason: z.string().trim().min(5).max(500),
+});
+
 export const saleCustomerPhoneSchema = z
   .string()
   .trim()

@@ -25,6 +25,7 @@ export type TicketRefundAction =
   'list' | 'sources' | 'source' | 'options' | 'detail' | 'save' | 'discard' | 'operation' | 'rule' | 'save-rule' | 'submit' | 'approve' | 'post' | 'withdraw';
 export type TicketWrite =
   | 'receiving-account'
+  | 'collection-policy'
   | 'party-create'
   | 'party-edit'
   | 'party-disable'

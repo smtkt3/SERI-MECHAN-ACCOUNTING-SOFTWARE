@@ -388,6 +388,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
     caps.permissions.includes('travel.ticketing.collect'),
   );
   const plan = detail.data.collectionPlan;
+  const postedLinkedVoucher = detail.data.paymentHistory?.some((payment) => payment.id === plan?.voucherId);
   const usablePlan = Boolean(
     plan &&
     !plan.hasActiveVoucher &&
@@ -697,7 +698,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
       {plan && (
         <section className="panel receipt-collection">
           <h2>
-            <Coins size={22} aria-hidden="true" /> Intended Collection
+            <Coins size={22} aria-hidden="true" /> {postedLinkedVoucher ? 'Collection posted' : 'Intended Collection'}
           </h2>
           <div className="receipt-collection-body">
             <p>
@@ -707,7 +708,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
               ·{' '}
               {plan.voucherId ? (
                 <WorkspaceLink href={ticketingHref(base, plan.voucherId)}>
-                  Open linked receipt voucher
+                  {postedLinkedVoucher ? 'View posted receipt voucher' : 'Open linked receipt voucher'}
                 </WorkspaceLink>
               ) : plan.hasActiveVoucher ? (
                 'A linked collection is already in progress.'

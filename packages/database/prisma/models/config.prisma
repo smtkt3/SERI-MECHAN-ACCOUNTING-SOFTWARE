@@ -255,11 +255,33 @@ model AccountingPolicyVersion {
   reportingCurrency  Currency?               @relation("PolicyReportingCurrency", fields: [reportingCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_reporting_currency")
   journalEntryPolicy JournalEntry[]          @relation("JournalEntry_policy")
   ticketSaleAuthorizations PostingAuthorization[]
+  ticketCollectionApprovals TicketCollectionApproval[]
 
   @@unique([tenantId, companyId, id], map: "uq_accounting_policy_versions_scope_id")
   @@unique([tenantId, companyId, policyVersion], map: "uq_accounting_policy_versions_company_ver")
   @@index([tenantId, companyId, status], map: "idx_accounting_policy_versions_company_status")
   @@map("accounting_policy_versions")
+  @@schema("config")
+}
+
+model TicketCollectionApproval {
+  id                String   @id @default(uuid(7)) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  companyId         String   @map("company_id") @db.Uuid
+  policyVersionId   String   @map("policy_version_id") @db.Uuid
+  approvedById      String   @map("approved_by_id") @db.Uuid
+  approvedSubject   String   @map("approved_subject")
+  approvedAssurance String   @map("approved_assurance")
+  approvedAt        DateTime @default(now()) @map("approved_at") @db.Timestamptz(6)
+  enabled           Boolean
+  reason            String   @db.VarChar(500)
+  operationId       String   @map("operation_id") @db.Uuid
+
+  policy AccountingPolicyVersion @relation(fields: [tenantId, companyId, policyVersionId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "ticket_collection_approval_policy_fk")
+
+  @@unique([tenantId, companyId, operationId], map: "ticket_collection_approval_operation_key")
+  @@index([tenantId, companyId, policyVersionId, approvedAt(sort: Desc), id(sort: Desc)], map: "ticket_collection_approval_latest")
+  @@map("ticket_collection_approvals")
   @@schema("config")
 }
 

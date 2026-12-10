@@ -150,6 +150,15 @@ export class TicketingService {
     }
   }
 
+  approveCollectionPolicy(ctx: AuthenticatedRequestContext, input: object) {
+    const scope = requireJournalCompany(ctx, 'accounting.configuration.read', true);
+    const approvalPermission = ctx.effectivePermissions.has('accounting.configuration.approve')
+      ? 'accounting.configuration.approve'
+      : 'travel.ticketing.approve';
+    requireJournalCompany(ctx, approvalPermission, true);
+    return this.repo.write(scope, 'collection-policy', null, input);
+  }
+
   configureReceivingAccount(ctx: AuthenticatedRequestContext, input: object) {
     const scope = requireJournalCompany(ctx, 'accounting.posting_config.manage', ctx.mfaLevel === 'unknown');
     return this.repo.write(scope, 'receiving-account', null, input);

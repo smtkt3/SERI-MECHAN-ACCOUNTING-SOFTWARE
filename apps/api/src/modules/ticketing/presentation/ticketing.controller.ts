@@ -8,6 +8,7 @@ import {
   commercialPathSchema,
   commercialSaveSchema,
   receivingMappingSchema,
+  ticketCollectionApprovalSchema,
   ticketApprovalSchema,
   ticketCompareDatesSchema,
   ticketCompareQuerySchema,
@@ -29,7 +30,7 @@ import {
 } from '@erp/contracts';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
-import { CheckMfaInUseCase, RequireMinScope, RequirePermission } from '../../../core/authorization/decorators';
+import { CheckMfaInUseCase, RequireMfa, RequireMinScope, RequirePermission } from '../../../core/authorization/decorators';
 import {
   CurrentAuth,
   type AuthenticatedRequestContext,
@@ -218,6 +219,18 @@ export class TicketingController {
     @Param(idPipe) { id }: z.output<typeof ticketIdSchema>,
   ) {
     return this.service.master(ctx, 'operation', { operationId: id });
+  }
+
+  @Post('collection-policy/approval')
+  @RequirePermission('accounting.configuration.read')
+  @RequireMfa()
+  @ApiOperation({ summary: 'Approve or revoke automatic collections for the active direct-sale policy' })
+  approveCollectionPolicy(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(ticketCollectionApprovalSchema))
+    input: z.output<typeof ticketCollectionApprovalSchema>,
+  ) {
+    return this.service.approveCollectionPolicy(ctx, input);
   }
 
   @Post('receiving-accounts')

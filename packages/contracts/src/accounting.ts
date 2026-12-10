@@ -228,6 +228,7 @@ const directTicketSalePolicySchema = z.discriminatedUnion('enabled', [
   z.strictObject({ enabled: z.literal(false) }),
   z.strictObject({
     enabled: z.literal(true),
+    postCollection: z.boolean().optional(),
     branchIds: z.array(z.uuid()).min(1).max(100),
     roleCodes: z.array(z.string().trim().min(1).max(80)).min(1).max(50),
     sources: z

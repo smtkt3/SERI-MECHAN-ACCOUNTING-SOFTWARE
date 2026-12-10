@@ -17,6 +17,7 @@ import type {
   ExceptionPage,
   ExceptionScanResult,
   IurPage,
+  LedgerManagementReport,
   SabreDetail,
   SabreEnsQueue,
   SabreIndex,
@@ -2617,6 +2618,108 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           "'",
       );
       expect(JSON.parse(authority)).toEqual([true, true, true]);
+    },
+  );
+
+  it.skipIf(process.env.ERP_TEST_CONFIRMED_TICKET_COLLECTION !== '1')(
+    'posts cash, bank and split collections on Submit without a second voucher action',
+    async () => {
+      const ordinary = await session('preparer', false);
+      const [source] = ok(await ordinary(prefix + '/masters?kind=source')) as { id: string }[];
+      if (!source) throw Error('Missing configured receipt source');
+      const configuration = ok(await checker('accounting/configuration')) as {
+        policyVersions: { id: string; status: string }[];
+      };
+      const activePolicy = configuration.policyVersions.find((version) => version.status === 'approved');
+      if (!activePolicy) throw Error('Missing approved sale policy');
+      const approvalRoute = prefix + '/collection-policy/approval';
+      const approval = { ...op(), policyVersionId: activePolicy.id, enabled: true, reason: 'Synthetic independent collection approval' };
+      const passwordOnlyChecker = await session('checker', false);
+      expect((await passwordOnlyChecker(approvalRoute,'POST',approval)).status).toBe(403);
+      const approvalResult = ok(await checker(approvalRoute,'POST',approval),201);
+      expect(ok(await checker(approvalRoute,'POST',approval),201)).toEqual(approvalResult);
+      const day = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");
+      const period = '?from=' + day + '&to=' + day + '&asOf=' + day;
+      const path = prefix + '/documents';
+      const payment = (method: 'cash' | 'bank', amount: string) => ({
+        method, amount, accountId: method === 'cash' ? cash : bank, currency: 'MYR', valueDate: day,
+        ...(method === 'bank' && { reference: 'SYNTH-BANK-ADR-034' }),
+      });
+      const command = (number: string, payments: ReturnType<typeof payment>[]) => {
+        const { supplierId, settlementReference, ...draft } = sale(number, day, direct);
+        void supplierId;
+        void settlementReference;
+        return {
+          ...op(), recordReceipt: true, draft: { ...draft, sourceId: source.id },
+          ...(payments.length && { collectionPlan: { payments } }),
+        };
+      };
+
+      const beforeBoard = ok(await ordinary(prefix + '/reports/dashboard' + period)) as TicketDashboard;
+      const cashBookPath = 'accounting/ledger/management?view=cash-book&from=' + day + '&to=' + day;
+      const beforeCashBook = ok(await ordinary(cashBookPath)) as LedgerManagementReport;
+      const split = command('0090003400001', [payment('cash','20.0000'), payment('bank','40.0000')]);
+      const before = accountingCounts();
+      const invalid = command('0090003400002', [payment('cash','101')]);
+      expectCode(await ordinary(path, 'POST', invalid), 422, 'TICKET_OVERALLOCATION');
+      expectCode(await ordinary(path, 'POST', command('0090003400003', [
+        { ...payment('bank','40'), accountId: cash },
+      ])), 422, 'TICKET_RECEIVING_ACCOUNT_INELIGIBLE');
+      expect(accountingCounts()).toBe(before);
+      sql("CREATE FUNCTION travel.fixture_reject_collection() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture rejects collection commit'; END $$; CREATE TRIGGER fixture_reject_collection BEFORE UPDATE ON travel.ticket_documents FOR EACH ROW WHEN (NEW.kind='receipt' AND NEW.direct_posting AND NEW.status='posted') EXECUTE FUNCTION travel.fixture_reject_collection()");
+      try {
+        expect((await ordinary(path,'POST',split)).status).toBe(500);
+        expect(accountingCounts()).toBe(before);
+        expect(ok(await ordinary(prefix + '/operations/' + split.operationId))).toEqual({ outcome: 'absent' });
+      } finally {
+        sql('DROP TRIGGER fixture_reject_collection ON travel.ticket_documents; DROP FUNCTION travel.fixture_reject_collection()');
+      }
+
+      const [first, replay] = await Promise.all([
+        ordinary(path,'POST',split), ordinary(path,'POST',split),
+      ]);
+      const posted = ok(first,201) as Result & { documentNumber: string };
+      expect(ok(replay,201)).toMatchObject({ id: posted.id, journalId: posted.journalId });
+      const detail = ok(await ordinary(document(posted.id))) as TicketDetail;
+      expect(detail.document).toMatchObject({ status:'posted', outstanding:'40.0000' });
+      const voucherId = detail.collectionPlan?.voucherId;
+      if (!voucherId) throw Error('Posted collection not linked to its sale');
+      const voucher = ok(await ordinary(document(voucherId))) as TicketDetail;
+      expect(voucher.document).toMatchObject({ kind:'receipt', status:'posted', amount:'60.0000' });
+      expect(voucher.draft).toMatchObject({ payments: split.collectionPlan?.payments, allocations: [{ itemId: posted.id, amount:'60.0000' }] });
+      expect(
+        ok(await ordinary(prefix + '/sales-register','POST',{ receiptNumber: posted.documentNumber })),
+      ).toMatchObject({ items:[{ id:posted.id, collected:'60.0000', outstanding:'40.0000' }] });
+      const reports = ok(await ordinary(prefix + '/reports/dashboard' + period)) as TicketDashboard;
+      expect(reports.sales).toEqual({
+        count: beforeBoard.sales.count + 1,
+        amount: addFinancialDecimals(beforeBoard.sales.amount, '100').toFixed(4),
+      });
+      expect(reports.collections).toEqual({
+        count: beforeBoard.collections.count + 1,
+        amount: addFinancialDecimals(beforeBoard.collections.amount, '60').toFixed(4),
+      });
+      expect(reports).toMatchObject({
+        cashBankBalance: addFinancialDecimals(beforeBoard.cashBankBalance ?? '0', '60').toFixed(4),
+        customerReceivables: addFinancialDecimals(beforeBoard.customerReceivables, '40').toFixed(4),
+        outstandingPayables: addFinancialDecimals(beforeBoard.outstandingPayables, '80').toFixed(4),
+        reconciliation: { arDifference: '0.0000', apDifference: '0.0000' },
+      });
+      const cashBook = ok(await ordinary(cashBookPath)) as LedgerManagementReport;
+      expect(cashBook.totals.received).toBe(addFinancialDecimals(beforeCashBook.totals.received, '60').toFixed(4));
+      expect(cashBook.items).toEqual(expect.arrayContaining([expect.objectContaining({ journalId:voucher.document.journalId })]));
+      expect(sql(`SELECT count(*) FROM travel.ticket_documents WHERE plan_sale_id='${posted.id}' AND status='posted'`)).toBe('1');
+
+      for (const [number, payments, due] of [
+        ['0090003400004', [payment('cash','100')], '0.0000'],
+        ['0090003400005', [payment('bank','30')], '70.0000'],
+        ['0090003400006', [], '100.0000'],
+      ] as const) {
+        const result = ok(await ordinary(path,'POST',command(number,[...payments])),201) as Result;
+        const receipt = ok(await ordinary(document(result.id))) as TicketDetail;
+        expect(receipt.document).toMatchObject({ status:'posted', outstanding:due });
+        expect(Boolean(receipt.collectionPlan?.voucherId)).toBe(payments.length > 0);
+      }
     },
   );
 
