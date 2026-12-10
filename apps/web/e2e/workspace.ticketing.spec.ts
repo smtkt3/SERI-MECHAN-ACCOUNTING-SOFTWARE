@@ -205,6 +205,7 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
     await page.getByRole('button', { name: 'Collapse navigation', exact: true }).click();
     await expect(nav).toBeVisible();
     await expect.poll(async () => (await nav.boundingBox())?.width ?? 0).toBeLessThan(registerNavBox.width);
+    page.once('dialog', (dialog) => void dialog.accept());
     await page.getByRole('link', { name: 'Data List', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Receipt', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Expand navigation', exact: true })).toBeVisible();
