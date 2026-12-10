@@ -206,6 +206,23 @@ model AccountingPeriod {
   @@schema("accounting")
 }
 
+model AccountGroup {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  tenantId       String                @map("tenant_id") @db.Uuid
+  companyId      String                @map("company_id") @db.Uuid
+  classification AccountClassification
+  name           String                @db.VarChar(120)
+  status         String                @default("active") @db.VarChar(12)
+  version        Int                   @default(1)
+
+  company  Company        @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_account_groups_company")
+  accounts Account[]
+
+  @@unique([tenantId, companyId, id, classification], map: "uq_account_groups_scope_class")
+  @@map("account_groups")
+  @@schema("accounting")
+}
+
 model Account {
   id                   String                      @id @default(uuid(7)) @db.Uuid
   tenantId             String                      @map("tenant_id") @db.Uuid
@@ -224,6 +241,7 @@ model Account {
   isControlAccount     Boolean                     @default(false) @map("is_control_account")
   currencyCode         String?                     @map("currency_code") @db.Char(3)
   reportingGroupCode   String?                     @map("reporting_group_code") @db.VarChar(64)
+  accountGroupId       String?                     @map("account_group_id") @db.Uuid
   externalAccountRef   String?                     @map("external_account_ref") @db.VarChar(100)
   status               AccountStatus               @default(active)
   effectiveFrom        DateTime?                   @map("effective_from") @db.Date
@@ -236,6 +254,7 @@ model Account {
   company            Company                 @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_company")
   parent             Account?                @relation("AccountHierarchy", fields: [tenantId, companyId, parentAccountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_parent")
   children           Account[]               @relation("AccountHierarchy")
+  accountGroup       AccountGroup?           @relation(fields: [tenantId, companyId, accountGroupId, classification], references: [tenantId, companyId, id, classification], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_account_group")
   currency           Currency?               @relation(fields: [currencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounts_currency")
   controlMappings    ControlAccountMapping[]
   postingMappings    PostingAccountMapping[]
@@ -253,6 +272,7 @@ model Account {
   @@unique([tenantId, companyId, code], map: "uq_accounts_company_code")
   @@index([tenantId, companyId, classification, status], map: "idx_accounts_company_class_status")
   @@index([tenantId, companyId, parentAccountId], map: "idx_accounts_company_parent")
+  @@index([tenantId, companyId, accountGroupId], map: "idx_accounts_account_group")
   @@map("accounts")
   @@schema("accounting")
 }

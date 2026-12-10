@@ -14,6 +14,7 @@ import type {
   TrialBalanceAmounts,
   TrialBalanceRow,
   TrialBalanceQuery,
+  TrialBalanceReport,
 } from '@erp/contracts';
 import { Prisma } from '@erp/database';
 import { z } from 'zod';
@@ -22,6 +23,7 @@ import { DatabaseLifecycleService } from '../../../../core/database/database-lif
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 import type { GeneralLedgerRepository } from '../application/general-ledger.port';
 import { managementQuery } from './management-report.sql';
+import { accountGroupBreakdown } from './account-group-breakdown.sql';
 
 const header = Prisma.sql`j.id, j.journal_number AS "journalNumber",
   to_char(j.accounting_date,'YYYY-MM-DD') AS "accountingDate", to_char(j.business_date,'YYYY-MM-DD') AS "businessDate",
@@ -265,7 +267,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
         reportPosition,
       );
       const [result] = await tx.$queryRaw<
-        Pick<LedgerManagementReport, 'items' | 'groups' | 'totals'>[]
+        Pick<LedgerManagementReport, 'items' | 'groups' | 'totals' | 'accountGroupBreakdown'>[]
       >(managementQuery(scope, query, position?.[0], pageSize(query)));
       if (!result) throw new Error('Management report is unavailable.');
       return {
@@ -312,7 +314,11 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
       // Resolve each scoped input once before joining. This keeps RLS evaluation
       // out of nested-loop rescans over the same historical entries or lines.
       const [result] = await tx.$queryRaw<
-        { totals: TrialBalanceAmounts; rows: TrialBalanceRow[] }[]
+        {
+          totals: TrialBalanceAmounts;
+          rows: TrialBalanceRow[];
+          accountGroupBreakdown: TrialBalanceReport['accountGroupBreakdown'];
+        }[]
       >(
         Prisma.sql`WITH eligible_entries AS MATERIALIZED (
           SELECT id, accounting_date
@@ -338,6 +344,8 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
             ON (a.tenant_id,a.company_id,a.id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,g.account_id)
           WHERE (g.opening<>0 OR g.debit<>0 OR g.credit<>0)
             ${query.subgroup ? Prisma.sql`AND a.reporting_subcategory::text=${query.subgroup}` : Prisma.empty}
+        ), group_amounts AS (
+          SELECT id, debit, credit, closing FROM balance
         ), totals AS (
           SELECT coalesce(sum(greatest(opening,0.0000)),0.0000)::text AS "openingDebit",
             coalesce(sum(greatest(-opening,0.0000)),0.0000)::text AS "openingCredit",
@@ -370,12 +378,14 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
           ORDER BY id LIMIT ${pageSize(query)}
         )
         SELECT (SELECT to_jsonb(totals) FROM totals) AS totals,
+          ${accountGroupBreakdown(scope)} AS "accountGroupBreakdown",
           coalesce((SELECT jsonb_agg(to_jsonb(selected) ORDER BY selected.id) FROM selected),'[]'::jsonb) AS rows`,
       );
       if (!result) throw new Error('Trial balance report is unavailable.');
       return {
         ...metadata,
         totals: result.totals,
+        accountGroupBreakdown: result.accountGroupBreakdown ?? [],
         ...page(result.rows, pageSize(query), (v) =>
           this.cursor.pack(context, metadata.ledgerVersion, [v.id]),
         ),

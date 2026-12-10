@@ -1,5 +1,6 @@
 import type { LedgerManagementQuery } from '@erp/contracts';
 import { Prisma } from '@erp/database';
+import { accountGroupBreakdown } from './account-group-breakdown.sql';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 
 export function managementQuery(
@@ -42,6 +43,10 @@ export function managementQuery(
     FROM ledger GROUP BY account_id, code, name, category, classification`;
   if (!cashReport) {
     return Prisma.sql`WITH ledger AS MATERIALIZED (${ledger}), accounts AS MATERIALIZED (${summaries}),
+      group_amounts AS (
+        SELECT "accountId" AS id, debit::numeric, credit::numeric, closing::numeric FROM accounts
+        ${query.view === 'balance-sheet' ? Prisma.sql`WHERE classification IN ('asset','liability','equity')` : Prisma.empty}
+      ),
       selected AS (SELECT * FROM accounts WHERE true
         ${query.view === 'balance-sheet' ? Prisma.sql`AND classification IN ('asset','liability','equity')` : Prisma.empty}
         ${position} ORDER BY key LIMIT ${limit}),
@@ -54,6 +59,7 @@ export function managementQuery(
         FROM accounts GROUP BY classification,category)
       SELECT coalesce((SELECT jsonb_agg(to_jsonb(s) ORDER BY key) FROM selected s),'[]'::jsonb) AS items,
         coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY key) FROM grouped g),'[]'::jsonb) AS groups,
+        ${accountGroupBreakdown(scope)} AS "accountGroupBreakdown",
         jsonb_build_object('received','0.0000','paid','0.0000','adjustment','0.0000') AS totals`;
   }
 

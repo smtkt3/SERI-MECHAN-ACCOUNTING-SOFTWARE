@@ -48,6 +48,7 @@ const ticketing = 'travel/ticketing/';
 const lookups = ticketing + 'lookups';
 const accounts = [
   'accounting/accounts',
+  'accounting/ledger',
   'accounting/journal-workflows/contra-accounts',
   'accounting/journal-workflows/receive-options',
   lookups,

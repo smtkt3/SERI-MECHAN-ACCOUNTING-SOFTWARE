@@ -1,4 +1,5 @@
 'use client';
+
 import { DateInput } from '@/shared/date-input';
 
 import { useDebouncedValue } from '@/shared/use-debounced-value';
@@ -13,6 +14,7 @@ import {
   UpdateAccountRequestSchema,
   type TicketLookups,
   type AccountDto,
+  type AccountGroupDto,
   type AccountClassification,
   type AccountReportingSubcategory,
   type FinancialYearDto,
@@ -24,6 +26,7 @@ import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { accountingDay, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { label, PrintRegister, RegisterTable, useMasterSave } from './controls';
+import { accountGroupPath, AccountSubgroups, subgroupName } from './account-groups';
 
 const accounts = 'accounting/accounts';
 const years = 'accounting/financial-years';
@@ -69,11 +72,23 @@ export function MasterAccounts() {
   const [deactivating, setDeactivating] = useState<AccountDto>();
   const [form, setForm] = useState<AccountDto | 'new'>();
   const [group, setGroup] = useState<AccountClassification>('asset');
+  const [manageGroups, setManageGroups] = useState(false);
+  const [assignment, setAssignment] = useState('');
+  const groupQuery = useCompanyQuery<{ items: readonly AccountGroupDto[] }>(accountGroupPath, {});
+  const groups = groupQuery.data?.items ?? [];
+  const subgroupChoices = groups.filter(
+    (item) => item.classification === group && (item.status === 'active' || item.id === assignment),
+  );
   const [filters, setFilters] = useState({
     search: '',
     classification: '',
     reportingSubcategory: '',
+    subgroupId: '',
   });
+  const filterSubgroups = groups.filter(
+    (item) => !filters.classification || item.classification === filters.classification,
+  );
+  const filteredSubgroup = filterSubgroups.find((item) => item.id === filters.subgroupId);
   const [page, setPage] = useState(1);
   const [issue, setIssue] = useState('');
   const mutation = useMasterSave();
@@ -82,7 +97,11 @@ export function MasterAccounts() {
     page: String(page),
     limit: '50',
     ...Object.fromEntries(
-      Object.entries({ ...filters, search: nameQuery }).filter(([, value]) => value),
+      Object.entries({
+        ...filters,
+        search: nameQuery,
+        subgroupId: filteredSubgroup?.id,
+      }).filter((entry): entry is [string, string] => Boolean(entry[1])),
     ),
   });
   const selected = form === 'new' ? undefined : form;
@@ -92,11 +111,15 @@ export function MasterAccounts() {
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = new FormData(event.currentTarget);
-    const accountSubtype = input.get('subtype') || null;
+    const subtypeField = input.get('subtype');
+    const accountSubtype = subtypeField === '' ? null : subtypeField;
     const common = {
       name: input.get('name'),
       description: input.get('description'),
       reportingSubcategory: input.get('subgroup'),
+      ...(assignment !== (selected?.accountGroupId ?? '') && {
+        accountGroupId: assignment === '' ? null : assignment,
+      }),
     };
     const parsed = selected
       ? UpdateAccountRequestSchema.safeParse({
@@ -137,19 +160,41 @@ export function MasterAccounts() {
         title="Account"
         subtitle={company.legalName}
         actions={
-          create && (
-            <Button
-              onClick={() => {
-                setGroup('asset');
-                setIssue('');
-                setForm('new');
-              }}
-            >
-              New account
-            </Button>
-          )
+          <>
+            {update && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setManageGroups(!manageGroups);
+                }}
+                aria-expanded={manageGroups}
+              >
+                {manageGroups ? 'Close category manager' : 'Manage Reporting Categories'}
+              </Button>
+            )}
+            {create && (
+              <Button
+                onClick={() => {
+                  setGroup('asset');
+                  setAssignment('');
+                  setIssue('');
+                  setForm('new');
+                }}
+              >
+                New account
+              </Button>
+            )}
+          </>
         }
       />
+      {manageGroups && (
+        <AccountSubgroups
+          subgroups={groups}
+          initialClassification={form ? group : 'asset'}
+          loading={groupQuery.isPending}
+          error={groupQuery.error}
+        />
+      )}
       {mutation.feedback}
       {deactivating && (
         <Panel title={'Deactivate account · ' + deactivating.code}>
@@ -270,12 +315,15 @@ export function MasterAccounts() {
                   <input name="name" required maxLength={200} defaultValue={selected?.name} />
                 </label>
                 <label>
-                  Group
+                  Group Type
                   <select
+                    aria-label="Group Type"
+                    name="group"
                     value={group}
                     disabled={Boolean(selected)}
                     onChange={(event) => {
                       setGroup(AccountClassificationSchema.parse(event.target.value));
+                      setAssignment('');
                     }}
                   >
                     {AccountClassificationSchema.options.map((value) => (
@@ -285,9 +333,42 @@ export function MasterAccounts() {
                     ))}
                   </select>
                 </label>
+                <div className="stack">
+                  <label>
+                    Reporting Category
+                    <select
+                      aria-label="Reporting Category"
+                      name="accountGroupId"
+                      value={assignment}
+                      disabled={!groupQuery.data}
+                      onChange={(event) => {
+                        setAssignment(event.target.value);
+                      }}
+                    >
+                      <option value="">No reporting category</option>
+                      {subgroupChoices.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {subgroupName(item)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {update && !manageGroups && (
+                    <button
+                      type="button"
+                      className="text-link"
+                      onClick={() => {
+                        setManageGroups(true);
+                      }}
+                    >
+                      Manage reporting categories
+                    </button>
+                  )}
+                </div>
                 <label>
-                  Sub group
+                  Financial Statement Category
                   <select
+                    aria-label="Financial Statement Category"
                     key={group}
                     name="subgroup"
                     defaultValue={selected?.reportingSubcategory}
@@ -340,8 +421,10 @@ export function MasterAccounts() {
                           disabled={
                             Boolean(selectedMapping) &&
                             type !== selectedType &&
-                            !(selectedMapping?.method === 'cash' &&
-                              (type === 'cash_in_hand' || type === 'petty_cash'))
+                            !(
+                              selectedMapping?.method === 'cash' &&
+                              (type === 'cash_in_hand' || type === 'petty_cash')
+                            )
                           }
                         >
                           {assetTypes[type]}
@@ -404,19 +487,21 @@ export function MasterAccounts() {
             />
           </label>
           <label>
-            Filter by group
+            Filter by group type
             <select
+              aria-label="Filter by group type"
               value={filters.classification}
               onChange={(event) => {
                 setFilters({
                   ...filters,
                   classification: event.target.value,
                   reportingSubcategory: '',
+                  subgroupId: '',
                 });
                 setPage(1);
               }}
             >
-              <option value="">All groups</option>
+              <option value="">All group types</option>
               {AccountClassificationSchema.options.map((value) => (
                 <option key={value} value={value}>
                   {label(value)}
@@ -425,15 +510,44 @@ export function MasterAccounts() {
             </select>
           </label>
           <label>
-            Filter by sub group
+            Filter by reporting category
             <select
+              aria-label="Filter by reporting category"
+              value={filteredSubgroup?.id ?? ''}
+              disabled={!groupQuery.data}
+              onChange={(event) => {
+                setFilters({ ...filters, subgroupId: event.target.value });
+                setPage(1);
+              }}
+            >
+              <option value="">All reporting categories</option>
+              {AccountClassificationSchema.options.map((type) => {
+                const choices = filterSubgroups.filter((item) => item.classification === type);
+                return (
+                  choices.length > 0 && (
+                    <optgroup key={type} label={type.charAt(0).toUpperCase() + type.slice(1)}>
+                      {choices.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {subgroupName(item)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )
+                );
+              })}
+            </select>
+          </label>
+          <label>
+            Filter by financial statement category
+            <select
+              aria-label="Filter by financial statement category"
               value={filters.reportingSubcategory}
               onChange={(event) => {
                 setFilters({ ...filters, reportingSubcategory: event.target.value });
                 setPage(1);
               }}
             >
-              <option value="">All sub groups</option>
+              <option value="">All financial statement categories</option>
               {(filters.classification
                 ? subgroups[AccountClassificationSchema.parse(filters.classification)]
                 : AccountReportingSubcategorySchema.options
@@ -446,36 +560,51 @@ export function MasterAccounts() {
           </label>
         </div>
         {list.error && <Failure error={list.error} />}
+        {!manageGroups && groupQuery.error && <Failure error={groupQuery.error} />}
         {list.isPending && <Notice title="Loading accounts" />}
         {list.data?.items.length === 0 && (
-          <p className="ticket-inset muted">No matching accounts.</p>
+          <p className="ticket-inset muted">
+            {filteredSubgroup?.accountCount === 0
+              ? 'No accounts are assigned to this reporting category yet.'
+              : 'No matching accounts.'}
+          </p>
         )}
         {!!list.data?.items.length && (
           <RegisterTable
             title="Chart of accounts"
-            headings={['Account code', 'Account name', 'Group', 'Sub group', 'Status', 'Actions']}
+            headings={[
+              'Account code',
+              'Account name',
+              'Group Type',
+              'Reporting Category',
+              'Financial Statement Category',
+              'Status',
+              'Actions',
+            ]}
           >
-            {list.data.items.map((row) => (
-              <tr key={row.id}>
-                <td>{row.code}</td>
-                <td>{row.name}</td>
-                <td>{label(row.classification)}</td>
-                <td>{label(row.reportingSubcategory)}</td>
-                <td>{row.status}</td>
-                <td>
-                  {caps.permissions.includes('accounting.account.deactivate') &&
-                    row.status === 'active' && (
-                      <Button
-                        variant="ghost"
-                        onClick={() => {
-                          setDeactivating(row);
-                        }}
-                      >
-                        Deactivate {row.code}
-                      </Button>
-                    )}
-                  {canMap &&
-                    isReceivingCandidate(row, company.baseCurrency) && (
+            {list.data.items.map((row) => {
+              const assigned = groups.find((item) => item.id === row.accountGroupId);
+              return (
+                <tr key={row.id}>
+                  <td>{row.code}</td>
+                  <td>{row.name}</td>
+                  <td>{label(row.classification)}</td>
+                  <td>{assigned ? subgroupName(assigned) : '—'}</td>
+                  <td>{label(row.reportingSubcategory)}</td>
+                  <td>{row.status}</td>
+                  <td>
+                    {caps.permissions.includes('accounting.account.deactivate') &&
+                      row.status === 'active' && (
+                        <Button
+                          variant="ghost"
+                          onClick={() => {
+                            setDeactivating(row);
+                          }}
+                        >
+                          Deactivate {row.code}
+                        </Button>
+                      )}
+                    {canMap && isReceivingCandidate(row, company.baseCurrency) && (
                       <Button
                         variant="outline"
                         onClick={() => {
@@ -488,21 +617,23 @@ export function MasterAccounts() {
                         {row.code}
                       </Button>
                     )}
-                  {update && (
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        setGroup(row.classification);
-                        setIssue('');
-                        setForm(row);
-                      }}
-                    >
-                      Edit {row.code}
-                    </Button>
-                  )}
-                </td>
-              </tr>
-            ))}
+                    {update && (
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          setGroup(row.classification);
+                          setAssignment(row.accountGroupId ?? '');
+                          setIssue('');
+                          setForm(row);
+                        }}
+                      >
+                        Edit {row.code}
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </RegisterTable>
         )}
         {list.data && (

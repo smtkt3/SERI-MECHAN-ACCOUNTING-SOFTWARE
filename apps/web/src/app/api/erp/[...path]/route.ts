@@ -4,7 +4,13 @@ import { problem, protectsMutation, requestJson } from '@/shared/server/http';
 import { currentSession, isCurrentSession } from '@/shared/server/session';
 import { webSettings } from '@/shared/server/settings';
 
-import { AuthDependencyFailure, recordFailure, requestId, traced, traceOperation } from '@/shared/server/request-trace';
+import {
+  AuthDependencyFailure,
+  recordFailure,
+  requestId,
+  traced,
+  traceOperation,
+} from '@/shared/server/request-trace';
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const workflow = 'accounting/journal-workflows';
@@ -45,7 +51,8 @@ const scopedReads = new Set([
   'departments',
   'accounting/configuration/readiness',
   'accounting/configuration/refund-policy',
-  'accounting/accounts',
+  accounts,
+  accounts + '/groups',
   'accounting/financial-years',
   assets,
   workspaceEvents,
@@ -134,6 +141,7 @@ const canPost = (path: string) =>
   ['integrations/bsp/review', 'integrations/bsp/manual', 'integrations/bsp/retry'].includes(path) ||
   path === workflow ||
   path === accounts ||
+  path === accounts + '/groups' ||
   path === years ||
   path === assets ||
   path === workspaceEvents ||
@@ -224,6 +232,7 @@ const queryKeys = new Set([
   'sourceCurrencyCode',
   'targetCurrencyCode',
 ]);
+const accountQueryKeys = new Set([...queryKeys, 'subgroupId']);
 const exchangeRateQueryKeys = new Set([
   'page',
   'limit',
@@ -285,7 +294,9 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
           ? exceptionQueryKeys
           : path === 'accounting/exchange-rates'
             ? exchangeRateQueryKeys
-            : queryKeys;
+            : path === accounts
+              ? accountQueryKeys
+              : queryKeys;
     for (const [key, value] of source.searchParams) {
       if (key === 'tenant' || key === 'company') continue;
       if (

@@ -1,3 +1,4 @@
+import type { AccountGroupBalance } from './accounting';
 import type { LedgerPage, LedgerTotals, TrialBalanceAmounts } from './journal-management';
 
 export interface PostedJournal {
@@ -85,6 +86,7 @@ export interface AccountLedgerReport extends LedgerPage<LedgerMovement>, ReportC
 }
 
 export interface TrialBalanceReport extends LedgerPage<TrialBalanceRow>, ReportContext {
+  readonly accountGroupBreakdown?: readonly AccountGroupBalance[];
   readonly totals: TrialBalanceAmounts;
 }
 

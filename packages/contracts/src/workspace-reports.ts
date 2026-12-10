@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { AccountReportingSubcategorySchema, IsoDateStringSchema } from './accounting';
+import {
+  AccountReportingSubcategorySchema,
+  IsoDateStringSchema,
+  type AccountGroupBalance,
+} from './accounting';
 import { ledgerDateRangeSchema } from './journal-management';
 import type { ReportContext } from './journal-ledger';
 
@@ -48,6 +52,7 @@ export interface CashReportMovement {
 }
 
 export interface LedgerManagementReport extends ReportContext {
+  readonly accountGroupBreakdown?: readonly AccountGroupBalance[];
   cashClosing?: string;
   items: (ManagementAccount | CashReportMovement)[];
   groups: ManagementAccount[];

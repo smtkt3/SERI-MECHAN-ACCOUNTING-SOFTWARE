@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type {
   AccountDto,
+  AccountGroupCommand,
+  AccountGroupDto,
   AccountListQuery,
   AccountTreeNodeDto,
   CreateAccountRequest,
@@ -19,6 +21,7 @@ import {
 import { lockCompanyAccounting } from '../../shared/infrastructure/company-accounting-lock';
 import {
   FinancialConfigAuditWriter,
+  accountGroupError,
   mappedAccountEligibilityConflict,
   rethrowAccountingDbError,
 } from '../../shared/infrastructure/financial-config-audit.writer';
@@ -71,6 +74,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
     isControlAccount: boolean;
     currencyCode: string | null;
     reportingGroupCode: string | null;
+    accountGroupId: string | null;
     externalAccountRef: string | null;
     status: 'draft' | 'active' | 'inactive' | 'archived';
     effectiveFrom: Date | null;
@@ -98,6 +102,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
       isControlAccount: a.isControlAccount,
       currencyCode: a.currencyCode ? a.currencyCode.trim() : null,
       reportingGroupCode: a.reportingGroupCode,
+      accountGroupId: a.accountGroupId,
       externalAccountRef: a.externalAccountRef,
       status: a.status,
       effectiveFrom: a.effectiveFrom ? toIsoDateString(a.effectiveFrom) : null,
@@ -117,7 +122,8 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
       const where: Prisma.AccountWhereInput = {
         tenantId: ctx.tenantId,
         companyId: ctx.companyId,
-        ...(query.classification ? { classification: query.classification } : {}),
+        classification: query.classification,
+        accountGroupId: query.subgroupId,
         ...(query.reportingSubcategory ? { reportingSubcategory: query.reportingSubcategory } : {}),
         ...(query.status ? { status: query.status } : {}),
         ...(query.isPostingAccount !== undefined
@@ -156,6 +162,151 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
         },
       };
     });
+  }
+
+  async listGroups(ctx: ResolvedCompanyAccountingContext): Promise<readonly AccountGroupDto[]> {
+    return this.db.runInTenantTransaction(this.toScope(ctx), (tx) =>
+      tx.$queryRaw<AccountGroupDto[]>(Prisma.sql`
+        SELECT g.id, g.classification::text AS classification, g.name, g.status, g.version,
+          count(a.id)::int AS "accountCount"
+        FROM accounting.account_groups g
+        LEFT JOIN accounting.accounts a
+          ON (a.tenant_id,a.company_id,a.account_group_id)=(g.tenant_id,g.company_id,g.id)
+        WHERE (g.tenant_id,g.company_id)=(${ctx.tenantId}::uuid,${ctx.companyId}::uuid)
+          AND g.status <> 'deleted'
+        GROUP BY g.id
+        ORDER BY g.classification, lower(g.name), g.id`),
+    );
+  }
+
+  private resolveAssignableGroup(
+    tx: Prisma.TransactionClient,
+    scope: { tenantId: string; companyId: string },
+    id: string,
+    classification: AccountDto['classification'],
+  ) {
+    return tx.accountGroup.findFirst({
+      where: {
+        tenantId: scope.tenantId,
+        companyId: scope.companyId,
+        id,
+        classification,
+        status: 'active',
+      },
+      select: { id: true },
+    });
+  }
+
+  async changeGroup(
+    ctx: ResolvedCompanyAccountingContext,
+    input: AccountGroupCommand,
+  ): Promise<void> {
+    const scope = { tenantId: ctx.tenantId, companyId: ctx.companyId };
+    try {
+      await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockCompanyAccounting(tx, ctx, 'accounting_coa');
+        const existing =
+          input.action === 'create'
+            ? null
+            : await tx.accountGroup.findFirst({
+                where: { ...scope, id: input.id, status: { not: 'deleted' } },
+              });
+        if (input.action !== 'create' && existing?.version !== input.version) {
+          throw new DomainRuleViolationError({
+            statusCode: existing ? 409 : 404,
+            slug: 'account-group-changed',
+            code: 'ACCOUNT_GROUP_CHANGED',
+            message:
+              'This reporting category is unavailable or has changed. Refresh the list and try again.',
+          });
+        }
+
+        if (input.action === 'create' || input.action === 'rename') {
+          const classification =
+            input.action === 'create' ? input.classification : existing?.classification;
+          const [duplicate] = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+            SELECT id FROM accounting.account_groups
+            WHERE (tenant_id,company_id,classification)=
+              (${scope.tenantId}::uuid,${scope.companyId}::uuid,${classification ?? null}::accounting.account_classification)
+              AND id IS DISTINCT FROM ${existing?.id ?? null}::uuid
+              AND lower(name)=lower(${input.name}::text) AND status<>'deleted'
+            LIMIT 1`);
+          if (duplicate) throw accountGroupError('ACCOUNT_GROUP_DUPLICATE');
+        }
+
+        if (
+          input.action === 'delete' &&
+          (await tx.account.findFirst({
+            where: { ...scope, accountGroupId: input.id },
+            select: { id: true },
+          }))
+        ) {
+          throw accountGroupError('ACCOUNT_GROUP_IN_USE');
+        }
+
+        let movedCount: number | undefined;
+        let targetId: string | undefined;
+        let saved;
+        if (input.action === 'create') {
+          saved = await tx.accountGroup.create({
+            data: {
+              ...scope,
+              classification: input.classification,
+              name: input.name,
+            },
+          });
+        } else {
+          const changes: Prisma.AccountGroupUpdateInput = { version: { increment: 1 } };
+          if (input.action === 'rename') changes.name = input.name;
+          if (input.action === 'archive') changes.status = 'archived';
+          if (input.action === 'restore') changes.status = 'active';
+          if (input.action === 'delete') changes.status = 'deleted';
+          if (input.action === 'move') {
+            const target =
+              existing &&
+              (await this.resolveAssignableGroup(
+                tx,
+                scope,
+                input.targetId,
+                existing.classification,
+              ));
+            if (!target || target.id === input.id) {
+              throw accountGroupError('INVALID_ACCOUNT_GROUP_TARGET');
+            }
+            const moved = await tx.account.updateMany({
+              where: { ...scope, accountGroupId: input.id },
+              data: { accountGroupId: target.id, version: { increment: 1 } },
+            });
+            movedCount = moved.count;
+            targetId = target.id;
+          }
+          saved = await tx.accountGroup.update({ where: { id: input.id }, data: changes });
+        }
+        await this.auditWriter.recordInTransaction(tx, {
+          ...scope,
+          actorUserId: ctx.actorUserId,
+          actorSubject: ctx.actorSubject,
+          entityType: 'account_group',
+          entityId: saved.id,
+          action: 'account_group.' + input.action,
+          previousValues: existing && {
+            name: existing.name,
+            status: existing.status,
+            version: existing.version,
+          },
+          newValues: {
+            name: saved.name,
+            status: saved.status,
+            classification: saved.classification,
+            version: saved.version,
+            ...(targetId && { targetId, movedCount }),
+          },
+          correlationId: ctx.correlationId,
+        });
+      });
+    } catch (err) {
+      rethrowAccountingDbError(err, 'Unable to save the reporting category.');
+    }
   }
 
   async getAccountTree(
@@ -211,6 +362,19 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
   ): Promise<AccountDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        if (input.accountGroupId) {
+          await lockCompanyAccounting(tx, ctx, 'accounting_coa');
+          if (
+            !(await this.resolveAssignableGroup(
+              tx,
+              ctx,
+              input.accountGroupId,
+              input.classification,
+            ))
+          ) {
+            throw accountGroupError('ACCOUNT_GROUP_NOT_ASSIGNABLE');
+          }
+        }
         if (input.currencyCode) {
           const cur = await tx.currency.findFirst({
             where: { code: input.currencyCode, status: 'active' },
@@ -230,6 +394,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
           data: {
             tenantId: ctx.tenantId,
             companyId: ctx.companyId,
+            accountGroupId: input.accountGroupId ?? null,
             code: input.code,
             name: input.name,
             description: input.description ?? null,
@@ -269,6 +434,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
             isPostingAccount: created.isPostingAccount,
             isControlAccount: created.isControlAccount,
             parentAccountId: created.parentAccountId,
+            accountGroupId: created.accountGroupId,
           },
           reason: 'Chart of Accounts entry created',
           correlationId: ctx.correlationId,
@@ -320,6 +486,19 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
             code: 'ASSET_ACCOUNT_TYPE_REQUIRED',
             message: 'Asset account type can only be edited for an asset account.',
           });
+        }
+
+        if (
+          input.accountGroupId &&
+          input.accountGroupId !== existing.accountGroupId &&
+          !(await this.resolveAssignableGroup(
+            tx,
+            ctx,
+            input.accountGroupId,
+            existing.classification,
+          ))
+        ) {
+          throw accountGroupError('ACCOUNT_GROUP_NOT_ASSIGNABLE');
         }
 
         if (input.reportingSubcategory) {
@@ -404,6 +583,8 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
             isControlAccount: nextIsControl,
             currencyCode:
               input.currencyCode !== undefined ? input.currencyCode : existing.currencyCode,
+            accountGroupId:
+              input.accountGroupId === undefined ? existing.accountGroupId : input.accountGroupId,
             reportingGroupCode:
               input.reportingGroupCode !== undefined
                 ? input.reportingGroupCode
@@ -436,6 +617,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
             name: existing.name,
             accountSubtype: existing.accountSubtype,
             parentAccountId: existing.parentAccountId,
+            accountGroupId: existing.accountGroupId,
             isPostingAccount: existing.isPostingAccount,
             isControlAccount: existing.isControlAccount,
             status: existing.status,
@@ -446,6 +628,7 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
             accountSubtype: updated.accountSubtype,
             parentAccountId: updated.parentAccountId,
             hierarchyDepth: updated.hierarchyDepth,
+            accountGroupId: updated.accountGroupId,
             isPostingAccount: updated.isPostingAccount,
             isControlAccount: updated.isControlAccount,
             status: updated.status,

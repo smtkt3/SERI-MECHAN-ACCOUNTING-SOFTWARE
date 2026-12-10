@@ -2,6 +2,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import { MasterAssetAccountTypeSchema } from '@erp/contracts';
 import type {
   AccountDto,
+  AccountGroupCommand,
+  AccountGroupDto,
   AccountListQuery,
   AccountTreeNodeDto,
   CreateAccountRequest,
@@ -34,6 +36,25 @@ export class ChartOfAccountsService {
       allowBranchRead: true,
     });
     return this.repo.listAccounts(scope, query);
+  }
+
+  async listGroups(
+    ctx: AuthenticatedRequestContext,
+  ): Promise<{ items: readonly AccountGroupDto[] }> {
+    const scope = assertCompanyAccountingAccess(ctx, {
+      requiredPermission: 'accounting.account.read',
+      allowBranchRead: true,
+    });
+    return { items: await this.repo.listGroups(scope) };
+  }
+
+  async changeGroup(ctx: AuthenticatedRequestContext, input: AccountGroupCommand) {
+    const scope = assertCompanyAccountingAccess(ctx, {
+      requiredPermission: 'accounting.account.update',
+      requireMfa: ctx.mfaLevel === 'unknown',
+    });
+    await this.repo.changeGroup(scope, input);
+    return { saved: true };
   }
 
   async getTree(
@@ -76,6 +97,7 @@ export class ChartOfAccountsService {
     const masterEntryFields = new Set([
       'name',
       'description',
+      'accountGroupId',
       'reportingSubcategory',
       'reason',
       'version',
@@ -84,7 +106,8 @@ export class ChartOfAccountsService {
       masterEntryFields.add('accountSubtype');
     }
     const requiresMfa =
-      ctx.mfaLevel === 'unknown' || Object.keys(input).some((field) => !masterEntryFields.has(field));
+      ctx.mfaLevel === 'unknown' ||
+      Object.keys(input).some((field) => !masterEntryFields.has(field));
     const scope = assertCompanyAccountingAccess(ctx, {
       requiredPermission: 'accounting.account.update',
       requireMfa: requiresMfa,

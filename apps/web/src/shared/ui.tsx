@@ -66,6 +66,14 @@ const errorText: Record<string, string> = {
   PASSWORD_UNCHANGED: 'Choose a password different from your current password.',
   PASSWORD_LINK_INVALID: 'This password link is invalid or expired. Request a fresh password email.',
   PASSWORD_RECOVERY_FAILED: 'Your password could not be saved. Request a fresh password email if this continues.',
+  ACCOUNT_GROUP_CHANGED:
+    'This reporting category changed. Reopen the action using the latest details.',
+  ACCOUNT_GROUP_IN_USE: 'Move its accounts before deleting this reporting category.',
+  ACCOUNT_GROUP_DUPLICATE:
+    'A reporting category with this name already exists under this group type.',
+  ACCOUNT_GROUP_NOT_ASSIGNABLE: 'Choose an active reporting category of the same group type.',
+  INVALID_ACCOUNT_GROUP_TARGET:
+    'Choose a different active reporting category of the same group type.',
   MFA_ASSURANCE_REQUIRED: 'Verify your authenticator to continue.',
   AUTHENTICATOR_ACTION_FAILED:
     'The verification could not be completed. Check the code and try again.',

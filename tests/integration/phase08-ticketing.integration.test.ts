@@ -12,6 +12,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import type {
+  AccountDto,
+  AccountGroupDto,
+  TrialBalanceReport,
   ExceptionDetail,
   ExceptionExport,
   ExceptionPage,
@@ -6242,6 +6245,160 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     expect((await restrictedOfficer('accounting/ledger/journals?from=2026-01-01&to=2026-12-31')).status).toBe(403);
     expect((await reader(financeRule)).status).toBe(403);
     expect(accountingCounts()).toBe(ledger);
+  });
+
+  it('manages subgroups directly under account types and preserves posted balances', async () => {
+    const ordinary = await session('preparer', false);
+    const groups = 'accounting/accounts/groups';
+    type Group = AccountGroupDto;
+    type Account = AccountDto;
+    type Trial = TrialBalanceReport;
+    type Management = LedgerManagementReport;
+    const listGroups = async () => (ok(await ordinary(groups)) as { items: Group[] }).items;
+    const action = (input: object) => ordinary(groups, 'POST', input);
+    const marker = randomUUID().slice(0, 8);
+    async function createGroup(name: string, classification: Group['classification']) {
+      ok(await action({ action: 'create', name: marker + ' ' + name, classification }));
+      const group = (await listGroups()).find((item) => item.name === marker + ' ' + name);
+      if (!group) throw new Error('Saved subgroup was not listed.');
+      return group;
+    }
+    const source = await createGroup('Till', 'asset');
+    const destination = await createGroup('Banking', 'asset');
+    expect(
+      (await listGroups()).filter((item) => item.classification === 'asset').map((item) => item.id),
+    ).toEqual(expect.arrayContaining([source.id, destination.id]));
+    expectCode(
+      await action({ action: 'create', classification: 'asset', name: source.name.toUpperCase() }),
+      409,
+      'ACCOUNT_GROUP_DUPLICATE',
+    );
+    const anotherType = await createGroup('Till', 'liability');
+    expect(anotherType.name).toBe(source.name);
+    expect(
+      (
+        await action({
+          action: 'create',
+          classification: 'asset',
+          name: marker + ' nested',
+          parentId: source.id,
+        })
+      ).status,
+    ).toBe(422);
+
+    const day = date('15');
+    const sold = await post(sale('0012026123401', day));
+    const collection = receipt([{ itemId: sold.id, amount: '50' }], '50', day);
+    await post({
+      ...collection,
+      payments: [
+        { method: 'cash', accountId: cash, currency: 'MYR', amount: '50', valueDate: day },
+      ],
+    });
+    const range = 'from=' + date('01') + '&to=' + date('31') + '&limit=1';
+    const trial = async () =>
+      ok(await checker('accounting/ledger/trial-balance?' + range)) as Trial;
+    const management = async (view: string, limit = '50') =>
+      ok(
+        await checker(
+          'accounting/ledger/management?view=' +
+            view +
+            '&' +
+            range.replace('limit=1', 'limit=' + limit),
+        ),
+      ) as Management;
+    const originalTrial = await trial();
+    const originalSheet = await management('balance-sheet');
+    const originalProfit = await management('profit-loss');
+    const cashBalance = originalSheet.items.find(
+      (item) => 'accountId' in item && item.accountId === cash,
+    );
+    if (!cashBalance || !('accountId' in cashBalance))
+      throw new Error('Posted cash account missing.');
+    const originalCounts = accountingCounts();
+    async function assign(accountId: string, groupId: string) {
+      const row = (
+        ok(await checker('accounting/accounts?limit=100')) as { items: Account[] }
+      ).items.find((item) => item.id === accountId);
+      if (!row) throw new Error('Fixture account missing.');
+      return ordinary('accounting/accounts/' + accountId, 'PATCH', {
+        version: row.version,
+        reason,
+        accountGroupId: groupId,
+      });
+    }
+    const income = originalProfit.items.find(
+      (item) => 'accountId' in item && item.classification === 'income',
+    );
+    if (!income || !('accountId' in income)) throw new Error('Posted income account missing.');
+    const salesGroup = await createGroup('Sales', 'income');
+    expectCode(await assign(cash, salesGroup.id), 422, 'ACCOUNT_GROUP_NOT_ASSIGNABLE');
+    ok(await assign(cash, source.id));
+    ok(await assign(income.accountId, salesGroup.id));
+    expect((await listGroups()).find((item) => item.id === source.id)?.accountCount).toBe(1);
+    expectCode(
+      await action({ action: 'delete', id: source.id, version: source.version }),
+      409,
+      'ACCOUNT_GROUP_IN_USE',
+    );
+
+    async function accountsMatching(filters: string) {
+      return ok(await ordinary('accounting/accounts?limit=1&' + filters)) as {
+        items: Account[];
+        pagination: { total: number };
+      };
+    }
+    for (const filters of [
+      'subgroupId=' + source.id,
+      'classification=asset&subgroupId=' + source.id,
+    ]) {
+      const matches = await accountsMatching(filters);
+      expect(matches.pagination.total).toBe(1);
+      expect(matches.items.map((account) => account.id)).toEqual([cash]);
+    }
+    expect((await accountsMatching('subgroupId=' + destination.id)).pagination.total).toBe(0);
+
+    const groupedTrial = await trial();
+    const groupedSheet = await management('balance-sheet', '1');
+    const groupedProfit = await management('profit-loss', '1');
+    expect(groupedTrial.totals).toEqual(originalTrial.totals);
+    expect(
+      groupedTrial.accountGroupBreakdown?.find((item) => item.subgroupId === source.id)?.debit,
+    ).toBe(cashBalance.debit);
+    expect(groupedSheet.groups).toEqual(originalSheet.groups);
+    expect(
+      groupedSheet.accountGroupBreakdown?.find((item) => item.subgroupId === source.id)?.closing,
+    ).toBe(cashBalance.closing);
+    expect(groupedProfit.groups).toEqual(originalProfit.groups);
+    expect(
+      groupedProfit.accountGroupBreakdown?.find((item) => item.subgroupId === salesGroup.id)
+        ?.closing,
+    ).toBe(income.closing);
+
+    ok(await action({ action: 'archive', id: source.id, version: source.version }));
+    expect((await trial()).accountGroupBreakdown).toEqual(groupedTrial.accountGroupBreakdown);
+    expectCode(await assign(bank, source.id), 422, 'ACCOUNT_GROUP_NOT_ASSIGNABLE');
+    ok(await action({ action: 'restore', id: source.id, version: source.version + 1 }));
+    ok(
+      await action({
+        action: 'move',
+        id: source.id,
+        version: source.version + 2,
+        targetId: destination.id,
+      }),
+    );
+    expect((await accountsMatching('subgroupId=' + source.id)).pagination.total).toBe(0);
+    expect(
+      (await accountsMatching('subgroupId=' + destination.id)).items.map((account) => account.id),
+    ).toEqual([cash]);
+    expect(
+      (await trial()).accountGroupBreakdown?.find((item) => item.subgroupId === destination.id)
+        ?.debit,
+    ).toBe(cashBalance.debit);
+    expect((await trial()).totals).toEqual(originalTrial.totals);
+    ok(await action({ action: 'delete', id: source.id, version: source.version + 3 }));
+    expect((await listGroups()).some((item) => item.id === source.id)).toBe(false);
+    expect(accountingCounts()).toEqual(originalCounts);
   });
 
   it('returns unavailable readiness during a disposable database outage and recovers scoped reads', async () => {

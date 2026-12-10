@@ -100,6 +100,7 @@ model Company {
   financialDimensions  FinancialDimension[]
   financialYears       FinancialYear[]
   accounts             Account[]
+  accountGroups        AccountGroup[]
   templateApplications AccountTemplateApplication[]
   controlMappings      ControlAccountMapping[]
   postingMappings      PostingAccountMapping[]

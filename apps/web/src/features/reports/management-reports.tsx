@@ -15,6 +15,7 @@ import { useCompany } from '@/entities/company-session';
 import { ledgerPath } from '@/entities/workspace';
 import { accountingDay, exact, localDay } from '@/shared/format';
 import { Grid } from '@/shared/table';
+import { AccountGroupReport } from './account-group-report';
 import { PageHeading, Panel } from '@/shared/ui';
 import {
   DateFields,
@@ -129,6 +130,7 @@ export function ManagementReports({ base, view }: { base: string; view: LedgerMa
               includeProfit={includeProfit}
             />
           )}
+          <AccountGroupReport rows={data.accountGroupBreakdown} />
           <ReportPagination
             index={report.index}
             hasNext={Boolean(report.query.data?.nextCursor)}
@@ -229,7 +231,11 @@ function FinancialRows({
                 </WorkspaceLink>
               ),
             },
-            { key: 'category', label: 'Subgroup', render: (row) => label(row.category) },
+            {
+              key: 'category',
+              label: 'Financial Statement Category',
+              render: (row) => label(row.category),
+            },
             ...(sheet
               ? [
                   {

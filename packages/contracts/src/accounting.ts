@@ -580,6 +580,7 @@ export const CreateAccountRequestSchema = z
     reportingSubcategory: AccountReportingSubcategorySchema,
     accountSubtype: z.string().trim().min(2).max(64).nullable().optional(),
     parentAccountId: z.uuid().nullable().optional(),
+    accountGroupId: z.uuid().nullable().optional(),
     normalBalance: NormalBalanceDirectionSchema,
     isContra: z.boolean().default(false),
     isPostingAccount: z.boolean().default(true),
@@ -613,6 +614,7 @@ export const UpdateAccountRequestSchema = z
     reportingSubcategory: AccountReportingSubcategorySchema.optional(),
     accountSubtype: z.string().trim().min(2).max(64).nullable().optional(),
     parentAccountId: z.uuid().nullable().optional(),
+    accountGroupId: z.uuid().nullable().optional(),
     normalBalance: NormalBalanceDirectionSchema.optional(),
     isContra: z.boolean().optional(),
     isPostingAccount: z.boolean().optional(),
@@ -640,6 +642,7 @@ export type DeactivateAccountRequest = z.infer<typeof DeactivateAccountRequestSc
 
 export const AccountListQuerySchema = OffsetPaginationQuerySchema.extend({
   classification: AccountClassificationSchema.optional(),
+  subgroupId: z.uuid().optional(),
   reportingSubcategory: AccountReportingSubcategorySchema.optional(),
   status: AccountStatusSchema.optional(),
   isPostingAccount: z
@@ -665,6 +668,7 @@ export interface AccountDto {
   readonly reportingSubcategory: AccountReportingSubcategory;
   readonly accountSubtype: string | null;
   readonly parentAccountId: string | null;
+  readonly accountGroupId?: string | null;
   readonly hierarchyDepth: number;
   readonly normalBalance: NormalBalanceDirection;
   readonly isContra: boolean;
@@ -680,6 +684,38 @@ export interface AccountDto {
   readonly version: number;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+const accountGroupName = z.string().trim().min(1).max(120);
+const accountGroupRevision = { id: z.uuid(), version: z.number().int().positive() };
+export const AccountGroupCommandSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('create'),
+    classification: AccountClassificationSchema,
+    name: accountGroupName,
+  }),
+  z.strictObject({ action: z.literal('rename'), ...accountGroupRevision, name: accountGroupName }),
+  z.strictObject({ action: z.enum(['archive', 'restore', 'delete']), ...accountGroupRevision }),
+  z.strictObject({ action: z.literal('move'), ...accountGroupRevision, targetId: z.uuid() }),
+]);
+export type AccountGroupCommand = z.infer<typeof AccountGroupCommandSchema>;
+
+export interface AccountGroupDto {
+  readonly id: string;
+  readonly classification: AccountClassification;
+  readonly name: string;
+  readonly status: 'active' | 'archived';
+  readonly version: number;
+  readonly accountCount: number;
+}
+
+export interface AccountGroupBalance {
+  readonly subgroupId: string;
+  readonly subgroup: string;
+  readonly classification: AccountClassification;
+  readonly debit: string;
+  readonly credit: string;
+  readonly closing: string;
 }
 
 export interface AccountTreeNodeDto extends AccountDto {

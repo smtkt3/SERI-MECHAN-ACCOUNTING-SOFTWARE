@@ -91,6 +91,47 @@ export function mappedAccountEligibilityConflict(): DomainRuleViolationError {
   });
 }
 
+const accountGroupProblems = [
+  {
+    code: 'ACCOUNT_GROUP_IN_USE',
+    status: 409,
+    field: null,
+    message: 'Move the assigned accounts before deleting this reporting category.',
+  },
+  {
+    code: 'ACCOUNT_GROUP_NOT_ASSIGNABLE',
+    status: 422,
+    field: 'accountGroupId',
+    message: 'Choose an active reporting category of the same group type.',
+  },
+  {
+    code: 'ACCOUNT_GROUP_DUPLICATE',
+    status: 409,
+    field: 'name',
+    message: 'A reporting category with this name already exists under this group type.',
+  },
+  {
+    code: 'INVALID_ACCOUNT_GROUP_TARGET',
+    status: 422,
+    field: 'targetId',
+    message: 'Choose a different active reporting category of the same group type.',
+  },
+] as const;
+
+export function accountGroupError(code: (typeof accountGroupProblems)[number]['code']) {
+  const problem = accountGroupProblems.find((item) => item.code === code);
+  if (!problem) throw new Error('Unknown account group problem code.');
+  return new DomainRuleViolationError({
+    code,
+    slug: code.toLowerCase().replaceAll('_', '-'),
+    statusCode: problem.status,
+    message: problem.message,
+    ...(problem.field && {
+      fieldErrors: [{ field: problem.field, code, message: problem.message }],
+    }),
+  });
+}
+
 /**
  * Translates PostgreSQL constraint and trigger errors into RFC 9457 domain errors.
  */
@@ -101,6 +142,9 @@ export function rethrowAccountingDbError(error: unknown, fallbackMessage: string
 
   const rawMsg = error instanceof Error ? error.message : String(error);
   const pgCode = extractPgErrorCode(error);
+
+  const groupProblem = accountGroupProblems.find(({ code }) => rawMsg.includes(code));
+  if (groupProblem) throw accountGroupError(groupProblem.code);
 
   if (
     /MAPPED_ACCOUNT_ELIGIBILITY_CONFLICT|Cannot deactivate account referenced by an active/i.test(

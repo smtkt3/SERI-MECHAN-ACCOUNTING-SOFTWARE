@@ -24,6 +24,7 @@ import { ApiError } from '@/shared/api';
 import { accountingDay, exact, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { Grid, type GridColumn } from '@/shared/table';
+import { AccountGroupReport } from './account-group-report';
 import { DateFields, ReportActions, ReportPagination, useReportPages } from './report-controls';
 
 type Kind = 'journals' | 'account' | 'trial-balance';
@@ -204,15 +205,15 @@ export function Report({
           {kind === 'trial-balance' && (
             <>
               <label>
-                Subgroup
+                Financial Statement Category
                 <select
-                  aria-label="Subgroup"
+                  aria-label="Financial Statement Category"
                   value={filters.subgroup}
                   onChange={(event) => {
                     setFilters({ ...filters, subgroup: event.target.value });
                   }}
                 >
-                  <option value="">All subgroups</option>
+                  <option value="">All financial statement categories</option>
                   {AccountReportingSubcategorySchema.options.map((group) => (
                     <option key={group} value={group}>
                       {group.replaceAll('_', ' ')}
@@ -228,7 +229,7 @@ export function Report({
                     setFilters({ ...filters, grouped: event.target.checked });
                   }}
                 />{' '}
-                Group by subgroup
+                Group by financial statement category
               </label>
             </>
           )}
@@ -314,11 +315,14 @@ export function Report({
           {kind === 'journals' && <JournalRows data={data as JournalRegister} base={base} />}
           {'account' in data && <AccountRows data={data as AccountLedgerReport} base={base} />}
           {kind === 'trial-balance' && 'totals' in data && !('account' in data) && (
-            <TrialRows
-              data={data as TrialBalanceReport}
-              grouped={applied.grouped}
-              scoped={Boolean(applied.subgroup)}
-            />
+            <>
+              <TrialRows
+                data={data as TrialBalanceReport}
+                grouped={applied.grouped}
+                scoped={Boolean(applied.subgroup)}
+              />
+              <AccountGroupReport rows={(data as TrialBalanceReport).accountGroupBreakdown} />
+            </>
           )}
           {!data.items.length && (
             <div className="panel-body muted">
@@ -477,7 +481,7 @@ function TrialRows({
   const cells: GridColumn<TrialBalanceRow>[] = [
     {
       key: 'code',
-      label: grouped ? 'Subgroup' : 'Account',
+      label: grouped ? 'Financial Statement Category' : 'Account',
       render: (item) =>
         grouped ? (
           item.name.replaceAll('_', ' ')
@@ -499,7 +503,7 @@ function TrialRows({
     <>
       <dl
         className="summary-grid report-summary"
-        aria-label={scoped ? 'Filtered subgroup totals' : 'Company totals'}
+        aria-label={scoped ? 'Filtered financial statement category totals' : 'Company totals'}
       >
         {columns.map(([key, label]) => (
           <div className="summary-cell" key={key}>

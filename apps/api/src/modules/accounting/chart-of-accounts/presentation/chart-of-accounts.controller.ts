@@ -11,12 +11,14 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  AccountGroupCommandSchema,
   AccountListQuerySchema,
   CreateAccountRequestSchema,
   DeactivateAccountRequestSchema,
   UpdateAccountRequestSchema,
   UuidParamSchema,
   type AccountDto,
+  type AccountGroupCommand,
   type AccountListQuery,
   type AccountTreeNodeDto,
   type CreateAccountRequest,
@@ -53,6 +55,26 @@ export class ChartOfAccountsController {
     @Query(new ZodValidationPipe(AccountListQuerySchema)) query: AccountListQuery,
   ): Promise<OffsetPaginatedResult<AccountDto>> {
     return this.service.list(ctx, query);
+  }
+
+  @Get('groups')
+  @RequirePermission('accounting.account.read')
+  @ApiOperation({ summary: 'List company reporting categories and usage' })
+  async listGroups(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.listGroups(ctx);
+  }
+
+  @Post('groups')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('accounting.account.update')
+  @RequireMinScope('company')
+  @CheckMfaInUseCase()
+  @ApiOperation({ summary: 'Maintain reporting categories and move account assignments' })
+  async changeGroup(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(AccountGroupCommandSchema)) input: AccountGroupCommand,
+  ) {
+    return this.service.changeGroup(ctx, input);
   }
 
   @Get('tree')

@@ -1,5 +1,7 @@
 import type {
   AccountDto,
+  AccountGroupCommand,
+  AccountGroupDto,
   AccountListQuery,
   AccountTreeNodeDto,
   CreateAccountRequest,
@@ -16,6 +18,8 @@ export interface ChartOfAccountsRepositoryPort {
     ctx: ResolvedCompanyAccountingContext,
     query: AccountListQuery,
   ): Promise<OffsetPaginatedResult<AccountDto>>;
+  listGroups(ctx: ResolvedCompanyAccountingContext): Promise<readonly AccountGroupDto[]>;
+  changeGroup(ctx: ResolvedCompanyAccountingContext, input: AccountGroupCommand): Promise<void>;
   getAccountTree(ctx: ResolvedCompanyAccountingContext): Promise<readonly AccountTreeNodeDto[]>;
   createAccount(
     ctx: ResolvedCompanyAccountingContext,
