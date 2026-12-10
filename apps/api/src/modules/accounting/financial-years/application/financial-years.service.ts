@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type {
   CreateFinancialYearRequest,
+  UpdateFinancialYearRequest,
   FinancialYearDto,
   TransitionFinancialYearStatusRequest,
 } from '@erp/contracts';
@@ -36,6 +37,18 @@ export class FinancialYearsService {
       requireMfa: ctx.mfaLevel === 'unknown',
     });
     return this.repo.createFinancialYear(scope, input);
+  }
+
+  async update(
+    ctx: AuthenticatedRequestContext,
+    financialYearId: string,
+    input: UpdateFinancialYearRequest,
+  ): Promise<FinancialYearDto> {
+    const scope = assertCompanyAccountingAccess(ctx, {
+      requiredPermission: 'accounting.financial_year.manage',
+      requireMfa: ctx.mfaLevel === 'unknown',
+    });
+    return this.repo.updateFinancialYear(scope, financialYearId, input);
   }
 
   async transitionStatus(

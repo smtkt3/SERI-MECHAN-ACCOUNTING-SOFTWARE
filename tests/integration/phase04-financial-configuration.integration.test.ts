@@ -516,6 +516,109 @@ describe(
       expect(actions).toContain('financial_configuration.approved');
     });
 
+    it('edits fiscal-year details and protects a calendar with generated periods', async () => {
+      const api = getApp();
+      const passwordToken = await signToken(PHASE04_USERS.A1_CONTROLLER.subject, 'aal1');
+      const verifiedToken = await signToken(PHASE04_USERS.A1_CONTROLLER.subject, 'aal2');
+      const companyHeaders = authHeaders(passwordToken, TENANT_A, COMPANY_A1);
+      const yearsUrl = '/api/v1/accounting/financial-years';
+      const fiscalCalendar = {
+        code: 'FY2039-EDIT',
+        startDate: '2039-01-01',
+        endDate: '2039-12-31',
+        isInitialTransitionYear: false,
+      };
+      const created = await api.inject({
+        method: 'POST',
+        url: yearsUrl,
+        headers: companyHeaders,
+        payload: { ...fiscalCalendar, name: 'Synthetic fiscal year' },
+      });
+      expect(created.statusCode).toBe(201);
+      const year = created.json<FinancialYearDto>();
+      expect(year.calendarEditable).toBe(true);
+      const url = yearsUrl + '/' + year.id;
+      const update = {
+        name: 'Updated fiscal year',
+        notes: 'Draft calendar correction',
+        version: year.version,
+        calendar: { ...fiscalCalendar, startDate: '2039-02-01' },
+      };
+      const patched = await api.inject({
+        method: 'PATCH',
+        url,
+        headers: companyHeaders,
+        payload: update,
+      });
+      expect(patched.statusCode, patched.body).toBe(200);
+      const saved = patched.json<FinancialYearDto>();
+      expect(saved).toMatchObject({
+        name: update.name,
+        notes: update.notes,
+        startDate: '2039-02-01',
+        status: 'draft',
+        version: year.version + 1,
+      });
+
+      const stale = await api.inject({
+        method: 'PATCH',
+        url,
+        headers: companyHeaders,
+        payload: update,
+      });
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json<{ code: string }>().code).toBe('OPTIMISTIC_LOCK_CONFLICT');
+      const foreign = await signToken(PHASE04_USERS.A2_CONTROLLER.subject, 'aal1');
+      const crossCompany = await api.inject({
+        method: 'PATCH',
+        url,
+        headers: authHeaders(foreign, TENANT_A, COMPANY_A2),
+        payload: { name: 'Other company', version: saved.version },
+      });
+      expect(crossCompany.statusCode).toBe(404);
+
+      const generated = await api.inject({
+        method: 'POST',
+        url: url + '/generate-periods',
+        headers: authHeaders(verifiedToken, TENANT_A, COMPANY_A1),
+        payload: { initialStatus: 'draft' },
+      });
+      expect(generated.statusCode).toBe(201);
+      const forbidden = await api.inject({
+        method: 'PATCH',
+        url,
+        headers: companyHeaders,
+        payload: { ...update, version: saved.version, calendar: fiscalCalendar },
+      });
+      expect(forbidden.statusCode).toBe(409);
+      expect(forbidden.json<{ code: string }>().code).toBe('FINANCIAL_YEAR_CALENDAR_LOCKED');
+
+      const details = await api.inject({
+        method: 'PATCH',
+        url,
+        headers: companyHeaders,
+        payload: { name: 'Renamed after generating periods', notes: '', version: saved.version },
+      });
+      expect(details.statusCode).toBe(200);
+      expect(details.json<FinancialYearDto>()).toMatchObject({
+        name: 'Renamed after generating periods',
+        notes: null,
+        startDate: saved.startDate,
+        endDate: saved.endDate,
+        calendarEditable: false,
+        status: 'draft',
+      });
+      const periods = await api.inject({
+        method: 'GET',
+        url: url + '/periods',
+        headers: companyHeaders,
+      });
+      expect(periods.statusCode).toBe(200);
+      expect(periods.json<{ items: AccountingPeriodDto[] }>().items).toEqual(
+        generated.json<{ items: AccountingPeriodDto[] }>().items,
+      );
+    });
+
     it('2. Financial Years & Accounting Periods: leap years, non-calendar FYs, concurrent overlap serialization, idempotent generation, DB date invariants & SoD period reopen', async () => {
       const api = getApp();
       const ctrlA1 = await signToken(PHASE04_USERS.A1_CONTROLLER.subject, 'aal2');

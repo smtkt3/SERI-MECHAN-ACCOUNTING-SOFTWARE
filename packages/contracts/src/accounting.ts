@@ -383,19 +383,34 @@ export interface FinancialConfigurationReadinessDto {
 
 // --- 2. Financial Years & Accounting Periods ---
 
+const financialYearCalendar = {
+  code: FinancialCodeSchema.max(32),
+  startDate: IsoDateStringSchema,
+  endDate: IsoDateStringSchema,
+  isInitialTransitionYear: z.boolean().default(false),
+};
+const financialYearDetails = {
+  name: z.string().trim().min(2).max(120),
+  notes: z.string().trim().max(500).optional(),
+};
+const datesInOrder = (year: { startDate: string; endDate: string }) =>
+  year.startDate <= year.endDate;
+const yearDateIssue = {
+  error: 'Financial year startDate cannot be after endDate.',
+  path: ['endDate'],
+};
+
 export const CreateFinancialYearRequestSchema = z
-  .object({
-    code: FinancialCodeSchema,
-    name: z.string().trim().min(2).max(120),
-    startDate: IsoDateStringSchema,
-    endDate: IsoDateStringSchema,
-    isInitialTransitionYear: z.boolean().default(false),
-    notes: z.string().trim().max(500).optional(),
-  })
-  .refine((v) => v.startDate <= v.endDate, {
-    error: 'Financial year startDate cannot be after endDate.',
-  });
+  .object({ ...financialYearDetails, ...financialYearCalendar })
+  .refine(datesInOrder, yearDateIssue);
 export type CreateFinancialYearRequest = z.infer<typeof CreateFinancialYearRequestSchema>;
+
+export const UpdateFinancialYearRequestSchema = z.strictObject({
+  ...financialYearDetails,
+  version: z.number().int().positive(),
+  calendar: z.strictObject(financialYearCalendar).refine(datesInOrder, yearDateIssue).optional(),
+});
+export type UpdateFinancialYearRequest = z.infer<typeof UpdateFinancialYearRequestSchema>;
 
 export const TransitionFinancialYearStatusRequestSchema = z.object({
   status: FinancialYearStatusSchema,
@@ -416,6 +431,7 @@ export interface FinancialYearDto {
   readonly endDate: string;
   readonly status: FinancialYearStatus;
   readonly isInitialTransitionYear: boolean;
+  readonly calendarEditable?: boolean;
   readonly notes: string | null;
   readonly version: number;
   readonly createdAt: string;

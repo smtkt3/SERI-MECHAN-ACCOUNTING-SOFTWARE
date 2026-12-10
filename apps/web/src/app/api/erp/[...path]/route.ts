@@ -185,6 +185,7 @@ const canPatch = (path: string) =>
   path === 'accounting/control-accounts' ||
   path === 'accounting/posting-configuration' ||
   matches(accounts).test(path) ||
+  matches(years).test(path) ||
   matches(workspaceEvents).test(path) ||
   matches(operationsExceptions).test(path) ||
   path === operationsExceptions + '/policy' ||

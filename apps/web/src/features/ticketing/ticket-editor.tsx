@@ -686,6 +686,24 @@ export function TicketEditor({
       </Button>
     </>
   );
+  const walkInControl = draft.kind === 'sale' && (
+    <label>
+      <input
+        type="checkbox"
+        checked={walkIn}
+        disabled={Boolean(iurFileId && initial?.customerId)}
+        onChange={(e) => {
+          const selected = e.target.checked;
+          setWalkIn(selected);
+          setSearch('');
+          if (customer && (customer.kind === 'direct') !== selected) {
+            set({ ...draft, customerId: '', customerPhone: undefined });
+          }
+        }}
+      />
+      Walk-in customer
+    </label>
+  );
   const content = !allowed ? (
     <Notice title="Access restricted" tone="error">
       This company role cannot prepare the document.
@@ -870,43 +888,31 @@ export function TicketEditor({
                             value={documentNumber ?? (recordingReceipt ? 'On submission' : 'On posting')}
                           />
                         </label>
-                        {captureCustomerPhone && (
-                          <label>
-                            Customer phone
-                            <input
-                              type="tel"
-                              autoComplete="off"
-                              maxLength={35}
-                              placeholder="+60 12-345 6789"
-                              value={
-                                draft.customerPhone === undefined
-                                  ? customerRecordPhone ?? ''
-                                  : draft.customerPhone ?? ''
-                              }
-                              onChange={(event) => {
-                                set({ ...draft, customerPhone: event.target.value.trim() ? event.target.value : null });
-                              }}
-                            />
-                          </label>
-                        )}
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={walkIn}
-                            disabled={Boolean(iurFileId && initial?.customerId)}
-                            onChange={(e) => {
-                              const selected = e.target.checked;
-                              setWalkIn(selected);
-                              setSearch('');
-                              if (customer && (customer.kind === 'direct') !== selected) {
-                                set({ ...draft, customerId: '', customerPhone: undefined });
-                              }
-                            }}
-                          />
-                          Walk-in customer
-                        </label>
+                        {!captureCustomerPhone && walkInControl}
                       </div>
                     </section>
+                    {captureCustomerPhone && (
+                      <div className="receipt-group-fields receipt-contact-fields">
+                        <label>
+                          Customer phone
+                          <input
+                            type="tel"
+                            autoComplete="off"
+                            maxLength={35}
+                            placeholder="+60 12-345 6789"
+                            value={
+                              draft.customerPhone === undefined
+                                ? customerRecordPhone ?? ''
+                                : draft.customerPhone ?? ''
+                            }
+                            onChange={(event) => {
+                              set({ ...draft, customerPhone: event.target.value.trim() ? event.target.value : null });
+                            }}
+                          />
+                        </label>
+                        {walkInControl}
+                      </div>
+                    )}
                     <section className="receipt-group">
                       <h3><CalendarDays size={15} aria-hidden /> Dates</h3>
                       <div className="receipt-group-fields receipt-date-fields">

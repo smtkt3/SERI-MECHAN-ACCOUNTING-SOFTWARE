@@ -2,11 +2,13 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post } from 
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   CreateFinancialYearRequestSchema,
+  UpdateFinancialYearRequestSchema,
   GenerateAccountingPeriodsRequestSchema,
   TransitionFinancialYearStatusRequestSchema,
   UuidParamSchema,
   type AccountingPeriodDto,
   type CreateFinancialYearRequest,
+  type UpdateFinancialYearRequest,
   type FinancialYearDto,
   type GenerateAccountingPeriodsRequest,
   type TransitionFinancialYearStatusRequest,
@@ -57,6 +59,19 @@ export class FinancialYearsController {
     body: CreateFinancialYearRequest,
   ): Promise<FinancialYearDto> {
     return this.yearsService.create(ctx, body);
+  }
+
+  @Patch(':id')
+  @RequirePermission('accounting.financial_year.manage')
+  @RequireMinScope('company')
+  @CheckMfaInUseCase()
+  @ApiOperation({ summary: 'Update fiscal-year details and the calendar of an unused draft' })
+  async update(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param('id', new ZodValidationPipe(UuidParamSchema)) id: string,
+    @Body(new ZodValidationPipe(UpdateFinancialYearRequestSchema)) body: UpdateFinancialYearRequest,
+  ): Promise<FinancialYearDto> {
+    return this.yearsService.update(ctx, id, body);
   }
 
   @Patch(':id/status')

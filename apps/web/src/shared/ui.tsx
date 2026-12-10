@@ -74,6 +74,7 @@ const errorText: Record<string, string> = {
   ACCOUNT_GROUP_NOT_ASSIGNABLE: 'Choose an active reporting category of the same group type.',
   INVALID_ACCOUNT_GROUP_TARGET:
     'Choose a different active reporting category of the same group type.',
+  FINANCIAL_YEAR_CALENDAR_LOCKED: 'The calendar is locked. You can still edit the name and notes.',
   MFA_ASSURANCE_REQUIRED: 'Verify your authenticator to continue.',
   AUTHENTICATOR_ACTION_FAILED:
     'The verification could not be completed. Check the code and try again.',

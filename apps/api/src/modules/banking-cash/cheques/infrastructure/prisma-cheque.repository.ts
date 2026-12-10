@@ -26,6 +26,16 @@ const failures = {
   ],
 } as const;
 
+function chequeProblem(code: keyof typeof failures) {
+  const [statusCode, message] = failures[code];
+  return new DomainRuleViolationError({
+    statusCode,
+    message,
+    code,
+    slug: code.toLowerCase().replaceAll('_', '-'),
+  });
+}
+
 @Injectable()
 export class PrismaChequeRepository implements ChequeRepository {
   constructor(private readonly db: DatabaseLifecycleService) {}
@@ -39,33 +49,31 @@ export class PrismaChequeRepository implements ChequeRepository {
   }
 
   private async execute(scope: ChequeScope, mode: 'search' | 'record', payload: object) {
-    const [row] = await this.db.runInTenantTransaction(
-      {
-        scopeLevel: 'company',
-        tenantId: scope.tenantId,
-        companyId: scope.companyId,
-        actorId: scope.actorId,
-      },
-      (tx) =>
-        tx.$queryRaw<{ data: unknown }[]>(Prisma.sql`
+    const [row] = await this.db
+      .runInTenantTransaction(
+        {
+          scopeLevel: 'company',
+          tenantId: scope.tenantId,
+          companyId: scope.companyId,
+          actorId: scope.actorId,
+        },
+        (tx) =>
+          tx.$queryRaw<{ data: unknown }[]>(Prisma.sql`
           SELECT finance.cheque_register(${scope.subject}, ${scope.correlationId},
             ${mode}, ${JSON.stringify(payload)}::jsonb) AS data
         `),
-      { isolationLevel: 'ReadCommitted' },
-    );
+        { isolationLevel: 'ReadCommitted' },
+      )
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.message.includes('CHEQUE_FISCAL_YEAR')) {
+          throw chequeProblem('CHEQUE_FISCAL_YEAR');
+        }
+        throw error;
+      });
     const error = z
       .object({ error: z.enum(Object.keys(failures) as (keyof typeof failures)[]) })
       .safeParse(row?.data);
-    if (error.success) {
-      const code = error.data.error;
-      const [statusCode, message] = failures[code];
-      throw new DomainRuleViolationError({
-        statusCode,
-        message,
-        code,
-        slug: code.toLowerCase().replaceAll('_', '-'),
-      });
-    }
+    if (error.success) throw chequeProblem(error.data.error);
     return row?.data;
   }
 }

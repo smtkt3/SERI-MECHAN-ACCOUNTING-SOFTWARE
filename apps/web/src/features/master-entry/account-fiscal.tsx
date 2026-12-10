@@ -10,6 +10,7 @@ import {
   AccountReportingSubcategorySchema,
   CreateAccountRequestSchema,
   CreateFinancialYearRequestSchema,
+  UpdateFinancialYearRequestSchema,
   MasterAssetAccountTypeSchema,
   UpdateAccountRequestSchema,
   type TicketLookups,
@@ -673,6 +674,7 @@ function monthEnd(month: string) {
 export function MasterFiscalYear() {
   const { caps, company } = useCompany();
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<FinancialYearDto>();
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const [search, setSearch] = useState('');
@@ -683,28 +685,61 @@ export function MasterFiscalYear() {
   const periods = useCompanyQuery<{ items: AccountingPeriodDto[] }>(periodsPath, {}, Boolean(year));
   const mutation = useMasterSave();
   const canView = caps.permissions.includes('accounting.period.read');
-  const canCreate = caps.permissions.includes('accounting.financial_year.manage');
+  const canManage = caps.permissions.includes('accounting.financial_year.manage');
+  const calendarEditable = !editing || editing.calendarEditable === true;
   const canGenerate = caps.permissions.includes('accounting.period.manage');
 
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = new FormData(event.currentTarget);
-    const parsed = CreateFinancialYearRequestSchema.safeParse({
+    const calendar = {
       code: input.get('code'),
-      name: input.get('name'),
-      startDate: start + '-01',
-      endDate: monthEnd(end),
-      isInitialTransitionYear: input.get('transition') === 'on',
-      notes: input.get('notes'),
-    });
+      startDate: start === editing?.startDate.slice(0, 7) ? editing.startDate : start + '-01',
+      endDate: end === editing?.endDate.slice(0, 7) ? editing.endDate : monthEnd(end),
+      isInitialTransitionYear: calendarEditable
+        ? input.get('transition') === 'on'
+        : editing.isInitialTransitionYear,
+    };
+    const details = { name: input.get('name'), notes: input.get('notes') };
+    const calendarChanged =
+      editing &&
+      calendarEditable &&
+      (calendar.code !== editing.code ||
+        calendar.startDate !== editing.startDate ||
+        calendar.endDate !== editing.endDate ||
+        calendar.isInitialTransitionYear !== editing.isInitialTransitionYear);
+    const parsed = editing
+      ? UpdateFinancialYearRequestSchema.safeParse({
+          ...details,
+          version: editing.version,
+          ...(calendarChanged && { calendar }),
+        })
+      : CreateFinancialYearRequestSchema.safeParse({ ...details, ...calendar });
     setIssue(
-      parsed.success ? '' : (parsed.error.issues[0]?.message ?? 'Check the fiscal year dates.'),
+      parsed.success ? '' : (parsed.error.issues[0]?.message ?? 'Check the fiscal year details.'),
     );
-    if (parsed.success && (await mutation.save(years, parsed.data))) {
+    if (
+      parsed.success &&
+      (await mutation.save<FinancialYearDto>(
+        editing ? years + '/' + editing.id : years,
+        parsed.data,
+        editing ? 'PATCH' : 'POST',
+        (saved) => {
+          if (saved.id === year?.id) setYear(saved);
+        },
+      ))
+    ) {
       setOpen(false);
-      setStart('');
-      setEnd('');
+      setEditing(undefined);
     }
+  }
+
+  function openEditor(item?: FinancialYearDto) {
+    setIssue('');
+    setEditing(item);
+    setStart(item?.startDate.slice(0, 7) ?? '');
+    setEnd(item?.endDate.slice(0, 7) ?? '');
+    setOpen(true);
   }
 
   return (
@@ -713,11 +748,10 @@ export function MasterFiscalYear() {
         title="Fiscal Year"
         subtitle={company.legalName}
         actions={
-          canCreate && (
+          canManage && (
             <Button
               onClick={() => {
-                setIssue('');
-                setOpen(true);
+                openEditor();
               }}
             >
               New fiscal year
@@ -733,16 +767,34 @@ export function MasterFiscalYear() {
       )}
       {open && (
         <div className="master-entry-controls">
-          <Panel title="New fiscal year">
-            <form onSubmit={(event) => void save(event)}>
+          <Panel title={editing ? 'Edit fiscal year' : 'New fiscal year'}>
+            <form key={editing?.id ?? 'new'} onSubmit={(event) => void save(event)}>
+              {!calendarEditable && (
+                <p className="ticket-inset muted">
+                  You can edit the name and notes. The code and dates are editable on drafts with no
+                  periods or linked cheques.
+                </p>
+              )}
               <div className="ticket-fields">
                 <label>
                   Fiscal year code
-                  <input name="code" required maxLength={40} />
+                  <input
+                    name="code"
+                    required
+                    maxLength={32}
+                    defaultValue={editing?.code}
+                    readOnly={!calendarEditable}
+                  />
                 </label>
                 <label>
                   Fiscal year name
-                  <input name="name" required maxLength={120} />
+                  <input
+                    name="name"
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    defaultValue={editing?.name}
+                  />
                 </label>
                 <label>
                   From month
@@ -750,6 +802,7 @@ export function MasterFiscalYear() {
                     type="month"
                     required
                     value={start}
+                    readOnly={!calendarEditable}
                     onChange={(event) => {
                       setStart(event.target.value);
                     }}
@@ -762,6 +815,7 @@ export function MasterFiscalYear() {
                     required
                     min={start || undefined}
                     value={end}
+                    readOnly={!calendarEditable}
                     onChange={(event) => {
                       setEnd(event.target.value);
                     }}
@@ -769,10 +823,16 @@ export function MasterFiscalYear() {
                 </label>
                 <label>
                   Notes
-                  <textarea name="notes" maxLength={500} />
+                  <textarea name="notes" maxLength={500} defaultValue={editing?.notes ?? ''} />
                 </label>
                 <label className="master-check">
-                  <input type="checkbox" name="transition" /> Initial transition year
+                  <input
+                    type="checkbox"
+                    name="transition"
+                    defaultChecked={editing?.isInitialTransitionYear}
+                    disabled={!calendarEditable}
+                  />{' '}
+                  Initial transition year
                 </label>
               </div>
               <div className="ticket-action-row">
@@ -826,6 +886,17 @@ export function MasterFiscalYear() {
                   <td>{item.endDate ? accountingDay(item.endDate) : 'Unavailable'}</td>
                   <td>{item.status}</td>
                   <td>
+                    {canManage && (
+                      <Button
+                        variant="ghost"
+                        aria-label={'Edit fiscal year ' + item.code}
+                        onClick={() => {
+                          openEditor(item);
+                        }}
+                      >
+                        Edit
+                      </Button>
+                    )}
                     {canView && (
                       <Button
                         variant="ghost"

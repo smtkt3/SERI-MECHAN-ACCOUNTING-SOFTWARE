@@ -180,6 +180,24 @@
   align-items: start;
   gap: 8px 9px;
 }
+.receipt-section-entry:has(.receipt-contact-fields) {
+  grid-template-areas: 'branch number dates' 'branch contact contact';
+  row-gap: 8px;
+}
+.receipt-section-entry:has(.receipt-contact-fields) > :first-child {
+  grid-area: branch;
+}
+.receipt-section-entry:has(.receipt-contact-fields) > :nth-child(2) {
+  grid-area: number;
+}
+.receipt-section-entry:has(.receipt-contact-fields) > :last-child {
+  grid-area: dates;
+}
+.receipt-contact-fields {
+  grid-area: contact;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: subgrid;
+}
 .receipt-date-fields {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -217,7 +235,7 @@
   line-height: 1.28;
   gap: 4px;
 }
-.ticket-sale-editor .receipt-number-fields label:has(input[type='checkbox']) {
+.ticket-sale-editor :is(.receipt-number-fields, .receipt-contact-fields) label:has(input[type='checkbox']) {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -225,7 +243,12 @@
   margin-top: 1px;
   font-weight: 500;
 }
-.ticket-sale-editor .receipt-number-fields input[type='checkbox'] {
+.ticket-sale-editor .receipt-contact-fields label:has(input[type='checkbox']) {
+  min-height: var(--receipt-control-height);
+  margin-top: calc(1.28em + 4px);
+}
+.ticket-sale-editor :is(.receipt-number-fields, .receipt-contact-fields) input[type='checkbox'] {
+  flex: none;
   width: 15px;
   height: 15px;
   margin: 0;
@@ -588,6 +611,9 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 12px;
   }
+  .receipt-section-entry:has(.receipt-contact-fields) {
+    grid-template-areas: 'branch number' 'contact contact' 'dates dates';
+  }
   .receipt-section-entry > :last-child {
     grid-column: 1 / -1;
   }
@@ -636,6 +662,15 @@
   }
   .ticket-sale-editor .ticket-sale-action .button {
     min-width: 0;
+  }
+}
+@container ticket-receipt (max-width: 460px) {
+  .receipt-section-entry:has(.receipt-contact-fields) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'branch' 'number' 'contact' 'dates';
+  }
+  .receipt-contact-fields {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 }
 .sale-register .sale-register-fields :is(input:not([type='checkbox']), select),

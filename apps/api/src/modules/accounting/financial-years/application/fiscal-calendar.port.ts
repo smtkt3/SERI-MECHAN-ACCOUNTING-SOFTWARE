@@ -1,6 +1,7 @@
 import type {
   AccountingPeriodDto,
   CreateFinancialYearRequest,
+  UpdateFinancialYearRequest,
   FinancialYearDto,
   GenerateAccountingPeriodsRequest,
   TransitionAccountingPeriodStatusRequest,
@@ -15,6 +16,11 @@ export interface FiscalCalendarRepositoryPort {
   createFinancialYear(
     ctx: ResolvedCompanyAccountingContext,
     input: CreateFinancialYearRequest,
+  ): Promise<FinancialYearDto>;
+  updateFinancialYear(
+    ctx: ResolvedCompanyAccountingContext,
+    financialYearId: string,
+    input: UpdateFinancialYearRequest,
   ): Promise<FinancialYearDto>;
   transitionFinancialYearStatus(
     ctx: ResolvedCompanyAccountingContext,

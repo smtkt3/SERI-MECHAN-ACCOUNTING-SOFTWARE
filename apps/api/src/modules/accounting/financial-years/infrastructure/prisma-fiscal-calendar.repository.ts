@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type {
   AccountingPeriodDto,
   CreateFinancialYearRequest,
+  UpdateFinancialYearRequest,
   FinancialYearDto,
   GenerateAccountingPeriodsRequest,
   TransitionAccountingPeriodStatusRequest,
@@ -24,6 +25,12 @@ import {
   rethrowAccountingDbError,
 } from '../../shared/infrastructure/financial-config-audit.writer';
 import type { FiscalCalendarRepositoryPort } from '../application/fiscal-calendar.port';
+
+const calendarLinks = { _count: { select: { periods: true } } } as const;
+
+function calendarEditable(year: { status: string; _count: { periods: number } }) {
+  return year.status === 'draft' && year._count.periods === 0;
+}
 
 @Injectable()
 export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryPort {
@@ -111,6 +118,13 @@ export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryP
     };
   }
 
+  private async chequeLinkedYears(tx: Prisma.TransactionClient) {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT financial_year_id AS id FROM accounting.financial_years_with_cheques()
+    `;
+    return new Set(rows.map((row) => row.id));
+  }
+
   async listFinancialYears(
     ctx: ResolvedCompanyAccountingContext,
   ): Promise<readonly FinancialYearDto[]> {
@@ -118,8 +132,13 @@ export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryP
       const rows = await tx.financialYear.findMany({
         where: { tenantId: ctx.tenantId, companyId: ctx.companyId },
         orderBy: { startDate: 'desc' },
+        include: calendarLinks,
       });
-      return rows.map((r) => this.mapFy(r));
+      const linkedYears = await this.chequeLinkedYears(tx);
+      return rows.map((row) => ({
+        ...this.mapFy(row),
+        calendarEditable: calendarEditable(row) && !linkedYears.has(row.id),
+      }));
     });
   }
 
@@ -163,10 +182,94 @@ export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryP
           correlationId: ctx.correlationId,
         });
 
-        return this.mapFy(created);
+        return { ...this.mapFy(created), calendarEditable: true };
       });
     } catch (err) {
       rethrowAccountingDbError(err, 'Unable to create financial year.');
+    }
+  }
+
+  async updateFinancialYear(
+    ctx: ResolvedCompanyAccountingContext,
+    financialYearId: string,
+    input: UpdateFinancialYearRequest,
+  ): Promise<FinancialYearDto> {
+    try {
+      return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockCompanyAccounting(tx, ctx, 'accounting_calendar');
+        const existing = await tx.financialYear.findFirst({
+          where: { tenantId: ctx.tenantId, companyId: ctx.companyId, id: financialYearId },
+          include: calendarLinks,
+        });
+        if (!existing) {
+          throw new DomainRuleViolationError({
+            statusCode: 404,
+            slug: 'financial-year-not-found',
+            code: 'FINANCIAL_YEAR_NOT_FOUND',
+            message: 'Financial year not found within this legal company.',
+          });
+        }
+        if (existing.version !== input.version) {
+          throw new DomainRuleViolationError({
+            statusCode: 409,
+            slug: 'version-conflict',
+            code: 'OPTIMISTIC_LOCK_CONFLICT',
+            message: 'Financial year was modified concurrently. Refresh the list before saving.',
+          });
+        }
+        const editable =
+          calendarEditable(existing) && !(await this.chequeLinkedYears(tx)).has(existing.id);
+        if (input.calendar && !editable) {
+          throw new DomainRuleViolationError({
+            statusCode: 409,
+            slug: 'financial-year-calendar-locked',
+            code: 'FINANCIAL_YEAR_CALENDAR_LOCKED',
+            message:
+              'Edit the code and dates only on a draft fiscal year with no periods or linked cheques.',
+          });
+        }
+
+        const updated = await tx.financialYear.update({
+          where: { id: existing.id },
+          data: {
+            name: input.name,
+            notes:
+              input.notes === undefined ? existing.notes : input.notes === '' ? null : input.notes,
+            ...(input.calendar && {
+              code: input.calendar.code,
+              startDate: new Date(`${input.calendar.startDate}T00:00:00Z`),
+              endDate: new Date(`${input.calendar.endDate}T00:00:00Z`),
+              isInitialTransitionYear: input.calendar.isInitialTransitionYear,
+            }),
+            version: { increment: 1 },
+          },
+        });
+        const snapshot = (row: typeof updated) => ({
+          code: row.code,
+          name: row.name,
+          notes: row.notes,
+          startDate: toIsoDateString(row.startDate),
+          endDate: toIsoDateString(row.endDate),
+          isInitialTransitionYear: row.isInitialTransitionYear,
+          version: row.version,
+        });
+        await this.auditWriter.recordInTransaction(tx, {
+          tenantId: ctx.tenantId,
+          companyId: ctx.companyId,
+          actorUserId: ctx.actorUserId,
+          actorSubject: ctx.actorSubject,
+          entityType: 'financial_year',
+          entityId: existing.id,
+          action: 'financial_year.updated',
+          previousValues: snapshot(existing),
+          newValues: snapshot(updated),
+          reason: 'Updated fiscal year details',
+          correlationId: ctx.correlationId,
+        });
+        return { ...this.mapFy(updated), calendarEditable: editable };
+      });
+    } catch (err) {
+      rethrowAccountingDbError(err, 'Unable to update financial year details.');
     }
   }
 
