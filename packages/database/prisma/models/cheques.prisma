@@ -35,6 +35,7 @@ model ChequeEntry {
   @@unique([tenantId, companyId, id], map: "cheque_scope_key")
   @@unique([tenantId, companyId, actorId, operationId], map: "cheque_operation_key")
   @@index([tenantId, companyId, kind, id(sort: Desc)], map: "cheque_register_idx")
+  @@index([tenantId, companyId, financialYearId], map: "cheque_financial_year_idx")
   @@map("cheque_entries")
   @@schema("finance")
 }

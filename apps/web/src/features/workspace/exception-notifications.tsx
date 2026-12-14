@@ -15,7 +15,9 @@ export function ExceptionNotifications({ base }: { base: string }) {
   );
   const open = summary.error ? undefined : summary.data?.open;
   const label =
-    open === undefined ? 'Exception notifications' : 'Exception notifications · ' + open + ' open';
+    open === undefined
+      ? 'Exception notifications'
+      : 'Exception notifications · ' + String(open) + ' open';
   return (
     <Button asChild variant="outline">
       <WorkspaceLink

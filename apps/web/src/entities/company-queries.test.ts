@@ -6,6 +6,8 @@ import {
   companyReadKey,
   entitlementKey,
   isMasterChange,
+  isReferenceRead,
+  postingChange,
   masterChange,
   refreshMasterReads,
   invalidateResources,
@@ -72,6 +74,19 @@ describe('private workspace reads', () => {
       entitlementKey(workspace.caps),
     );
   });
+  it('refreshes the ledger, registers and calendar after a confirmed voucher', () => {
+    const path = 'accounting/journal-workflows/direct';
+    expect(postingChange(path)).toBeUndefined();
+    expect(postingChange(path, true)).toBe('voucherPosting');
+    expect(changedReads(path, true)).toEqual(
+      expect.arrayContaining([
+        'accounting/ledger',
+        'accounting/journal-workflows',
+        'travel/ticketing/vouchers',
+        'operations/calendar',
+      ]),
+    );
+  });
   it('keys reports by cutoff and continuation, and POST reads by their full criteria', () => {
     const key = (date: string, cursor: string, body: object) =>
       companyReadKey(workspace, 'finance/cheques/search', { date, cursor }, true, body);
@@ -110,6 +125,15 @@ describe('private workspace reads', () => {
       false,
     ]);
     expect(isMasterChange({ path: lookup })).toBe(false);
+    expect(masterChange('accounting/accounts/groups')).toBe('chartOfAccounts');
+    await refreshMasterReads(client, workspace, 'chartOfAccounts');
+    expect(resources.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      false,
+    ]);
   });
   it('refreshes user assignments and audit in the affected company and scopes tenant role edits across only that tenant', async () => {
     const other = { ...workspace, scope: { ...scope, companyId: 'company-b' } };
@@ -141,11 +165,85 @@ describe('private workspace reads', () => {
       false,
     ]);
   });
+  it('keeps only static reference data fresh between views', () => {
+    expect(isReferenceRead('travel/ticketing/masters/receipt-options')).toBe(true);
+    expect(isReferenceRead('accounting/financial-years')).toBe(true);
+    expect(isReferenceRead('accounting/currencies')).toBe(true);
+    for (const path of [
+      'travel/ticketing/lookups',
+      'travel/ticketing/parties',
+      'operations/calendar/accounts',
+      'accounting/ledger/account',
+      'permissions',
+    ])
+      expect(isReferenceRead(path)).toBe(false);
+  });
+  it('refreshes live customer and supplier credit on posting in the same workspace only', async () => {
+    const path = 'travel/ticketing/documents';
+    const event = postingChange(path, true);
+    if (!event || !isMasterChange(event)) throw Error('Missing ticket posting notification');
+    expect(postingChange(path + '/one/post')).toBe(event);
+    expect(postingChange(path + '/one/draft')).toBeUndefined();
+    expect(changedReads(path)).not.toContain('travel/ticketing/lookups');
+    const affected = [
+      'travel/ticketing/lookups',
+      'travel/ticketing/parties',
+      'travel/ticketing/reports/dashboard',
+      'travel/ticketing/statements/one',
+      'travel/ticketing/sales-register',
+      'accounting/ledger/account',
+      'operations/calendar/accounts',
+    ];
+    const reads = changedReads(path, true);
+    expect(new Set(reads).size).toBe(reads.length);
+    const keys = affected.map((name) => companyReadKey(workspace, name, { search: 'abc' }, true));
+    const untouched = [
+      companyReadKey(workspace, 'travel/ticketing/masters/receipt-options', {}, true),
+      companyReadKey({ ...workspace, generation: 'other' }, affected[0] ?? '', {}, true),
+      companyReadKey(
+        { ...workspace, scope: { ...scope, companyId: 'other' } },
+        'travel/ticketing/lookups',
+        {},
+        true,
+      ),
+      permissionKey(workspace.generation, workspace.profile.id, workspace.scope),
+    ];
+    for (const key of [...keys, ...untouched]) client.setQueryData(key, 'result');
+    await refreshMasterReads(client, workspace, event);
+    for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    for (const key of untouched) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    for (const family of ['operations/calendar', 'accounting/ledger', 'travel/ticketing/lookups'])
+      expect(reads).toContain(family);
+  });
+  it('propagates currency enablement without invalidating other companies', async () => {
+    const path = 'accounting/currencies';
+    expect(masterChange(path)).toBe('currencies');
+    const other = { ...workspace, scope: { ...scope, companyId: 'other' } };
+    const keys = [workspace, other].map((w) => companyReadKey(w, path, {}, true));
+    for (const key of keys) client.setQueryData(key, []);
+    await refreshMasterReads(client, workspace, 'currencies', other.scope);
+    expect(keys.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([false, true]);
+  });
   it('refreshes posted statements after a financial posting and leaves them alone for draft edits', () => {
     expect(changedReads('travel/ticketing/documents/one/draft')).not.toContain('accounting/ledger');
     expect(changedReads('travel/ticketing/documents/one/post')).toContain('accounting/ledger');
     expect(changedReads('travel/ticketing/documents', true)).toContain(
       'travel/ticketing/cash-customers',
     );
+  });
+  it('refreshes financial reports when receipt posting is recovered from the operation lookup', async () => {
+    const path = 'travel/ticketing';
+    expect(postingChange(path)).toBeUndefined();
+    expect(changedReads(path)).toEqual([path]);
+    expect(postingChange(path, true)).toBe('ticketPosting');
+    const keys = [
+      'travel/ticketing/reports/dashboard',
+      'travel/ticketing/sales-register',
+      'accounting/ledger/management',
+      'operations/calendar/accounts',
+    ].map((name) => companyReadKey(workspace, name, {}, true));
+    for (const key of keys) client.setQueryData(key, []);
+    await invalidateResources(client, workspace, changedReads(path, true));
+    for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   });
 });

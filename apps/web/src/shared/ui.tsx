@@ -44,6 +44,11 @@ const errorText: Record<string, string> = {
   POSTING_APPROVAL_REQUIRED:
     'The current approval is missing or expired. Refresh the workflow before proceeding.',
   WORKFLOW_POSTING_UNRESOLVED: 'Posting status is not yet confirmed. Reconcile with the ledger.',
+  VOUCHER_POSTING_ABSENT: 'No posting was found. Check the details and submit again.',
+  VOUCHER_POLICY_UNAVAILABLE: 'Direct posting is unavailable for this company, role or entry date.',
+  VOUCHER_MAPPING_REQUIRED: 'Check the invoice posting accounts for this company.',
+  COMMERCIAL_VOUCHER_POSTED: 'This invoice has already been posted.',
+  WORKFLOW_IDEMPOTENCY_MISMATCH: 'This submission was already used for another voucher.',
   POSTING_APPROVAL_EFFECT_MISMATCH:
     'The accounting effects changed. Reconcile the outcome and obtain fresh approval.',
   CONTROL_ACCOUNT_ORIGIN_REQUIRED:
@@ -54,18 +59,23 @@ const errorText: Record<string, string> = {
   STALE_LEDGER_CURSOR: 'The ledger or report filters changed. Refresh from the first page.',
   TICKET_READ_INTERRUPTED: 'The report was interrupted. Refresh it to retrieve the figures.',
   AUTH_UNAVAILABLE: 'The sign-in service is unavailable. Try again when it is ready.',
-  INVALID_SERVICE_RESPONSE: 'The service returned an incomplete response. Refresh to check the current record.',
+  INVALID_SERVICE_RESPONSE:
+    'The service returned an incomplete response. Refresh to check the current record.',
   ERP_UNAVAILABLE: 'We couldn’t connect to the accounting service. Try again in a moment.',
   TICKET_REPORT_STALE: 'New ticket activity changed the report. Run the report again.',
   REPORT_PRINT_LIMIT: 'Use a shorter date range to print this report.',
+  REPORT_RECONCILIATION_FAILED:
+    'The export did not reconcile to the posted ledger. Refresh the report and check the selected period.',
   TICKET_COMPARE_TOO_MANY_ROWS:
     'Select a shorter date range or one source to compare up to 5,000 tickets.',
   TICKET_COMPARE_TOO_MANY_SOURCES: 'Select a shorter date range to load source choices.',
   PASSWORD_TOO_SHORT: 'Use the minimum password length shown on this form.',
   PASSWORD_TOO_WEAK: 'Choose a longer, unique password with a mix of letters, numbers and symbols.',
   PASSWORD_UNCHANGED: 'Choose a password different from your current password.',
-  PASSWORD_LINK_INVALID: 'This password link is invalid or expired. Request a fresh password email.',
-  PASSWORD_RECOVERY_FAILED: 'Your password could not be saved. Request a fresh password email if this continues.',
+  PASSWORD_LINK_INVALID:
+    'This password link is invalid or expired. Request a fresh password email.',
+  PASSWORD_RECOVERY_FAILED:
+    'Your password could not be saved. Request a fresh password email if this continues.',
   ACCOUNT_GROUP_CHANGED:
     'This reporting category changed. Reopen the action using the latest details.',
   ACCOUNT_GROUP_IN_USE: 'Move its accounts before deleting this reporting category.',
@@ -106,6 +116,8 @@ export function Notice({
   children?: ReactNode;
   tone?: 'info' | 'success' | 'error' | 'warning';
 }) {
+  const loading =
+    tone === 'info' && /^(?:Loading|Preparing|Opening|Refreshing|Checking)\b/.test(title);
   const Icon =
     tone === 'success'
       ? CheckCircle2
@@ -115,8 +127,15 @@ export function Notice({
           ? AlertCircle
           : Info;
   return (
-    <section className={'notice notice-' + tone} role={tone === 'error' ? 'alert' : 'status'}>
-      <Icon size={18} aria-hidden="true" />
+    <section
+      className={'notice notice-' + tone + (loading ? ' notice-loading' : '')}
+      role={tone === 'error' ? 'alert' : 'status'}
+    >
+      {loading ? (
+        <span className="progress-ring" aria-hidden="true" />
+      ) : (
+        <Icon size={18} aria-hidden="true" />
+      )}
       <div>
         <strong>{title}</strong>
         {children && <div className="notice-detail">{children}</div>}
@@ -126,6 +145,7 @@ export function Notice({
 }
 
 export function Failure({ error, retry }: { error: unknown; retry?: () => void }) {
+  if (error instanceof ApiError && error.fieldIssuesShown) return null;
   const title =
     error instanceof ApiError && error.status === 403
       ? 'Access restricted'
@@ -154,7 +174,8 @@ export function Failure({ error, retry }: { error: unknown; retry?: () => void }
           </p>
           {error.issues?.map((issue, index) => (
             <p key={index}>
-              {Array.isArray(issue.path) ? issue.path.join('.') : issue.path} {issue.message}
+              {issue.field ?? (Array.isArray(issue.path) ? issue.path.join('.') : issue.path)}{' '}
+              {issue.message}
             </p>
           ))}
         </details>
@@ -184,10 +205,14 @@ export function PageHeading({
     <header className="page-heading">
       {icon ? (
         <div className="page-heading-with-icon">
-          <span className="page-heading-icon" aria-hidden="true">{icon}</span>
+          <span className="page-heading-icon" aria-hidden="true">
+            {icon}
+          </span>
           {copy}
         </div>
-      ) : copy}
+      ) : (
+        copy
+      )}
       {actions && <div className="actions">{actions}</div>}
     </header>
   );
@@ -207,7 +232,10 @@ export function Panel({
     <section className="panel">
       {title && (
         <header className="panel-heading">
-          <h2>{icon}{title}</h2>
+          <h2>
+            {icon}
+            {title}
+          </h2>
           {aside}
         </header>
       )}
@@ -219,6 +247,17 @@ export function Status({ value }: { value: string }) {
   const tones: Record<string, string> = {
     posted: 'positive',
     approved: 'positive',
+    active: 'positive',
+    paid: 'positive',
+    completed: 'positive',
+    settled: 'positive',
+    reconciled: 'positive',
+    'pending accounting': 'pending',
+    pending_accounting: 'pending',
+    pending: 'pending',
+    overdue: 'risk',
+    failed: 'risk',
+    reversed: 'risk',
     submitted: 'pending',
     posting: 'pending',
     rejected: 'risk',
@@ -228,7 +267,7 @@ export function Status({ value }: { value: string }) {
     submitted: 'Awaiting approval',
   };
   return (
-    <span className={'status status-' + (tones[value] ?? 'neutral')}>
+    <span className={'status status-' + (tones[value.toLowerCase()] ?? 'neutral')}>
       <span aria-hidden="true" />
       {labels[value] ?? value.replaceAll('_', ' ')}
     </span>

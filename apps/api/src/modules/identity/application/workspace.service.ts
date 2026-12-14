@@ -91,6 +91,8 @@ export class WorkspaceService {
         scopeLevel: ctx.scopeLevel,
       },
       mfaLevel: ctx.mfaLevel,
+      authenticator: ctx.workspaceAuthenticator,
+      sectionAccess: ctx.sectionAccess,
       roles: [...ctx.roleCodes],
       permissions: [...ctx.effectivePermissions].sort(),
     };

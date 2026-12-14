@@ -97,10 +97,16 @@ export async function configureTicketingFixture(admin, tenant, company, start) {
     );
   }
   return {
-    ...(process.env.ERP_TEST_REFUND_POSTING === '1' && process.env.ERP_TEST_REFUND_POLICY_SETTINGS !== '1' && { ticketRefundV1: {
-      recognition: 'evidenced_base_currency_settlement', taxTreatment: 'no_separate_tax_adjustment',
-      approvalReference: 'Disposable two-branch rehearsal only', feeAccountId: ids.revenue, penaltyRecoveryAccountId: ids.revenue,
-    }}),
+    ...(process.env.ERP_TEST_REFUND_POSTING === '1' &&
+      process.env.ERP_TEST_REFUND_POLICY_SETTINGS !== '1' && {
+        ticketRefundV1: {
+          recognition: 'evidenced_base_currency_settlement',
+          taxTreatment: 'no_separate_tax_adjustment',
+          approvalReference: 'Disposable two-branch rehearsal only',
+          feeAccountId: ids.revenue,
+          penaltyRecoveryAccountId: ids.revenue,
+        },
+      }),
     ticketingV1: {
       recognition: 'principal_gross',
       taxTreatment: 'supplier_document_inclusive',

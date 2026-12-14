@@ -13,6 +13,7 @@ import { useCompany } from '@/entities/company-session';
 import { companyPrefix, refreshAuthorization } from '@/entities/company-queries';
 import { erp, ApiError } from '@/shared/api';
 import { summaryMoney } from '@/shared/format';
+import { DateInput } from '@/shared/date-input';
 import { Failure, Notice, Panel } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
 import {
@@ -379,8 +380,9 @@ function ActionFields({
       {setsDeadline && (
         <label>
           Follow-up deadline ({timezone})
-          <input
+          <DateInput
             type="datetime-local"
+            timeZone={timezone}
             value={deadline}
             onChange={(event) => {
               setDeadline(event.target.value);
@@ -391,9 +393,10 @@ function ActionFields({
       {action === 'snooze' && (
         <label>
           Resume on ({timezone})
-          <input
+          <DateInput
             required
             type="datetime-local"
+            timeZone={timezone}
             value={snooze}
             onChange={(event) => {
               setSnooze(event.target.value);

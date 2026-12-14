@@ -11,6 +11,7 @@ export const workspaceWorkflows = [
   'carrier',
   'cash-book',
   'cash-customer',
+  'cash-flow',
   'cheque-deposit',
   'cheque-payment',
   'cheque-receive',
@@ -68,6 +69,7 @@ export interface WorkspaceEvent {
   version: number;
 }
 export interface CompanyUserAccess {
+  permissions?: readonly string[];
   membershipStatus: 'invited' | 'active' | 'suspended' | 'revoked';
   assignments: readonly RoleAssignmentDto[];
 }

@@ -1,3 +1,4 @@
+import { chooseOption, openChoices } from './fixtures/record-choice';
 import { writeFile } from 'node:fs/promises';
 import type { JournalApprovalContext } from '@erp/contracts';
 import { test, expect, type Page, type Browser } from '@playwright/test';
@@ -100,6 +101,53 @@ async function verifyFixtureSession(page: Page) {
   expect(result).toBe(200);
 }
 
+test('staff section changes restrict navigation and server access until restored', async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const admin = await login(browser, 'administrator');
+  const staff = await login(browser, 'preparer');
+  const { page } = admin;
+  try {
+    // The isolated fixture enforces assurance on sensitive identity operations.
+    await verifyFixtureSession(page);
+    await page.goto(admin.base + '/user-access/accessibility');
+    const picker = page.locator('.access-page select').first();
+    const preparer = picker.locator('option').filter({ hasText: /preparer/i });
+    await expect(preparer).toHaveCount(1);
+    await picker.selectOption({ label: (await preparer.innerText()).trim() });
+    const editor = page.locator('.section-editor');
+    await expect(editor).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Restore role permissions' })).toHaveCount(0);
+    await editor.locator('select').first().selectOption({ label: 'Custom' });
+    await page.getByLabel('Filter permissions').fill('Calendar');
+    await page.getByLabel('Calendar · View', { exact: true }).check();
+    const restore = page.getByRole('button', { name: 'Restore role permissions' });
+    await page.getByRole('button', { name: 'Save permissions' }).click();
+    await expect(restore).toBeVisible();
+    try {
+      await staff.page.goto(staff.base + '/calendar');
+      const nav = staff.page.getByRole('navigation', { name: 'Accounting navigation' });
+      await expect(nav.getByRole('link', { name: 'Calendar', exact: true })).toBeVisible();
+      await expect(nav.getByRole('link', { name: 'Dashboard', exact: true })).toHaveCount(0);
+      await expect(nav.getByRole('button', { name: 'Voucher', exact: true })).toHaveCount(0);
+      await expect(staff.page.getByRole('button', { name: 'New entry' })).toHaveCount(0);
+      expect((await localApi(staff.page, 'accounting/ledger/trial-balance')).status).toBe(403);
+      await staff.page.goto(staff.base + '/trial-balance');
+      await expect(staff.page.getByRole('heading', { name: 'My workspace' })).toBeVisible();
+    } finally {
+      page.once('dialog', (dialog) => void dialog.accept());
+      await restore.click();
+      await expect(restore).toHaveCount(0);
+    }
+    await staff.page.goto(staff.base);
+    await expect(staff.page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+  } finally {
+    await admin.context.close();
+    await staff.context.close();
+  }
+});
+
 async function sidebarLink(page: Page, group: string, name: string) {
   const navigation = page.getByRole('navigation', { name: 'Accounting navigation' });
   const link = navigation.getByRole('link', { name, exact: true });
@@ -116,13 +164,16 @@ async function editor(page: Page, title: string, amount = '900719925474099.12', 
   await page.getByLabel('Description', { exact: true }).fill(title);
   await page.getByLabel('Description', { exact: true }).press('Tab');
   await expect(page.getByLabel('Backdate reason')).toBeFocused();
-  await expect(page.getByRole('option', { name: /7100/ })).toHaveCount(2);
-  await page
-    .getByLabel('Line 1 account', { exact: true })
-    .selectOption({ label: '7100 · Travel office expense' });
-  await page
-    .getByLabel('Line 2 account', { exact: true })
-    .selectOption({ label: '1100 · Operating bank' });
+  await chooseOption(
+    page.getByLabel('Line 1 account', { exact: true }),
+    { label: '7100 · Travel office expense' },
+    '7100',
+  );
+  await chooseOption(
+    page.getByLabel('Line 2 account', { exact: true }),
+    { label: '1100 · Operating bank' },
+    '1100',
+  );
   for (const i of [1, 2]) {
     await page.getByLabel('Line ' + String(i) + ' amount', { exact: true }).fill(amount);
     if (currency !== 'MYR')
@@ -425,9 +476,9 @@ test('prepares, independently approves, reconciles a lost posting response and r
   await columnPicker.locator('summary').click();
   await maker.page.screenshot({ path: testInfo.outputPath('posted-journal.png'), fullPage: true });
   await sidebarLink(maker.page, 'Reports', 'General Ledger');
-  await maker.page
-    .getByLabel('Account', { exact: true })
-    .selectOption({ label: '7100 · Travel office expense' });
+  await chooseOption(maker.page.getByLabel('Account', { exact: true }), {
+    label: '7100 · Travel office expense',
+  });
   await maker.page.getByRole('button', { name: 'Apply filters' }).click();
   await expect(maker.page.getByRole('table', { name: 'General Ledger movements' })).toBeVisible();
   await maker.page.screenshot({ path: testInfo.outputPath('general-ledger.png'), fullPage: true });
@@ -917,9 +968,9 @@ test('records cheque receipts, deposits and payments in the selected company', a
   await sidebarLink(page, 'Cheque', 'Cheque Receive');
   await page.getByLabel('Cheque no.', { exact: true }).fill(reference);
   await page.getByLabel('Bank name', { exact: true }).fill('Fixture Cheque Bank');
-  await page
-    .getByLabel('Receive from / credit')
-    .selectOption({ label: '1211 · B2B agent control' });
+  await chooseOption(page.getByLabel('Receive from / credit'), {
+    label: '1211 · B2B agent control',
+  });
   await page.getByLabel('Receive amount (MYR)').fill('250.045');
   await page.getByRole('checkbox', { name: 'Cash cheque' }).check();
   await save.click();
@@ -944,12 +995,12 @@ test('records cheque receipts, deposits and payments in the selected company', a
 
   await sidebarLink(page, 'Cheque', 'Cheque Deposit');
   const source = page.getByRole('combobox', { name: 'Cheque no.', exact: true });
-  await source.selectOption(receivedId);
+  await chooseOption(source, receivedId);
   await expect(page.getByLabel('Bank name')).toHaveValue('Fixture Cheque Bank');
   await expect(page.getByLabel('Receive amount (MYR)')).toHaveValue('250.0400');
-  await page
-    .getByLabel('Deposit to / debit')
-    .selectOption({ label: '1111 · Ticket settlement bank' });
+  await chooseOption(page.getByLabel('Deposit to / debit'), {
+    label: '1111 · Ticket settlement bank',
+  });
   const depositedRequest = page.waitForRequest(
     (request) => request.url().includes('/' + endpoint + '?') && request.method() === 'POST',
   );
@@ -970,7 +1021,9 @@ test('records cheque receipts, deposits and payments in the selected company', a
   await page.getByRole('button', { name: 'View cheque ' + reference }).click();
   await expect(page.getByLabel('Received entry no.')).toHaveValue(receivedId);
   await page.getByRole('button', { name: 'New Info' }).click();
-  await expect(source.locator('option').filter({ hasText: reference })).toHaveCount(0);
+  const undeclared = await openChoices(source);
+  await expect(undeclared.getByRole('option', { name: reference })).toHaveCount(0);
+  await source.press('Escape');
   await sidebarLink(page, 'Cheque', 'Cheque Receive');
   await viewList.click();
   await expect(page.getByRole('row').filter({ hasText: reference })).toContainText('Deposited');
@@ -978,12 +1031,12 @@ test('records cheque receipts, deposits and payments in the selected company', a
   await sidebarLink(page, 'Cheque', 'Cheque Payment');
   await page.getByLabel('Voucher no.').fill('Voucher ' + reference);
   await page.getByLabel('Cheque no.', { exact: true }).fill(reference + '-OUT');
-  await page
-    .getByLabel('Payment from / credit')
-    .selectOption({ label: '1111 · Ticket settlement bank' });
-  await page
-    .getByLabel('Payment to / debit')
-    .selectOption({ label: '7100 · Travel office expense' });
+  await chooseOption(page.getByLabel('Payment from / credit'), {
+    label: '1111 · Ticket settlement bank',
+  });
+  await chooseOption(page.getByLabel('Payment to / debit'), {
+    label: '7100 · Travel office expense',
+  });
   await page.getByLabel('Amount (MYR)', { exact: true }).fill('90.32');
   await save.click();
   await expect(page.getByText('Cheque Payment saved')).toBeVisible();
@@ -1197,9 +1250,9 @@ test('uses later-page running balances and rejects stale or unauthorised continu
       await route.fulfill({ response: await route.fetch({ url: url.href }) });
     });
     await page.goto(base + '/ledger');
-    await page
-      .getByLabel('Account', { exact: true })
-      .selectOption({ label: '7100 · Travel office expense' });
+    await chooseOption(page.getByLabel('Account', { exact: true }), {
+      label: '7100 · Travel office expense',
+    });
     await page.getByLabel('From', { exact: true }).fill(year + '-01-10');
     await page.getByLabel('To', { exact: true }).fill(year + '-01-31');
     await page.getByRole('button', { name: 'Apply filters' }).click();
@@ -1327,16 +1380,82 @@ test('saves hotel and incentive invoices and revises a quotation in their regist
   await page.getByLabel('Tax amount').fill('5');
   await page.getByLabel('Proposed advance').fill('20');
   await expect(page.locator('.contra-totals dd').last()).toHaveText('185');
-  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByRole('button', { name: 'Save draft' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByLabel('Quotation no.')).toHaveValue(/^QUO-/);
   await page.getByRole('combobox', { name: 'Status' }).selectOption('sent');
-  await page.getByRole('button', { name: 'Save draft' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Revision 2', { exact: true })).toBeVisible();
   await page.goto(base + '/quotations');
   await expect(page.getByRole('row').filter({ hasText: 'Quote passenger ' + tag })).toContainText(
     'sent',
   );
   await context.close();
+});
+
+test('voucher validation targets the right field and preserves an empty date', async ({
+  browser,
+}) => {
+  const { page, context } = await login(browser, 'preparer');
+  await page.waitForURL('**/workspace/*/*');
+  const base = new URL(page.url()).pathname;
+  page.on('dialog', async (dialog) => {
+    if (dialog.type() === 'beforeunload') await dialog.accept();
+    else await dialog.dismiss();
+  });
+  const writes: string[] = [];
+  await page.route('**/api/erp/accounting/journal-workflows**', async (route) => {
+    const method = route.request().method();
+    if (method === 'GET') return route.continue();
+    writes.push(method);
+    await route.abort();
+  });
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const kind of ['payment', 'receive', 'contra']) {
+      await page.goto(base + '/' + kind + '-vouchers/new');
+      const form = page.locator('form.journal-daily-entry');
+      const date = form.locator('input[name="accountingDate"]');
+      await expect(form.locator('label .required-mark')).toHaveCount(kind === 'contra' ? 1 : 2);
+      await date.fill('');
+      await expect(form.getByLabel('Backdate reason')).toHaveCount(0);
+      await form.getByRole('button', { name: 'Save draft' }).click();
+      await expect(date).toBeFocused();
+      await expect(date).toHaveAttribute('aria-invalid', 'true');
+      await expect(form.getByText('Choose the voucher date.')).toBeVisible();
+      await date.fill('2001-01-01');
+      await expect(form.getByLabel('Backdate reason')).toBeVisible();
+      await form.getByRole('button', { name: 'Save draft' }).click();
+      await expect(form.locator('input[name="backdateReason"]')).toHaveAttribute(
+        'aria-invalid',
+        'true',
+      );
+      if (kind !== 'contra') {
+        await expect(form.locator('input[data-validation-field="funding"]')).toHaveAttribute(
+          'aria-invalid',
+          'true',
+        );
+        await expect(form.locator('input[name="description"][aria-invalid="true"]')).toHaveCount(
+          kind === 'payment' ? 1 : 0,
+        );
+        await form.locator('input[name="amount"]').fill('1.23456');
+        await form.getByRole('button', { name: 'Add line' }).click();
+        await expect(form.locator('input[name="amount"]')).toHaveAttribute('aria-invalid', 'true');
+        await expect(form.locator('input[name="party"]')).toBeFocused();
+      }
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBeLessThanOrEqual(390);
+    }
+    await page.goto(base + '/journals/new');
+    await page.getByLabel('Line 2 amount').fill('10');
+    await page.getByRole('button', { name: 'Save draft' }).first().click();
+    await expect(page.getByLabel('Line 2 account')).toBeFocused();
+    await expect(page.getByLabel('Line 1 account')).not.toHaveAttribute('aria-invalid', 'true');
+    expect(writes).toEqual([]);
+  } finally {
+    await context.close();
+  }
 });
 
 test('payment voucher balances multiple payee lines and posts after approval', async ({
@@ -1347,9 +1466,9 @@ test('payment voucher balances multiple payee lines and posts after approval', a
   const title = 'Payment voucher acceptance ' + String(Date.now());
   await sidebarLink(maker.page, 'Voucher', 'Payment Voucher');
   await maker.page.getByRole('link', { name: 'New voucher' }).click();
-  await maker.page
-    .getByRole('combobox', { name: 'Payment from / credit account' })
-    .selectOption({ label: '1111 · Ticket settlement bank' });
+  await chooseOption(maker.page.getByRole('combobox', { name: 'Payment from / credit account' }), {
+    label: '1111 · Ticket settlement bank',
+  });
   await expect(maker.page.getByLabel('Ledger balance on entry date')).toHaveValue(/^MYR /);
   await maker.page.getByLabel('Reference', { exact: true }).fill(title);
   for (const [payee, amount] of [
@@ -1357,9 +1476,9 @@ test('payment voucher balances multiple payee lines and posts after approval', a
     ['Office provider', '14.55'],
   ] as const) {
     await maker.page.getByLabel('Payee', { exact: true }).fill(payee);
-    await maker.page
-      .getByRole('combobox', { name: 'Debit account', exact: true })
-      .selectOption({ label: '7100 · Travel office expense' });
+    await chooseOption(maker.page.getByRole('combobox', { name: 'Debit account', exact: true }), {
+      label: '7100 · Travel office expense',
+    });
     await maker.page.getByLabel('Debit amount', { exact: true }).fill(amount);
     await maker.page.getByRole('button', { name: 'Add line' }).click();
   }
@@ -1392,11 +1511,14 @@ test('contra voucher validates eligible accounts and posts through independent a
   await maker.page.getByRole('link', { name: 'New voucher' }).click();
   await expect(maker.page.getByLabel('Voucher no.')).toHaveValue('Assigned on posting');
   await expect(maker.page.getByLabel('Fiscal year')).toHaveValue(/P07/);
-  await maker.page.getByLabel('Account search').fill('1011');
+  await maker.page.getByLabel('Account', { exact: true }).fill('1011');
   const account = maker.page.getByRole('combobox', { name: 'Account', exact: true });
-  await account.selectOption({ label: '1011 · Ticket cash desk' });
-  await expect(account.locator('option').filter({ hasText: '7100' })).toHaveCount(0);
-  const cashId = await account.inputValue();
+  await chooseOption(account, { label: '1011 · Ticket cash desk' });
+  const eligible = await openChoices(account);
+  await expect(eligible.getByRole('option', { name: /1011/ })).toBeVisible();
+  await expect(eligible.getByRole('option', { name: /7100/ })).toHaveCount(0);
+  await account.press('Escape');
+  const cashId = await account.getAttribute('data-selected-value');
   await maker.page.getByLabel('Details', { exact: true }).fill(label);
   await maker.page.getByLabel('Debit amount').fill('125.15');
   await maker.page.getByRole('button', { name: 'Add line' }).click();
@@ -1404,9 +1526,9 @@ test('contra voucher validates eligible accounts and posts through independent a
   await expect(
     maker.page.getByRole('alert').filter({ hasText: 'Add balanced debit and credit lines' }),
   ).toBeVisible();
-  await maker.page.getByLabel('Account search').fill('1111');
-  await account.selectOption({ label: '1111 · Ticket settlement bank' });
-  const bankId = await account.inputValue();
+  await maker.page.getByLabel('Account', { exact: true }).fill('1111');
+  await chooseOption(account, { label: '1111 · Ticket settlement bank' });
+  const bankId = await account.getAttribute('data-selected-value');
   await maker.page.getByLabel('Credit amount').fill('125.15');
   await maker.page.getByRole('button', { name: 'Add line' }).click();
   await expect(maker.page.locator('.contra-totals dd').first()).toHaveText('0');
@@ -1491,7 +1613,7 @@ test('receive voucher posts incoming funds and filters its own register', async 
   await sidebarLink(maker.page, 'Voucher', 'Receive Voucher');
   await maker.page.getByRole('link', { name: 'New voucher' }).click();
   const deposit = maker.page.getByRole('combobox', { name: 'Receive to / debit account' });
-  await deposit.selectOption({ label: '1111 · Ticket settlement bank' });
+  await chooseOption(deposit, { label: '1111 · Ticket settlement bank' });
   await expect(maker.page.getByLabel('Ledger balance on entry date')).toHaveValue(/^MYR /);
   await maker.page.getByLabel('Reference', { exact: true }).fill(title);
   const credit = maker.page.getByRole('combobox', { name: 'Credit account', exact: true });
@@ -1500,7 +1622,7 @@ test('receive voucher posts incoming funds and filters its own register', async 
     ['Office rebate provider', '7100 · Travel office expense', '25.55'],
   ] as const) {
     await maker.page.getByLabel('Received from', { exact: true }).fill(payer);
-    await credit.selectOption({ label: account });
+    await chooseOption(credit, { label: account });
     await maker.page.getByLabel('Credit amount', { exact: true }).fill(amount);
     await maker.page.getByRole('button', { name: 'Add line' }).click();
   }
@@ -1515,17 +1637,15 @@ test('receive voucher posts incoming funds and filters its own register', async 
       description: 'Unbalanced receipt',
       lines: [
         {
-          accountId: await deposit.inputValue(),
+          accountId: await deposit.getAttribute('data-selected-value'),
           direction: 'debit',
           amount: '10',
           currency: 'MYR',
           classification: 'asset',
         },
         {
-          accountId: await credit
-            .locator('option')
-            .filter({ hasText: '7100' })
-            .getAttribute('value'),
+          accountId: (await localApi(maker.page, 'accounting/accounts?search=7100')).data.items?.[0]
+            ?.id,
           direction: 'credit',
           amount: '9',
           currency: 'MYR',
@@ -1550,7 +1670,7 @@ test('receive voucher posts incoming funds and filters its own register', async 
       description: 'Direct control credit',
       lines: [
         {
-          accountId: await deposit.inputValue(),
+          accountId: await deposit.getAttribute('data-selected-value'),
           direction: 'debit',
           amount: '10',
           currency: 'MYR',
@@ -1600,9 +1720,9 @@ test('receive voucher posts incoming funds and filters its own register', async 
   await checker.page
     .getByRole('combobox', { name: 'Receive to', exact: true })
     .selectOption({ label: '1111 · Ticket settlement bank' });
-  await checker.page
-    .getByRole('combobox', { name: 'Credit account', exact: true })
-    .selectOption({ label: '7100 · Travel office expense' });
+  await chooseOption(checker.page.getByRole('combobox', { name: 'Credit account', exact: true }), {
+    label: '7100 · Travel office expense',
+  });
   await checker.page
     .getByRole('combobox', { name: 'Prepared by', exact: true })
     .selectOption({ label: 'Demo preparer' });
@@ -1702,11 +1822,12 @@ test('tax invoice draft calculates totals, saves revisions and filters the regis
   await expect(reference).toHaveValue(/^TAX-DRAFT-/);
   await expect(page.getByLabel('Return date and time')).toHaveValue(entryDate + 'T18:45');
   const savedNumber = await reference.inputValue();
-  await page
-    .getByRole('combobox', { name: 'Status', exact: true })
-    .selectOption('ready_for_review');
-  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByRole('combobox', { name: 'Status', exact: true })).toHaveValue('draft');
+  await page.getByRole('button', { name: 'Save for MyInvois review' }).click();
   await expect(page.getByText('Revision 2', { exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Status', exact: true })).toHaveValue(
+    'ready_for_review',
+  );
   await expect(reference).toHaveValue(savedNumber);
 
   const row = page.getByRole('row').filter({ hasText: passenger });

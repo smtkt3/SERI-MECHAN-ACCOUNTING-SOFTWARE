@@ -3,13 +3,20 @@ export function input(
   label: string,
   value: string,
   apply: (value: string) => void,
-  options: { date?: boolean; money?: boolean; ticketNumber?: boolean; caption?: string } = {},
+  options: {
+    date?: boolean;
+    money?: boolean;
+    ticketNumber?: boolean;
+    caption?: string;
+    field?: string;
+  } = {},
 ) {
   return (
     <label>
       {options.caption ?? label}
       <DateInput
         aria-label={label}
+        data-validation-field={options.field}
         type={options.date ? 'date' : 'text'}
         inputMode={options.money ? 'decimal' : options.ticketNumber ? 'numeric' : undefined}
         pattern={options.ticketNumber ? '[0-9]{8,18}' : undefined}

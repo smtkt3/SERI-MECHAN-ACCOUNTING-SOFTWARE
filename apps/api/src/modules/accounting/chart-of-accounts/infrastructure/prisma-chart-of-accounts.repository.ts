@@ -362,8 +362,8 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
   ): Promise<AccountDto> {
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockCompanyAccounting(tx, ctx, 'accounting_coa');
         if (input.accountGroupId) {
-          await lockCompanyAccounting(tx, ctx, 'accounting_coa');
           if (
             !(await this.resolveAssignableGroup(
               tx,
@@ -390,12 +390,41 @@ export class PrismaChartOfAccountsRepository implements ChartOfAccountsRepositor
           }
         }
 
+        let code = input.code;
+        if (!code) {
+          const leadingDigit = {
+            asset: '1',
+            liability: '2',
+            equity: '3',
+            income: '4',
+            expense: '5',
+          }[input.classification];
+          const floor = leadingDigit + '0000000';
+          const pattern = '^' + leadingDigit + '[0-9]{7}$';
+          const [next] = await tx.$queryRaw<{ code: string }[]>(Prisma.sql`
+            SELECT (COALESCE(max(CASE WHEN code ~ ${pattern} THEN code::bigint END),
+              ${floor}::bigint) + 1)::text AS code
+            FROM accounting.accounts
+            WHERE tenant_id = ${ctx.tenantId}::uuid AND company_id = ${ctx.companyId}::uuid
+              AND code >= ${floor} AND code <= ${leadingDigit + '9999999'}
+          `);
+          if (!next?.code.startsWith(leadingDigit)) {
+            throw new DomainRuleViolationError({
+              statusCode: 409,
+              slug: 'account-code-range-exhausted',
+              code: 'ACCOUNT_CODE_RANGE_EXHAUSTED',
+              message: 'This account group has no available automatic codes.',
+            });
+          }
+          code = next.code;
+        }
+
         const created = await tx.account.create({
           data: {
             tenantId: ctx.tenantId,
             companyId: ctx.companyId,
             accountGroupId: input.accountGroupId ?? null,
-            code: input.code,
+            code,
             name: input.name,
             description: input.description ?? null,
             classification: input.classification,

@@ -1,18 +1,12 @@
-import { z } from 'zod';
+import { ApiError, problem } from './api-error';
+import {
+  beginSubmissionRequest,
+  currentFormSubmission,
+  showSubmissionIssues,
+} from './form-validation';
+import { notifySaved } from './save-feedback';
 
-const problem = z.object({
-  code: z.string().optional(),
-  correlationId: z.string().optional(),
-  detail: z.string().optional(),
-  errors: z
-    .array(
-      z.object({
-        path: z.union([z.string(), z.array(z.union([z.string(), z.number()]))]).optional(),
-        message: z.string().optional(),
-      }),
-    )
-    .optional(),
-});
+export { ApiError };
 
 export interface ApiScope {
   tenantId: string;
@@ -21,23 +15,13 @@ export interface ApiScope {
 export interface CompanyScope extends ApiScope {
   companyId: string;
 }
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    readonly correlation?: string,
-    readonly issues?: z.output<typeof problem>['errors'],
-    readonly detail?: string,
-  ) {
-    super(code);
-  }
-}
 
 async function request<T>(
   url: string,
   generation: string,
   options: { method?: string; body?: object; signal?: AbortSignal } = {},
 ) {
+  const form = options.body ? currentFormSubmission() : undefined;
   const correlationId = crypto.randomUUID();
   let response: Response;
   try {
@@ -57,13 +41,14 @@ async function request<T>(
     if (options.signal?.aborted) throw error;
     throw new ApiError(503, 'ERP_UNAVAILABLE', correlationId);
   }
-  const data: unknown = response.status === 204 || response.status === 205
-    ? null
-    : await response.json().catch((error: unknown) => {
-        if (options.signal?.aborted) throw error;
-        if (response.ok) throw new ApiError(502, 'INVALID_SERVICE_RESPONSE', correlationId);
-        return null;
-      });
+  const data: unknown =
+    response.status === 204 || response.status === 205
+      ? null
+      : await response.json().catch((error: unknown) => {
+          if (options.signal?.aborted) throw error;
+          if (response.ok) throw new ApiError(502, 'INVALID_SERVICE_RESPONSE', correlationId);
+          return null;
+        });
   if (!response.ok) {
     const parsed = problem.safeParse(data);
     const issue = parsed.data;
@@ -73,13 +58,24 @@ async function request<T>(
     ) {
       window.dispatchEvent(new Event('erp-session-lost'));
     }
-    throw new ApiError(
+    const error = new ApiError(
       response.status,
       issue?.code ?? 'REQUEST_FAILED',
       issue?.correlationId ?? response.headers.get('x-correlation-id') ?? undefined,
       issue?.errors,
       issue?.detail,
     );
+    if (form && issue?.errors?.length) {
+      const unmatched = showSubmissionIssues(
+        form,
+        issue.errors.map((entry) => ({
+          field: entry.field ?? entry.path,
+          message: entry.message,
+        })),
+      );
+      error.fieldIssuesShown = unmatched.length === 0;
+    }
+    throw error;
   }
   return data as T;
 }
@@ -106,7 +102,7 @@ async function send<T>(
   }
 }
 
-export function erp<T>(
+export async function erp<T>(
   generation: string,
   path: string,
   scope?: ApiScope,
@@ -118,7 +114,17 @@ export function erp<T>(
     query.set('tenant', scope.tenantId);
     if (scope.companyId) query.set('company', scope.companyId);
   }
-  return send<T>('/api/erp/' + path + '?' + query.toString(), generation, options);
+  const method = options?.method ?? 'GET';
+  const finish = method !== 'GET' && !options?.signal ? beginSubmissionRequest() : undefined;
+  try {
+    const result = await send<T>('/api/erp/' + path + '?' + query.toString(), generation, options);
+    if (method !== 'GET' && scope?.companyId) {
+      notifySaved(path, method, result, generation, scope.companyId);
+    }
+    return result;
+  } finally {
+    finish?.();
+  }
 }
 
 export const session = <T>(generation: string, body?: object, signal?: AbortSignal) =>

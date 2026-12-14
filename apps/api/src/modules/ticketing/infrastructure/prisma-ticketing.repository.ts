@@ -48,11 +48,26 @@ const errors: Record<string, [number, string]> = {
   COMMERCIAL_VOUCHER_INVALID: [422, 'Check the voucher dates, amounts, discount and advance.'],
   COMMERCIAL_VOUCHER_LOOKUP: [422, 'Choose master entries and posting accounts from this company.'],
   COMMERCIAL_VOUCHER_CHANGED: [409, 'Open the latest revision before saving.'],
-  REFUND_PRICING_INVALID: [422, 'Check ticket entitlement, penalty, agency fee and remaining supplier credit.'],
-  REFUND_AMOUNT_CHANGED: [409, 'The receipt balance or the approved figures changed. Refresh and review the refund.'],
-  REFUND_POLICY_REQUIRED: [422, 'Finance must approve an effective refund posting policy and account mappings for this company.'],
-  REFUND_EVIDENCE_REQUIRED: [422, 'Confirm the airline credit, posting date and payout evidence before submitting.'],
-  REFUND_REVIEW_REQUIRED: [409, 'Check the current revision, reviewer and approval expiry before continuing.'],
+  REFUND_PRICING_INVALID: [
+    422,
+    'Check ticket entitlement, penalty, agency fee and remaining supplier credit.',
+  ],
+  REFUND_AMOUNT_CHANGED: [
+    409,
+    'The receipt balance or the approved figures changed. Refresh and review the refund.',
+  ],
+  REFUND_POLICY_REQUIRED: [
+    422,
+    'Finance must approve an effective refund posting policy and account mappings for this company.',
+  ],
+  REFUND_EVIDENCE_REQUIRED: [
+    422,
+    'Confirm the airline credit, posting date and payout evidence before submitting.',
+  ],
+  REFUND_REVIEW_REQUIRED: [
+    409,
+    'Check the current revision, reviewer and approval expiry before continuing.',
+  ],
   TICKET_REFUND_INVALID: [
     422,
     'Check the selected tickets, refund dates and accounts for each amount.',
@@ -143,12 +158,28 @@ const errors: Record<string, [number, string]> = {
     422,
     'Provide one funding account and payment reference. Only positive base-currency allocations against the selected supplier are supported.',
   ],
-  TICKET_DIRECT_POLICY_INACTIVE: [422, 'Direct posting requires a current, independently approved ticket sale policy for this date.'],
-  TICKET_DIRECT_BRANCH_NOT_ENABLED: [422, 'Direct posting has not been enabled for the selected issuing branch.'],
-  TICKET_DIRECT_SOURCE_NOT_CONFIGURED: [422, 'Finance must link this ticket source to an active supplier before you can post the receipt.'],
-  TICKET_DIRECT_ROLE_NOT_ENABLED: [403, 'Your assigned role does not allow direct ticket sale posting.'],
+  TICKET_DIRECT_POLICY_INACTIVE: [
+    422,
+    'Direct posting requires a current, independently approved ticket sale policy for this date.',
+  ],
+  TICKET_DIRECT_BRANCH_NOT_ENABLED: [
+    422,
+    'Direct posting has not been enabled for the selected issuing branch.',
+  ],
+  TICKET_DIRECT_SOURCE_NOT_CONFIGURED: [
+    422,
+    'Finance must link this ticket source to an active supplier before you can post the receipt.',
+  ],
+  TICKET_DIRECT_ROLE_NOT_ENABLED: [
+    403,
+    'Your assigned role does not allow direct ticket sale posting.',
+  ],
   TICKET_SETTLEMENT_UNSUPPORTED: [422, 'This release supports supplier-credit settlement only.'],
   TICKET_PAYMENT_UNSUPPORTED: [422, 'This release records actual cash and bank collections only.'],
+  TICKET_COLLECTION_NOT_ENABLED: [
+    422,
+    'Nothing was posted. Ask Finance to enable payment posting for the current ticket sale policy, then submit this receipt again.',
+  ],
   TICKET_RECEIVING_ACCOUNT_INELIGIBLE: [
     422,
     'Select an eligible cash or bank account for this payment method.',
@@ -201,7 +232,9 @@ export class PrismaTicketingRepository implements TicketingRepository {
         this.scoped(scope),
         (tx) =>
           action === 'rule' || action === 'save-rule'
-            ? tx.$queryRaw<{ result: unknown }[]>(Prisma.sql`SELECT travel.ticket_refund_rule_draft(${scope.actorSubject},${scope.mfaLevel},${action},${JSON.stringify(input)}::jsonb) AS result`)
+            ? tx.$queryRaw<{ result: unknown }[]>(
+                Prisma.sql`SELECT travel.ticket_refund_rule_draft(${scope.actorSubject},${scope.mfaLevel},${action},${JSON.stringify(input)}::jsonb) AS result`,
+              )
             : tx.$queryRaw<{ result: unknown }[]>(Prisma.sql`SELECT travel.ticket_refund(
           ${scope.actorSubject}, ${scope.mfaLevel}, ${scope.correlationId}, ${action}, ${id}::uuid, ${JSON.stringify(input)}::jsonb
         ) AS result`),
@@ -299,6 +332,36 @@ export class PrismaTicketingRepository implements TicketingRepository {
     }
   }
 
+  async findCashCustomers(scope: ResolvedCompanyAccountingContext, text: string, byPhone: boolean) {
+    try {
+      const [row] = await this.db.runInTenantTransaction(this.scoped(scope), (tx) =>
+        tx.$queryRaw<{ result: unknown }[]>(Prisma.sql`
+          SELECT travel.cash_customer_matches(${scope.actorSubject}, ${text}, ${byPhone ? 'phone' : 'directory'}) AS result
+        `),
+      );
+      return row?.result ?? null;
+    } catch (error) {
+      throw failure(error);
+    }
+  }
+
+  async cashCustomerProfile(
+    scope: ResolvedCompanyAccountingContext,
+    customerId: string,
+    cursor?: string,
+  ) {
+    try {
+      const [row] = await this.db.runInTenantTransaction(this.scoped(scope), (tx) =>
+        tx.$queryRaw<{ result: unknown }[]>(Prisma.sql`
+          SELECT travel.cash_customer_profile(${scope.actorSubject}, ${customerId}::uuid, ${cursor ?? null}::uuid) AS result
+        `),
+      );
+      return row?.result ?? null;
+    } catch (error) {
+      throw failure(error);
+    }
+  }
+
   async cashCustomers(scope: ResolvedCompanyAccountingContext, query: CashCustomerQuery) {
     try {
       const [row] = await this.db.runInTenantTransaction(
@@ -389,23 +452,25 @@ export class PrismaTicketingRepository implements TicketingRepository {
     const master = (operation: TicketMasterMode, values: object) => Prisma.sql`travel.ticket_master(
       ${scope.actorSubject}, ${scope.mfaLevel}, ${scope.correlationId},
       ${operation}, ${JSON.stringify(values)}::jsonb)`;
-    const query = mode === 'receipt-options'
-      ? Prisma.sql`SELECT jsonb_build_object(
+    const query =
+      mode === 'receipt-options'
+        ? Prisma.sql`SELECT jsonb_build_object(
           'sources', ${master('list', { kind: 'source' })},
           'routes', ${master('list', { kind: 'route' })},
           'carriers', ${master('list', { kind: 'carrier' })},
           'sectors', ${master('list', { kind: 'sector' })}
         ) AS result`
-      : Prisma.sql`SELECT ${master(mode, input)} AS result`;
-    const run = (retry = false) => this.db.runInTenantTransaction(
-      this.scoped(scope),
-      async (tx) => {
-        const [row] = await tx.$queryRaw<{ result: unknown }[]>(query);
-        if (!row) throw new Error('The master entry command returned no result.');
-        return row.result;
-      },
-      { isolationLevel: 'ReadCommitted', ...(retry && { maxWaitMs: 2_000, timeoutMs: 8_000 }) },
-    );
+        : Prisma.sql`SELECT ${master(mode, input)} AS result`;
+    const run = (retry = false) =>
+      this.db.runInTenantTransaction(
+        this.scoped(scope),
+        async (tx) => {
+          const [row] = await tx.$queryRaw<{ result: unknown }[]>(query);
+          if (!row) throw new Error('The master entry command returned no result.');
+          return row.result;
+        },
+        { isolationLevel: 'ReadCommitted', ...(retry && { maxWaitMs: 2_000, timeoutMs: 8_000 }) },
+      );
 
     const started = performance.now();
     try {
@@ -439,7 +504,8 @@ export class PrismaTicketingRepository implements TicketingRepository {
       return await this.db.runInTenantTransaction(
         this.scoped(scope),
         async (tx) => {
-          if (masterEntry) await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
+          if (masterEntry)
+            await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
           return this.writeTicketCommand(tx, scope, action, id, input);
         },
         { isolationLevel: 'ReadCommitted' },
@@ -458,17 +524,39 @@ export class PrismaTicketingRepository implements TicketingRepository {
     const hash = createHash('sha256')
       .update('walk-in-customer:' + scope.actorUserId + ':' + operationId)
       .digest('hex');
-    const partyOperation = [hash.slice(0, 8), hash.slice(8, 12), '8' + hash.slice(13, 16),
-      'a' + hash.slice(17, 20), hash.slice(20, 32)].join('-');
+    const partyOperation = [
+      hash.slice(0, 8),
+      hash.slice(8, 12),
+      '8' + hash.slice(13, 16),
+      'a' + hash.slice(17, 20),
+      hash.slice(20, 32),
+    ].join('-');
     try {
       return await this.db.runInTenantTransaction(
         this.scoped(scope),
         async (tx) => {
+          const partyCode = 'WALKIN-' + hash.slice(0, 32).toUpperCase();
+          if (draft.customerPhone) {
+            const [check] = await tx.$queryRaw<{ matched: boolean }[]>(Prisma.sql`
+              SELECT jsonb_array_length(travel.cash_customer_matches(
+                ${scope.actorSubject}, ${draft.customerPhone}, 'create', ${partyCode}
+              )->'items') > 0 AS matched
+            `);
+            if (check?.matched) {
+              throw new DomainRuleViolationError({
+                statusCode: 409,
+                slug: 'walk-in-phone-match',
+                code: 'TICKET_WALK_IN_PHONE_MATCH',
+                message:
+                  'This number already belongs to a cash customer. Select the billed customer before submitting.',
+              });
+            }
+          }
           await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
           const party = await this.writeTicketCommand(tx, scope, 'party-create', null, {
             operationId: partyOperation,
             kind: 'direct',
-            code: 'WALKIN-' + hash.slice(0, 32).toUpperCase(),
+            code: partyCode,
             name: passenger.passenger,
             ...(draft.customerPhone && { phone: draft.customerPhone }),
             termsDays: 0,
@@ -521,13 +609,15 @@ export class PrismaTicketingRepository implements TicketingRepository {
     masterEntry: boolean,
   ) {
     const { profile, expectedProfileVersion, ...party } = input;
-    if (!profile) return this.write(scope, id ? 'party-edit' : 'party-create', id, party, masterEntry);
+    if (!profile)
+      return this.write(scope, id ? 'party-edit' : 'party-create', id, party, masterEntry);
     const cipher = new PartyProfileCipher(this.config.raw.MASTER_ENTRY_PROFILE_KEY);
     try {
       return await this.db.runInTenantTransaction(
         this.scoped(scope),
         async (tx) => {
-          if (masterEntry) await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
+          if (masterEntry)
+            await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
           const payload = {
             ...party,
             expectedProfileVersion,
@@ -564,10 +654,15 @@ export class PrismaTicketingRepository implements TicketingRepository {
     }
   }
 
-  async readPartyProfile(scope: ResolvedCompanyAccountingContext, id: string, masterEntry: boolean) {
+  async readPartyProfile(
+    scope: ResolvedCompanyAccountingContext,
+    id: string,
+    masterEntry: boolean,
+  ) {
     try {
       const [row] = await this.db.runInTenantTransaction(this.scoped(scope), async (tx) => {
-        if (masterEntry) await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
+        if (masterEntry)
+          await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
         return tx.$queryRaw<{ result: { version: number; sealed: string | null } }[]>(Prisma.sql`
           SELECT travel.party_profile(${scope.actorSubject},${scope.mfaLevel},${id}::uuid,NULL,NULL,NULL) AS result
         `);

@@ -1,4 +1,8 @@
-import type { CurrentUserProfileDto } from '@erp/contracts';
+import type {
+  CurrentUserProfileDto,
+  SectionAccess,
+  WorkspaceAuthenticatorState,
+} from '@erp/contracts';
 import type { CompanyScope } from '@/shared/api';
 export type Profile = CurrentUserProfileDto;
 export interface Company {
@@ -10,8 +14,10 @@ export interface Company {
   status: string;
 }
 export interface Capabilities {
+  sectionAccess?: SectionAccess;
   activeScope: Profile['activeScope'];
   mfaLevel: Profile['mfaLevel'];
+  authenticator?: WorkspaceAuthenticatorState;
   roles: string[];
   permissions: string[];
 }
@@ -35,3 +41,9 @@ export const workflowPath = 'accounting/journal-workflows';
 export const ledgerPath = 'accounting/ledger';
 export const companyPath = (company: Company) =>
   '/workspace/' + company.tenantId + '/' + company.id;
+
+export function workspaceAssuranceSatisfied(caps: Capabilities) {
+  return (
+    caps.mfaLevel === 'aal2' || (caps.mfaLevel === 'aal1' && caps.authenticator?.mode === 'off')
+  );
+}

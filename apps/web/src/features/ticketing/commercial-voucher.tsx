@@ -25,13 +25,27 @@ import {
   subtractFinancialDecimals,
 } from '@erp/financial-math';
 import { Button } from '@erp/ui/button';
-import { FilePlus2, List, Plus, Save, Trash2 } from 'lucide-react';
+import {
+  BedDouble,
+  ClipboardList,
+  FilePlus2,
+  FileText,
+  List,
+  ListOrdered,
+  Plus,
+  ReceiptText,
+  Save,
+  Trash2,
+  UserRound,
+} from 'lucide-react';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { useDirectVoucher } from '@/entities/direct-voucher';
 import { erp } from '@/shared/api';
 import { accountingDay, exact, localDay } from '@/shared/format';
 import { Grid, type GridColumn } from '@/shared/table';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { MyInvoisReview } from '@/features/finance-review/myinvois-review';
+import './commercial-voucher.css';
 
 const path = 'travel/ticketing/vouchers';
 const masterPath = 'travel/ticketing/masters';
@@ -40,6 +54,12 @@ const titles = {
   incentive: 'Incentive Invoice',
   quotation: 'Quotation',
   'tax-invoice': 'Tax Invoice',
+};
+const documentIcons = {
+  hotel: BedDouble,
+  incentive: ReceiptText,
+  quotation: FileText,
+  'tax-invoice': ReceiptText,
 };
 interface EntryLine {
   description: string;
@@ -97,7 +117,7 @@ export function CommercialVoucher({
       key={detail.data.revision}
       base={base}
       kind={kind}
-      editable={editable}
+      editable={editable && detail.data.status !== 'posted'}
       record={detail.data}
     />
   );
@@ -127,6 +147,7 @@ function Register({
 }) {
   const { caps } = useCompany();
   const taxInvoice = kind === 'tax-invoice';
+  const DocumentIcon = documentIcons[kind];
   const [search, setSearch] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -171,10 +192,11 @@ function Register({
     if (!cursor && JSON.stringify(filters) === JSON.stringify(submitted)) void data.refetch();
   }
   return (
-    <div className="stack" id={taxInvoice ? 'tax-invoice-register' : undefined}>
+    <div className="stack commercial-register" id={taxInvoice ? 'tax-invoice-register' : undefined}>
       {!taxInvoice && (
         <PageHeading
           title={titles[kind]}
+          icon={<DocumentIcon size={21} />}
           actions={
             editable && (
               <Button asChild>
@@ -186,7 +208,7 @@ function Register({
           }
         />
       )}
-      <Panel title="Data List">
+      <Panel title="Data List" icon={<List size={17} />}>
         {taxInvoice ? (
           <form className="panel-body commercial-header" onSubmit={applyFilters}>
             <label>
@@ -331,7 +353,15 @@ function Register({
                     },
                   ] satisfies GridColumn<CommercialRegister['items'][number]>[])
                 : []),
-              { key: 'status', label: 'Status', render: (row) => <Status value={row.status} /> },
+              {
+                key: 'status',
+                label: 'Status',
+                render: (row) => (
+                  <Status
+                    value={kind === 'quotation' && row.status === 'draft' ? 'Unsent' : row.status}
+                  />
+                ),
+              },
             ]}
           />
         ) : (
@@ -381,6 +411,8 @@ function VoucherForm({
   const router = useRouter();
   const taxInvoice = kind === 'tax-invoice';
   const travelDocument = kind === 'quotation' || taxInvoice;
+  const direct = useDirectVoucher(kind, !record && !travelDocument);
+  const DocumentIcon = documentIcons[kind];
   const advanceField = taxInvoice ? 'advanceAmount' : 'proposedAdvance';
   const today = localDay(timezone);
   const initial: Fields = {
@@ -488,6 +520,10 @@ function VoucherForm({
     new Date(get('checkIn') + 'T00:00:00Z').getTime();
 
   function get(key: string) {
+    if (direct.active && kind === 'hotel') {
+      if (key === 'costAccountId') return direct.accounts?.hotelCost ?? '';
+      if (key === 'sellingAccountId') return direct.accounts?.hotelIncome ?? '';
+    }
     return fields[key] ?? '';
   }
   function change(key: string, text: string) {
@@ -507,7 +543,7 @@ function VoucherForm({
     maxLength = 160,
   ) {
     return (
-      <label key={key}>
+      <label key={key} data-field={key}>
         {label}
         {format === 'notes' ? (
           <textarea
@@ -643,14 +679,21 @@ function VoucherForm({
   }
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || !editable) return;
+    if (inFlight.current || !editable || direct.busy) return;
     setIssue('');
     setFailure(undefined);
     if (kind !== 'hotel' && JSON.stringify(entry) !== JSON.stringify(emptyLine)) {
       setIssue('Add the current line before saving.');
       return;
     }
-    const parsed = commercialDraftSchema.safeParse(draftInput());
+    const input = draftInput();
+    const prepareInvoice =
+      taxInvoice &&
+      event.nativeEvent.submitter instanceof HTMLButtonElement &&
+      event.nativeEvent.submitter.value === 'prepare-invoice';
+    const parsed = commercialDraftSchema.safeParse(
+      prepareInvoice ? { ...input, status: 'ready_for_review' } : input,
+    );
     if (!parsed.success) {
       const problem = parsed.error.issues[0];
       const fieldName = String(problem?.path[0] ?? '').replace(/([a-z])([A-Z])/g, '$1 $2');
@@ -661,12 +704,33 @@ function VoucherForm({
       );
       return;
     }
-    const fingerprint = JSON.stringify([record?.id, record?.revision, parsed.data]);
+    const backdateReason =
+      direct.active && get('entryDate') < today ? get('backdateReason').trim() : undefined;
+    if (backdateReason !== undefined && backdateReason.length < 10) {
+      setIssue('Explain the earlier invoice date in at least 10 characters.');
+      return;
+    }
+    const fingerprint = JSON.stringify([record?.id, record?.revision, parsed.data, backdateReason]);
     if (operation.current?.fingerprint !== fingerprint)
       operation.current = { id: crypto.randomUUID(), fingerprint };
     inFlight.current = true;
     setSaving(true);
     try {
+      if (direct.active && (parsed.data.kind === 'hotel' || parsed.data.kind === 'incentive')) {
+        const posted = await direct.post({
+          operationId: operation.current.id,
+          invoice: parsed.data,
+          ...(backdateReason && { backdateReason }),
+        });
+        dirty(false);
+        setChanged(false);
+        router.replace(
+          posted.invoiceId
+            ? base + '/' + posted.invoiceId
+            : base.slice(0, base.lastIndexOf('/')) + '/journals/' + posted.workflowId,
+        );
+        return;
+      }
       const saved = await erp<CommercialRecord>(
         generation,
         path,
@@ -694,21 +758,46 @@ function VoucherForm({
   }
 
   return (
-    <form className="stack" onSubmit={(event) => void save(event)}>
+    <form
+      className="stack commercial-editor"
+      data-kind={kind}
+      onSubmit={(event) => void save(event)}
+    >
       <PageHeading
         title={titles[kind]}
+        icon={<DocumentIcon size={21} />}
         subtitle={
-          record ? 'Revision ' + String(record.revision) : taxInvoice ? 'Draft invoice' : undefined
+          record?.workflowId
+            ? record.journalNumber
+              ? 'Posted · ' + record.journalNumber
+              : 'Posted'
+            : record
+              ? 'Revision ' + String(record.revision)
+              : taxInvoice
+                ? 'Draft invoice'
+                : undefined
         }
         actions={
-          <Button asChild variant="outline">
-            <WorkspaceLink href={taxInvoice ? '#tax-invoice-register' : base}>
-              <List size={16} /> Data List
-            </WorkspaceLink>
-          </Button>
+          <>
+            {record?.workflowId && (
+              <Button asChild>
+                <WorkspaceLink
+                  href={base.slice(0, base.lastIndexOf('/')) + '/journals/' + record.workflowId}
+                >
+                  View posted journal
+                </WorkspaceLink>
+              </Button>
+            )}
+            <Button asChild variant="outline">
+              <WorkspaceLink href={taxInvoice ? '#tax-invoice-register' : base}>
+                <List size={16} /> Data List
+              </WorkspaceLink>
+            </Button>
+          </>
         }
       />
       <Panel
+        icon={<ClipboardList size={17} />}
         title={
           kind === 'quotation'
             ? 'Quotation details'
@@ -718,7 +807,7 @@ function VoucherForm({
         }
       >
         <fieldset
-          className={'panel-body commercial-header' + (taxInvoice ? ' tax-invoice-header' : '')}
+          className="panel-body commercial-header document-fields"
           disabled={!editable || saving}
         >
           <label>
@@ -730,6 +819,20 @@ function VoucherForm({
             <input readOnly value={record?.number ?? 'Assigned on save'} />
           </label>
           {field('entryDate', kind === 'hotel' ? 'Invoice date' : 'Entry date', 'date')}
+          {direct.active && get('entryDate') < today && (
+            <label>
+              Backdate reason
+              <input
+                required
+                minLength={10}
+                maxLength={500}
+                value={get('backdateReason')}
+                onChange={(event) => {
+                  change('backdateReason', event.target.value);
+                }}
+              />
+            </label>
+          )}
           {kind === 'hotel' && (
             <label>
               Fiscal year
@@ -766,19 +869,15 @@ function VoucherForm({
                 taxInvoice
                   ? [
                       { id: 'draft', name: 'Draft' },
-                      { id: 'ready_for_review', name: 'Ready for review' },
+                      { id: 'ready_for_review', name: 'Ready for MyInvois review' },
                     ]
                   : ['draft', 'sent', 'accepted', 'declined', 'expired'].map((id) => ({
                       id,
-                      name: id,
+                      name: id === 'draft' ? 'Unsent' : id,
                     })),
               )}
               {field('passengerName', 'Passenger name')}
-              {taxInvoice ? (
-                <div className="commercial-wide">{field('note', 'Note', 'notes', 1000)}</div>
-              ) : (
-                field('note', 'Note', 'notes', 1000)
-              )}
+              {field('note', 'Note', 'notes', 1000)}
             </>
           )}
         </fieldset>
@@ -786,7 +885,7 @@ function VoucherForm({
       {lookupError && <Failure error={lookupError} />}
       {kind === 'hotel' ? (
         <div className="commercial-hotel">
-          <Panel title="Client Details">
+          <Panel title="Client Details" icon={<UserRound size={17} />}>
             <fieldset className="panel-body stack commercial-fields" disabled={!editable || saving}>
               {field('clientName', 'Client name')}
               {field('clientList', 'Client list', 'notes', 1000)}
@@ -796,7 +895,21 @@ function VoucherForm({
               {field('nationality', 'Nationality', 'text', 80)}
             </fieldset>
           </Panel>
-          <Panel title="Hotel Details">
+          <Panel
+            title="Hotel Details"
+            icon={<BedDouble size={17} />}
+            aside={
+              !hotels.data?.length &&
+              canReadMasters && (
+                <WorkspaceLink
+                  className="text-link"
+                  href={base.replace(/\/[^/]+$/, '/master-entry/hotel')}
+                >
+                  Manage hotels
+                </WorkspaceLink>
+              )
+            }
+          >
             <fieldset className="panel-body commercial-header" disabled={!editable || saving}>
               {select('hotelId', 'Hotel', hotels.data ?? [])}
               {field('roomType', 'Room type', 'text', 100)}
@@ -812,34 +925,54 @@ function VoucherForm({
                 Nights
                 <input readOnly value={dateSpan >= 0 ? String(dateSpan / 86400000) : '—'} />
               </label>
-              <div className="commercial-wide">
-                {!hotels.data?.length && canReadMasters && (
-                  <WorkspaceLink
-                    className="text-link"
-                    href={base.replace(/\/[^/]+$/, '/master-entry/hotel')}
-                  >
-                    Manage hotels
-                  </WorkspaceLink>
-                )}
-              </div>
               {field('costAmount', 'Costing (' + company.baseCurrency + ')', 'decimal', 21)}
-              {select(
-                'costAccountId',
-                'Costing account',
-                postingAccounts.filter((account) => account.classification === 'expense'),
+              {direct.active ? (
+                <label>
+                  Costing account
+                  <input
+                    readOnly
+                    value={
+                      postingAccounts.find((a) => a.id === get('costAccountId'))?.name ??
+                      'Hotel booking cost'
+                    }
+                  />
+                </label>
+              ) : (
+                select(
+                  'costAccountId',
+                  'Costing account',
+                  postingAccounts.filter((account) => account.classification === 'expense'),
+                )
               )}
               {field('sellingAmount', 'Selling (' + company.baseCurrency + ')', 'decimal', 21)}
-              {select(
-                'sellingAccountId',
-                'Selling account',
-                postingAccounts.filter((account) => account.classification === 'income'),
+              {direct.active ? (
+                <label>
+                  Selling account
+                  <input
+                    readOnly
+                    value={
+                      postingAccounts.find((a) => a.id === get('sellingAccountId'))?.name ??
+                      'Hotel sales'
+                    }
+                  />
+                </label>
+              ) : (
+                select(
+                  'sellingAccountId',
+                  'Selling account',
+                  postingAccounts.filter((account) => account.classification === 'income'),
+                )
               )}
               <div className="commercial-wide">{field('note', 'Note', 'notes', 1000)}</div>
             </fieldset>
           </Panel>
         </div>
       ) : (
-        <Panel title="Line items" aside={<span className="muted">{company.baseCurrency}</span>}>
+        <Panel
+          title="Line items"
+          icon={<ListOrdered size={18} />}
+          aside={<span className="currency-tag">{company.baseCurrency}</span>}
+        >
           {editable && (
             <fieldset className="panel-body commercial-line-entry" disabled={saving}>
               <label>
@@ -904,11 +1037,16 @@ function VoucherForm({
           )}
           <Grid
             label={titles[kind] + ' lines'}
+            emptyMessage={
+              editable
+                ? 'No line items yet. Enter the details above and select Add line.'
+                : 'No line items.'
+            }
             rows={lines.map((line, index) => ({ ...line, index }))}
             rowId={(line) => String(line.index)}
             columns={[
               { key: 'description', label: 'Description', render: (line) => line.description },
-              { key: 'quantity', label: 'Quantity', render: (line) => line.quantity },
+              { key: 'quantity', label: 'Quantity', amount: true, render: (line) => line.quantity },
               {
                 key: 'unitAmount',
                 label: 'Unit amount',
@@ -967,34 +1105,8 @@ function VoucherForm({
               )}
             </fieldset>
           )}
-          <dl className="panel-body contra-totals" aria-live="polite">
-            <div>
-              <dt>Gross total</dt>
-              <dd className="amount">{exact(gross.toFixed())}</dd>
-            </div>
-            <div>
-              <dt>Tax</dt>
-              <dd className="amount">{exact(tax.toFixed())}</dd>
-            </div>
-            {taxInvoice && (
-              <div>
-                <dt>Effective tax rate</dt>
-                <dd className="amount">{taxPercentage}</dd>
-              </div>
-            )}
-            <div>
-              <dt>Net total</dt>
-              <dd className="amount">{exact(net.toFixed())}</dd>
-            </div>
-            {travelDocument && (
-              <div>
-                <dt>Balance</dt>
-                <dd className="amount">{exact(balance.toFixed())}</dd>
-              </div>
-            )}
-          </dl>
-          {kind === 'incentive' && (
-            <div className="panel-body actions">
+          <div className="document-summary">
+            {kind === 'incentive' && (
               <label className="commercial-checkbox">
                 <input
                   type="checkbox"
@@ -1004,11 +1116,39 @@ function VoucherForm({
                     setPaid(event.target.checked);
                     setChanged(true);
                   }}
-                />{' '}
-                Payment reported
+                />
+                {direct.active || record?.workflowId
+                  ? 'Payment reported (record only)'
+                  : 'Payment reported'}
               </label>
-            </div>
-          )}
+            )}
+            <dl className="contra-totals" aria-live="polite">
+              <div>
+                <dt>Gross total</dt>
+                <dd className="amount">{exact(gross.toFixed())}</dd>
+              </div>
+              <div>
+                <dt>Tax</dt>
+                <dd className="amount">{exact(tax.toFixed())}</dd>
+              </div>
+              {taxInvoice && (
+                <div>
+                  <dt>Effective tax rate</dt>
+                  <dd className="amount">{taxPercentage}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Net total</dt>
+                <dd className="amount">{exact(net.toFixed())}</dd>
+              </div>
+              {travelDocument && (
+                <div>
+                  <dt>Balance</dt>
+                  <dd className="amount">{exact(balance.toFixed())}</dd>
+                </div>
+              )}
+            </dl>
+          </div>
         </Panel>
       )}
       {issue && <Notice title={issue} tone="error" />}
@@ -1022,8 +1162,24 @@ function VoucherForm({
               </WorkspaceLink>
             </Button>
           )}
-          <Button type="submit" disabled={saving}>
-            <Save size={16} /> {saving ? 'Saving…' : 'Save draft'}
+          {taxInvoice && get('status') === 'draft' && (
+            <Button type="submit" variant="outline" disabled={saving}>
+              Save draft
+            </Button>
+          )}
+          <Button
+            type="submit"
+            value={taxInvoice ? 'prepare-invoice' : 'save'}
+            disabled={saving || direct.busy}
+          >
+            <Save size={16} />
+            {saving
+              ? 'Saving…'
+              : kind === 'quotation'
+                ? 'Save'
+                : taxInvoice
+                  ? 'Save for MyInvois review'
+                  : direct.label}
           </Button>
         </div>
       )}

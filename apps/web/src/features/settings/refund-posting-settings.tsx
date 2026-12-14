@@ -1,5 +1,6 @@
 'use client';
 
+import { workspaceAssuranceSatisfied } from '@/entities/workspace';
 import { DateInput } from '@/shared/date-input';
 import { useState } from 'react';
 import { type RefundPolicySettings, type RefundPolicyVersion } from '@erp/contracts';
@@ -120,7 +121,7 @@ export function RefundPostingSettings({ onStepUp }: { onStepUp: () => void }) {
   const signingRef = signOff.id === pending?.id ? signOff.ref : '';
   async function send(action: 'submit' | 'approve') {
     if (!data || busy) return;
-    if (caps.mfaLevel !== 'aal2') {
+    if (!workspaceAssuranceSatisfied(caps)) {
       onStepUp();
       return;
     }
@@ -232,7 +233,9 @@ export function RefundPostingSettings({ onStepUp }: { onStepUp: () => void }) {
                             minLength={3}
                             maxLength={150}
                             value={signingRef}
-                            onChange={(e) => { setSignOff({ id: pending.id, ref: e.target.value }); }}
+                            onChange={(e) => {
+                              setSignOff({ id: pending.id, ref: e.target.value });
+                            }}
                           />
                         </label>
                         <div className="actions">
@@ -269,7 +272,9 @@ export function RefundPostingSettings({ onStepUp }: { onStepUp: () => void }) {
                           type="date"
                           required
                           value={form.effective}
-                          onChange={(e) => { change({ effective: e.target.value }); }}
+                          onChange={(e) => {
+                            change({ effective: e.target.value });
+                          }}
                         />
                       </label>
                       <label>
@@ -277,7 +282,9 @@ export function RefundPostingSettings({ onStepUp }: { onStepUp: () => void }) {
                         <select
                           value={form.tax}
                           required
-                          onChange={(e) => { change({ tax: e.target.value }); }}
+                          onChange={(e) => {
+                            change({ tax: e.target.value });
+                          }}
                         >
                           <option value="">Select treatment</option>
                           <option value="no_separate_tax_adjustment">
@@ -293,7 +300,9 @@ export function RefundPostingSettings({ onStepUp }: { onStepUp: () => void }) {
                           <select
                             required
                             value={form[key]}
-                            onChange={(e) => { change({ [key]: e.target.value }); }}
+                            onChange={(e) => {
+                              change({ [key]: e.target.value });
+                            }}
                           >
                             <option value="">Select income account</option>
                             {validAccounts.map((a) => (
@@ -311,7 +320,9 @@ export function RefundPostingSettings({ onStepUp }: { onStepUp: () => void }) {
                           minLength={3}
                           maxLength={150}
                           value={form.reference}
-                          onChange={(e) => { change({ reference: e.target.value }); }}
+                          onChange={(e) => {
+                            change({ reference: e.target.value });
+                          }}
                         />
                       </label>
                       <label>
@@ -321,7 +332,9 @@ export function RefundPostingSettings({ onStepUp }: { onStepUp: () => void }) {
                           minLength={5}
                           maxLength={500}
                           value={form.reason}
-                          onChange={(e) => { change({ reason: e.target.value }); }}
+                          onChange={(e) => {
+                            change({ reason: e.target.value });
+                          }}
                         />
                       </label>
                     </fieldset>
@@ -345,7 +358,9 @@ export function RefundPostingSettings({ onStepUp }: { onStepUp: () => void }) {
                           type="button"
                           variant="outline"
                           disabled={busy}
-                          onClick={() => { setEditing(undefined); }}
+                          onClick={() => {
+                            setEditing(undefined);
+                          }}
                         >
                           Reload terms
                         </Button>

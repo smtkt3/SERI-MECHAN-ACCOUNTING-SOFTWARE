@@ -1,4 +1,5 @@
 'use client';
+import { allowsSection } from '@erp/contracts';
 import { DateInput } from '@/shared/date-input';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useEffect, useRef, useState } from 'react';
@@ -13,27 +14,27 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type {
-  AccountDto,
   JournalApprovalContext,
   JournalDraft,
   JournalReviewSnapshot,
   JournalWorkflowSummary,
   LedgerPage,
-  OffsetPaginatedResult,
   ReversalDraft,
 } from '@erp/contracts';
 import { addFinancialDecimals, formatFixedDecimal } from '@erp/financial-math';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { workflowPath } from '@/entities/workspace';
+import { workspaceAssuranceSatisfied, workflowPath } from '@/entities/workspace';
 import { ApiError, erp } from '@/shared/api';
 import { accountingDay, eventTime, exact } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { Grid } from '@/shared/table';
 import { Authenticator } from '@/features/auth/authenticator';
 import { JournalEditor } from './journal-editor';
+import { useSavedAccountLabels } from './voucher-fields';
 import { ContraVoucherEditor } from './contra-voucher-editor';
 import { CashVoucherEditor } from './cash-voucher-editor';
+import { PostedVoucherPrint } from './posted-voucher-print';
 
 interface History {
   id: string;
@@ -106,10 +107,12 @@ export function WorkflowDetail({
   base,
   id,
   voucher,
+  synthetic,
   refreshPermissions,
 }: {
   base: string;
   id: string;
+  synthetic: boolean;
   voucher?: 'contra' | 'payment' | 'receive';
   refreshPermissions: () => Promise<void>;
 }) {
@@ -160,7 +163,7 @@ export function WorkflowDetail({
   const who = approval.data;
   const owns = revision?.preparedById === profile.id;
   const has = (permission: string) => caps.permissions.includes(permission);
-  const isAal2 = caps.mfaLevel === 'aal2';
+  const isAal2 = workspaceAssuranceSatisfied(caps);
   const canEdit =
     owns &&
     has('accounting.journal.create') &&
@@ -284,13 +287,20 @@ export function WorkflowDetail({
       ? (revision.draft as JournalDraft).description
       : (revision.draft as ReversalDraft).reason) ?? 'Untitled journal';
   const postedLink = workflow.postedJournalId ? base + '/posted/' + workflow.postedJournalId : null;
+  const section = workflow.voucherKind ? '/' + workflow.voucherKind + '-vouchers' : '/journals';
+  const cancellation = allowsSection(caps.sectionAccess, section, 'cancel');
   const mayWithdraw =
-    (owns || isChecker) && ['submitted', 'approved'].includes(workflow.status) && !held;
+    cancellation &&
+    (owns || isChecker) &&
+    ['submitted', 'approved'].includes(workflow.status) &&
+    !held;
   const mayCancel =
+    cancellation &&
     (owns || isChecker) &&
     ['draft', 'submitted', 'approved', 'rejected'].includes(workflow.status) &&
     !held;
   const canReview =
+    allowsSection(caps.sectionAccess, section, 'post') &&
     ((owns && has('accounting.journal.create')) || isChecker) &&
     ['draft', 'submitted', 'rejected'].includes(workflow.status) &&
     !held;
@@ -318,6 +328,21 @@ export function WorkflowDetail({
             <Button variant="outline" onClick={() => void reload()}>
               <RefreshCw size={15} /> Refresh
             </Button>
+            {workflow.status === 'posted' &&
+              workflow.kind === 'post' &&
+              workflow.postedJournalId &&
+              has('accounting.ledger.read') &&
+              manual && (
+                <PostedVoucherPrint
+                  key={workflow.postedJournalId}
+                  workflow={workflow}
+                  journalId={workflow.postedJournalId}
+                  title={voucherTitle ?? 'Journal Voucher'}
+                  preparedBy={who.preparer.name}
+                  draftLines={currentDraft.lines}
+                  synthetic={synthetic}
+                />
+              )}
           </>
         }
       />
@@ -366,8 +391,15 @@ export function WorkflowDetail({
           {[
             ['Voucher no.', workflow.journalNumber ?? 'Assigned on posting'],
             ['Preparer', who.preparer.name],
-            ['Approver', who.approver?.name ?? 'Pending'],
-            ['Nominated executor', who.executor?.name ?? 'Pending'],
+            [
+              'Approver',
+              who.approver?.name ??
+                (workflow.status === 'posted' ? 'Company posting policy' : 'Pending'),
+            ],
+            [
+              'Nominated executor',
+              who.executor?.name ?? (workflow.status === 'posted' ? '—' : 'Pending'),
+            ],
             [
               'Accounting date',
               revision.draft.accountingDate
@@ -740,6 +772,7 @@ function DraftLines({
   draft: JournalDraft;
   title?: string;
 }) {
+  const savedLabel = useSavedAccountLabels(draft.lines.length > 0);
   return (
     <Panel title={title}>
       {!draft.lines.length ? (
@@ -755,9 +788,9 @@ function DraftLines({
               label: 'Account or classification',
               render: (item) => (
                 <>
-                  {item.classification}
+                  {savedLabel(item.accountId)}
                   <br />
-                  <span className="mono muted">{item.accountId}</span>
+                  <span className="muted">{item.classification}</span>
                 </>
               ),
             },
@@ -783,14 +816,9 @@ function DraftLines({
 }
 
 function ReviewPanel({ review }: { review: JournalReviewSnapshot }) {
-  const { caps } = useCompany();
-  const accounts = useCompanyQuery<OffsetPaginatedResult<AccountDto>>(
-    'accounting/accounts',
-    { limit: '100' },
-    caps.permissions.includes('accounting.account.read'),
-  );
   const effect = effectSchema.safeParse(review.effect);
   const parsed = effect.data;
+  const savedLabel = useSavedAccountLabels(Boolean(parsed?.lines.length));
   const totals = parsed?.lines.reduce(
     (total, line) => ({
       debit: formatFixedDecimal(addFinancialDecimals(total.debit, line.base_debit), 4),
@@ -836,18 +864,7 @@ function ReviewPanel({ review }: { review: JournalReviewSnapshot }) {
               {
                 key: 'account',
                 label: 'Resolved account',
-                render: (item) => {
-                  const account = accounts.data?.items.find(
-                    (value) => value.id === item.account_id,
-                  );
-                  return account ? (
-                    <>
-                      <span className="mono">{account.code}</span> · {account.name}
-                    </>
-                  ) : (
-                    <span className="mono">{item.account_id}</span>
-                  );
-                },
+                render: (item) => savedLabel(item.account_id),
               },
               {
                 key: 'original',

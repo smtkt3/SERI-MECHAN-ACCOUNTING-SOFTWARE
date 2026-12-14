@@ -1,4 +1,6 @@
 import { Module, type DynamicModule } from '@nestjs/common';
+import { CalendarReminderWorker } from './calendar-reminder-worker.service';
+import { CalendarHealth } from './calendar-health';
 import { loadEnvConfig, parseEnv, type AppEnvConfig } from '@erp/config';
 import { WorkerQueueRegistryService } from './queues/worker-queue-registry.service';
 import { WORKER_ENV_TOKEN, WorkerRuntimeService } from './worker-runtime.service';
@@ -19,10 +21,12 @@ export class WorkerAppModule {
           useValue: env,
         },
         WorkerQueueRegistryService,
+        CalendarHealth,
         WorkerRuntimeService,
         SabreEnsWorkerService,
         BspWorkerService,
         ExceptionScanWorkerService,
+        CalendarReminderWorker,
       ],
       exports: [WorkerQueueRegistryService, WorkerRuntimeService],
     };

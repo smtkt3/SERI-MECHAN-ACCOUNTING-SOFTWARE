@@ -1,4 +1,6 @@
 'use client';
+
+import { workspaceAssuranceSatisfied } from '@/entities/workspace';
 import { DecimalInput } from '@/shared/decimal-input';
 import { DateInput } from '@/shared/date-input';
 import { useState } from 'react';
@@ -70,7 +72,7 @@ export function RefundRuleSettings({
   }
   async function save() {
     if (!data || !canWrite || saving || stale) return;
-    if (caps.mfaLevel !== 'aal2') {
+    if (!workspaceAssuranceSatisfied(caps)) {
       onStepUp();
       return;
     }
@@ -117,15 +119,18 @@ export function RefundRuleSettings({
         <div className="panel-body stack">
           {query.isPending && <Notice title="Loading refund rules" />}
           {query.error && <Failure error={query.error} />}
-          {data && !data.proposal && !canWrite && <Notice title="No refund proposal has been saved" />}
+          {data && !data.proposal && !canWrite && (
+            <Notice title="No refund proposal has been saved" />
+          )}
           {data && (data.proposal ?? canWrite) && (
             <>
               <p>
                 <strong>
                   {data.version ? 'Draft revision ' + String(data.version) : 'Proposed rule'}
                 </strong>{' '}
-                · For finance review. Saving records the proposal for this company. Review the accounts and tax
-                treatment in <a href="#refund-posting-policy">Refund posting policy</a>.
+                · For finance review. Saving records the proposal for this company. Review the
+                accounts and tax treatment in{' '}
+                <a href="#refund-posting-policy">Refund posting policy</a>.
               </p>
               <fieldset className="ticket-fields" disabled={!canWrite || saving}>
                 <legend>Commercial terms</legend>

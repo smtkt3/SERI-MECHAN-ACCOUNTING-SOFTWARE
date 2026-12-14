@@ -383,23 +383,55 @@ export async function rehearseErpBackupRestore(
       .filter((item) => item.isDirectory())
       .map((item) => item.name)
       .sort();
-    expect(
-      directories.slice(0, directories.indexOf('20261201113000_company_portal_settings') + 1),
-    ).toHaveLength(34);
-    expect(directories.at(34)).toBe('20261202010000_ticket_supplier_settlement');
-    expect(directories.at(35)).toBe('20261202020000_supplier_payment_corrections');
-    expect(directories.at(36)).toBe('20261202030000_company_cash_book_coverage');
-    expect(directories.at(37)).toBe('20261202040000_trade_debt_reconciliation');
-    expect(directories.at(38)).toBe('20261202050000_bsp_evidence');
-    expect(directories.at(39)).toBe('20261203010000_bsp_review_commands');
-    expect(directories.at(40)).toBe('20261203020000_daily_collections');
-    expect(directories.at(41)).toBe('20261203030000_operational_staff_handoff');
-    expect(directories.at(42)).toBe('20261203040000_bsp_receiver_coordination');
-    expect(directories.at(43)).toBe('20261205010000_receipt_register_visibility');
-    expect(directories.at(44)).toBe('20261205020000_daily_ticket_issuance');
-    expect(directories.at(45)).toBe('20261205030000_exception_management');
-    expect(directories.at(46)).toBe('20261205040000_exception_detectors');
-    expect(directories.slice(47)).toEqual([
+    // Pin the ordered release manifest independently of the restored migration history.
+    expect(directories).toEqual([
+      '20261128073000_phase02_init_schemas_and_platform',
+      '20261128073100_phase02_rls_helpers_and_grants',
+      '20261128090000_phase03_identity_org_rbac_audit',
+      '20261128090100_phase03_identity_rls_helpers_and_grants',
+      '20261128110000_phase03a_iam_security_hardening',
+      '20261129040000_phase04_financial_config_calendar_coa',
+      '20261129040100_phase04_financial_rls_triggers_and_grants',
+      '20261129040200_phase04a_financial_integrity_hardening',
+      '20261129040300_phase04a_mapped_account_and_calendar_integrity',
+      '20261129050000_phase05_journal_and_posting_evidence',
+      '20261129050100_phase05_posting_integrity_and_gateway',
+      '20261129050200_phase05a_bind_approved_effect_and_evidence',
+      '20261129060000_phase06_manual_workflow_ledger',
+      '20261129070000_phase07_workflow_approval_projection',
+      '20261130080000_phase08_ticketing_and_collections',
+      '20261130133000_phase08_master_entry',
+      '20261130155000_phase08_ticket_compare',
+      '20261130170000_phase08_sale_receipt_register',
+      '20261130180000_sabre_imports',
+      '20261130191000_sabre_ens',
+      '20261130203000_sabre_iur',
+      '20261130214000_ticket_refunds',
+      '20261130223000_ticket_refund_compare',
+      '20261201010000_contra_vouchers',
+      '20261201030000_voucher_suite',
+      '20261201050000_receive_vouchers',
+      '20261201060000_tax_invoice_drafts',
+      '20261201070000_cheque_register',
+      '20261201080000_cash_customer_report',
+      '20261201090000_master_entry_catalog',
+      '20261201091000_master_party_profiles',
+      '20261201092000_asset_master_register',
+      '20261201100000_workspace_event_catalog',
+      '20261201113000_company_portal_settings',
+      '20261202010000_ticket_supplier_settlement',
+      '20261202020000_supplier_payment_corrections',
+      '20261202030000_company_cash_book_coverage',
+      '20261202040000_trade_debt_reconciliation',
+      '20261202050000_bsp_evidence',
+      '20261203010000_bsp_review_commands',
+      '20261203020000_daily_collections',
+      '20261203030000_operational_staff_handoff',
+      '20261203040000_bsp_receiver_coordination',
+      '20261205010000_receipt_register_visibility',
+      '20261205020000_daily_ticket_issuance',
+      '20261205030000_exception_management',
+      '20261205040000_exception_detectors',
       '20261205050000_exception_coverage',
       '20261205060000_exception_disposition',
       '20261205070000_exception_bsp_parity',
@@ -408,8 +440,37 @@ export async function rehearseErpBackupRestore(
       '20261206100000_refund_settlement',
       '20261206110000_dashboard_sales_insights',
       '20261207090000_finance_refund_rule_review',
+      '20261207100000_refund_officer_and_grant_expiry',
+      '20261207100100_refund_approval_basis',
+      '20261207110000_hq_directory_rehearsal',
+      '20261207120000_hq_sale_draft_supplier',
+      '20261208050000_master_entry_save_assurance',
+      '20261208120000_record_ticket_sale_receipt',
+      '20261208130000_receipt_register_pending_visibility',
+      '20261208140000_ticket_sale_contact_phone',
+      '20261208150000_confirmed_ticket_sale_posting',
+      '20261209000000_workspace_authenticator_settings',
+      '20261210000000_asset_register_search',
+      '20261210010000_cash_customer_profiles',
+      '20261210020000_post_confirmed_sale_collection',
+      '20261210030000_account_groups',
+      '20261210040000_flat_account_subgroups',
+      '20261210050000_protect_fiscal_year_calendar_edits',
+      '20261213000000_company_calendar',
+      '20261213000100_calendar_company_permission_scope',
+      '20261213000200_calendar_staff_lookup',
+      '20261213000300_calendar_delivery_lease',
+      '20261213000400_calendar_due_time',
+      '20261213000500_calendar_payable_links',
+      '20261213000600_receipt_exchange_rates',
+      '20261214010100_report_read_efficiency',
+      '20261214010200_calendar_reliability',
+      '20261214010300_receipt_collection_guard',
+      '20261214010400_calendar_reminder_offsets',
+      '20261214010500_direct_voucher_posting',
+      '20261214010600_company_section_access',
     ]);
-    expect(directories).toHaveLength(55);
+    expect(directories).toHaveLength(84);
     expect(history.rows).toEqual(
       directories.map((migration_name) => ({
         migration_name,

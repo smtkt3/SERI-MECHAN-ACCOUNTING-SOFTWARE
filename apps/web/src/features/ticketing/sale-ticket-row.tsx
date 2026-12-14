@@ -69,6 +69,7 @@ export const SaleTicketRow = memo(function SaleTicketRow({
       <div role="cell" className="sale-ticket-type">
         <select
           aria-label={'Category ' + n}
+          data-validation-field={'lines.' + String(index) + '.category'}
           value={row.category}
           onChange={(event) => {
             change({ category: event.target.value as Line['category'] });
@@ -86,7 +87,11 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           (v) => {
             change({ ticketNumber: v });
           },
-          { ticketNumber: true, caption: 'Ticket number' },
+          {
+            ticketNumber: true,
+            caption: 'Ticket number',
+            field: 'lines.' + String(index) + '.ticketNumber',
+          },
         )}
       </div>
       <div role="cell" className="sale-ticket-prefix">
@@ -113,7 +118,7 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           (name) => {
             updatePassenger(passenger.prefix, name);
           },
-          { caption: 'Passenger name' },
+          { caption: 'Passenger name', field: 'lines.' + String(index) + '.passenger' },
         )}
       </div>
       <div role="cell">
@@ -135,7 +140,7 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           (v) => {
             change({ cost: v });
           },
-          { money: true, caption: 'Cost' },
+          { money: true, caption: 'Cost', field: 'lines.' + String(index) + '.cost' },
         )}
       </div>
       <div role="cell">
@@ -145,7 +150,7 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           (v) => {
             change({ sell: v });
           },
-          { money: true, caption: 'Sell price' },
+          { money: true, caption: 'Sell price', field: 'lines.' + String(index) + '.sell' },
         )}
       </div>
       <div role="cell">

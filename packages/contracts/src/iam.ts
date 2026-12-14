@@ -75,7 +75,8 @@ export const CreateRoleRequestSchema = z.object({
     .trim()
     .min(3)
     .max(64)
-    .regex(ROLE_CODE_REGEX, 'Role code must be lowercase alphanumeric with "-" or "_".'),
+    .regex(ROLE_CODE_REGEX, 'Role code must be lowercase alphanumeric with "-" or "_".')
+    .optional(),
   name: z.string().trim().min(2).max(150),
   description: z.string().trim().max(400).optional(),
   scopeLevel: z.enum(['tenant', 'company', 'branch']),
@@ -198,3 +199,19 @@ export const SecurityAuditQuerySchema = z.object({
   outcome: z.enum(['success', 'denied', 'failure']).optional(),
 });
 export type SecurityAuditQuery = z.infer<typeof SecurityAuditQuerySchema>;
+
+export const workspaceAuthenticatorModeSchema = z.enum(['on', 'selected', 'off']);
+export const workspaceAuthenticatorStateSchema = z.strictObject({
+  mode: workspaceAuthenticatorModeSchema,
+  verifyDraftPeriods: z.boolean(),
+  version: z.number().int().positive(),
+  installationAdministrator: z.boolean(),
+});
+export const updateWorkspaceAuthenticatorSchema = z.strictObject({
+  mode: workspaceAuthenticatorModeSchema,
+  verifyDraftPeriods: z.boolean(),
+  version: z.number().int().positive(),
+  reason: z.string().trim().min(5).max(300),
+});
+export type WorkspaceAuthenticatorState = z.output<typeof workspaceAuthenticatorStateSchema>;
+export type UpdateWorkspaceAuthenticator = z.input<typeof updateWorkspaceAuthenticatorSchema>;

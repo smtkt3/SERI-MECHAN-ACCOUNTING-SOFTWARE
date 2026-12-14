@@ -6,6 +6,12 @@ model PostingAuthorization {
   preparedById String    @map("prepared_by_id") @db.Uuid
   approvedById String?   @map("approved_by_id") @db.Uuid
   ticketSalePolicyId String? @map("ticket_sale_policy_id") @db.Uuid
+  voucherRuleId String? @map("voucher_rule_id") @db.Uuid
+  voucherOperationId String? @map("voucher_operation_id") @db.Uuid
+  voucherRequestHash String? @map("voucher_request_hash") @db.VarChar(64)
+  voucherInvoiceId String? @map("voucher_invoice_id") @db.Uuid
+  voucherKind String? @map("voucher_kind")
+  voucherRule VoucherPostingRule? @relation(fields:[tenantId,companyId,voucherRuleId], references:[tenantId,companyId,id], onDelete: Restrict, onUpdate: Restrict, map: "voucher_authority_rule")
   executorId   String?   @map("executor_id") @db.Uuid
   evidenceRef  String    @map("evidence_ref") @db.VarChar(150)
   requestHash  String    @map("request_hash") @db.VarChar(64)
@@ -25,6 +31,8 @@ model PostingAuthorization {
   ticketDocuments                    TicketDocument[]
 
   @@unique([tenantId, companyId, id], map: "uq_posting_authorizations_scope_id")
+  @@unique([tenantId, companyId, preparedById, voucherOperationId], map: "voucher_operation")
+  @@unique([tenantId, companyId, voucherInvoiceId], map: "voucher_invoice_once")
   @@map("posting_authorizations")
   @@schema("accounting")
 }

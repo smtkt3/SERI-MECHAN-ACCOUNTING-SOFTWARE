@@ -17,11 +17,13 @@ export function Grid<T>({
   columns,
   label,
   rowId,
+  emptyMessage = 'No records to display.',
 }: {
   rows: readonly T[];
   columns: readonly GridColumn<T>[];
   label: string;
   rowId: (row: T) => string;
+  emptyMessage?: string;
 }) {
   const id = useId();
   const [hidden, setHidden] = useState<string[]>([]);
@@ -51,8 +53,21 @@ export function Grid<T>({
     <div className="data-grid">
       {columns.length >= 4 && (
         <div className="data-grid-tools">
+          <span>
+            {rows.length} {rows.length === 1 ? 'row' : 'rows'} displayed
+          </span>
           <details
             className="grid-columns"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector('summary')?.focus();
+              }
+            }}
+            onBlur={(event) => {
+              if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+                event.currentTarget.open = false;
+            }}
             onToggle={(event) => {
               setChoosingColumns(event.currentTarget.open);
             }}
@@ -114,10 +129,17 @@ export function Grid<T>({
             </tr>
           </thead>
           <tbody>
+            {!rows.length && (
+              <tr>
+                <td className="grid-empty" colSpan={Math.max(1, columns.length)}>
+                  {emptyMessage}
+                </td>
+              </tr>
+            )}
             {table.getRowModel().rows.map((row) => (
               <tr key={row.id}>
                 {cells.map((col) => (
-                  <td key={col.key} className={col.className}>
+                  <td key={col.key} className={col.className} data-label={col.label}>
                     {col.render(row.original)}
                   </td>
                 ))}

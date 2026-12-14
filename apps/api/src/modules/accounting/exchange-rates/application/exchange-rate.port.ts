@@ -5,6 +5,9 @@ import type {
   ExchangeRateDto,
   ExchangeRateListQuery,
   OffsetPaginatedResult,
+  CreateReceiptExchangeRateRequest,
+  ReceiptExchangeRateDto,
+  ReceiptExchangeRateListQuery,
 } from '@erp/contracts';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 
@@ -48,6 +51,14 @@ export interface ExchangeRateConversionResultDto {
 }
 
 export interface ExchangeRateRepositoryPort {
+  listReceiptRates(
+    ctx: ResolvedCompanyAccountingContext,
+    query: ReceiptExchangeRateListQuery,
+  ): Promise<OffsetPaginatedResult<ReceiptExchangeRateDto>>;
+  saveReceiptRate(
+    ctx: ResolvedCompanyAccountingContext,
+    input: CreateReceiptExchangeRateRequest,
+  ): Promise<ReceiptExchangeRateDto>;
   listRates(
     ctx: ResolvedCompanyAccountingContext,
     query: ExchangeRateListQuery,

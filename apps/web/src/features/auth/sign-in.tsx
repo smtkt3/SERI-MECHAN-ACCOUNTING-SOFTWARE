@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -18,6 +18,10 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
     defaultValues: { username: '', password: '' },
   });
   const [error, setError] = useState<unknown>();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    setReady(true);
+  }, []);
   const submit = handleSubmit(async (values) => {
     setError(undefined);
     try {
@@ -45,6 +49,7 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
         </div>
       </section>
       <form
+        method="post"
         className="signin-form panel"
         onSubmit={(event) => void submit(event)}
         aria-label="Sign in"
@@ -86,7 +91,7 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
             {formState.errors.password.message}
           </span>
         )}
-        <Button type="submit" disabled={formState.isSubmitting}>
+        <Button type="submit" disabled={!ready || formState.isSubmitting}>
           {formState.isSubmitting ? 'Signing in…' : 'Sign in'}
           <ArrowRight size={16} />
         </Button>

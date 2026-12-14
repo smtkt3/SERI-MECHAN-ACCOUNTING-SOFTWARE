@@ -1,3 +1,4 @@
+import { requestRoute } from '../../common/request-route';
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { ActiveDatabaseScopeTier } from '@erp/contracts';
@@ -72,12 +73,12 @@ export class PermissionGuard implements CanActivate {
         actorUserId: auth.userId,
         actorSubject: auth.externalSubject,
         targetType: 'http_route',
-        targetId: request.url,
+        targetId: requestRoute(request),
         action: 'authz.undeclared_route.denied',
         outcome: 'denied',
         correlationId: auth.correlationId,
         reason: 'ENDPOINT_PERMISSION_NOT_DECLARED',
-        metadata: { method: request.method, path: request.url },
+        metadata: { method: request.method, path: requestRoute(request) },
       });
       throw new DomainRuleViolationError({
         statusCode: 403,
@@ -100,7 +101,7 @@ export class PermissionGuard implements CanActivate {
         actorUserId: auth.userId,
         actorSubject: auth.externalSubject,
         targetType: 'http_route',
-        targetId: request.url,
+        targetId: requestRoute(request),
         action: 'authz.scope.denied',
         outcome: 'denied',
         correlationId: auth.correlationId,
@@ -136,7 +137,7 @@ export class PermissionGuard implements CanActivate {
           requiredPermission,
           scopeLevel: auth.scopeLevel,
           method: request.method,
-          path: request.url,
+          path: requestRoute(request),
         },
       });
       throw new DomainRuleViolationError({

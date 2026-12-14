@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { commercialDraftSchema } from './commercial-vouchers';
 
 const id = z.uuid().transform((value) => value.toLowerCase());
 const date = z.iso.date().refine((value) => !value.startsWith('0000-'));
@@ -43,6 +44,28 @@ export const createJournalDraftSchema = z.strictObject({
   operationId: id,
   draft: journalDraftSchema,
 });
+const directFields = { operationId: id, checkOnly: z.boolean().optional() };
+export const directVoucherSchema = z.union([
+  z.strictObject({ ...directFields, draft: journalDraftSchema }),
+  z.strictObject({
+    ...directFields,
+    invoice: commercialDraftSchema.refine(
+      (invoice) => invoice.kind === 'hotel' || invoice.kind === 'incentive',
+    ),
+    backdateReason: reason.optional(),
+  }),
+]);
+export type DirectVoucherInput = z.output<typeof directVoucherSchema>;
+export interface DirectVoucherOptions {
+  kinds: string[];
+  accounts?: Record<string, string>;
+}
+export interface DirectVoucherResult {
+  workflowId: string;
+  journalId: string;
+  journalNumber: string;
+  invoiceId?: string;
+}
 export const reviseJournalDraftSchema = z.strictObject({ ...mutation, draft: journalDraftSchema });
 export const reversalDraftSchema = z.strictObject({ accountingDate: date, reason });
 export const createJournalReversalSchema = z.strictObject({

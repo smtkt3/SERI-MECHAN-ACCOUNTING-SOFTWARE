@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type {
   AccountLedgerQuery,
+  FinancialStatementsQuery,
   LedgerDateRange,
   LedgerManagementQuery,
   TrialBalanceQuery,
@@ -69,5 +70,12 @@ export class GeneralLedgerService {
 
   management(ctx: AuthenticatedRequestContext, query: LedgerManagementQuery) {
     return this.repository.management(requireJournalCompany(ctx, 'accounting.ledger.read'), query);
+  }
+
+  financialStatements(ctx: AuthenticatedRequestContext, query: FinancialStatementsQuery) {
+    return this.repository.financialStatements(
+      requireJournalCompany(ctx, 'accounting.ledger.read'),
+      query,
+    );
   }
 }

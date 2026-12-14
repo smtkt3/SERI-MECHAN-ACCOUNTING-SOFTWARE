@@ -1,4 +1,5 @@
 'use client';
+import { SearchSelect } from '@/shared/search-select';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useState } from 'react';
@@ -25,7 +26,15 @@ import { accountingDay, exact, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { Grid, type GridColumn } from '@/shared/table';
 import { AccountGroupReport } from './account-group-report';
-import { DateFields, ReportActions, ReportPagination, useReportPages } from './report-controls';
+import { trialBalanceColumns as columns, verifyTrialBalance } from './ledger-print-data';
+import { TrialBalancePdf } from './ledger-print-documents';
+import {
+  DateFields,
+  ReportActions,
+  ReportPagination,
+  ReportRanges,
+  useReportPages,
+} from './report-controls';
 
 type Kind = 'journals' | 'account' | 'trial-balance';
 interface Filters {
@@ -45,25 +54,18 @@ const descriptors: Record<Kind, string> = {
   account: 'Account movements and balances in company base currency',
   'trial-balance': 'Company opening, period and closing balances',
 };
-const columns = [
-  ['openingDebit', 'Opening debit'],
-  ['openingCredit', 'Opening credit'],
-  ['periodDebit', 'Period debit'],
-  ['periodCredit', 'Period credit'],
-  ['closingDebit', 'Closing debit'],
-  ['closingCredit', 'Closing credit'],
-] as const;
-
 export function Report({
   base,
   kind,
   statement = false,
+  synthetic = false,
 }: {
   base: string;
   kind: Kind;
   statement?: boolean;
+  synthetic?: boolean;
 }) {
-  const { timezone, caps } = useCompany();
+  const { timezone, caps, company } = useCompany();
   const params = useSearchParams();
   const title = statement ? 'General Statement' : names[kind];
   const initial = () => {
@@ -107,9 +109,25 @@ export function Report({
       ...(applied.grouped && { grouped: 'true' }),
     }),
   };
-  const report = useReportPages<JournalRegister | AccountLedgerReport | TrialBalanceReport>(
+  const dirty =
+    filters.from !== applied.from ||
+    filters.to !== applied.to ||
+    filters.accountId !== applied.accountId ||
+    filters.subgroup !== applied.subgroup ||
+    filters.grouped !== applied.grouped;
+  const report = useReportPages<
+    JournalRegister | AccountLedgerReport | TrialBalanceReport,
+    TrialBalanceReport
+  >(
     ledgerPath + '/' + kind,
     kind !== 'account' || applied.accountId ? scopeParams : null,
+    dirty,
+    kind === 'trial-balance'
+      ? {
+          prepare: (pages) =>
+            verifyTrialBalance(pages as TrialBalanceReport[], Boolean(applied.subgroup)),
+        }
+      : undefined,
   );
   const result = report.query;
   function apply() {
@@ -128,16 +146,7 @@ export function Report({
     }
     report.reset();
     setApplied(filters);
-    if (
-      filters.from === applied.from &&
-      filters.to === applied.to &&
-      filters.accountId === applied.accountId &&
-      filters.subgroup === applied.subgroup &&
-      filters.grouped === applied.grouped &&
-      !report.index
-    ) {
-      void result.refetch();
-    }
+    if (!dirty && !report.index) void result.refetch();
   }
   const first = report.pages[0];
   const items = report.pages.flatMap<PostedJournal | LedgerMovement | TrialBalanceRow>(
@@ -148,7 +157,17 @@ export function Report({
   return (
     <div className="stack financial-report">
       <PageHeading title={title} subtitle={descriptors[kind]} />
-      <Panel title="Report filters">
+      <Panel
+        title="Report filters"
+        aside={
+          <ReportRanges
+            dates={filters}
+            onChange={(dates) => {
+              setFilters({ ...filters, ...dates });
+            }}
+          />
+        }
+      >
         <form
           className="report-filters"
           onSubmit={(event) => {
@@ -157,43 +176,29 @@ export function Report({
           }}
         >
           {kind === 'account' && (
-            <>
-              <label>
-                Search accounts
-                <input
-                  value={ref}
-                  maxLength={100}
-                  onChange={(event) => {
-                    setRef(event.target.value);
-                  }}
-                  placeholder="Account code or name"
-                />
-              </label>
-              <label>
-                Account
-                <select
-                  aria-label="Account"
-                  value={filters.accountId}
-                  onChange={(event) => {
-                    setFilters({ ...filters, accountId: event.target.value });
-                  }}
-                >
-                  <option value="">Select an account</option>
-                  {filters.accountId &&
-                    !accounts.data?.items.some((item) => item.id === filters.accountId) && (
-                      <option value={filters.accountId}>
-                        {data && 'account' in data ? data.account.name : 'Selected account'}
-                      </option>
-                    )}
-                  {accounts.data?.items.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.code} · {item.name}
-                      {item.status === 'active' ? '' : ' (inactive)'}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </>
+            <SearchSelect
+              label="Account"
+              required
+              value={filters.accountId}
+              placeholder="Select an account"
+              searchHint="Account code or name"
+              selectedLabel={
+                filters.accountId
+                  ? data && 'account' in data && applied.accountId === filters.accountId
+                    ? data.account.name
+                    : 'Selected account'
+                  : undefined
+              }
+              options={(accounts.data?.items ?? []).map(({ id, code, name, status }) => ({
+                id,
+                label: code + ' · ' + name + (status === 'active' ? '' : ' (inactive)'),
+              }))}
+              pending={accounts.isFetching || ref.trim() !== searchTerm}
+              onSearch={setRef}
+              onSelect={(accountId) => {
+                setFilters({ ...filters, accountId });
+              }}
+            />
           )}
           <DateFields
             dates={filters}
@@ -204,7 +209,7 @@ export function Report({
           />
           {kind === 'trial-balance' && (
             <>
-              <label>
+              <label className="report-category">
                 Financial Statement Category
                 <select
                   aria-label="Financial Statement Category"
@@ -235,10 +240,13 @@ export function Report({
           )}
           <ReportActions
             print={report.print}
-            canPrint={Boolean(data)}
+            canPrint={report.canPrint}
+            dirty={dirty && Boolean(applied.accountId || kind !== 'account')}
             busy={report.printing}
             viewLabel={statement ? 'Date View' : 'Apply filters'}
-            printLabel={statement ? 'Date Print' : 'Print'}
+            printLabel={
+              kind === 'trial-balance' ? 'Print / Save PDF' : statement ? 'Date Print' : 'Print'
+            }
           />
         </form>
         {statement && (
@@ -337,9 +345,18 @@ export function Report({
             next={report.next}
             previous={report.previous}
             hasNext={Boolean(result.data?.nextCursor)}
-            busy={result.isFetching || report.printing}
+            busy={dirty || result.isFetching || report.printing}
           />
         </Panel>
+      )}
+      {report.printData && (
+        <TrialBalancePdf
+          report={report.printData}
+          legalName={company.legalName}
+          synthetic={synthetic}
+          grouped={applied.grouped}
+          category={applied.subgroup}
+        />
       )}
     </div>
   );

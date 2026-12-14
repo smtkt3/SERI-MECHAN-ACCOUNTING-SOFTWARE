@@ -1,6 +1,9 @@
 'use client';
+
+import { unmatchedSchemaMessage } from '@/shared/form-validation';
 import { DateInput } from '@/shared/date-input';
 
+import { SearchSelect } from '@/shared/search-select';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 
 import {
@@ -15,13 +18,14 @@ import {
   type OffsetPaginatedResult,
 } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
-import { List, Plus, Save, Search } from 'lucide-react';
+import { Banknote, ClipboardList, List, Plus, Save, Search } from 'lucide-react';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { ledgerPath } from '@/entities/workspace';
 import { ApiError, erp } from '@/shared/api';
 import { accountingDay, exact, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
+import './cheque-workspace.css';
 
 const path = 'finance/cheques';
 const titles = { deposit: 'Cheque Deposit', payment: 'Cheque Payment', receive: 'Cheque Receive' };
@@ -64,31 +68,36 @@ export function ChequeWorkspace({ kind }: { kind: ChequeKind }) {
 
   return (
     <div className="cheque-workspace">
-      <PageHeading title={titles[kind]} />
-      <div className="actions cheque-toolbar">
-        {canRecord && (
-          <Button
-            type="button"
-            onClick={() => {
-              open();
-            }}
-            disabled={busy}
-          >
-            <Plus size={15} /> New Info
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          aria-pressed={showList}
-          onClick={() => {
-            setShowList(!showList);
-          }}
-          disabled={busy || (!canRecord && !record)}
-        >
-          <List size={15} /> Data List
-        </Button>
-      </div>
+      <PageHeading
+        title={titles[kind]}
+        icon={<Banknote size={22} />}
+        actions={
+          <>
+            {canRecord && (
+              <Button
+                type="button"
+                onClick={() => {
+                  open();
+                }}
+                disabled={busy}
+              >
+                <Plus size={15} /> New Info
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              aria-pressed={showList}
+              onClick={() => {
+                setShowList(!showList);
+              }}
+              disabled={busy || (!canRecord && !record)}
+            >
+              <List size={15} /> Data List
+            </Button>
+          </>
+        }
+      />
       <div hidden={showList}>
         {(canRecord || record) && (
           <ChequeForm
@@ -211,34 +220,37 @@ function ChequeForm({
     const id = fields[key];
     const name =
       side === 'credit' ? (record ?? source)?.creditAccountName : record?.debitAccountName;
-    return (
-      <label>
-        {label}
-        {record || (deposit && side === 'credit') ? (
+    if (record || (deposit && side === 'credit')) {
+      return (
+        <label>
+          {label}
           <input readOnly value={name ?? ''} />
-        ) : (
-          <select
-            required
-            value={id}
-            onChange={(event) => {
-              const value = event.target.value;
-              const label = event.target.selectedOptions[0]?.text ?? '';
-              setAccountLabels((previous) => ({ ...previous, [value]: label }));
-              field(key, value);
-            }}
-          >
-            <option value="">Select an account</option>
-            {id && !choices.some((account) => account.id === id) && (
-              <option value={id}>{accountLabels[id]}</option>
-            )}
-            {choices.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.code} · {account.name}
-              </option>
-            ))}
-          </select>
-        )}
-      </label>
+        </label>
+      );
+    }
+    return (
+      <SearchSelect
+        label={label}
+        required
+        value={id}
+        selectedLabel={accountLabels[id]}
+        placeholder="Select an account"
+        searchHint="Account code or name"
+        validationField={key}
+        disabled={saving}
+        pending={accounts.isFetching || accountSearch.trim() !== accountQuery}
+        options={choices.map(({ id, code, name }) => ({ id, label: code + ' · ' + name }))}
+        onSearch={setAccountSearch}
+        onSelect={(value) => {
+          const account = choices.find((item) => item.id === value);
+          if (account)
+            setAccountLabels((previous) => ({
+              ...previous,
+              [value]: account.code + ' · ' + account.name,
+            }));
+          field(key, value);
+        }}
+      />
     );
   }
 
@@ -272,7 +284,7 @@ function ChequeForm({
     if (pending.current?.body !== body) pending.current = { body, id: crypto.randomUUID() };
     const input = recordChequeSchema.safeParse({ ...payload, operationId: pending.current.id });
     if (!input.success) {
-      setIssue('Check the dates, fiscal year, accounts, cheque details and positive amount.');
+      setIssue(unmatchedSchemaMessage(event.currentTarget, input.error.issues));
       return;
     }
     busy.current = true;
@@ -317,7 +329,10 @@ function ChequeForm({
         />
       )}
       <form onSubmit={(event) => void save(event)}>
-        <Panel title={record ? 'Saved entry' : 'Cheque information'}>
+        <Panel
+          title={record ? 'Saved entry' : 'Cheque information'}
+          icon={<ClipboardList size={17} />}
+        >
           <fieldset className="cheque-fields" disabled={saving}>
             <label>
               Entry no.
@@ -327,6 +342,7 @@ function ChequeForm({
               <label>
                 Voucher no.
                 <input
+                  data-validation-field="voucherReference"
                   value={record?.voucherReference ?? fields.voucherReference}
                   readOnly={Boolean(record)}
                   maxLength={64}
@@ -341,6 +357,7 @@ function ChequeForm({
               <DateInput
                 type="date"
                 required
+                data-validation-field="entryDate"
                 value={record?.entryDate ?? fields.entryDate}
                 readOnly={Boolean(record)}
                 onChange={(event) => {
@@ -355,6 +372,7 @@ function ChequeForm({
               ) : (
                 <select
                   required
+                  data-validation-field="financialYearId"
                   value={yearId}
                   onChange={(event) => {
                     setSelectedYear(event.target.value);
@@ -374,49 +392,57 @@ function ChequeForm({
                 </select>
               )}
             </label>
-            <label>
-              Cheque no.
-              {deposit && !record ? (
-                <select
-                  required
-                  value={source?.id ?? ''}
-                  onChange={(event) => {
-                    setSource(sources.data?.items.find(({ id }) => id === event.target.value));
-                    change();
-                  }}
-                >
-                  <option value="">
-                    {sources.isPending ? 'Loading received cheques…' : 'Select a received cheque'}
-                  </option>
-                  {source && !sources.data?.items.some(({ id }) => id === source.id) && (
-                    <option value={source.id}>
-                      {source.chequeNumber} · {source.bankName}
-                    </option>
-                  )}
-                  {sources.data?.items.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.chequeNumber} · {item.bankName} · {accountingDay(item.chequeDate)} ·{' '}
-                      {exact(item.amount)} {item.currency} · {item.creditAccountName}
-                    </option>
-                  ))}
-                </select>
-              ) : (
+            {deposit && !record ? (
+              <SearchSelect
+                label="Cheque no."
+                required
+                validationField="receivedChequeId"
+                value={source?.id}
+                selectedLabel={source && source.chequeNumber + ' · ' + source.bankName}
+                placeholder="Select a received cheque"
+                searchHint="Cheque number or bank"
+                maxLength={120}
+                disabled={saving}
+                pending={sources.isFetching || sourceSearch.trim() !== sourceQuery}
+                options={(sources.data?.items ?? []).map((item) => ({
+                  id: item.id,
+                  label: item.chequeNumber + ' · ' + item.bankName,
+                  detail:
+                    accountingDay(item.chequeDate) +
+                    ' · ' +
+                    exact(item.amount) +
+                    ' ' +
+                    item.currency +
+                    ' · ' +
+                    item.creditAccountName,
+                }))}
+                onSearch={setSourceSearch}
+                onSelect={(id) => {
+                  setSource(sources.data?.items.find((item) => item.id === id));
+                  change();
+                }}
+              />
+            ) : (
+              <label>
+                Cheque no.
                 <input
                   required
                   maxLength={40}
+                  data-validation-field="chequeNumber"
                   value={instrument.chequeNumber}
                   readOnly={Boolean(record)}
                   onChange={(event) => {
                     field('chequeNumber', event.target.value);
                   }}
                 />
-              )}
-            </label>
+              </label>
+            )}
             <label>
               Cheque date
               <DateInput
                 type="date"
                 required={!deposit}
+                data-validation-field="chequeDate"
                 value={deposit && !record && !source ? '' : instrument.chequeDate}
                 readOnly={deposit || Boolean(record)}
                 onChange={(event) => {
@@ -430,6 +456,7 @@ function ChequeForm({
                 <input
                   required={!deposit}
                   maxLength={120}
+                  data-validation-field="bankName"
                   value={instrument.bankName}
                   readOnly={deposit || Boolean(record)}
                   onChange={(event) => {
@@ -473,6 +500,7 @@ function ChequeForm({
               <input
                 inputMode="decimal"
                 required={!deposit}
+                data-validation-field="amount"
                 value={instrument.amount}
                 readOnly={deposit || Boolean(record)}
                 onChange={(event) => {
@@ -505,44 +533,13 @@ function ChequeForm({
               />
             </label>
           </fieldset>
-          {!record && (
-            <details className="cheque-lookup">
-              <summary>Search account and cheque choices</summary>
-              <div className="cheque-fields">
-                <label>
-                  Find accounts
-                  <input
-                    type="search"
-                    maxLength={120}
-                    value={accountSearch}
-                    onChange={(event) => {
-                      setAccountSearch(event.target.value);
-                    }}
-                  />
-                </label>
-                {deposit && (
-                  <label>
-                    Find received cheques
-                    <input
-                      type="search"
-                      maxLength={120}
-                      value={sourceSearch}
-                      onChange={(event) => {
-                        setSourceSearch(event.target.value);
-                      }}
-                    />
-                  </label>
-                )}
-              </div>
-            </details>
-          )}
         </Panel>
         {!record && (
           <div className="cheque-save">
+            <small>Records cheque activity. Ledger posting and bank clearance are separate.</small>
             <Button type="submit" disabled={saving || !yearId || !canLoadForm}>
               <Save size={15} /> {saving ? 'Saving…' : 'Save'}
             </Button>
-            <small>Records cheque activity. Ledger posting and bank clearance are separate.</small>
           </div>
         )}
       </form>
@@ -625,7 +622,11 @@ function ChequeDataList({
       {list.error ? (
         <Failure error={list.error} />
       ) : (
-        <div className="table-scroll" tabIndex={0} aria-label={titles[kind] + ' register'}>
+        <div
+          className="table-region table-scroll"
+          tabIndex={0}
+          aria-label={titles[kind] + ' register'}
+        >
           <table className="cheque-register">
             <thead>
               <tr>
@@ -636,7 +637,9 @@ function ChequeDataList({
                 <th scope="col">Bank</th>
                 <th scope="col">Credit account</th>
                 {kind !== 'receive' && <th scope="col">Debit account</th>}
-                <th scope="col">Amount</th>
+                <th scope="col" className="amount">
+                  Amount
+                </th>
                 <th scope="col">Status</th>
                 <th scope="col">Action</th>
               </tr>

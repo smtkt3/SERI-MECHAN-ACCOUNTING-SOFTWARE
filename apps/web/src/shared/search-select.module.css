@@ -1,0 +1,76 @@
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+.field > label {
+  display: block;
+}
+.control {
+  position: relative;
+  min-width: 0;
+}
+.control > input[role='combobox'] {
+  width: 100%;
+  min-width: 0;
+  padding-inline-end: 30px;
+  text-overflow: ellipsis;
+}
+.control > input[aria-expanded='false']:enabled {
+  cursor: pointer;
+}
+.chevron {
+  position: absolute;
+  inset-inline-end: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted);
+}
+.popup {
+  position: fixed;
+  z-index: 110;
+  visibility: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--field-radius, 7px);
+  background: var(--paper, #fff);
+  color: var(--ink, #172033);
+  box-shadow: 0 8px 22px rgb(17 31 54 / 15%);
+}
+.popup ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+}
+.popup li {
+  display: grid;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.popup li:not([aria-disabled='true']):is(:hover, [aria-selected='true'], [data-active]) {
+  background: var(--selected, #eff6ff);
+}
+.popup li[data-active] {
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.popup li[aria-disabled='true'],
+.popup small,
+.status {
+  color: var(--muted);
+}
+.popup li[aria-disabled='true'] {
+  cursor: default;
+}
+.group {
+  font-weight: 700;
+}
+.status {
+  padding: 8px 12px;
+}

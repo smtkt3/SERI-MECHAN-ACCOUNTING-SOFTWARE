@@ -2,6 +2,8 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from 
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   PasswordResetRequestSchema,
+  accessUpdateSchema,
+  type AccessUpdate,
   type PasswordResetRequest,
   OffsetPaginationQuerySchema,
   UserStatusTransitionRequestSchema,
@@ -38,6 +40,41 @@ export class UsersController {
     @Query(new ZodValidationPipe(OffsetPaginationQuerySchema)) query: OffsetPaginationQuery,
   ): Promise<OffsetPaginatedResult<UserSummaryDto>> {
     return this.userService.listUsers(ctx, query.page, query.limit);
+  }
+
+  @Get('section-history')
+  @RequirePermission('identity.role.assign')
+  @RequireMinScope('company')
+  @ApiOperation({ summary: 'Review recent staff section permission changes in this company' })
+  history(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.userService.sectionAccess(ctx);
+  }
+
+  @Get(':id/sections')
+  @RequirePermission('identity.role.assign')
+  @RequireMinScope('company')
+  @ApiOperation({ summary: 'Read the selected employee’s section permissions and revisions' })
+  sections(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param('id', new ZodValidationPipe(UuidParamSchema)) id: string,
+  ) {
+    return this.userService.sectionAccess(ctx, id);
+  }
+
+  @Post(':id/sections')
+  @HttpCode(200)
+  @RequirePermission('identity.role.assign')
+  @RequireMinScope('company')
+  @RequireMfa()
+  @ApiOperation({
+    summary: 'Replace section limits within an employee’s existing role permissions',
+  })
+  saveSections(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param('id', new ZodValidationPipe(UuidParamSchema)) id: string,
+    @Body(new ZodValidationPipe(accessUpdateSchema)) input: AccessUpdate,
+  ) {
+    return this.userService.sectionAccess(ctx, id, input);
   }
 
   @Get(':id')

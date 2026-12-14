@@ -1,0 +1,104 @@
+@media screen {
+  .financial-report .panel-heading:has(.report-ranges) {
+    padding: 9px 14px;
+    flex-wrap: wrap;
+  }
+  .financial-report .report-ranges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .financial-report .report-ranges button {
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 5px 10px;
+    min-height: 32px;
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.35;
+  }
+  .financial-report .report-ranges button:hover {
+    color: var(--primary-dark);
+    background: var(--paper);
+    border-color: var(--border);
+  }
+  .financial-report .report-ranges button[aria-pressed='true'] {
+    color: var(--primary-dark);
+    background: var(--selected);
+    border-color: #bdd3fb;
+  }
+  .financial-report form.report-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    align-items: end;
+    padding: 12px 14px;
+  }
+  .financial-report form.report-filters > label {
+    flex: 1 1 154px;
+    min-width: 0;
+  }
+  .financial-report form.report-filters > .report-year {
+    flex: 1.6 1 254px;
+  }
+  .financial-report form.report-filters > .report-category,
+  .financial-report form.report-filters > div:has([role='combobox']),
+  .financial-report .cash-customer-directory form.report-filters > label {
+    flex: 1.6 1 224px;
+    min-width: 0;
+  }
+  .financial-report form.report-filters > .report-check {
+    min-height: var(--field-height);
+    flex: 0 1 auto;
+    max-width: 180px;
+  }
+  .financial-report form.report-filters > .report-actions {
+    flex: 0 1 auto;
+    gap: 8px;
+  }
+  .financial-report .report-actions .button {
+    min-height: var(--field-height);
+    padding-inline: 12px;
+  }
+  .financial-report .report-dirty {
+    flex: 1 0 100%;
+    margin: 0;
+    padding: 8px 10px;
+    font-size: 12px;
+    background: var(--selected);
+    border-left: 3px solid var(--primary);
+    color: var(--primary-dark);
+    border-radius: 4px;
+  }
+}
+@media screen and (max-width: 600px) {
+  .financial-report .report-ranges {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .financial-report form.report-filters {
+    padding: 10px;
+    gap: 10px 8px;
+  }
+  .financial-report form.report-filters > label {
+    flex-basis: 142px;
+  }
+  .financial-report form.report-filters > .report-check {
+    flex: 1 1 100%;
+    max-width: none;
+    min-height: 32px;
+  }
+  .financial-report form.report-filters > .report-actions {
+    flex-basis: 100%;
+  }
+  .financial-report .report-actions .button {
+    flex: 1 1 auto;
+  }
+}
+@media print {
+  .financial-report .panel:has(> form.report-filters) > .panel-heading {
+    display: none;
+  }
+}

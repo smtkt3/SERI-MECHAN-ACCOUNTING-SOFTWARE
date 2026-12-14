@@ -1,5 +1,6 @@
 import { usernameFor } from '@/shared/server/staff-login';
 import { z } from 'zod';
+import { assetRegisterQuerySchema } from '@erp/contracts';
 import { problem, protectsMutation, requestJson } from '@/shared/server/http';
 import { currentSession, isCurrentSession } from '@/shared/server/session';
 import { webSettings } from '@/shared/server/settings';
@@ -22,6 +23,10 @@ const cheques = 'finance/cheques';
 const accounts = 'accounting/accounts';
 const years = 'accounting/financial-years';
 const assets = 'assets/register';
+const calendar = 'operations/calendar';
+const calendarAccounts = calendar + '/accounts';
+const calendarVersion = calendar + '/version';
+const assetQueryKeys = new Set(Object.keys(assetRegisterQuerySchema.shape));
 const workspaceEvents = 'workspace-events';
 const operationsExceptions = 'operations/exceptions';
 const exceptionExport = operationsExceptions + '/export';
@@ -43,8 +48,10 @@ const exceptionQueryKeys = new Set([
 const portalSettings = 'integrations/portal-settings';
 const matches = (prefix: string, suffix = '') =>
   new RegExp('^' + prefix + '/' + uuid + suffix + '$', 'i');
+const receiptExchangeRates = 'accounting/exchange-rates/receipt';
 const navigation = new Set(['me', 'me/companies']);
 const scopedReads = new Set([
+  'operations/diagnostics',
   'me',
   'me/permissions',
   'me/branches',
@@ -53,14 +60,19 @@ const scopedReads = new Set([
   'accounting/configuration/refund-policy',
   accounts,
   accounts + '/groups',
+  accounts + '/tree',
   'accounting/financial-years',
   assets,
+  calendar,
+  calendarAccounts,
+  calendarVersion,
   workspaceEvents,
   operationsExceptions,
   operationsExceptions + '/summary',
   operationsExceptions + '/policy',
   exceptionExport,
   'users',
+  'users/section-history',
   'roles',
   'permissions',
   'invitations',
@@ -68,10 +80,12 @@ const scopedReads = new Set([
   'accounting/control-accounts',
   'accounting/posting-configuration',
   'accounting/exchange-rates',
+  receiptExchangeRates,
   'accounting/currencies',
   'accounting/dimensions',
   workflow,
   workflow + '/contra-accounts',
+  workflow + '/direct',
   workflow + '/receive-register',
   workflow + '/receive-options',
   'accounting/ledger/journals',
@@ -79,6 +93,7 @@ const scopedReads = new Set([
   'accounting/ledger/account',
   'accounting/ledger/trial-balance',
   'accounting/ledger/management',
+  'accounting/ledger/financial-statements',
   ticketing + '/lookups',
   ticketing + '/collection-sources',
   ticketing + '/masters',
@@ -129,10 +144,12 @@ const canRead = (path: string) =>
   matches(years, '/periods').test(path) ||
   matches(assets + '/operations').test(path) ||
   matches('users', '/company-access').test(path) ||
+  matches('users', '/sections').test(path) ||
   matches(ticketing + '/collection-sources').test(path) ||
   matches(ticketing + '/supplier-items').test(path) ||
   matches(ticketing + '/open-items').test(path) ||
-  matches(ticketing + '/statements').test(path);
+  matches(ticketing + '/statements').test(path) ||
+  matches(ticketing + '/cash-customers').test(path);
 
 const canPost = (path: string) =>
   path === 'accounting/configuration/refund-policy/submit' ||
@@ -140,19 +157,23 @@ const canPost = (path: string) =>
   path === 'accounting/configuration/refund-policy/officer-approval' ||
   ['integrations/bsp/review', 'integrations/bsp/manual', 'integrations/bsp/retry'].includes(path) ||
   path === workflow ||
+  path === workflow + '/direct' ||
   path === accounts ||
   path === accounts + '/groups' ||
   path === years ||
   path === assets ||
+  path === calendar ||
   path === workspaceEvents ||
   path === operationsExceptions + '/scan' ||
   matches('users', '/password-reset').test(path) ||
+  matches('users', '/sections').test(path) ||
   path === 'invitations' ||
   path === 'role-assignments' ||
   matches('invitations', '/cancel').test(path) ||
   matches('role-assignments', '/revoke').test(path) ||
   matches(years, '/generate-periods').test(path) ||
   path === 'accounting/exchange-rates' ||
+  path === receiptExchangeRates ||
   matches('accounting/exchange-rates', '/approve').test(path) ||
   path === cheques ||
   path === cheques + '/search' ||
@@ -168,6 +189,8 @@ const canPost = (path: string) =>
   path === ticketing + '/masters/routine/parties' ||
   path === ticketing + '/receiving-accounts' ||
   path === ticketing + '/sales-register' ||
+  path === ticketing + '/cash-customers/phone' ||
+  path === ticketing + '/cash-customers/search' ||
   path === refunds ||
   path === refunds + '/search' ||
   path === refunds + '/sources/search' ||
@@ -180,6 +203,7 @@ const canPost = (path: string) =>
   matches(accounts, '/deactivate').test(path) ||
   matches(ticketing + '/parties', '/disable').test(path);
 const canPatch = (path: string) =>
+  path === 'workspace-authenticator' ||
   path === portalSettings ||
   path === 'integrations/bsp/settings' ||
   path === 'accounting/control-accounts' ||
@@ -287,17 +311,28 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
     if (!session) return problem(401, 'SESSION_EXPIRED');
     if (request.headers.get('x-workspace-session') !== session.generation)
       return problem(401, 'SESSION_CHANGED');
-    const destination = new URL('/api/v1/' + path, webSettings().api);
+    const settings = webSettings();
+    const destination = new URL('/api/v1/' + path, settings.api);
     const permittedQuery =
-      path === ticketIssuance
-        ? new Set(['date', 'branch'])
-        : path === operationsExceptions || path === exceptionExport
-          ? exceptionQueryKeys
-          : path === 'accounting/exchange-rates'
-            ? exchangeRateQueryKeys
-            : path === accounts
-              ? accountQueryKeys
-              : queryKeys;
+      path === calendar
+        ? new Set(['from', 'to', 'focus', 'billSearch', 'billFocus'])
+        : path === calendarAccounts
+          ? new Set(['search', 'selected'])
+          : path === calendarVersion
+            ? new Set<string>()
+            : path === ticketIssuance
+              ? new Set(['date', 'branch'])
+              : path === operationsExceptions || path === exceptionExport
+                ? exceptionQueryKeys
+                : path === receiptExchangeRates
+                  ? new Set(['sourceCurrencyCode', 'targetCurrencyCode', 'toDate', 'page', 'limit'])
+                  : path === 'accounting/exchange-rates'
+                    ? exchangeRateQueryKeys
+                    : path === assets
+                      ? assetQueryKeys
+                      : path === accounts
+                        ? accountQueryKeys
+                        : queryKeys;
     for (const [key, value] of source.searchParams) {
       if (key === 'tenant' || key === 'company') continue;
       if (

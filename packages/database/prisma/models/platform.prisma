@@ -43,6 +43,7 @@ enum DepartmentStatus {
 }
 
 model Tenant {
+  workspaceAuthenticator WorkspaceAuthenticatorSetting?
   id              String       @id @default(uuid(7)) @db.Uuid
   code            String       @unique(map: "uq_tenants_code") @db.VarChar(64)
   name            String       @db.VarChar(200)
@@ -65,6 +66,7 @@ model Tenant {
 }
 
 model Company {
+  calendarEntries CalendarEntry[]
   directoryRehearsals HqDirectoryRehearsal[]
   ticketRefundRuleDrafts TicketRefundRuleDraft[]
   operationalExceptionCases    ExceptionCase[]
@@ -96,6 +98,7 @@ model Company {
   financialProfile     CompanyFinancialProfile?
   companyCurrencies    CompanyCurrency[]
   exchangeRates        ExchangeRate[]
+  receiptExchangeRates ReceiptExchangeRate[]
   numberingPolicies    DocumentNumberingPolicy[]
   financialDimensions  FinancialDimension[]
   financialYears       FinancialYear[]

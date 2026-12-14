@@ -3,6 +3,8 @@ import type {
   LedgerDateRange,
   LedgerManagementQuery,
   LedgerManagementReport,
+  FinancialStatementsQuery,
+  FinancialStatementsReport,
   TrialBalanceQuery,
   JournalRegister,
   AccountLedgerReport,
@@ -40,4 +42,8 @@ export interface GeneralLedgerRepository {
     scope: ResolvedCompanyAccountingContext,
     query: LedgerManagementQuery,
   ): Promise<LedgerManagementReport>;
+  financialStatements(
+    scope: ResolvedCompanyAccountingContext,
+    query: FinancialStatementsQuery,
+  ): Promise<FinancialStatementsReport>;
 }

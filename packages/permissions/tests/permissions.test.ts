@@ -41,9 +41,11 @@ describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties',
       requiresMfa: true,
       requiresSod: true,
     });
-    expect(SYSTEM_ROLE_TEMPLATES.some((role) =>
-      role.permissions.includes('accounting.refund_policy.approve'),
-    )).toBe(false);
+    expect(
+      SYSTEM_ROLE_TEMPLATES.some((role) =>
+        role.permissions.includes('accounting.refund_policy.approve'),
+      ),
+    ).toBe(false);
     expect(getReservedPermissions()).toHaveLength(12);
     expect(getPermissionDefinition('travel.ticketing.pay')).toMatchObject({
       scopeLevel: 'company',

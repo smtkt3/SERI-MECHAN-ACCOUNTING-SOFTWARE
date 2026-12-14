@@ -6,6 +6,9 @@ import type {
   ExchangeRateDto,
   ExchangeRateListQuery,
   OffsetPaginatedResult,
+  CreateReceiptExchangeRateRequest,
+  ReceiptExchangeRateDto,
+  ReceiptExchangeRateListQuery,
 } from '@erp/contracts';
 import type { AuthenticatedRequestContext } from '../../../../core/tenancy/authenticated-context';
 import { assertCompanyAccountingAccess } from '../../shared/application/company-scope.guard';
@@ -33,6 +36,27 @@ export class ExchangeRatesService {
     return this.repo.listRates(scope, query);
   }
 
+  async listReceiptRates(
+    ctx: AuthenticatedRequestContext,
+    query: ReceiptExchangeRateListQuery,
+  ): Promise<OffsetPaginatedResult<ReceiptExchangeRateDto>> {
+    const scope = assertCompanyAccountingAccess(ctx, {
+      requiredPermission: 'accounting.currency.read',
+      allowBranchRead: true,
+    });
+    return this.repo.listReceiptRates(scope, query);
+  }
+
+  async saveReceiptRate(
+    ctx: AuthenticatedRequestContext,
+    input: CreateReceiptExchangeRateRequest,
+  ): Promise<ReceiptExchangeRateDto> {
+    const scope = assertCompanyAccountingAccess(ctx, {
+      requiredPermission: 'accounting.exchange_rate.manage',
+    });
+    return this.repo.saveReceiptRate(scope, input);
+  }
+
   async create(
     ctx: AuthenticatedRequestContext,
     input: CreateExchangeRateRequest,
@@ -40,6 +64,12 @@ export class ExchangeRatesService {
     const scope = assertCompanyAccountingAccess(ctx, {
       requiredPermission: 'accounting.exchange_rate.manage',
     });
+    if (input.enableReportingCurrencies) {
+      assertCompanyAccountingAccess(ctx, {
+        requiredPermission: 'accounting.currency.manage',
+        requireMfa: true,
+      });
+    }
     return this.repo.createRate(scope, input);
   }
 

@@ -260,6 +260,7 @@ model Account {
   postingMappings    PostingAccountMapping[]
   journalLineAccount JournalLine[]           @relation("JournalLine_account")
 
+  calendarEntries       CalendarEntry[]
   ticketOpenItems       TicketOpenItem[]
   ticketingCashAccount  TicketingCashAccount?
   ticketReceiptPayments TicketReceiptPayment[]

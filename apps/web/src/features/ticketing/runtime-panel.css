@@ -1,0 +1,51 @@
+.runtime-hub {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 13px;
+}
+.runtime-hub dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
+  gap: 9px;
+  margin: 0;
+}
+.runtime-hub dl > div {
+  border: 1px solid var(--border);
+  border-radius: var(--card-radius, 8px);
+  padding: 12px;
+  background: var(--canvas);
+}
+.runtime-hub dt,
+.runtime-hub small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.runtime-hub dd {
+  margin: 5px 0;
+  font-size: 17px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.runtime-hub [data-alert='true'] {
+  background: #fff7ed;
+  border-color: #f2c29d;
+}
+.runtime-hub [data-alert='true'] dd {
+  color: #9a3412;
+}
+.runtime-hub summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 6px;
+}
+.runtime-hub details {
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  padding-top: 4px;
+}
+.runtime-hub .table-region {
+  max-height: 18rem;
+  overflow: auto;
+}

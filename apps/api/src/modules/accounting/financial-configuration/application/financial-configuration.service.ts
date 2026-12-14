@@ -41,7 +41,9 @@ export class FinancialConfigurationService {
   async approveRefundPolicy(
     ctx: AuthenticatedRequestContext,
     input: ApproveRefundPolicy,
-    permission: 'accounting.configuration.approve' | 'accounting.refund_policy.approve' = 'accounting.configuration.approve',
+    permission:
+      | 'accounting.configuration.approve'
+      | 'accounting.refund_policy.approve' = 'accounting.configuration.approve',
   ) {
     const scope = assertCompanyAccountingAccess(ctx, {
       requiredPermission: permission,

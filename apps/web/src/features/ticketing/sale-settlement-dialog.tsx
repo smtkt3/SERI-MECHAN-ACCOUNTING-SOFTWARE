@@ -22,7 +22,9 @@ export function SaleSettlementDialog({
   supplierOptional: boolean;
   backdated: boolean;
   close: () => void;
-  save: (settlement: Pick<TicketSaleDraft, 'supplierId' | 'settlementReference' | 'backdateReason'>) => void;
+  save: (
+    settlement: Pick<TicketSaleDraft, 'supplierId' | 'settlementReference' | 'backdateReason'>,
+  ) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const backdateHint = useId();
@@ -43,10 +45,12 @@ export function SaleSettlementDialog({
     const supplierId = fields.get('supplierId');
     const reason = fields.get('backdateReason');
     const parsed = settlementSchema.safeParse({
-      supplierId: supplierId === '' ? undefined : supplierId ?? undefined,
+      supplierId: supplierId === '' ? undefined : (supplierId ?? undefined),
       settlementReference: fields.get('settlementReference'),
       backdateReason: backdated
-        ? (typeof reason === 'string' ? reason.trim() || undefined : undefined)
+        ? typeof reason === 'string'
+          ? reason.trim() || undefined
+          : undefined
         : draft.backdateReason,
     });
     if (!parsed.success) {
@@ -114,7 +118,9 @@ export function SaleSettlementDialog({
                 minLength={10}
                 maxLength={500}
               />
-              <span id={backdateHint} className="muted">Required before accounting review.</span>
+              <span id={backdateHint} className="muted">
+                Required before accounting review.
+              </span>
             </label>
           )}
           <div className="actions">

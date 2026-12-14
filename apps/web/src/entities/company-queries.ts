@@ -21,6 +21,9 @@ export function entitlementKey(caps: Capabilities, includeAssurance = true) {
     caps.activeScope.companyId,
     caps.activeScope.branchId,
     includeAssurance ? caps.mfaLevel : null,
+    includeAssurance ? caps.authenticator?.version : null,
+    caps.sectionAccess?.version ?? null,
+    caps.sectionAccess?.expiresAt ?? null,
     [...caps.roles].sort(),
     [...caps.permissions].sort(),
   ]);
@@ -44,29 +47,85 @@ export function companyReadKey(
   ] as const;
 }
 
-const ticketing = 'travel/ticketing/';
+const ticketingRoot = 'travel/ticketing';
+const ticketing = ticketingRoot + '/';
 const lookups = ticketing + 'lookups';
+// Ticket lookups include current party balances and available credit. Allow simultaneous
+// observers to share an in-flight query, but never give those balances a freshness window.
+const referenceReads = new Set([
+  'accounting/currencies',
+  'accounting/financial-years',
+  ticketing + 'masters',
+  ticketing + 'masters/receipt-options',
+]);
+export function isReferenceRead(path: string) {
+  return referenceReads.has(path);
+}
+
 const accounts = [
   'accounting/accounts',
-  'accounting/ledger',
+  'operations/calendar/accounts',
   'accounting/journal-workflows/contra-accounts',
   'accounting/journal-workflows/receive-options',
   lookups,
 ];
 const directoryRehearsal = ticketing + 'masters/routine';
-const ticketMasters = [ticketing + 'masters', ticketing + 'parties', lookups];
+const cashCustomers = ticketing + 'cash-customers';
+const ticketMasters = [ticketing + 'masters', ticketing + 'parties', cashCustomers, lookups];
 
-export type MasterChange = 'accounts' | 'ticketMasters' | 'calendar';
-const masterReads = { accounts, ticketMasters, calendar: ['accounting/financial-years'] };
+const documents = [ticketing + 'documents', ticketing + 'sales-register', cashCustomers];
+const calendarBalances = ['operations/calendar'];
+const masterReads = {
+  accounts,
+  chartOfAccounts: [...accounts, 'accounting/ledger'],
+  ticketMasters,
+  calendar: ['accounting/financial-years'],
+  calendarBalances,
+  voucherPosting: [
+    'accounting/journal-workflows',
+    'accounting/ledger',
+    'accounting/accounts',
+    ticketing + 'vouchers',
+    ticketing + 'reports',
+    ticketing + 'statements',
+    ...calendarBalances,
+  ],
+  currencies: ['accounting/currencies'],
+  ticketPosting: [
+    ...documents,
+    lookups,
+    ticketing + 'parties',
+    ticketing + 'open-items',
+    ticketing + 'supplier-items',
+    ticketing + 'collection-sources',
+    ticketing + 'statements',
+    ticketing + 'reports',
+    'accounting/ledger',
+    ...calendarBalances,
+  ],
+  exchangeRates: ['accounting/exchange-rates'],
+};
+export type MasterChange = keyof typeof masterReads;
+
+export function postingChange(path: string, posted = false) {
+  if (!posted && !path.endsWith('/post')) return undefined;
+  if (path === 'accounting/journal-workflows/direct') return 'voucherPosting';
+  return path === ticketingRoot || path.startsWith(ticketing)
+    ? 'ticketPosting'
+    : 'calendarBalances';
+}
+
 export function isMasterChange(value: unknown): value is MasterChange {
-  return value === 'accounts' || value === 'ticketMasters' || value === 'calendar';
+  return Object.hasOwn(masterReads, typeof value === 'string' ? value : '');
 }
 export function masterChange(path: string): MasterChange | undefined {
   const includes = (family: string) => path === family || path.startsWith(family + '/');
-  if (includes('accounting/accounts') || includes(ticketing + 'receiving-accounts'))
-    return 'accounts';
+  if (includes('accounting/accounts')) return 'chartOfAccounts';
+  if (includes(ticketing + 'receiving-accounts')) return 'accounts';
   if (includes(ticketing + 'masters') || includes(ticketing + 'parties')) return 'ticketMasters';
   if (includes('accounting/financial-years')) return 'calendar';
+  if (includes('accounting/currencies')) return 'currencies';
+  if (includes('accounting/exchange-rates')) return 'exchangeRates';
   return undefined;
 }
 
@@ -101,27 +160,19 @@ export function refreshMasterReads(
   client: QueryClient,
   workspace: WorkspaceScope,
   change: MasterChange,
+  target: ApiScope = workspace.scope,
 ) {
-  return invalidateResources(client, workspace, masterReads[change]);
+  return invalidateResources(client, workspace, masterReads[change], target);
 }
 
 export function changedReads(path: string, posted = false): string[] {
   const parts = path.split('/');
-  if (parts[0] === 'travel' && parts[1] === 'ticketing') {
+  const posting = postingChange(path, posted);
+  if (path.startsWith(ticketing) || (path === ticketingRoot && posting === 'ticketPosting')) {
     const family = parts.slice(0, 3).join('/');
-    const documents = [family, ticketing + 'documents', ticketing + 'sales-register'];
-    if (!posted && !path.endsWith('/post')) return documents;
-    return [
-      ...documents,
-      ticketing + 'open-items',
-      ticketing + 'supplier-items',
-      ticketing + 'collection-sources',
-      ticketing + 'statements',
-      ticketing + 'reports',
-      ticketing + 'cash-customers',
-      'accounting/ledger',
-    ];
+    return [...new Set([family, ...(posting ? masterReads[posting] : documents)])];
   }
+  if (posting) return [parts.slice(0, 2).join('/'), ...masterReads[posting]];
   if (parts[0] === 'role-assignments') return ['users', 'roles', 'security-audit-events'];
   const area = parts[0] ?? '';
   if (['roles', 'users', 'workspace-events', 'invitations'].includes(area)) {

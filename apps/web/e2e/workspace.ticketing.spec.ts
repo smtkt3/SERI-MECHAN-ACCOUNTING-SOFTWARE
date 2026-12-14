@@ -1,10 +1,23 @@
+import { chooseOption, openChoices } from './fixtures/record-choice';
 import { addFinancialDecimals, parseFinancialDecimal } from '@erp/financial-math';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exerciseRefundPolicy } from './refund-policy-review';
-import { test, expect, type Browser, type APIResponse, type Page } from '@playwright/test';
-import { ticketSaleDraftSchema, recordWalkInSaleSchema, type RefundRuleDraft } from '@erp/contracts';
+import {
+  test,
+  expect,
+  type Browser,
+  type APIResponse,
+  type Locator,
+  type Page,
+} from '@playwright/test';
+import {
+  ticketSaleDraftSchema,
+  recordWalkInSaleSchema,
+  type RefundRuleDraft,
+  type CalendarList,
+} from '@erp/contracts';
 import type {
   BspDetail,
   BspOverview,
@@ -101,7 +114,9 @@ const year = new Intl.DateTimeFormat('en-MY', {
 const jan = (day: string) => year + '-01-' + day;
 const backdateReason = 'Synthetic acceptance accounting evidence';
 
-test('New Receipt keeps the workspace navigation and matches the register inputs', async ({ browser }, info) => {
+test('New Receipt keeps the workspace navigation and matches the register inputs', async ({
+  browser,
+}, info) => {
   const { page, base, context } = await actor(browser, 'preparer', true);
   try {
     await page.setViewportSize({ width: 1272, height: 800 });
@@ -113,52 +128,79 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
       nav.boundingBox(),
       registerDate.boundingBox(),
     ]);
-    if (!registerNavBox || !registerDateBox) throw new Error('Expected the receipt register and sidebar.');
+    if (!registerNavBox || !registerDateBox)
+      throw new Error('Expected the receipt register and sidebar.');
 
     const catalogRequests = new Set<string>();
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
       if (path.startsWith('/api/erp/' + trade + '/masters')) catalogRequests.add(path);
     });
-    const optionsResponse = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === '/api/erp/' + trade + '/masters/receipt-options',
+    const optionsResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/erp/' + trade + '/masters/receipt-options',
     );
     await page.getByRole('link', { name: 'New Receipt', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'New Receipt', exact: true })).toBeVisible();
     expect((await optionsResponse).ok()).toBe(true);
     expect([...catalogRequests]).toEqual(['/api/erp/' + trade + '/masters/receipt-options']);
-    await expect(page.getByRole('combobox', { name: 'Issuing branch' }).locator('option').nth(1))
-      .toBeAttached();
-    await expect(page.getByLabel('Fiscal year', { exact: true })).not.toHaveAttribute('placeholder', 'From entry date');
+    const branch = page.getByRole('combobox', { name: 'Issuing branch' });
+    await expect((await openChoices(branch)).getByRole('option', { name: /KUL-HQ/ })).toBeVisible();
+    await branch.press('Escape');
+    await expect(page.getByLabel('Fiscal year', { exact: true })).not.toHaveAttribute(
+      'placeholder',
+      'From entry date',
+    );
+
+    const picker = page.getByRole('combobox', { name: 'Billed customer', exact: true });
+    const walkIn = page.getByRole('checkbox', { name: 'Walk-in customer', exact: true });
+    await picker.focus();
+    await expect(picker).toHaveAttribute('aria-expanded', 'false');
+    await picker.press('ArrowDown');
+    await expect(page.getByRole('listbox', { name: 'Agents', exact: true })).toBeVisible();
+    await picker.press('Escape');
+    await walkIn.check();
+    await expect(page.getByRole('listbox', { name: 'Cash customers', exact: true })).toHaveCount(0);
+    await picker.click();
+    await expect(page.getByRole('listbox', { name: 'Cash customers', exact: true })).toBeVisible();
+    await walkIn.uncheck();
+    await expect(picker).toHaveAttribute('aria-expanded', 'false');
 
     const editor = page.locator('.ticket-sale-editor');
     const receipt = editor.locator('.ticket-sale-main > .panel').first();
     const tickets = editor.locator('.ticket-sale-main > .panel').nth(1);
     const rail = editor.getByRole('complementary', { name: 'Sale totals and collection' });
-    const account = rail.getByRole('combobox', { name: 'Receiving account', exact: true });
+    const account = rail.getByLabel('Receiving account', { exact: true });
     const ticketNumber = tickets.getByLabel('Ticket number 1', { exact: true });
     await expect(nav).toBeVisible();
     expect((await nav.boundingBox())?.width).toBeCloseTo(registerNavBox.width, 0);
-    for (const group of ['Branch & Source', 'Receipt', 'Dates', 'Agent & Balance', 'Route & Sector', 'Ticket Meta']) {
+    for (const group of [
+      'Branch & Source',
+      'Receipt',
+      'Dates',
+      'Agent & Balance',
+      'Route & Sector',
+      'Ticket Meta',
+    ]) {
       await expect(receipt.getByRole('heading', { name: group, exact: true })).toBeVisible();
     }
     await expect(tickets.getByRole('button', { name: 'Submit', exact: true })).toBeVisible();
     await expect(tickets.getByRole('button', { name: 'Save draft', exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Business date', { exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Backdate reason', { exact: true })).toHaveCount(0);
-    await expect(tickets.getByRole('button', { name: 'Accounting details for ticket 1' })).toHaveCount(0);
+    await expect(
+      tickets.getByRole('button', { name: 'Accounting details for ticket 1' }),
+    ).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Print Receipt', exact: true })).toHaveCount(0);
     const controls = [
       receipt.getByLabel('Accounting date', { exact: true }),
       receipt.getByRole('combobox', { name: 'Issuing branch', exact: true }),
-      receipt.locator('.readable-choice')
-        .filter({ has: page.getByRole('combobox', { name: 'Source', exact: true }) })
-        .locator('.choice-face'),
+      receipt.getByRole('combobox', { name: 'Source', exact: true }),
       receipt.getByLabel('PNR', { exact: true }),
       receipt.getByLabel('Notes', { exact: true }),
       ticketNumber,
       rail.getByLabel('Fare', { exact: true }),
-      rail.locator('.sale-subtotal-account .choice-face'),
+      account,
     ];
     for (const control of controls) {
       await expect(control).toBeVisible();
@@ -174,21 +216,22 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
     expect(receiptBox.y).toBeCloseTo(railBox.y, 0);
     expect(receiptBox.x + receiptBox.width).toBeLessThan(railBox.x);
     expect(ticketBox.y).toBeGreaterThanOrEqual(receiptBox.y + receiptBox.height);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1272);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      1272,
+    );
     await page.screenshot({ path: info.outputPath('new-receipt-desktop.png'), fullPage: true });
 
     const payment = rail.locator('#sale-payment-plan');
-    const bank = account.locator('optgroup[label="Bank"] option').first();
-    await expect(account.locator('optgroup[label="Cash"] option').first()).toBeAttached();
-    await expect(bank).toBeAttached();
     await expect(payment).toBeHidden();
-    await account.click();
+    await account.focus();
+    await expect(account).toHaveAttribute('aria-expanded', 'false');
     await expect(payment).toBeHidden();
-    await account.press('Escape');
-    await account.selectOption(await bank.getAttribute('value') ?? '');
-    await expect(payment).toHaveJSProperty('open', true);
-    await expect(payment.getByLabel('Payment reference 1')).toBeVisible();
-    await expect(payment.getByRole('button', { name: 'Split cash and bank' })).toBeVisible();
+    const accounts = await openChoices(account);
+    await expect(accounts.getByText('Cash', { exact: true })).toBeVisible();
+    await expect(accounts.getByText('Bank', { exact: true })).toBeVisible();
+    await expect(payment).toBeHidden();
+    await chooseOption(account, { index: 1 });
+    await expect(rail.getByLabel('Payment amount 1', { exact: true })).toBeVisible();
     const [receiptWithPayment, ticketsWithPayment, openRail] = await Promise.all([
       receipt.boundingBox(),
       tickets.boundingBox(),
@@ -199,29 +242,36 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
     expect(openRail.height).toBeGreaterThan(railBox.height);
     expect(ticketsWithPayment.y - receiptWithPayment.y).toBeCloseTo(ticketBox.y - receiptBox.y, 0);
     await rail.locator('#sale-payment-plan > summary').click();
-    await expect(payment.getByLabel('Payment amount 1')).toBeHidden();
-    await expect(account).toBeVisible();
+    await expect(rail.getByLabel('Payment amount 1', { exact: true })).toBeHidden();
 
     await page.getByRole('button', { name: 'Collapse navigation', exact: true }).click();
     await expect(nav).toBeVisible();
-    await expect.poll(async () => (await nav.boundingBox())?.width ?? 0).toBeLessThan(registerNavBox.width);
-    page.once('dialog', (dialog) => void dialog.accept());
+    await expect
+      .poll(async () => (await nav.boundingBox())?.width ?? 0)
+      .toBeLessThan(registerNavBox.width);
+    page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('link', { name: 'Data List', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Receipt', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Expand navigation', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Expand navigation', exact: true }),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Expand navigation', exact: true }).click();
     await page.getByRole('link', { name: 'New Receipt', exact: true }).click();
 
     await page.setViewportSize({ width: 1024, height: 768 });
     await expect(nav).toBeVisible();
     await expect(ticketNumber).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      1024,
+    );
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(receipt).toBeVisible();
     await expect(ticketNumber).toBeVisible();
     expect((await ticketNumber.boundingBox())?.height).toBeCloseTo(registerDateBox.height, 0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
     await page.getByRole('button', { name: 'Toggle navigation', exact: true }).click();
     await expect(nav).toBeVisible();
     await page.keyboard.press('Escape');
@@ -232,37 +282,48 @@ test('New Receipt keeps the workspace navigation and matches the register inputs
   }
 });
 
-test('saving a walk-in sale creates one direct customer with the receipt', async ({ browser }, info) => {
+test('saving a walk-in sale creates one direct customer with the receipt', async ({
+  browser,
+}, info) => {
   const maker = await actor(browser, 'preparer', true);
   const { page, base, context, api } = maker;
   try {
     const { customer, supplier, bank } = await lookups(maker);
     const dashboardBefore = await reports(maker, jan('20'));
     const source = await createSaleSource(maker, 'WALKIN-TEST', 'Walk-in test source');
-    await value(await api(trade + '/masters', 'POST', {
-      operationId: randomUUID(), kind: 'carrier', code: 'WX', name: '232',
-    }));
+    await value(
+      await api(trade + '/masters', 'POST', {
+        operationId: randomUUID(),
+        kind: 'carrier',
+        code: 'WX',
+        name: '232',
+      }),
+    );
     const passenger = 'Synthetic Walk-in Traveller';
     const phone = '+60 12-000 7788';
     const findCustomers = (name: string) =>
-      api(trade + '/lookups?' + new URLSearchParams({ search: name }).toString())
-        .then((response) => value<TicketLookups>(response));
+      api(trade + '/lookups?' + new URLSearchParams({ search: name }).toString()).then((response) =>
+        value<TicketLookups>(response),
+      );
 
     await page.goto(base + '/ticketing/new-sale');
-    await page.getByLabel('Issuing branch').selectOption({ index: 1 });
-    await page.getByLabel('Source', { exact: true }).selectOption(source);
+    await chooseOption(page.getByLabel('Issuing branch'), { index: 1 });
+    await chooseOption(page.getByLabel('Source', { exact: true }), source);
     await page.getByRole('checkbox', { name: 'Walk-in customer' }).check();
     await expect(page.getByLabel('Billed customer')).toHaveValue('');
-    await expect(page.getByLabel('Billed customer')).toContainText('Create customer on save');
+    await expect(page.getByLabel('Billed customer')).toHaveAttribute(
+      'placeholder',
+      'Create customer on save',
+    );
     await page.getByLabel('Sector', { exact: true }).fill('KUL-DAC');
-    await page.getByLabel('Default carrier').selectOption('WX');
+    await chooseOption(page.getByLabel('Default carrier'), 'WX');
     await page.getByLabel('PNR', { exact: true }).fill('WALK01');
     await page.getByLabel('Ticket number 1').fill('232000012345');
     await page.getByLabel('Passenger 1').fill(passenger);
     await page.getByLabel('Supplier cost 1').fill('1200');
     await page.getByLabel('Selling amount 1').fill('1300');
 
-    await page.getByLabel('Receiving account', { exact: true }).selectOption(bank.id);
+    await chooseOption(page.getByLabel('Receiving account', { exact: true }), bank.id);
     await page.getByLabel('Payment reference 1').fill('WALKIN-BANK-01');
     await page.getByLabel('Payment amount 1').fill('1300');
     expect((await findCustomers(passenger)).customers).toHaveLength(0);
@@ -270,16 +331,19 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await expect(customerPhone).toHaveAttribute('type', 'tel');
     await customerPhone.fill('1234');
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
-    await expect(page.getByText('Enter a customer phone number with 7 to 15 digits.')).toBeVisible();
+    await expect(
+      page.getByText('Enter a customer phone number with 7 to 15 digits.'),
+    ).toBeVisible();
     await customerPhone.fill(phone);
 
     const saveResponse = page.waitForResponse(
-      (response) => response.request().method() === 'POST' &&
+      (response) =>
+        response.request().method() === 'POST' &&
         new URL(response.url()).pathname === '/api/erp/' + trade + '/documents',
     );
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
     const response = await saveResponse;
-    if (!response.ok()) throw new Error('Walk-in receipt save failed: ' + await response.text());
+    if (!response.ok()) throw new Error('Walk-in receipt save failed: ' + (await response.text()));
     const input = recordWalkInSaleSchema.parse(response.request().postDataJSON());
     await page.waitForURL(/\/ticketing\/[a-f0-9-]{36}$/);
     await expect(page.getByRole('heading', { name: /^TR-\d{4}-\d{6,}$/ })).toBeVisible();
@@ -304,7 +368,9 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     const workflowMobile = await workflow.boundingBox();
     const historyMobile = await history.boundingBox();
     expect(historyMobile?.y).toBeGreaterThan(workflowMobile?.y ?? 0);
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(390);
     await page.screenshot({ path: info.outputPath('saved-receipt-mobile.png'), fullPage: true });
     await page.setViewportSize({ width: 1440, height: 960 });
     const id = new URL(page.url()).pathname.split('/').at(-1);
@@ -313,12 +379,19 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     const saved = await value<TicketDetail>(await api(trade + '/documents/' + id));
     const matches = (await findCustomers(passenger)).customers;
     expect(matches).toHaveLength(1);
-    expect(matches[0]).toMatchObject({ id: saved.document.customerId, kind: 'direct', name: passenger, phone });
+    expect(matches[0]).toMatchObject({
+      id: saved.document.customerId,
+      kind: 'direct',
+      name: passenger,
+      phone,
+    });
     expect(saved.document).toMatchObject({ customer: passenger, status: 'draft', journalId: null });
     expect(saved.history).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          action: 'create', actorId: saved.document.preparedBy, actorName: 'Demo preparer',
+          action: 'create',
+          actorId: saved.document.preparedBy,
+          actorName: 'Demo preparer',
         }),
       ]),
     );
@@ -327,54 +400,81 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await expect(page.getByText(phone, { exact: true })).toBeVisible();
     if (saved.draft.kind !== 'sale') throw new Error('Expected a recorded sale');
     expect(saved.draft.supplierId).toBeUndefined();
-    expect(saved.collectionPlan?.payments).toMatchObject([{ accountId: bank.id, amount: '1300.0000' }]);
+    expect(saved.collectionPlan?.payments).toMatchObject([
+      { accountId: bank.id, amount: '1300.0000' },
+    ]);
 
     const replays = await Promise.all([
       api(trade + '/documents', 'POST', input),
       api(trade + '/documents', 'POST', input),
     ]);
     for (const response of replays) {
-      expect(await value<Outcome>(response)).toMatchObject({ id, documentNumber: saved.document.documentNumber });
+      expect(await value<Outcome>(response)).toMatchObject({
+        id,
+        documentNumber: saved.document.documentNumber,
+      });
     }
     expect((await findCustomers(passenger)).customers).toHaveLength(1);
 
     const receiptNumber = saved.document.documentNumber;
     if (!receiptNumber) throw new Error('Missing recorded receipt number');
-    const matchedPhone = await value<TicketSaleRegister>(await api(trade + '/sales-register', 'POST', {
-      phone: '120007788', receiptNumber,
-    }));
+    const matchedPhone = await value<TicketSaleRegister>(
+      await api(trade + '/sales-register', 'POST', {
+        phone: '120007788',
+        receiptNumber,
+      }),
+    );
     expect(matchedPhone.items).toEqual([expect.objectContaining({ id, contactPhone: phone })]);
     await page.goto(base + '/ticketing');
-    await expect(page.getByRole('table', { name: 'Sale receipts', exact: true })
-      .getByRole('link', { name: receiptNumber })).toBeVisible();
+    await expect(
+      page
+        .getByRole('table', { name: 'Sale receipts', exact: true })
+        .getByRole('link', { name: receiptNumber }),
+    ).toBeVisible();
 
     await page.goto(base + '/cash-customer');
     const cashPending = page.getByRole('table', { name: 'Receipts pending accounting' });
     await expect(cashPending.getByRole('link', { name: receiptNumber })).toBeVisible();
 
     const entryDate = jan('20');
-    const { supplierId: _supplier, settlementReference: _settlement, ...agentDraft } =
-      sale(customer.id, supplier.id, entryDate, '0010000477221', '500', '320');
+    const {
+      supplierId: _supplier,
+      settlementReference: _settlement,
+      ...agentDraft
+    } = sale(customer.id, supplier.id, entryDate, '0010000477221', '500', '320');
     const agentPhone = '+60 10-000 5566';
     const agentReceipt = await value<Outcome & { documentNumber: string }>(
       await api(trade + '/documents', 'POST', {
-        operationId: randomUUID(), recordReceipt: true, draft: { ...agentDraft, customerPhone: agentPhone },
+        operationId: randomUUID(),
+        recordReceipt: true,
+        draft: { ...agentDraft, customerPhone: agentPhone },
       }),
     );
     const agentNumber = agentReceipt.documentNumber;
     if (!agentNumber) throw new Error('Missing recorded agent receipt number');
-    const agentRegister = await value<TicketSaleRegister>(await api(trade + '/sales-register', 'POST', {
-      receiptNumber: agentNumber, phone: '100005566',
-    }));
-    expect(agentRegister.items).toEqual([expect.objectContaining({ id: agentReceipt.id, contactPhone: agentPhone })]);
+    const agentRegister = await value<TicketSaleRegister>(
+      await api(trade + '/sales-register', 'POST', {
+        receiptNumber: agentNumber,
+        phone: '100005566',
+      }),
+    );
+    expect(agentRegister.items).toEqual([
+      expect.objectContaining({ id: agentReceipt.id, contactPhone: agentPhone }),
+    ]);
     expect((await lookups(maker)).customer.phone).toBe(customer.phone);
 
-    const otherDraft = await value<Outcome>(await api(trade + '/documents', 'POST', {
-      operationId: randomUUID(), draft: sale(customer.id, supplier.id, entryDate, '0010000477222'),
-    }));
-    const register = await value<TicketSaleRegister>(await api(trade + '/sales-register', 'POST', {
-      status: 'pending_accounting', customerId: customer.id,
-    }));
+    const otherDraft = await value<Outcome>(
+      await api(trade + '/documents', 'POST', {
+        operationId: randomUUID(),
+        draft: sale(customer.id, supplier.id, entryDate, '0010000477222'),
+      }),
+    );
+    const register = await value<TicketSaleRegister>(
+      await api(trade + '/sales-register', 'POST', {
+        status: 'pending_accounting',
+        customerId: customer.id,
+      }),
+    );
     expect(register.items.map((row) => row.id)).toContain(agentReceipt.id);
     expect(register.items.map((row) => row.id)).not.toContain(otherDraft.id);
 
@@ -384,8 +484,12 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await expect(activity.getByRole('link', { name: agentNumber })).toBeVisible();
     expect((await reports(maker, entryDate)).sales).toEqual(dashboardBefore.sales);
 
-    await page.goto(base + '/agent-statement?' + new URLSearchParams({ from: entryDate, to: entryDate }).toString());
-    await page.getByLabel('Agent', { exact: true }).selectOption(customer.id);
+    await page.goto(
+      base +
+        '/agent-statement?' +
+        new URLSearchParams({ from: entryDate, to: entryDate }).toString(),
+    );
+    await chooseOption(page.getByLabel('Agent', { exact: true }), customer.id);
     await page.getByRole('button', { name: 'Date View' }).click();
     await expect(activity.getByRole('link', { name: agentNumber })).toBeVisible();
     await expect(activity.getByRole('link', { name: receiptNumber })).toHaveCount(0);
@@ -395,8 +499,9 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     const receiptHistory = page.getByRole('table', { name: 'Sale receipts', exact: true });
     await expect(receiptHistory.getByRole('link', { name: agentNumber })).toBeVisible();
     await expect(receiptHistory.getByRole('link', { name: receiptNumber })).toHaveCount(0);
-    await page.getByRole('checkbox', { name: 'Filter by Receipt number' }).check();
+    await expect(page.getByLabel('Search by', { exact: true })).toHaveValue('receiptNumber');
     await page.getByLabel('Receipt number', { exact: true }).fill(agentNumber);
+    await expect(page.getByRole('button', { name: 'Print', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: 'List View', exact: true }).click();
     await expect(page.getByLabel('Applied filters')).toContainText(agentNumber);
     await expect(receiptHistory.getByRole('row')).toHaveCount(2);
@@ -428,6 +533,9 @@ test('Receipt filters stay in place as their fields open and close', async ({ br
     await expect(page.getByRole('table', { name: 'Sale receipts', exact: true })).toBeVisible();
     await expect(page.getByLabel('Applied filters')).not.toContainText('Entry date');
     const options = page.getByRole('group', { name: 'Optional filters' });
+    await expect(options).toBeHidden();
+    await page.getByRole('button', { name: 'More filters', exact: true }).click();
+    await expect(options).toBeVisible();
     const fields = page.getByRole('group', { name: 'Filter values', includeHidden: true });
     const carrier = options.getByRole('checkbox', { name: 'Filter by Carrier' });
     const customer = options.getByRole('checkbox', { name: 'Filter by Agent / customer' });
@@ -495,6 +603,14 @@ test('Receipt filters stay in place as their fields open and close', async ({ br
     await page.getByRole('button', { name: 'Reset filters', exact: true }).click();
     await expect(fields).toBeHidden();
     await expect(page.getByLabel('Applied filters')).not.toContainText('VISUI12');
+    await expect(options).toBeHidden();
+    await page.getByLabel('Search by', { exact: true }).selectOption('ticket');
+    await page.getByLabel('Ticket', { exact: true }).fill('12');
+    await page.getByRole('button', { name: 'List View', exact: true }).click();
+    await expect(page.getByLabel('Ticket', { exact: true })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
   } finally {
     await context.close();
   }
@@ -610,7 +726,7 @@ test('finance review compares airline billing and split bank receipts, then expo
     await page.goto(base + '/bank-review');
     await page.getByLabel('From', { exact: true }).fill(date);
     await page.getByLabel('To', { exact: true }).fill(date);
-    await page.getByRole('combobox', { name: 'Bank account', exact: true }).selectOption(bank.id);
+    await chooseOption(page.getByRole('combobox', { name: 'Bank account', exact: true }), bank.id);
     await page.getByLabel('Bank statement CSV').setInputFiles({
       name: 'bank.csv',
       mimeType: 'text/csv',
@@ -767,11 +883,14 @@ test('Settings centralizes provider access and saves the MyInvois environment pe
     expect((await developer.api(path, 'PATCH', change)).status()).toBe(403);
     expect((await finance.api(path, 'PATCH', change)).status()).toBe(403);
 
-    await page
-      .getByRole('navigation', { name: 'Accounting navigation' })
-      .getByRole('link', { name: 'Settings', exact: true })
-      .click();
-    await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    const navigation = page.getByRole('navigation', { name: 'Accounting navigation' });
+    await navigation.locator('summary[aria-label="Settings"]').click();
+    const myInvois = navigation.getByRole('link', { name: 'MyInvois', exact: true });
+    await myInvois.click();
+    await expect(page).toHaveURL(base + '/settings#myinvois');
+    await expect(myInvois).toHaveAttribute('aria-current', 'location');
+    await expect(page.getByRole('heading', { name: 'MyInvois', exact: true })).toBeInViewport();
+    await expect(page.getByRole('navigation', { name: 'Settings sections' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Sign in to BSPlink via IATA' })).toHaveAttribute(
       'href',
       'https://portal.iata.org/',
@@ -863,7 +982,9 @@ async function actor(browser: Browser, who: string, recoverUnavailableWorkspace 
   });
   const page = await context.newPage();
   await page.goto('/sign-in');
-  await page.getByLabel('Username or email address', { exact: true }).fill(who + '@workspace.example.invalid');
+  await page
+    .getByLabel('Username or email address', { exact: true })
+    .fill(who + '@workspace.example.invalid');
   await page.getByLabel('Password').fill('Local-accounting-demo-only!');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   const legalCompany = page.getByLabel('Legal company');
@@ -909,23 +1030,344 @@ async function actor(browser: Browser, who: string, recoverUnavailableWorkspace 
 }
 type Actor = Awaited<ReturnType<typeof actor>>;
 
-test('finance prepares a draft calendar and the officer reviews the refund rules in Settings', async ({ browser }) => {
-  test.skip(process.env.ERP_TEST_FINANCE_RULE !== '1', 'Requires the isolated finance staff fixture');
+test('Calendar saves multiple entries on one date and time with separate reminders', async ({
+  browser,
+}) => {
+  const { context, page, base, api } = await actor(browser, 'administrator', true);
+  page.setDefaultTimeout(12_000);
+  const date = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Kuala_Lumpur',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const query = 'operations/calendar?from=' + date + '&to=' + date;
+  const marker = randomUUID().slice(0, 8);
+  const timedTitle = 'Timed task ' + marker;
+  const allDayTitle = 'All-day note ' + marker;
+  const otherTimedTitle = 'Another timed entry ' + marker;
+  const extraTitle = 'Another all-day entry ' + marker;
+  const formattedDate = new Intl.DateTimeFormat('en-MY', {
+    dateStyle: 'medium',
+    timeZone: 'UTC',
+  }).format(new Date(date + 'T00:00:00Z'));
+  const row = (table: Locator, time: string) =>
+    table.getByRole('row').filter({
+      has: page.getByRole('rowheader', { name: time, exact: true }),
+    });
+  try {
+    const initial = await value<{ assignees: { id: string }[] }>(await api(query));
+    await value(
+      await api('operations/calendar', 'POST', {
+        operationId: randomUUID(),
+        kind: 'note',
+        title: allDayTitle,
+        notes: '',
+        dueDate: date,
+        assigneeId: initial.assignees[0]?.id,
+        billId: null,
+        state: 'open',
+        remind: false,
+      }),
+    );
+    await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/api/erp/operations/calendar' && response.ok(),
+      ),
+      page.goto(base + '/calendar'),
+    ]);
+    const switcher = page.getByRole('group', { name: 'Calendar view' });
+    await expect(switcher.getByRole('button', { name: 'Month', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await switcher.getByRole('button', { name: 'Day', exact: true }).click();
+    const day = page.getByRole('table', { name: 'Day schedule' });
+    await expect(day.getByRole('rowheader', { name: /^\d{2}:00$/ })).toHaveCount(24);
+    await expect(row(day, 'All day')).toContainText(allDayTitle);
+    const slot = row(day, '23:00').getByRole('button', { name: /add entry .* at 23:00/i });
+    await slot.click();
+    const form = page.locator('form.calendar-form');
+    await expect(form.getByLabel('Due date', { exact: true })).toHaveValue(date);
+    await expect(form.getByLabel('Time (MYT, optional)', { exact: true })).toHaveValue('23:00');
+    await expect(form.getByRole('checkbox', { name: /9:00 AM Malaysia time/ })).toBeChecked();
+    await form.getByRole('combobox', { name: 'Type', exact: true }).selectOption('task');
+    await form.getByLabel('Title', { exact: true }).fill(timedTitle);
+    await form.getByRole('button', { name: 'Save entry' }).click();
+    await expect(row(day, '23:00')).toContainText(timedTitle);
+
+    await slot.click();
+    await expect(form.getByLabel('Title', { exact: true })).toHaveValue('');
+    await expect(form.getByLabel('Due date', { exact: true })).toHaveValue(date);
+    await expect(form.getByLabel('Time (MYT, optional)', { exact: true })).toHaveValue('23:00');
+    await form.getByLabel('Title', { exact: true }).fill(otherTimedTitle);
+    await form.getByRole('button', { name: 'Save entry' }).click();
+    await expect(row(day, '23:00')).toContainText(otherTimedTitle);
+    await expect(row(day, '23:00')).toContainText(timedTitle);
+
+    const saved = await value<{
+      items: {
+        id: string;
+        title: string;
+        dueTime: string | null;
+        reminderAt: string;
+        delivery: string | null;
+      }[];
+    }>(await api(query));
+    const timed = saved.items.find((entry) => entry.title === timedTitle);
+    const otherTimed = saved.items.find((entry) => entry.title === otherTimedTitle);
+    expect(timed?.dueTime).toBe('23:00');
+    expect(otherTimed?.dueTime).toBe('23:00');
+    expect(otherTimed?.id).toBeDefined();
+    expect(otherTimed?.id).not.toBe(timed?.id);
+    const expectedReminder = new Date(date + 'T01:00:00.000Z');
+    expectedReminder.setUTCDate(expectedReminder.getUTCDate() - 1);
+    expect(new Date(timed?.reminderAt ?? '').toISOString()).toBe(expectedReminder.toISOString());
+    expect(new Date(otherTimed?.reminderAt ?? '').toISOString()).toBe(
+      expectedReminder.toISOString(),
+    );
+    // Both were first scheduled on their due date. No late mail and no false worker failure.
+    expect(timed?.delivery).toBe('suppressed');
+    expect(otherTimed?.delivery).toBe('suppressed');
+    expect(saved.items.find((entry) => entry.title === allDayTitle)?.delivery).toBeNull();
+
+    await switcher.getByRole('button', { name: 'Week', exact: true }).click();
+    const week = page.getByRole('table', { name: 'Week schedule' });
+    await expect(week.getByRole('columnheader')).toHaveCount(8);
+    await expect(row(week, '23:00')).toContainText(timedTitle);
+    await row(week, '23:00')
+      .getByRole('button', { name: new RegExp(timedTitle) })
+      .click();
+    await expect(form.getByLabel('Time (MYT, optional)', { exact: true })).toHaveValue('23:00');
+    await form.getByLabel('Time (MYT, optional)', { exact: true }).fill('00:15');
+    await form.getByRole('button', { name: 'Save entry' }).click();
+    await expect(row(week, '00:00')).toContainText(timedTitle);
+    await expect(row(week, '23:00')).not.toContainText(timedTitle);
+    await expect(row(week, '23:00')).toContainText(otherTimedTitle);
+    await switcher.getByRole('button', { name: 'Day', exact: true }).click();
+    await expect(row(day, '00:00')).toContainText(timedTitle);
+
+    await switcher.getByRole('button', { name: 'Month', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'View entries on ' + formattedDate, exact: true })
+      .click();
+    const agenda = page.locator('.calendar-agenda');
+    await expect(agenda.getByRole('article')).toHaveCount(3);
+    const filter = page.getByRole('combobox', { name: 'Calendar entry type' });
+    await filter.selectOption('task');
+    const monthCell = page.locator('.calendar-day[data-today]');
+    await expect(
+      monthCell.getByRole('button', { name: 'Add entry on ' + formattedDate }),
+    ).toHaveAttribute('aria-current', 'date');
+    const todayColor = await monthCell.evaluate((cell) => getComputedStyle(cell).backgroundColor);
+    const otherColor = await page
+      .locator('.calendar-day:not([data-today]):not([data-outside])')
+      .first()
+      .evaluate((cell) => getComputedStyle(cell).backgroundColor);
+    expect(todayColor).not.toBe(otherColor);
+    const cell = await monthCell.boundingBox();
+    if (!cell) throw new Error('Today slot missing from the month view');
+    await monthCell.click({ position: { x: 10, y: cell.height - 9 } });
+    await expect(form.getByLabel('Due date', { exact: true })).toHaveValue(date);
+    await expect(form.getByLabel('Time (MYT, optional)', { exact: true })).toHaveValue('');
+    await form.getByLabel('Title', { exact: true }).fill(extraTitle);
+    await form.getByRole('button', { name: 'Save entry' }).click();
+    await expect(filter).toHaveValue('all');
+    await page
+      .getByRole('button', { name: 'View all 4 entries on ' + formattedDate, exact: true })
+      .click();
+    await expect(agenda.getByRole('article')).toHaveCount(4);
+    for (const title of [allDayTitle, timedTitle, otherTimedTitle, extraTitle]) {
+      await expect(agenda.getByRole('button', { name: title, exact: true })).toBeVisible();
+    }
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await monthCell.getByRole('button', { name: 'View 4 entries on ' + formattedDate }).click();
+    await expect(agenda.getByRole('article')).toHaveCount(4);
+    await expect(agenda.getByRole('button', { name: allDayTitle, exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+    await page.setViewportSize(desktop ?? { width: 1366, height: 768 });
+    await monthCell.getByRole('button', { name: allDayTitle, exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Edit entry', exact: true })).toBeVisible();
+    await expect(form.getByLabel('Title', { exact: true })).toHaveValue(allDayTitle);
+    const editedTitle = allDayTitle + ' changed';
+    await form.getByLabel('Title', { exact: true }).fill(editedTitle);
+    const discardPrompt = page.waitForEvent('dialog');
+    const closeEntry = form.getByRole('button', { name: 'Close', exact: true }).click();
+    const dialog = await discardPrompt;
+    await dialog.dismiss();
+    await closeEntry;
+    expect(dialog.message()).toContain('unsaved calendar changes');
+    await expect(form.getByLabel('Title', { exact: true })).toHaveValue(editedTitle);
+  } finally {
+    await context.close();
+  }
+});
+
+test('workspace authenticator Off mode removes prompts and preserves the protected workflows', async ({
+  browser,
+}) => {
+  test.skip(
+    process.env.ERP_LOCAL_AUTHENTICATOR !== '1',
+    'Requires isolated authenticator Settings',
+  );
+  test.setTimeout(180_000);
+  const owner = await actor(browser, 'administrator', true);
+  const maker = await actor(browser, 'preparer', true);
+  const policyPath = 'workspace-authenticator';
+  const draftPeriods = { initialStatus: 'draft', includeAdjustmentPeriod: false };
+  const years = 'accounting/financial-years';
+
+  async function fiscalYear(code: string, datePrefix: string) {
+    return value<{ id: string; version: number }>(
+      await maker.api(years, 'POST', {
+        code,
+        name: 'Authenticator acceptance ' + code,
+        startDate: datePrefix + '-01-01',
+        endDate: datePrefix + '-12-31',
+        isInitialTransitionYear: false,
+      }),
+    );
+  }
+
+  try {
+    expect(owner.company).toBe(maker.company);
+    const fiscal = await fiscalYear('MFA2027', '2027');
+    const periodPath = years + '/' + fiscal.id + '/generate-periods';
+    const protectedParty = {
+      operationId: randomUUID(),
+      kind: 'supplier',
+      code: 'AUTH-TEST-SUPPLIER',
+      name: 'Synthetic authenticator test supplier',
+      termsDays: 15,
+      creditLimit: null,
+    };
+    expect((await maker.api(periodPath, 'POST', draftPeriods)).status()).toBe(403);
+    expect(
+      (
+        await owner.api(policyPath, 'PATCH', {
+          mode: 'off',
+          version: 1,
+          verifyDraftPeriods: false,
+          reason: 'Synthetic test of initial verification',
+        })
+      ).status(),
+    ).toBe(403);
+
+    await owner.stepUp();
+    await owner.page.goto(owner.base + '/settings#sign-in');
+    const panel = owner.page.getByRole('region', { name: 'Workspace authenticator' });
+    const draftVerification = panel.getByLabel(
+      'Verify when generating ordinary draft fiscal periods',
+    );
+    await expect(async () => {
+      await panel.getByLabel('Authenticator mode').selectOption('selected', { timeout: 2_000 });
+      await expect(draftVerification).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 15_000 });
+    await draftVerification.uncheck({ timeout: 5_000 });
+    await panel
+      .getByLabel('Reason for the change')
+      .fill('Exercise password-only draft period creation');
+    await panel.getByRole('button', { name: 'Save authenticator mode' }).click();
+    await expect(panel.getByLabel('Authenticator mode')).toHaveValue('selected');
+    await expect(panel.getByRole('button', { name: 'Save authenticator mode' })).toBeDisabled();
+    const periods = await value<{ items: { status: string; startDate: string }[] }>(
+      await maker.api(periodPath, 'POST', draftPeriods),
+    );
+    expect(periods.items).toHaveLength(12);
+    expect(periods.items[0]).toMatchObject({ status: 'draft', startDate: '2027-01-01' });
+    expect((await maker.api(trade + '/parties', 'POST', protectedParty)).status()).toBe(403);
+
+    await panel.getByLabel('Authenticator mode').selectOption('off');
+    await panel.getByLabel('Reason for the change').fill('Exercise password-only workspace mode');
+    await panel.getByRole('button', { name: 'Save authenticator mode' }).click();
+    await expect(panel.getByText('Password-only access is active')).toBeVisible();
+    await expect(
+      owner.page.getByRole('button', { name: 'Set up or verify authenticator' }),
+    ).toHaveCount(0);
+
+    const { mfaLevel } = await value<{ mfaLevel: string }>(await maker.api('me/permissions'));
+    expect(mfaLevel).toBe('aal1');
+    await value(await maker.api(trade + '/parties', 'POST', protectedParty));
+    expect(
+      (
+        await maker.api(policyPath, 'PATCH', {
+          mode: 'on',
+          verifyDraftPeriods: true,
+          version: 3,
+          reason: 'Only the installation administrator may save',
+        })
+      ).status(),
+    ).toBe(403);
+    await maker.page.goto(maker.base + '/ticket-parties');
+    await expect(maker.page.getByText(protectedParty.name)).toBeVisible({ timeout: 15_000 });
+    await expect(maker.page.getByRole('dialog', { name: 'Verify your authenticator' })).toHaveCount(
+      0,
+    );
+
+    const passwordOwner = await actor(browser, 'administrator', true);
+    try {
+      await value(
+        await passwordOwner.api(policyPath, 'PATCH', {
+          mode: 'on',
+          version: 3,
+          verifyDraftPeriods: true,
+          reason: 'Restore protected-action verification',
+        }),
+      );
+    } finally {
+      await passwordOwner.context.close();
+    }
+    expect(
+      (
+        await maker.api(trade + '/parties', 'POST', {
+          ...protectedParty,
+          operationId: randomUUID(),
+          code: 'AUTH-TEST-ON',
+        })
+      ).status(),
+    ).toBe(403);
+  } finally {
+    await Promise.all([owner.context.close(), maker.context.close()]);
+  }
+});
+
+test('finance prepares a draft calendar and the officer reviews the refund rules in Settings', async ({
+  browser,
+}) => {
+  test.skip(
+    process.env.ERP_TEST_FINANCE_RULE !== '1',
+    'Requires the isolated finance staff fixture',
+  );
   test.setTimeout(180_000);
   const preparer = await actor(browser, 'policy-preparer', true);
   try {
     await preparer.stepUp();
     const years = 'accounting/financial-years';
-    const calendar = await value<{ id: string; status: string }>(await preparer.api(years, 'POST', {
-      code: 'FY2026', name: 'Financial Year 2026', startDate: '2026-01-01', endDate: '2026-12-31',
-      isInitialTransitionYear: false,
-    }));
+    const calendar = await value<{ id: string; status: string }>(
+      await preparer.api(years, 'POST', {
+        code: 'FY2026',
+        name: 'Financial Year 2026',
+        startDate: '2026-01-01',
+        endDate: '2026-12-31',
+        isInitialTransitionYear: false,
+      }),
+    );
     expect(calendar.status).toBe('draft');
     const periodsPath = years + '/' + calendar.id;
-    await value(await preparer.api(periodsPath + '/generate-periods', 'POST', {
-      strategy: 'monthly', initialStatus: 'draft', includeAdjustmentPeriod: false,
-    }));
-    const periods = await value<{ items: { status: string }[] }>(await preparer.api(periodsPath + '/periods'));
+    await value(
+      await preparer.api(periodsPath + '/generate-periods', 'POST', {
+        strategy: 'monthly',
+        initialStatus: 'draft',
+        includeAdjustmentPeriod: false,
+      }),
+    );
+    const periods = await value<{ items: { status: string }[] }>(
+      await preparer.api(periodsPath + '/periods'),
+    );
     expect(periods.items).toHaveLength(12);
     expect(periods.items.every((period) => period.status === 'draft')).toBe(true);
 
@@ -933,7 +1375,9 @@ test('finance prepares a draft calendar and the officer reviews the refund rules
     const editor = preparer.page.locator('#refund-rules');
     await editor.getByLabel('Who bears the airline penalty?').selectOption('per_contract');
     await editor.getByLabel('Agency service fee').selectOption('documented');
-    await editor.getByLabel('Partial and full refunds').fill('Check remaining coupons before any partial or full refund.');
+    await editor
+      .getByLabel('Partial and full refunds')
+      .fill('Check remaining coupons before any partial or full refund.');
     await editor.getByRole('button', { name: 'Save proposal' }).click();
     await expect(editor.getByText('Refund rule proposal saved')).toBeVisible();
 
@@ -943,11 +1387,15 @@ test('finance prepares a draft calendar and the officer reviews the refund rules
       await checker.page.goto(checker.base + '/settings#refund-rules');
       const reviewed = checker.page.locator('#refund-rules');
       await expect(reviewed.getByText('Draft revision 1')).toBeVisible();
-      await expect(reviewed.getByLabel('Who bears the airline penalty?')).toHaveValue('per_contract');
+      await expect(reviewed.getByLabel('Who bears the airline penalty?')).toHaveValue(
+        'per_contract',
+      );
       await expect(reviewed.getByLabel('Partial and full refunds')).toBeDisabled();
       await expect(reviewed.getByRole('button', { name: 'Save proposal' })).toHaveCount(0);
       expect((await checker.api('travel/ticketing/refunds/options')).status()).toBe(403);
-      expect((await checker.api('accounting/ledger/journals?from=2026-01-01&to=2026-12-31')).status()).toBe(403);
+      expect(
+        (await checker.api('accounting/ledger/journals?from=2026-01-01&to=2026-12-31')).status(),
+      ).toBe(403);
     } finally {
       await checker.context.close();
     }
@@ -1338,6 +1786,132 @@ async function postTicket(maker: Actor, checker: Actor, draft: PostingDraft) {
   return result;
 }
 
+test('Calendar reads linked payable amounts and updates both balances after another user posts', async ({
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const maker = await actor(browser, 'preparer', true);
+  const checker = await actor(browser, 'checker', true);
+  const { page } = checker;
+  try {
+    await Promise.all([maker.stepUp(), checker.stepUp()]);
+    const { customer, supplier, bank } = await lookups(maker);
+    const sold = await postTicket(
+      maker,
+      checker,
+      sale(customer.id, supplier.id, jan('02'), '0000000950991', '150', '100'),
+    );
+    const items = await value<SupplierPayableItem[]>(
+      await maker.api(trade + '/supplier-items/' + supplier.id),
+    );
+    const item = items.find((entry) => entry.documentId === sold.id);
+    if (!item) throw new Error('Posted supplier bill missing from fixture');
+
+    await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/api/erp/operations/calendar' && response.ok(),
+      ),
+      page.goto(checker.base + '/calendar'),
+    ]);
+    const create = page.getByRole('button', { name: 'New entry', exact: true });
+    const form = page.locator('form.calendar-form');
+    const accountTitle = 'Supplier balance reminder';
+    const billTitle = 'Individual payable reminder';
+    const agenda = (title: string) =>
+      page.locator('.calendar-agenda-entry').filter({
+        has: page.getByRole('button', { name: title, exact: true }),
+      });
+    await create.click();
+    await form
+      .getByRole('combobox', { name: 'Type', exact: true })
+      .selectOption('payable', { timeout: 12_000 });
+    const account = form.getByRole('combobox', { name: 'Payable account', exact: true });
+    await expect(account).toHaveAttribute('aria-expanded', 'false');
+    await account.click();
+    await account.fill('2111');
+    const accountChoices = page.getByRole('listbox', { name: 'Payable account choices' });
+    await expect(
+      accountChoices.getByRole('option', { name: '2111 · Ticket supplier control' }),
+    ).toBeVisible();
+    await account.press('ArrowDown');
+    await account.press('Enter');
+    await expect(account).toHaveValue('2111 · Ticket supplier control');
+    await expect(account).toHaveAttribute('aria-expanded', 'false');
+    const accountResult = await value<{ items: { id: string; code: string }[] }>(
+      await checker.api('operations/calendar/accounts?search=2111'),
+    );
+    const accountId = accountResult.items.find(({ code }) => code === '2111')?.id;
+    if (!accountId) throw new Error('Payable account option has no ID');
+    await expect(form.locator('dd')).toHaveText(['MYR 100.0000', 'MYR 100.0000']);
+    await form.getByLabel('Title', { exact: true }).fill(accountTitle);
+    await form.getByLabel('Due date', { exact: true }).fill(item.dueDate);
+    await form.getByRole('button', { name: 'Save entry', exact: true }).click();
+    await expect(agenda(accountTitle).locator('dd')).toHaveText(['MYR 100.0000', 'MYR 100.0000']);
+
+    await create.click();
+    await form.getByRole('combobox', { name: 'Type', exact: true }).selectOption('bill');
+    const bills = form.getByRole('combobox', { name: 'Supplier bill', exact: true });
+    await bills.click();
+    await bills.fill(item.documentNumber);
+    await page
+      .getByRole('listbox', { name: 'Supplier bill choices' })
+      .getByRole('option', { name: item.documentNumber })
+      .click({ timeout: 12_000 });
+    await expect(bills).toHaveValue(new RegExp(item.documentNumber));
+    const staff = form.getByRole('combobox', { name: 'Assigned to', exact: true });
+    const staffName = await staff.inputValue();
+    expect(staffName).toBeTruthy();
+    await staff.click();
+    await staff.fill(staffName);
+    await page
+      .getByRole('listbox', { name: 'Assigned to choices' })
+      .getByRole('option', { name: staffName, exact: true })
+      .click();
+    await expect(staff).toHaveValue(staffName);
+    await expect(form.getByLabel('Due date', { exact: true })).toHaveValue(item.dueDate);
+    await expect(form.locator('dd')).toHaveText(['MYR 100.0000', 'MYR 100.0000']);
+    await form.getByLabel('Title', { exact: true }).fill(billTitle);
+    await form.getByRole('button', { name: 'Save entry', exact: true }).click();
+    await expect(agenda(billTitle).locator('dd')).toHaveText(['MYR 100.0000', 'MYR 100.0000']);
+
+    const response = await value<{
+      items: { title: string; reminderAt: string; payable?: { id: string } }[];
+    }>(await checker.api('operations/calendar?from=' + item.dueDate + '&to=' + item.dueDate));
+    const reminder = new Date(item.dueDate + 'T01:00:00.000Z');
+    reminder.setUTCDate(reminder.getUTCDate() - 1);
+    const linked = response.items.find((entry) => entry.title === accountTitle);
+    expect(linked?.payable?.id).toBe(accountId);
+    expect(new Date(linked?.reminderAt ?? '').toISOString()).toBe(reminder.toISOString());
+
+    await postTicket(maker, checker, {
+      kind: 'supplier_payment',
+      currency: 'MYR',
+      supplierId: supplier.id,
+      businessDate: jan('04'),
+      accountingDate: jan('04'),
+      backdateReason,
+      payments: [
+        {
+          method: 'bank',
+          accountId: bank.id,
+          currency: 'MYR',
+          amount: '40',
+          valueDate: jan('04'),
+          reference: 'CALENDAR-PARTIAL',
+        },
+      ],
+      allocations: [{ itemId: item.id, amount: '40' }],
+    });
+    await expect(agenda(accountTitle).locator('dd')).toHaveText(['MYR 60.0000', 'MYR 60.0000'], {
+      timeout: 20_000,
+    });
+    await expect(agenda(billTitle).locator('dd')).toHaveText(['MYR 100.0000', 'MYR 60.0000']);
+  } finally {
+    await Promise.all([maker.context.close(), checker.context.close()]);
+  }
+});
+
 function sale(
   customerId: string,
   supplierId: string,
@@ -1402,7 +1976,9 @@ function voucher(
     allocations: [{ itemId, amount }],
   };
 }
-test('password-only staff can add and edit an agent during the directory rehearsal', async ({ browser }) => {
+test('password-only staff can add and edit an agent during the directory rehearsal', async ({
+  browser,
+}) => {
   test.skip(process.env.ERP_TEST_DIRECTORY_REHEARSAL !== '1');
   const maker = await actor(browser, 'preparer', true);
   try {
@@ -1411,12 +1987,17 @@ test('password-only staff can add and edit an agent during the directory rehears
     await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
     await nav.getByRole('link', { name: 'Agent Info' }).click();
     await maker.page.getByRole('button', { name: 'Add agent' }).click();
-    await maker.page.getByLabel('Code', { exact: true }).fill('REHEARSAL-AGENT');
+    await expect(maker.page.getByLabel('Code', { exact: true })).not.toBeEditable();
     await maker.page.getByLabel('Name', { exact: true }).fill('Sample directory agent');
     const page = maker.page;
     const fields = {
-      'Terms in days': '14', 'Contact phone': '0123456789', Email: 'desk@example.test',
-      Address: 'Test office', Fax: '0123456788', Website: 'https://example.test', Margin: '5',
+      'Terms in days': '14',
+      'Contact phone': '0123456789',
+      Email: 'desk@example.test',
+      Address: 'Test office',
+      Fax: '0123456788',
+      Website: 'https://example.test',
+      Margin: '5',
     };
     for (const [label, val] of Object.entries(fields)) {
       await page.getByLabel(label, { exact: true }).fill(val);
@@ -1424,14 +2005,20 @@ test('password-only staff can add and edit an agent during the directory rehears
     await page.getByLabel(/Credit limit/).fill('2500');
     await page.getByLabel('Special agent').check();
     const [created] = await Promise.all([
-      page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/masters/routine/parties')),
+      page.waitForResponse(
+        (r) => r.request().method() === 'POST' && r.url().includes('/masters/routine/parties'),
+      ),
       page.getByRole('button', { name: 'Save changes' }).click(),
     ]);
     expect(created.status()).toBe(201);
-    const createdParty = await created.json() as { id: string };
-    const directory = await value<TicketLookups>(await maker.api(trade + '/lookups?search=REHEARSAL-AGENT'));
-    expect(directory.customers.find(p => p.id === createdParty.id)).toMatchObject({ code: 'REHEARSAL-AGENT', termsDays: 14 });
-    const row = maker.page.getByRole('row').filter({ hasText: 'REHEARSAL-AGENT' });
+    const createdParty = (await created.json()) as { id: string };
+    const directory = await value<TicketLookups>(
+      await maker.api(trade + '/lookups?search=Sample%20directory%20agent'),
+    );
+    const savedAgent = directory.customers.find((p) => p.id === createdParty.id);
+    expect(savedAgent).toMatchObject({ code: expect.stringMatching(/^AGT-/), termsDays: 14 });
+    if (!savedAgent) throw new Error('Saved agent missing');
+    const row = maker.page.getByRole('row').filter({ hasText: savedAgent.code });
     await expect(page.getByRole('heading', { name: 'New agent', exact: true })).toHaveCount(0);
     await expect(row).toBeVisible();
     await row.getByRole('button', { name: /edit/i }).click();
@@ -1445,28 +2032,35 @@ test('password-only staff can add and edit an agent during the directory rehears
     await maker.page.getByRole('button', { name: 'Save changes' }).click();
     await expect(row).toContainText('Updated directory agent');
     const receiptSource = await createSaleSource(maker, 'RH-DESK', 'Synthetic desk');
-    await value(await maker.api(trade + '/masters', 'POST', {
-      operationId: randomUUID(), kind: 'carrier', code: 'RH', name: 'Synthetic carrier',
-    }));
+    await value(
+      await maker.api(trade + '/masters', 'POST', {
+        operationId: randomUUID(),
+        kind: 'carrier',
+        code: 'RH',
+        name: 'Synthetic carrier',
+      }),
+    );
     await page.goto(maker.base + '/ticketing');
     await page.getByRole('link', { name: 'New Receipt' }).click();
-    const customer = page.getByLabel('Billed customer', { exact: true });
-    await customer.selectOption({ label: 'REHEARSAL-AGENT · Updated directory agent' });
-    const customerId = await customer.inputValue();
-    await page.getByLabel('Issuing branch').selectOption({ index: 1 });
-    await page.getByLabel('Source', { exact: true }).selectOption(receiptSource);
+    await chooseReceiptCustomer(page, savedAgent.code);
+    const customerId = createdParty.id;
+    await chooseOption(page.getByLabel('Issuing branch'), { index: 1 });
+    await chooseOption(page.getByLabel('Source', { exact: true }), receiptSource);
     await page.getByLabel('Sector', { exact: true }).fill('KUL-PEN');
     await page.getByLabel('PNR', { exact: true }).fill('RH123');
-    await page.getByLabel('Default carrier', { exact: true }).selectOption('RH');
+    await chooseOption(page.getByLabel('Default carrier', { exact: true }), 'RH');
     for (const [label, val] of Object.entries({
-      'Ticket number 1': '0010000001234', 'Passenger 1': 'Synthetic Traveller',
-      'Supplier cost 1': '80', 'Selling amount 1': '100',
-    })) await page.getByLabel(label, { exact: true }).fill(val);
+      'Ticket number 1': '0010000001234',
+      'Passenger 1': 'Synthetic Traveller',
+      'Supplier cost 1': '80',
+      'Selling amount 1': '100',
+    }))
+      await page.getByLabel(label, { exact: true }).fill(val);
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
     await expect(page.getByRole('heading', { name: /^TR-/ })).toBeVisible();
     const id = new URL(page.url()).pathname.split('/').at(-1);
-    expect(id).toBeTruthy();
-    const saved = await value<TicketDetail>(await maker.api(trade + '/documents/' + String(id)));
+    if (!id) throw new Error('Missing receipt ID after submit');
+    const saved = await value<TicketDetail>(await maker.api(trade + '/documents/' + id));
     expect(saved.document).toMatchObject({ status: 'draft', journalId: null, customerId });
     expect(saved.draft).toMatchObject({ customerId, lines: [{ ticketNumber: '0010000001234' }] });
   } finally {
@@ -1474,20 +2068,40 @@ test('password-only staff can add and edit an agent during the directory rehears
   }
 });
 
-test('password-only staff can add and edit all requested Master Entry records', async ({ browser }) => {
+test('password-only staff can add and edit all requested Master Entry records', async ({
+  browser,
+}) => {
   const { page, context, api } = await actor(browser, 'preparer', true);
   page.setDefaultTimeout(12_000);
   const nav = page.locator('#workspace-navigation');
-  const bank = (await value<TicketLookups>(await api(trade + '/lookups'))).accounts.find((item) => item.method === 'bank');
+  const bank = (await value<TicketLookups>(await api(trade + '/lookups'))).accounts.find(
+    (item) => item.method === 'bank',
+  );
   if (!bank) throw new Error('Synthetic bank missing');
   try {
     await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
 
     const catalogs = [
-      { kind: 'sector', title: 'Sectors Info', code: 'RH-SEC', name: 'Rehearsal sector', fields: ['Reference tax rate (%)'] },
-      { kind: 'carrier', title: 'Carriers Info', code: 'RHC', name: 'Rehearsal carrier', fields: [] },
-      { kind: 'route', title: 'Route Info', code: 'RH-ROUTE', name: 'Rehearsal route', fields: ['Cost price', 'Sell price', 'Reference tax amount'] },
-      { kind: 'source', title: 'Sources Info', code: 'RH-SOURCE', name: 'Rehearsal source', fields: ['Account'] },
+      {
+        kind: 'sector',
+        title: 'Sectors Info',
+        name: 'Rehearsal sector',
+        fields: ['Reference tax rate (%)'],
+      },
+      {
+        kind: 'carrier',
+        title: 'Carriers Info',
+        code: 'RHC',
+        name: 'Rehearsal carrier',
+        fields: [],
+      },
+      {
+        kind: 'route',
+        title: 'Route Info',
+        name: 'Rehearsal route',
+        fields: ['Cost price', 'Sell price', 'Reference tax amount'],
+      },
+      { kind: 'source', title: 'Sources Info', name: 'Rehearsal source', fields: ['Account'] },
     ];
     for (const { kind, title, code, name, fields } of catalogs) {
       const subject = kind.charAt(0).toUpperCase() + kind.slice(1);
@@ -1496,60 +2110,102 @@ test('password-only staff can add and edit all requested Master Entry records', 
       const save = page.getByRole('button', { name: 'Save ' + kind, exact: true });
       await expect(save).toBeEnabled();
       for (const label of [...fields, 'Active']) {
-        const input = label === 'Account'
-          ? page.getByRole('combobox', { name: label, exact: true })
-          : page.getByLabel(label, { exact: true });
+        const input =
+          label === 'Account'
+            ? page.getByRole('combobox', { name: label, exact: true })
+            : page.getByLabel(label, { exact: true });
         await expect(input).toBeVisible();
         await expect(input).toBeEnabled();
       }
-      await page.getByLabel(subject + ' code', { exact: true }).fill(code);
+      if (code) await page.getByLabel('Airline code', { exact: true }).fill(code);
+      else await expect(page.getByLabel(subject + ' code', { exact: true })).not.toBeEditable();
       const nameField = page.getByLabel(subject + ' name', { exact: true });
       await nameField.fill(name);
       if (kind === 'sector') await page.getByLabel('Flight type').selectOption('domestic');
       if (kind === 'carrier') await page.getByLabel('Carrier full name').fill('Rehearsal Airways');
       if (kind === 'route') {
-        await page.getByRole('combobox', { name: 'Sector', exact: true }).selectOption({ label: 'RH-SEC · Updated Rehearsal sector' });
-        await page.getByRole('combobox', { name: 'Carrier', exact: true }).selectOption({ label: 'RHC · Updated Rehearsal carrier' });
+        const sector = page.getByRole('combobox', { name: 'Sector', exact: true });
+        const sectors = await openChoices(sector);
+        await expect(page.getByLabel('Find sector', { exact: true })).toHaveCount(0);
+        await sector.fill('Updated Rehearsal sector');
+        await expect(
+          sectors.getByRole('option', { name: 'Updated Rehearsal sector' }),
+        ).toBeVisible();
+        await sector.press('ArrowDown');
+        await sector.press('Enter');
+        await expect(sector).toHaveValue('Updated Rehearsal sector');
+        await expect(sector).toHaveAttribute('aria-expanded', 'false');
+        await expect(page.getByLabel('Find carrier', { exact: true })).toHaveCount(0);
+        await chooseOption(page.getByRole('combobox', { name: 'Carrier', exact: true }), {
+          label: 'RHC · Updated Rehearsal carrier',
+        });
       }
-      if (kind === 'source') await page.getByRole('combobox', { name: 'Account', exact: true }).selectOption(bank.id);
+      if (kind === 'source')
+        await chooseOption(page.getByRole('combobox', { name: 'Account', exact: true }), bank.id);
       await save.click();
       await expect(page.getByText(subject + ' saved.', { exact: true })).toBeVisible();
-      const edit = page.getByRole('button', { name: 'Edit ' + code, exact: true });
+      const row = page.getByRole('row').filter({ hasText: name });
+      const edit = row.getByRole('button', { name: /^Edit / });
+      const savedLabel = (await edit.innerText()).trim();
       await edit.click();
       await expect(nameField).toHaveValue(name);
       await nameField.fill('Updated ' + name);
       await save.click();
-      await expect(page.getByRole('row').filter({ has: edit })).toContainText('Updated ' + name);
+      const renamed = page.getByRole('row').filter({ hasText: 'Updated ' + name });
+      await expect(renamed).toBeVisible();
+      await expect(renamed.getByRole('button', { name: savedLabel, exact: true })).toBeVisible();
     }
 
     await nav.getByRole('link', { name: 'Customer Info', exact: true }).click();
     await page.getByRole('button', { name: 'New customer', exact: true }).click();
     for (const label of [
-      'Registration date', 'Date of birth', 'Father, spouse or guardian',
-      'Mother’s name', 'Profession', 'Present address', 'Permanent address', 'Note',
-      'Save national ID', 'Save passport details', 'Save visa details',
-    ]) await expect(page.getByLabel(label, { exact: true })).toBeVisible();
+      'Registration date',
+      'Date of birth',
+      'Father, spouse or guardian',
+      'Mother’s name',
+      'Profession',
+      'Present address',
+      'Permanent address',
+      'Note',
+      'Save national ID',
+      'Save passport details',
+      'Save visa details',
+    ])
+      await expect(page.getByLabel(label, { exact: true })).toBeVisible();
     for (const name of ['Sector', 'Relation', 'Gender']) {
       await expect(page.getByRole('combobox', { name, exact: true })).toBeVisible();
     }
-    await page.getByLabel('Code', { exact: true }).fill('RH-CUSTOMER');
+    await expect(page.getByLabel('Code', { exact: true })).not.toBeEditable();
     await page.getByLabel('Name', { exact: true }).fill('Rehearsal customer');
     await page.getByLabel('Email', { exact: true }).fill('customer@example.test');
-    await page.getByRole('combobox', { name: 'Sector', exact: true }).selectOption({ label: 'RH-SEC · Updated Rehearsal sector' });
+    await chooseOption(
+      page.getByRole('combobox', { name: 'Sector', exact: true }),
+      { label: 'Updated Rehearsal sector' },
+      'Rehearsal sector',
+    );
     const saveCustomer = page.getByRole('button', { name: 'Save changes', exact: true });
     await saveCustomer.click();
-    const row = page.getByRole('row').filter({ hasText: 'RH-CUSTOMER' });
+    const row = page.getByRole('row').filter({ hasText: 'Rehearsal customer' });
     await expect(saveCustomer).toHaveCount(0);
     await row.getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(page.getByLabel('Email', { exact: true })).toHaveValue('customer@example.test');
     await page.getByLabel('Email', { exact: true }).fill('updated@example.test');
     await saveCustomer.click();
     await expect(saveCustomer).toHaveCount(0);
-    const lookups = await value<TicketLookups>(await api(trade + '/lookups?search=RH-CUSTOMER'));
-    const customer = lookups.customers.find(party => party.code === 'RH-CUSTOMER');
-    if (!customer) throw new Error('Expected the saved customer in receipt lookups.');
-    expect(await value<PartyProfileRecord>(await api(trade + '/masters/routine/parties/' + customer.id + '/profile')))
-      .toMatchObject({ version: 2, profile: { email: 'updated@example.test', sectorId: expect.any(String) } });
+    const lookups = await value<TicketLookups>(
+      await api(trade + '/lookups?search=Rehearsal%20customer'),
+    );
+    const customer = lookups.customers.find((party) => party.name === 'Rehearsal customer');
+    expect(customer?.code).toMatch(/^CUS-/);
+    if (!customer?.id) throw new Error('Missing customer ID');
+    expect(
+      await value<PartyProfileRecord>(
+        await api(trade + '/masters/routine/parties/' + customer.id + '/profile'),
+      ),
+    ).toMatchObject({
+      version: 2,
+      profile: { email: 'updated@example.test', sectorId: expect.any(String) },
+    });
   } finally {
     await context.close();
   }
@@ -1562,21 +2218,28 @@ test('Master Entry can correct a bank account and make it selectable on New Rece
   const { page, base, context, api } = maker;
   const accountName = 'Synthetic receipt bank correction';
   try {
-    const registerLoaded = page.waitForResponse((response) =>
-      response.url().includes('/api/erp/accounting/accounts') &&
-      response.request().method() === 'GET' &&
-      response.ok(),
+    const registerLoaded = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/erp/accounting/accounts') &&
+        response.request().method() === 'GET' &&
+        response.ok(),
     );
     await page.goto(base + '/master-entry/account');
     await registerLoaded;
     await page.getByRole('button', { name: 'New account', exact: true }).click();
-    await page.getByLabel('Account code', { exact: true }).fill('119992');
+    await expect(page.getByLabel('Account code', { exact: true })).not.toBeEditable();
     await page.getByLabel('Account name', { exact: true }).fill(accountName);
     const save = page.getByRole('button', { name: 'Save account', exact: true });
     await save.click();
     await expect(save).toBeHidden();
-    await page.getByLabel('Search by account code or name').fill('119992');
-    await page.getByRole('button', { name: 'Edit 119992', exact: true }).click();
+    const matches = await value<OffsetPaginatedResult<AccountDto>>(
+      await api('accounting/accounts?search=' + encodeURIComponent(accountName)),
+    );
+    const code = matches.items.find((account) => account.name === accountName)?.code;
+    if (!code) throw new Error('Generated bank code missing');
+    expect(code).toMatch(/^1\d{7}$/);
+    await page.getByLabel('Search by account code or name').fill(code);
+    await page.getByRole('button', { name: 'Edit ' + code, exact: true }).click();
     const assetType = page.getByLabel('Asset account type', { exact: true });
     await expect(assetType).toHaveValue('');
     await assetType.selectOption('bank_account');
@@ -1586,23 +2249,24 @@ test('Master Entry can correct a bank account and make it selectable on New Rece
     const setup = page.getByRole('button', { name: 'Save receiving account', exact: true });
     await expect(setup).toBeVisible();
     expect((await value<TicketLookups>(await api(trade + '/lookups'))).accounts).not.toContainEqual(
-      expect.objectContaining({ code: '119992' }),
+      expect.objectContaining({ code }),
     );
     await page.getByRole('button', { name: 'Close', exact: true }).click();
-    await page.getByRole('button', { name: 'Set up receipt account 119992', exact: true }).click();
+    await page.getByRole('button', { name: 'Set up receipt account ' + code, exact: true }).click();
     await page.getByLabel('Effective from').fill(jan('01'));
     await setup.click();
     await expect(setup).toBeHidden();
 
-    await page.getByRole('button', { name: 'Edit 119992', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit ' + code, exact: true }).click();
     await expect(assetType).toHaveValue('bank_account');
 
     const { cash } = await lookups(maker);
     await page.goto(base + '/ticketing');
     await page.getByRole('link', { name: 'New Receipt', exact: true }).click();
     const picker = page.getByLabel('Receiving account', { exact: true });
-    await expect(picker.locator('optgroup[label="Cash"] option').first()).toBeAttached();
-    await expect(picker.locator('option[value="' + cash.id + '"]')).toBeAttached();
+    const accountChoices = await openChoices(picker);
+    await expect(accountChoices.getByText('Cash', { exact: true })).toBeVisible();
+    await expect(accountChoices.locator('[data-value="' + cash.id + '"]')).toBeVisible();
     await expect(picker).toBeVisible();
     await expect(page.locator('#sale-payment-plan')).toBeHidden();
     for (const name of ['Supplier', 'Settlement reference', 'Purchase source']) {
@@ -1611,12 +2275,27 @@ test('Master Entry can correct a bank account and make it selectable on New Rece
     await expect(page.getByLabel('Source', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Backdate reason', { exact: true })).toBeHidden();
     await expect(page.getByText('Accounting details', { exact: true })).toHaveCount(0);
-    await picker.selectOption({ label: '119992 · ' + accountName });
+    await chooseOption(picker, { label: code + ' · ' + accountName });
     await expect(page.getByLabel('Payment method 1')).toHaveCount(0);
     await expect(page.getByLabel('Payment amount 1')).toBeFocused();
     await expect(page.getByLabel('Actual payer')).toHaveCount(0);
-    await expect(picker.locator('option:checked')).toHaveText('119992 · ' + accountName);
+    await expect(picker).toHaveValue(code + ' · ' + accountName);
     await expect(page.getByText('Bank reference (required)', { exact: true })).toBeVisible();
+
+    const accounts = await Promise.all(
+      ['Parallel asset A', 'Parallel asset B'].map(async (name) =>
+        value<AccountDto>(
+          await api('accounting/accounts', 'POST', {
+            name,
+            classification: 'asset',
+            reportingSubcategory: 'current_asset',
+            normalBalance: 'debit',
+          }),
+        ),
+      ),
+    );
+    expect(new Set(accounts.map((account) => account.code)).size).toBe(2);
+    expect(accounts.every((account) => /^1\d{7}$/.test(account.code))).toBe(true);
   } finally {
     await context.close();
   }
@@ -1686,6 +2365,13 @@ async function opening(maker: Actor, checker: Actor, bankId: string) {
     }),
   );
 }
+async function chooseReceiptCustomer(page: Page, code: string) {
+  const field = page.getByRole('combobox', { name: 'Billed customer', exact: true });
+  await field.click();
+  await field.fill(code);
+  await page.getByRole('listbox').getByRole('option').filter({ hasText: code }).click();
+}
+
 async function lookups(maker: Actor) {
   const data = await value<TicketLookups>(await maker.api(trade + '/lookups'));
   const customer = data.customers.find((p) => p.kind === 'agent');
@@ -1716,13 +2402,19 @@ async function createSaleSource(maker: Actor, code: string, name: string) {
   return { label: code + ' · ' + name };
 }
 
-async function confirmSaleSettlement(page: Page, reference: string, supplierId?: string, reason?: string) {
+async function confirmSaleSettlement(
+  page: Page,
+  reference: string,
+  supplierId?: string,
+  reason?: string,
+) {
   const settlement = page.getByRole('dialog', { name: 'Supplier settlement', exact: true });
   await expect(settlement).toBeVisible();
   if (supplierId) {
-    await settlement
-      .getByRole('combobox', { name: 'Supplier', exact: true })
-      .selectOption(supplierId, { timeout: 10_000 });
+    await chooseOption(
+      settlement.getByRole('combobox', { name: 'Supplier', exact: true }),
+      supplierId,
+    );
   }
   await settlement.getByLabel('Settlement reference', { exact: true }).fill(reference);
   if (reason) await settlement.getByLabel('Backdate reason', { exact: true }).fill(reason);
@@ -1794,7 +2486,9 @@ async function finishUi(maker: Actor, checker: Actor, loseResponse = false) {
     const receipt = await value<TicketDetail>(await maker.api(trade + '/documents/' + receiptId));
     expect(receipt.document.journalId).toBe(committed?.journalId);
   }
-  await expect(maker.page.getByRole('heading', { name: /^(?:(TS|RV|SP|SC)-DEMO-J|TR-)/ })).toBeVisible();
+  await expect(
+    maker.page.getByRole('heading', { name: /^(?:(TS|RV|SP|SC)-DEMO-J|TR-)/ }),
+  ).toBeVisible();
   return url;
 }
 
@@ -1812,18 +2506,22 @@ test('the operations workspace traces a saved sale and surfaces supplier excepti
     const { customer, supplier } = await lookups(maker);
     await maker.stepUp();
     await checker.stepUp();
-    const receiptSource = await createSaleSource(maker, 'OPS-DESK', 'Synthetic reconciliation desk');
+    const receiptSource = await createSaleSource(
+      maker,
+      'OPS-DESK',
+      'Synthetic reconciliation desk',
+    );
     await page.goto(maker.base + '/ticketing/new-sale');
-    await page.getByLabel('Issuing branch').selectOption('01937000-0000-7000-8002-000000000001');
+    await chooseOption(page.getByLabel('Issuing branch'), '01937000-0000-7000-8002-000000000001');
     const backdate = page.getByLabel('Backdate reason', { exact: true });
     await expect(backdate).toBeHidden();
     await page.getByLabel('Accounting date', { exact: true }).fill(day);
     await expect(backdate).toHaveCount(0);
-    await page.getByLabel('Billed customer').selectOption(customer.id);
+    await chooseReceiptCustomer(page, customer.code);
     await page.getByLabel('Travel date').fill(jan('28'));
     await page.getByLabel('PNR', { exact: true }).fill('OPS' + serial.slice(-3));
     await page.getByLabel('Sector', { exact: true }).fill('KUL-BKI');
-    await page.getByLabel('Source', { exact: true }).selectOption(receiptSource);
+    await chooseOption(page.getByLabel('Source', { exact: true }), receiptSource);
     await page.getByRole('button', { name: 'Paste ticket rows' }).click();
     const paste = page.getByLabel('Spreadsheet rows');
     const pasted = ['Synthetic Passenger', 'Adult', '001', 'MH', 'MH333', serial, '100', '80', '0'];
@@ -1850,18 +2548,21 @@ test('the operations workspace traces a saved sale and surfaces supplier excepti
     if (!recordedNumber) throw new Error('Missing receipt number after submission.');
     await page.goto(maker.base + '/ticketing?status=draft&preparer=me');
     await expect(page.getByText('My saved ticket drafts', { exact: true })).toBeVisible();
-    await expect(
-      page.getByRole('link', { name: recordedNumber, exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole('link', { name: recordedNumber, exact: true })).toBeVisible();
     const pinReceipt = page.getByRole('button', { name: 'Pin receipt number' });
+    await page.getByRole('button', { name: 'View options' }).click();
     await pinReceipt.click();
     await expect(pinReceipt).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Save current view' }).click();
-    await expect(page.getByText('Current applied dates, status, passenger type, preparer and layout saved.', { exact: true })).toBeVisible();
+    await expect(
+      page.getByText('Current filters and layout saved.', { exact: true }),
+    ).toBeVisible();
     await page.reload();
     await expect(page.getByRole('link', { name: recordedNumber, exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'View options' }).click();
     await page.getByRole('button', { name: 'Load saved view' }).click();
     await expect(page.getByText('Saved view applied.', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'View options' }).click();
     await expect(pinReceipt).toHaveAttribute('aria-pressed', 'true');
 
     const version = await approveTicket(maker, checker, draftId, recorded.document.version);
@@ -2064,9 +2765,23 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       ],
     ],
     ['User Accessibility', ['Events', 'Register', 'Accessibility']],
+    [
+      'Settings',
+      [
+        'Overview',
+        'Currencies',
+        'Account and sign-in',
+        'Refund posting policy',
+        'Refund rules',
+        'Accounting settings',
+        'MyInvois',
+        'BSPlink',
+        'Sabre',
+        'Client walkthrough',
+      ],
+    ],
   ] as const;
   await expect(nav.locator('summary')).toHaveText(menus.map(([title]) => title));
-  await expect(nav.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
   for (const [index, [, entries]] of menus.entries()) {
     const menu = nav.locator('details').nth(index);
     const summary = menu.locator('summary');
@@ -2095,39 +2810,41 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
   await nav.getByRole('link', { name: 'Agent Info' }).click();
   await maker.page.getByRole('button', { name: 'Add agent' }).click();
-  await maker.page.getByLabel('Code', { exact: true }).fill('MASTER-AGENT');
+  await expect(maker.page.getByLabel('Code', { exact: true })).not.toBeEditable();
   await maker.page.getByLabel('Name', { exact: true }).fill('New Master Agent');
   await maker.page.getByRole('button', { name: 'Save changes' }).click();
   await expect(maker.page.getByRole('row').filter({ hasText: 'New Master Agent' })).toBeVisible();
   await nav.getByRole('link', { name: 'Sources Info' }).click();
   await maker.page.getByRole('button', { name: 'Add source' }).click();
-  await maker.page.getByLabel('Source code').fill('MASTER-SOURCE');
+  await expect(maker.page.getByLabel('Source code')).not.toBeEditable();
   await maker.page.getByLabel('Source name').fill('Synthetic issuing desk');
-  await maker.page.getByRole('combobox', { name: 'Account', exact: true }).selectOption(bank.id);
+  await chooseOption(maker.page.getByRole('combobox', { name: 'Account', exact: true }), bank.id);
   await maker.page.getByRole('button', { name: 'Save source' }).click();
   await expect(maker.page.getByText('Synthetic issuing desk', { exact: true })).toBeVisible();
   await nav.getByRole('link', { name: 'Sectors Info' }).click();
   await maker.page.getByRole('button', { name: 'Add sector' }).click();
-  await maker.page.getByLabel('Sector code').fill('MASTER-SEC');
+  await expect(maker.page.getByLabel('Sector code')).not.toBeEditable();
   await maker.page.getByLabel('Sector name').fill('KUL-BKI');
   await maker.page.getByRole('button', { name: 'Save sector' }).click();
-  await expect(maker.page.getByRole('row').filter({ hasText: 'MASTER-SEC' })).toBeVisible();
+  await expect(maker.page.getByRole('row').filter({ hasText: 'KUL-BKI' })).toBeVisible();
   await nav.getByRole('link', { name: 'Carriers Info' }).click();
   await maker.page.getByRole('button', { name: 'Add carrier' }).click();
-  await maker.page.getByLabel('Carrier code').fill('ZX');
+  await maker.page.getByLabel('Airline code').fill('ZX');
   await maker.page.getByLabel('Carrier name', { exact: true }).fill('232');
   await maker.page.getByRole('button', { name: 'Save carrier' }).click();
   await expect(maker.page.getByRole('row').filter({ hasText: 'ZX' })).toBeVisible();
   await nav.getByRole('link', { name: 'Route Info' }).click();
   await maker.page.getByRole('button', { name: 'Add route' }).click();
-  await maker.page.getByLabel('Route code').fill('MASTER-ROUTE');
+  await expect(maker.page.getByLabel('Route code')).not.toBeEditable();
   await maker.page.getByLabel('Route name').fill('Kuala Lumpur to Kota Kinabalu');
-  await maker.page
-    .getByRole('combobox', { name: 'Sector', exact: true })
-    .selectOption({ label: 'MASTER-SEC · KUL-BKI' });
-  await maker.page
-    .getByRole('combobox', { name: 'Carrier', exact: true })
-    .selectOption({ label: 'ZX · 232' });
+  await chooseOption(
+    maker.page.getByRole('combobox', { name: 'Sector', exact: true }),
+    { label: 'KUL-BKI' },
+    'KUL-BKI',
+  );
+  await chooseOption(maker.page.getByRole('combobox', { name: 'Carrier', exact: true }), {
+    label: 'ZX · 232',
+  });
   await maker.page.getByLabel('Cost price', { exact: true }).fill('490');
   await maker.page.getByLabel('Sell price', { exact: true }).fill('610');
   await maker.page.getByLabel('Reference tax amount', { exact: true }).fill('12');
@@ -2141,9 +2858,9 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   ).toBeVisible();
   await maker.page.screenshot({ path: testInfo.outputPath('master-entry.png'), fullPage: true });
   const refreshed = await value<TicketLookups>(
-    await maker.api(trade + '/lookups?search=MASTER-AGENT'),
+    await maker.api(trade + '/lookups?search=New%20Master%20Agent'),
   );
-  const agent = refreshed.customers.find((party) => party.code === 'MASTER-AGENT');
+  const agent = refreshed.customers.find((party) => party.name === 'New Master Agent');
   if (!agent) throw new Error('The saved master agent is unavailable in ticket lookups');
   const exactZero = expect.stringMatching(/^0(?:\.0+)?$/);
   const emptyOpening = process.env.ERP_TEST_EMPTY_OPENING === '1';
@@ -2278,7 +2995,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       '1111': parseFinancialDecimal(oracleRow[1] ?? '0')
         .minus(dailyOperations && day >= '21' ? '300' : '0')
         .toFixed(4),
-      '119991': dailyOperations && day >= '21' ? '300.0000' : '0.0000',
+      ...(dailyOperations && { [newBank.code]: day >= '21' ? '300.0000' : '0.0000' }),
       '1211': expected[2],
       '2111': parseFinancialDecimal(oracleRow[3] ?? '')
         .neg()
@@ -2323,31 +3040,36 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   );
   await maker.page.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(maker.page.getByText('Check the entered details', { exact: true })).toBeVisible();
-  await maker.page.getByLabel('Issuing branch').selectOption('01937000-0000-7000-8002-000000000001');
+  await chooseOption(
+    maker.page.getByLabel('Issuing branch'),
+    '01937000-0000-7000-8002-000000000001',
+  );
   const billedCustomer = maker.page.getByLabel('Billed customer', { exact: true });
   const walkIn = maker.page.getByRole('checkbox', { name: 'Walk-in customer', exact: true });
-  await billedCustomer.selectOption(agent.id);
+  await chooseReceiptCustomer(maker.page, agent.code);
   await walkIn.check();
   await expect(billedCustomer).toHaveValue('');
-  await expect(billedCustomer.locator('option', { hasText: 'MASTER-AGENT' })).toHaveCount(0);
-  await billedCustomer.selectOption(direct.id);
-  await expect(billedCustomer).toHaveValue(direct.id);
+  await expect(billedCustomer).toHaveAttribute('aria-expanded', 'false');
+  await expect(maker.page.getByRole('listbox', { name: 'Cash customers' })).toHaveCount(0);
+  await chooseReceiptCustomer(maker.page, direct.code);
+  await expect(billedCustomer).toHaveValue(direct.code + ' · ' + direct.name);
   await walkIn.uncheck();
   await expect(billedCustomer).toHaveValue('');
-  await billedCustomer.selectOption(agent.id);
+  await chooseReceiptCustomer(maker.page, agent.code);
   await maker.page.getByLabel('Accounting date', { exact: true }).fill(jan('20'));
   await maker.page.getByLabel('Travel date').fill(jan('28'));
   await maker.page.getByLabel('PNR', { exact: true }).fill('MULTI1');
-  await maker.page
-    .getByLabel('Source', { exact: true })
-    .selectOption({ label: 'MASTER-SOURCE · Synthetic issuing desk' });
+  await chooseOption(maker.page.getByLabel('Source', { exact: true }), {
+    label: 'Synthetic issuing desk',
+  });
   const defaultCarrier = maker.page.getByLabel('Default carrier', { exact: true });
-  await expect(defaultCarrier.locator('option[value="ZX"]')).toHaveCount(1);
-  await maker.page
-    .getByLabel('Route', { exact: true })
-    .selectOption({ label: 'MASTER-ROUTE · Kuala Lumpur to Kota Kinabalu' });
+  await expect((await openChoices(defaultCarrier)).locator('[data-value="ZX"]')).toHaveCount(1);
+  await defaultCarrier.press('Escape');
+  await chooseOption(maker.page.getByLabel('Route', { exact: true }), {
+    label: 'Kuala Lumpur to Kota Kinabalu',
+  });
   await expect(maker.page.getByLabel('Sector', { exact: true })).toHaveValue('KUL-BKI');
-  await expect(defaultCarrier).toHaveValue('ZX');
+  await expect(defaultCarrier).toHaveAttribute('data-selected-value', 'ZX');
   const addTicket = maker.page.getByRole('button', { name: 'Add ticket', exact: true });
   await addTicket.click();
   await expect(maker.page.getByLabel('Ticket number 2', { exact: true })).toBeFocused();
@@ -2472,30 +3194,32 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   const receivingAccount = maker.page.getByLabel('Receiving account', { exact: true });
   await expect(receivingAccount).toBeVisible();
   await expect(maker.page.locator('#sale-payment-plan')).toBeHidden();
-  await receivingAccount.selectOption(cash.id);
+  await chooseOption(receivingAccount, cash.id);
   await expect(maker.page.getByLabel('Payment amount 1')).toBeFocused();
   await expect(maker.page.getByLabel('Actual payer')).toHaveCount(0);
   await maker.page.locator('.ticket-sale-rail').screenshot({
     path: testInfo.outputPath('receipt-right-column.png'),
   });
   await expect(maker.page.getByLabel('PNR', { exact: true })).toHaveValue('MULTI1');
+  await maker.page.getByLabel('Payment amount 1').fill('400');
   await maker.page.getByRole('button', { name: 'Split cash and bank', exact: true }).click();
   await expect(maker.page.getByLabel('Payment method 2')).toHaveValue('bank');
-  await expect(receivingAccount).toHaveValue(cash.id);
-  await maker.page.getByLabel('Payment amount 1').fill('400');
+  await expect(receivingAccount).toHaveAttribute('data-selected-value', cash.id);
+  await expect(maker.page.getByLabel('Payment amount 1')).toHaveValue('400');
   const dailyOperations = process.env.ERP_TEST_DAILY_OPERATIONS === '1';
   let newBank = bank;
   if (!verifyBdt || dailyOperations) {
     const catalog = await maker.context.newPage();
-    const registerLoaded = catalog.waitForResponse((response) =>
-      response.url().includes('/api/erp/accounting/accounts') &&
-      response.request().method() === 'GET' &&
-      response.ok(),
+    const registerLoaded = catalog.waitForResponse(
+      (response) =>
+        response.url().includes('/api/erp/accounting/accounts') &&
+        response.request().method() === 'GET' &&
+        response.ok(),
     );
     await catalog.goto(maker.base + '/master-entry/account');
     await registerLoaded;
     await catalog.getByRole('button', { name: 'New account' }).click();
-    await catalog.getByLabel('Account code', { exact: true }).fill('119991');
+    await expect(catalog.getByLabel('Account code', { exact: true })).not.toBeEditable();
     await catalog.getByLabel('Account name', { exact: true }).fill('Synthetic collection bank');
     await catalog.getByLabel('Asset account type').selectOption('bank_account');
     await catalog.getByRole('button', { name: 'Save account', exact: true }).click();
@@ -2508,10 +3232,13 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     await catalog.getByRole('button', { name: 'Save receiving account' }).click();
     await expect(catalog.getByRole('button', { name: 'Save receiving account' })).toBeHidden();
     const bankPicker = maker.page.getByLabel('Receiving account 2', { exact: true });
-    await expect(
-      bankPicker.locator('option', { hasText: '119991 · Synthetic collection bank' }),
-    ).toBeAttached();
-    await bankPicker.selectOption({ label: '119991 · Synthetic collection bank' });
+    await chooseOption(
+      bankPicker,
+      { label: 'Synthetic collection bank' },
+      'Synthetic collection bank',
+    );
+    const bankChoice = await bankPicker.getAttribute('data-selected-value');
+    if (!bankChoice) throw new Error('Generated collection bank was not selected');
     await expect(maker.page.getByLabel('PNR', { exact: true })).toHaveValue('MULTI1');
     await expect(maker.page.getByLabel('Payment amount 1')).toHaveValue('400');
     await maker.page.screenshot({
@@ -2520,13 +3247,13 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     });
     const configuredBank = (
       await value<TicketLookups>(await maker.api(trade + '/lookups'))
-    ).accounts.find((item) => item.code === '119991');
+    ).accounts.find((item) => item.id === bankChoice);
     if (!configuredBank) throw new Error('Configured bank missing from persisted lookup');
     newBank = configuredBank;
     await catalog.close();
   }
   const splitBank = dailyOperations ? newBank : bank;
-  if (!dailyOperations) await maker.page.getByLabel('Receiving account 2').selectOption(bank.id);
+  if (!dailyOperations) await chooseOption(maker.page.getByLabel('Receiving account 2'), bank.id);
   const bankDate = maker.page.getByLabel('Value date 2', { exact: true });
   const bankAccount = maker.page.getByLabel('Receiving account 2', { exact: true });
   await bankDate.fill(jan('21'));
@@ -2536,7 +3263,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await expect(bankAccount).toBeDisabled();
   await bankDate.fill(jan('20'));
   await expect(bankAccount).toBeEnabled();
-  await expect(bankAccount).toHaveValue(splitBank.id);
+  await expect(bankAccount).toHaveAttribute('data-selected-value', splitBank.id);
   await maker.page.getByLabel('Payment amount 2').fill('300');
   const bankReference = maker.page.getByLabel('Payment reference 2', { exact: true });
   await expect(maker.page.getByText('Bank reference (required)', { exact: true })).toBeVisible();
@@ -2609,7 +3336,9 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   if (!draftId) throw new Error('Missing saved sale draft');
   const savedSale = await value<TicketDetail>(await maker.api(trade + '/documents/' + draftId));
   expect(savedSale.draft).toMatchObject({
-    businessDate: jan('20'), issuedByStaff: 'Demo preparer', settlementReference: '',
+    businessDate: jan('20'),
+    issuedByStaff: 'Demo preparer',
+    settlementReference: '',
     lines: [
       { ticketNumber: '232000001001', issuer: '232', carrier: 'ZX', supplierTax: '0.0000' },
       { issuer: '000', carrier: 'ZX', supplierTax: '0.0000' },
@@ -2626,7 +3355,9 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await expect(maker.page.locator('body')).toHaveAttribute('data-printed-receipt', 'yes');
   await maker.page.emulateMedia({ media: 'print' });
   const draftCopy = maker.page.locator('.customer-print-copy');
-  await expect(draftCopy.getByRole('heading')).toContainText(savedSale.document.documentNumber ?? 'missing receipt number');
+  await expect(draftCopy.getByRole('heading')).toContainText(
+    savedSale.document.documentNumber ?? 'missing receipt number',
+  );
   await expect(draftCopy.getByRole('heading')).toContainText('Pending accounting');
   await expect(draftCopy).toContainText('232000001001');
   await expect(draftCopy).toContainText('0000000010002');
@@ -2636,7 +3367,9 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await maker.page.getByRole('button', { name: 'Add settlement details' }).click();
   await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await confirmSaleSettlement(maker.page, 'SUP-ABC-01', supplier.id, backdateReason);
-  await expect(maker.page.getByRole('button', { name: 'Send for accounting review' })).toBeVisible();
+  await expect(
+    maker.page.getByRole('button', { name: 'Send for accounting review' }),
+  ).toBeVisible();
   const saleUrl = await finishUi(maker, checker);
   const postedSale = await value<TicketDetail>(await maker.api(trade + '/documents/' + draftId));
   expect(postedSale.document.documentNumber).toBe(savedSale.document.documentNumber);
@@ -2683,9 +3416,15 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   }
   await maker.page.getByRole('dialog').getByLabel('Backdate reason').fill(backdateReason);
   await expect(maker.page.getByLabel('Actual payer')).toHaveValue('');
-  await expect(receivingAccount).toHaveValue(cash.id);
+  await expect(maker.page.getByLabel('Receiving account 1')).toHaveAttribute(
+    'data-selected-value',
+    cash.id,
+  );
   await expect(maker.page.getByLabel('Payment amount 1')).toHaveValue(/^400(?:\.0+)?$/);
-  await expect(maker.page.getByLabel('Receiving account 2')).toHaveValue(splitBank.id);
+  await expect(maker.page.getByLabel('Receiving account 2')).toHaveAttribute(
+    'data-selected-value',
+    splitBank.id,
+  );
   await expect(maker.page.getByLabel('Payment amount 2')).toHaveValue(/^300(?:\.0+)?$/);
   await expect(maker.page.getByLabel('Payment reference 2')).toHaveValue('SYN-BANK-300');
   await maker.page.getByLabel('Value date 2').fill(jan('21'));
@@ -2747,7 +3486,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     ledger: {
       '1011': '400.0000',
       '1111': dailyOperations ? '500.0000' : '800.0000',
-      ...(dailyOperations && { '119991': '300.0000' }),
+      ...(dailyOperations && { [newBank.code]: '300.0000' }),
       '1211': '0.0000',
       '2111': '-1000.0000',
       '4111': '-1200.0000',
@@ -2848,15 +3587,17 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       ['source-statement', 'Supplier', supplier.id, '1,000.0000'],
     ] as const) {
       await maker.page.goto(maker.base + '/' + path + '?' + period.toString());
-      await maker.page.getByRole('combobox', { name: label, exact: true }).selectOption(id);
+      await chooseOption(maker.page.getByRole('combobox', { name: label, exact: true }), id);
       await maker.page.getByRole('button', { name: 'Date View' }).click();
       const grid = maker.page.getByRole('table', {
         name: label === 'Agent' ? 'Agent Statement transactions' : 'Source Statement transactions',
       });
-      await expect(grid.getByRole('link').filter({ hasText: /T[RS]-/ }).first()).toHaveAttribute(
-        'href',
-        maker.base + '/ticketing/' + saleId,
-      );
+      await expect(
+        grid
+          .getByRole('link')
+          .filter({ hasText: /T[RS]-/ })
+          .first(),
+      ).toHaveAttribute('href', maker.base + '/ticketing/' + saleId);
       await expect(grid).toContainText(amount);
     }
     const saleSearch = {
@@ -2897,7 +3638,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     await maker.page.getByRole('checkbox', { name: 'Entry date', exact: true }).check();
     await maker.page.getByLabel('Entry date from').fill(jan('20'));
     await maker.page.getByLabel('Entry date to').fill(jan('22'));
-    await maker.page.getByLabel('Filter by PNR').check();
+    await maker.page.getByLabel('Search by', { exact: true }).selectOption('pnr');
     await maker.page.getByLabel('PNR', { exact: true }).fill('MULTI1');
     await maker.page.getByRole('button', { name: 'List View', exact: true }).click();
     const receiptRow = maker.page.getByRole('row').filter({ hasText: 'MULTI1' });
@@ -2917,8 +3658,10 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
           document.querySelector('.sale-register-table > table')?.getAttribute('aria-label') ?? '';
       };
     });
+    await maker.page.getByRole('button', { name: 'Print', exact: true }).click();
     await maker.page.getByRole('button', { name: 'List Print · all matches', exact: true }).click();
     await expect(maker.page.locator('body')).toHaveAttribute('data-printed-table', 'Sale receipts');
+    await maker.page.getByRole('button', { name: 'Print', exact: true }).click();
     await maker.page
       .getByRole('button', { name: 'List Details Print · all matches', exact: true })
       .click();
@@ -2944,8 +3687,8 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       ['1111', bank.id, 'Debit amount'],
       ['1011', cash.id, 'Credit amount'],
     ] as const) {
-      await maker.page.getByLabel('Account search').fill(code);
-      await account.selectOption(id);
+      await maker.page.getByLabel('Account', { exact: true }).fill(code);
+      await chooseOption(account, id);
       await maker.page
         .getByLabel('Details', { exact: true })
         .fill('Cash desk transfer to settlement bank');
@@ -2970,9 +3713,10 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       await maker.page.goto(maker.base + '/payment-vouchers');
       await maker.page.getByRole('link', { name: 'Supplier payments', exact: true }).click();
       await maker.page.getByRole('link', { name: 'New supplier payment' }).click();
-      await maker.page
-        .getByRole('combobox', { name: 'Supplier', exact: true })
-        .selectOption(supplier.id);
+      await chooseOption(
+        maker.page.getByRole('combobox', { name: 'Supplier', exact: true }),
+        supplier.id,
+      );
       await maker.page.getByLabel('Accounting date').fill(jan(day));
       await maker.page.getByLabel('Payment date').fill(jan(day));
       await maker.page.getByLabel('Backdate reason').fill(backdateReason);
@@ -3059,9 +3803,10 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       ],
     });
     await maker.page.goto(maker.base + '/source-statement?from=' + jan('20') + '&to=' + jan('25'));
-    await maker.page
-      .getByRole('combobox', { name: 'Supplier', exact: true })
-      .selectOption(supplier.id);
+    await chooseOption(
+      maker.page.getByRole('combobox', { name: 'Supplier', exact: true }),
+      supplier.id,
+    );
     await maker.page.getByRole('button', { name: 'Date View' }).click();
     const statement = maker.page.getByRole('table', { name: 'Source Statement transactions' });
     await expect(statement.getByRole('link').filter({ hasText: /SP-/ })).toHaveCount(2);
@@ -3081,9 +3826,10 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       await maker.page.goto(
         maker.base + '/source-statement?from=' + jan('20') + '&to=' + jan('25'),
       );
-      await maker.page
-        .getByRole('combobox', { name: 'Supplier', exact: true })
-        .selectOption(supplier.id);
+      await chooseOption(
+        maker.page.getByRole('combobox', { name: 'Supplier', exact: true }),
+        supplier.id,
+      );
       await maker.page.getByRole('button', { name: 'Date View' }).click();
       await maker.page.getByRole('link', { name: /SP-DEMO-J.*000006/ }).click();
       await maker.page.getByRole('link', { name: 'Correct accounting entry' }).click();
@@ -3147,9 +3893,10 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       await maker.page.goto(
         maker.base + '/source-statement?from=' + jan('20') + '&to=' + jan('27'),
       );
-      await maker.page
-        .getByRole('combobox', { name: 'Supplier', exact: true })
-        .selectOption(supplier.id);
+      await chooseOption(
+        maker.page.getByRole('combobox', { name: 'Supplier', exact: true }),
+        supplier.id,
+      );
       await maker.page.getByRole('button', { name: 'Date View' }).click();
       const sourceTable = maker.page.getByRole('table', { name: 'Source Statement transactions' });
       await expect(sourceTable.getByText('Supplier payment', { exact: true })).toHaveCount(3);
@@ -3861,9 +4608,13 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   const controller = await actor(browser, 'checker');
   const reader = await actor(browser, 'reader');
   const page = maker.page;
+  page.setDefaultTimeout(12000);
+  controller.page.setDefaultTimeout(12000);
   async function openEntry(actor: Actor, entry: string, apiPath: string) {
-    const loaded = actor.page.waitForResponse((response) =>
-      response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/api/erp/' + apiPath),
+    const loaded = actor.page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname.endsWith('/api/erp/' + apiPath),
     );
     await actor.page.goto(actor.base + '/master-entry/' + entry);
     await loaded;
@@ -3878,14 +4629,14 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
     await openEntry(maker, kind, trade + '/masters');
     await page.getByRole('button', { name: 'Add ' + kind }).click();
     const title = kind.charAt(0).toUpperCase() + kind.slice(1);
-    const code = generated(title.toUpperCase());
-    await page.getByLabel(title + ' code', { exact: true }).fill(code);
+    if (kind === 'carrier') await page.getByLabel('Airline code', { exact: true }).fill('YA');
+    else await expect(page.getByLabel(title + ' code', { exact: true })).not.toBeEditable();
     await page.getByLabel(title + ' name', { exact: true }).fill(name);
     await details?.();
     await page.getByRole('button', { name: 'Save ' + kind, exact: true }).click();
-    await expect(page.getByRole('row').filter({ hasText: code })).toContainText(name);
+    await expect(page.getByRole('row').filter({ hasText: name })).toBeVisible();
     const [record] = await value<TicketMasterEntry[]>(
-      await maker.api(trade + '/masters?kind=' + kind + '&search=' + code),
+      await maker.api(trade + '/masters?kind=' + kind + '&search=' + encodeURIComponent(name)),
     );
     if (!record) throw new Error('Saved catalog record was missing from active choices');
     return record;
@@ -3920,8 +4671,8 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   });
   expect(staleHotel.status()).toBe(409);
   const route = await createCatalog('route', 'Synthetic Domestic Route', async () => {
-    await page.getByRole('combobox', { name: 'Sector', exact: true }).selectOption(sector.id);
-    await page.getByRole('combobox', { name: 'Carrier', exact: true }).selectOption(carrier.id);
+    await chooseOption(page.getByRole('combobox', { name: 'Sector', exact: true }), sector.id);
+    await chooseOption(page.getByRole('combobox', { name: 'Carrier', exact: true }), carrier.id);
     await page.getByLabel('Sell price').fill('120.00');
   });
   expect(route.details).toMatchObject({
@@ -3941,7 +4692,7 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   });
   expect(mapped.status(), await mapped.text()).toBe(201);
   const source = await createCatalog('source', 'Synthetic Booking Desk', async () => {
-    await page.getByRole('combobox', { name: 'Account', exact: true }).selectOption(bank.id);
+    await chooseOption(page.getByRole('combobox', { name: 'Account', exact: true }), bank.id);
   });
   expect(source.details).toMatchObject({ accountId: bank.id });
   await page.getByRole('button', { name: 'Edit ' + source.code }).click();
@@ -3956,19 +4707,19 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
 
   await openEntry(maker, 'agent', trade + '/lookups');
   await page.getByRole('button', { name: 'Add agent' }).click();
-  await page.getByLabel('Code', { exact: true }).fill(generated('AGENT'));
+  await expect(page.getByLabel('Code', { exact: true })).not.toBeEditable();
   await page.getByLabel('Name', { exact: true }).fill('Synthetic Master Agent');
   await page.getByLabel('Margin', { exact: true }).fill('4.50');
   await page.getByLabel('Address', { exact: true }).fill('Synthetic agent address');
   await page.getByRole('checkbox', { name: 'Special agent' }).check();
   await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByRole('row').filter({ hasText: generated('AGENT') })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Synthetic Master Agent' })).toBeVisible();
 
   await openEntry(maker, 'customer', trade + '/lookups');
   await page.getByRole('button', { name: 'New customer' }).click();
-  await page.getByLabel('Code', { exact: true }).fill(generated('CUSTOMER'));
+  await expect(page.getByLabel('Code', { exact: true })).not.toBeEditable();
   await page.getByLabel('Name', { exact: true }).fill('Synthetic Profile Customer');
-  await page.getByRole('combobox', { name: 'Sector', exact: true }).selectOption(sector.id);
+  await chooseOption(page.getByRole('combobox', { name: 'Sector', exact: true }), sector.id);
   await expect(page.getByLabel('Passport number')).toHaveCount(0);
   await page.getByRole('checkbox', { name: 'Save passport details' }).check();
   await page.getByLabel('Passport number').fill(generated('TEST-PASSPORT'));
@@ -3976,10 +4727,12 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   await page.getByLabel('Passport expiry date').fill('2034-01-01');
   await expect(page.getByLabel('Visa number')).toHaveCount(0);
   await page.getByRole('button', { name: 'Save changes' }).click();
-  const customerRow = page.getByRole('row').filter({ hasText: generated('CUSTOMER') });
+  const customerRow = page.getByRole('row').filter({ hasText: 'Synthetic Profile Customer' });
   await expect(customerRow).toBeVisible();
   const customer = (
-    await value<TicketLookups>(await maker.api(trade + '/lookups?search=' + generated('CUSTOMER')))
+    await value<TicketLookups>(
+      await maker.api(trade + '/lookups?search=Synthetic%20Profile%20Customer'),
+    )
   ).customers[0];
   if (!customer) throw new Error('Synthetic customer was missing');
   const profilePath = trade + '/parties/' + customer.id + '/profile';
@@ -4009,21 +4762,24 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   const finance = controller.page;
   await openEntry(controller, 'account', 'accounting/accounts');
   await finance.getByRole('button', { name: 'New account' }).click();
-  const accountCode = '18' + String(Date.now()).slice(-6);
-  await finance.getByLabel('Account code', { exact: true }).fill(accountCode);
+  await expect(finance.getByLabel('Account code', { exact: true })).not.toBeEditable();
   await finance.getByLabel('Account name', { exact: true }).fill('Synthetic Equipment');
   await finance
-    .getByRole('combobox', { name: 'Sub group', exact: true })
+    .getByRole('combobox', { name: 'Financial Statement Category', exact: true })
     .selectOption('non_current_asset');
   await finance.getByRole('button', { name: 'Save account' }).click();
+  await finance.getByLabel('Search by account code or name').fill('Synthetic Equipment');
+  const accountRow = finance.getByRole('row').filter({ hasText: 'Synthetic Equipment' });
+  const accountCode = (await accountRow.getByRole('cell').first().innerText()).trim();
+  expect(accountCode).toMatch(/^1\d{7}$/);
   await finance.getByLabel('Search by account code or name').fill(accountCode);
-  const accountRow = finance.getByRole('row').filter({ hasText: accountCode });
-  await expect(accountRow).toContainText('Synthetic Equipment');
   await accountRow.getByRole('button', { name: 'Edit ' + accountCode }).click();
   await finance.getByLabel('Account name', { exact: true }).fill('Synthetic Office Equipment');
   await finance.getByLabel('Reason for change').fill('Synthetic governance verification');
   await finance.getByRole('button', { name: 'Save account' }).click();
-  await expect(accountRow).toContainText('Synthetic Office Equipment');
+  await expect(finance.getByRole('row').filter({ hasText: accountCode })).toContainText(
+    'Synthetic Office Equipment',
+  );
   const account = (
     await value<OffsetPaginatedResult<AccountDto>>(
       await maker.api('accounting/accounts?search=' + accountCode),
@@ -4031,27 +4787,11 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   ).items[0];
   if (!account) throw new Error('Synthetic asset account was missing');
 
-  await openEntry(maker, 'asset', 'assets/register');
-  await page.getByRole('button', { name: 'New asset' }).click();
-  await page.getByLabel('Asset name', { exact: true }).fill('Synthetic Workstation');
-  await page.getByLabel('Purchase date', { exact: true }).fill(jan('01'));
-  await page.getByLabel('Purchase cost', { exact: false }).fill('99.25');
-  await page.getByLabel('Depreciation rate (%)').fill('10.125');
-  await page.getByRole('combobox', { name: 'Debit account', exact: true }).selectOption(account.id);
-  await page.getByRole('combobox', { name: 'Credit account', exact: true }).selectOption(bank.id);
-  await page.getByRole('button', { name: 'Save asset' }).click();
-  const assetRow = page.getByRole('row').filter({ hasText: 'Synthetic Workstation' });
-  await expect(assetRow).toContainText('99.2500');
-  await assetRow.getByRole('button', { name: 'Edit' }).click();
-  await page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('archived');
-  await page.getByRole('button', { name: 'Save asset' }).click();
-  await expect(assetRow).toContainText('archived');
-
   await openEntry(controller, 'fiscal-year', 'accounting/financial-years');
   await finance.getByRole('button', { name: 'New fiscal year' }).click();
-  const yearCode = generated('FY');
   const future = String(Number(year) + 3);
-  await finance.getByLabel('Fiscal year code').fill(yearCode);
+  const yearCode = future;
+  await expect(finance.getByLabel('Fiscal year code')).not.toBeEditable();
   await finance.getByLabel('Fiscal year name').fill('Synthetic Future Financial Year');
   await finance.getByLabel('From month').fill(future + '-01');
   await finance.getByLabel('To month').fill(future + '-12');
@@ -4065,6 +4805,32 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
   await expect(finance.locator('[aria-label="Accounting periods"]').getByRole('row')).toHaveCount(
     13,
   );
+
+  await openEntry(maker, 'asset', 'assets/register');
+  const assetForm = page
+    .locator('section.panel')
+    .filter({ has: page.getByRole('heading', { name: 'Asset details', exact: true }) });
+  await assetForm.getByRole('button', { name: 'New', exact: true }).click();
+  await assetForm
+    .getByRole('textbox', { name: 'Asset name', exact: true })
+    .fill('Synthetic Workstation');
+  await assetForm.getByRole('textbox', { name: 'Purchase date', exact: true }).fill(jan('01'));
+  await assetForm.getByRole('textbox', { name: 'Purchase cost', exact: true }).fill('99.25');
+  await assetForm.getByRole('textbox', { name: 'Depreciation rate', exact: true }).fill('10.125');
+  await chooseOption(
+    page.getByRole('combobox', { name: 'Debit account', exact: true }),
+    account.id,
+    account.code,
+  );
+  await chooseOption(page.getByRole('combobox', { name: 'Credit account', exact: true }), bank.id);
+  await assetForm.getByRole('button', { name: 'Save', exact: true }).click();
+  const assetRow = page.getByRole('row').filter({ hasText: 'Synthetic Workstation' });
+  await expect(assetRow).toContainText('99.25');
+  await assetRow.getByRole('button', { name: 'Edit' }).click();
+  await assetForm.getByRole('combobox', { name: 'Status', exact: true }).selectOption('archived');
+  await assetForm.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(assetRow).toContainText(/archived/i);
+
   await maker.context.close();
   await controller.context.close();
   await reader.context.close();
@@ -4080,18 +4846,20 @@ test('User Accessibility manages scoped event labels, invitations and company ro
   const page = admin.page;
   const nav = page.getByRole('navigation', { name: 'Accounting navigation' });
   await nav.getByText('User Accessibility', { exact: true }).click();
-  await expect(nav.getByRole('link', { name: 'Register', exact: true })).toBeVisible();
-  await expect(nav.getByRole('link', { name: 'Accessibility', exact: true })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Users', exact: true })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Permissions', exact: true })).toBeVisible();
   const key = randomUUID().slice(0, 8);
   const eventName = 'Company receipt check ' + key;
   const labelBody = { name: eventName, workflow: 'receipt' };
   expect((await admin.api('workspace-events', 'POST', labelBody)).status()).toBe(403);
   expect((await maker.api('workspace-events')).status()).toBe(403);
   const makerNav = maker.page.getByRole('navigation', { name: 'Accounting navigation' });
-  await makerNav.getByText('User Accessibility', { exact: true }).click();
-  await expect(makerNav.getByRole('link', { name: 'Register', exact: true })).toBeVisible();
-  await expect(makerNav.getByRole('link', { name: 'Accessibility', exact: true })).toBeVisible();
-  await makerNav.getByRole('link', { name: 'Events', exact: true }).click();
+  const group = makerNav.getByText('User Accessibility', { exact: true });
+  if (await group.isVisible()) await group.click();
+  for (const name of ['Users', 'Permissions', 'Events']) {
+    await expect(makerNav.getByRole('link', { name, exact: true })).toHaveCount(0);
+  }
+  await maker.page.goto(maker.base + '/user-access/events');
   await expect(maker.page.getByText('Access restricted', { exact: true })).toBeVisible();
   await expect(maker.page.getByText(/requires user-management permissions/)).toBeVisible();
   await admin.stepUp();
@@ -4204,6 +4972,8 @@ test('User Accessibility manages scoped event labels, invitations and company ro
 
   await page.goto(admin.base + '/user-access/accessibility');
   await page.getByRole('combobox', { name: 'User', exact: true }).selectOption(target.id);
+  await page.getByText('Assign another company role', { exact: true }).click();
+  await page.getByText('Role permissions before section limits', { exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: renamed })).toBeVisible();
   const register = page
     .getByRole('row')
@@ -4251,21 +5021,23 @@ test('tenant administrator saves workflow checkboxes and company administrator a
   const page = developer.page;
   try {
     await developer.stepUp();
-    await page.goto(developer.base + screen);
+    await page.goto(developer.base + '/user-access/roles');
     await page.getByRole('button', { name: 'New role', exact: true }).click();
     await page.getByLabel('Role name', { exact: true }).fill(name);
-    await page
-      .getByLabel('Role code', { exact: true })
-      .fill(name.toLowerCase().replaceAll(' ', '-'));
+    await expect(page.getByLabel('Role code', { exact: true })).not.toBeEditable();
     await page.getByRole('checkbox', { name: 'Account View', exact: true }).check();
     await page.getByRole('checkbox', { name: 'Events View', exact: true }).check();
     await page.getByRole('button', { name: 'Save role', exact: true }).click();
-    await expect(page.getByText('Role saved. Select a user below to assign it.')).toBeVisible();
+    await expect(
+      page.getByText('Role saved. Assign it under User Accessibility → Permissions.'),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Edit role', exact: true }).click();
     await expect(page.getByRole('checkbox', { name: 'Account View', exact: true })).toBeChecked();
     await page.getByRole('checkbox', { name: 'Account View', exact: true }).uncheck();
     await page.getByRole('button', { name: 'Save role', exact: true }).click();
-    await expect(page.getByText('Role saved. Select a user below to assign it.')).toBeVisible();
+    await expect(
+      page.getByText('Role saved. Assign it under User Accessibility → Permissions.'),
+    ).toBeVisible();
 
     await administrator.stepUp();
     const assignPage = administrator.page;
@@ -4274,6 +5046,7 @@ test('tenant administrator saves workflow checkboxes and company administrator a
     await assignPage.getByRole('combobox', { name: 'User', exact: true }).selectOption({
       label: 'Demo executor · executor@workspace.example.invalid',
     });
+    await assignPage.getByText('Assign another company role', { exact: true }).click();
     await assignPage.getByRole('checkbox', { name, exact: true }).check();
     await assignPage.getByRole('button', { name: 'Assign role', exact: true }).click();
     await expect(assignPage.getByText('Company role assigned.', { exact: true })).toBeVisible();
@@ -5021,7 +5794,7 @@ test('reports reconcile posted sales, receipts, cash and trial balance', async (
     );
 
     await page.goto(base + '/agent-statement?' + dates.toString());
-    await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(customer.id);
+    await chooseOption(page.getByRole('combobox', { name: 'Agent', exact: true }), customer.id);
     await page.getByRole('button', { name: 'Date View' }).click();
     const agentGrid = page.getByRole('table', { name: 'Agent Statement transactions' });
     await expect(agentGrid.getByRole('link')).toHaveAttribute(
@@ -5031,7 +5804,7 @@ test('reports reconcile posted sales, receipts, cash and trial balance', async (
     await expect(agentGrid.getByRole('row').last()).toContainText('1,000.0000');
 
     await page.goto(base + '/source-statement?' + dates.toString());
-    await page.getByRole('combobox', { name: 'Supplier', exact: true }).selectOption(supplier.id);
+    await chooseOption(page.getByRole('combobox', { name: 'Supplier', exact: true }), supplier.id);
     await page.getByRole('button', { name: 'Date View' }).click();
     await expect(page.getByRole('table', { name: 'Source Statement transactions' })).toContainText(
       '800.0000',
@@ -5060,7 +5833,7 @@ test('reports reconcile posted sales, receipts, cash and trial balance', async (
     await page.goto(base + '/report-settings');
     await expect(page.getByLabel('Ticket income', { exact: true })).toHaveValue(/4111/);
     await expect(page.getByLabel('Ticket cost', { exact: true })).toHaveValue(/5111/);
-    await expect(page.getByRole('heading', { name: 'BDT exchange rate' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Manage currencies', exact: true })).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   } finally {
@@ -5068,24 +5841,134 @@ test('reports reconcile posted sales, receipts, cash and trial balance', async (
   }
 });
 
-test('report settings enable BDT and save an effective-dated draft rate', async ({ browser }) => {
-  const { page, base, context, stepUp } = await actor(browser, 'preparer');
+test('Currencies settings apply saved receipt rates by entry date', async ({ browser }) => {
+  test.setTimeout(160_000);
+  const maker = await actor(browser, 'preparer', true);
+  const checker = await actor(browser, 'currency-approver', true);
+  const { page, base } = maker;
   try {
-    await stepUp();
-    await page.goto(base + '/report-settings');
-    const enable = page.getByRole('button', { name: 'Enable BDT reporting' });
-    await expect(enable).toBeVisible({ timeout: 25_000 });
-    await page.getByLabel('Reason for enabling BDT').fill('Isolated reporting verification');
-    await enable.click();
-    await expect(page.getByText('BDT reporting currency enabled', { exact: true })).toBeVisible();
-    await page.getByLabel('BDT per MYR', { exact: true }).fill('31.875');
-    await page.getByRole('button', { name: 'Save draft rate', exact: true }).click();
-    await expect(page.getByRole('table', { name: 'BDT rate history' })).toContainText(
-      '31.8750000000',
+    await page.goto(base + '/settings');
+    const currencies = page
+      .getByRole('navigation', { name: 'Accounting navigation' })
+      .getByRole('link', { name: 'Currencies', exact: true });
+    await currencies.click();
+    await expect(page.getByRole('heading', { name: 'Currencies', exact: true })).toBeVisible();
+    await expect(currencies).toHaveAttribute('aria-current', 'page');
+    const priority = page.getByRole('table', { name: 'Company currencies', exact: true });
+    for (const [index, code] of ['MYR', 'BDT', 'USD'].entries()) {
+      await expect(
+        priority
+          .getByRole('row')
+          .nth(index + 1)
+          .getByRole('cell')
+          .first(),
+      ).toHaveText(code);
+    }
+
+    const bdt = page.getByRole('table', { name: 'MYR → BDT rate history' });
+    for (const [date, rate] of [
+      ['10', '31.5'],
+      ['20', '31.875'],
+      ['20', '32.125'],
+    ] as const) {
+      await page.getByLabel('Effective date', { exact: true }).fill(jan(date));
+      await page.getByLabel('BDT per MYR', { exact: true }).fill(rate);
+      await page.getByRole('button', { name: 'Save rate', exact: true }).click();
+      await expect(bdt.getByRole('row').filter({ hasText: rate })).toBeVisible();
+      await expect(page.getByText('Receipt rate saved', { exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+    await expect(page.getByLabel('Rate awaiting approval')).toHaveCount(0);
+    await page.getByRole('button', { name: 'View USD rates', exact: true }).click();
+    await page.getByLabel('Effective date', { exact: true }).fill(jan('20'));
+    await page.getByLabel('USD per MYR', { exact: true }).fill('0.223');
+    await page.getByRole('button', { name: 'Save rate', exact: true }).click();
+    await expect(page.getByRole('table', { name: 'MYR → USD rate history' })).toContainText(
+      '0.2230000000',
     );
-    await expect(page.getByRole('table', { name: 'BDT rate history' })).toContainText('draft');
+
+    // A receipt rate never appears in the general exchange rate approval queue.
+    await Promise.all([maker.stepUp(), checker.stepUp()]);
+    const ledgerInput = {
+      sourceCurrencyCode: 'MYR',
+      targetCurrencyCode: 'BDT',
+      rate: '30.25',
+      effectiveDate: jan('09'),
+      enableReportingCurrencies: true,
+    };
+    const invalid = await maker.api('accounting/exchange-rates', 'POST', {
+      ...ledgerInput,
+      targetCurrencyCode: 'ZZZ',
+    });
+    expect(invalid.status(), await invalid.text()).toBe(422);
+    const ledgerDraft = await maker.api('accounting/exchange-rates', 'POST', ledgerInput);
+    expect(ledgerDraft.status(), await ledgerDraft.text()).toBe(201);
+    await checker.page.goto(checker.base + '/settings/currencies');
+    await checker.page.getByRole('button', { name: 'Ledger rates', exact: true }).click();
+    const pending = checker.page.getByRole('combobox', {
+      name: 'Rate awaiting approval',
+      exact: true,
+    });
+    const checkerHistory = checker.page.getByRole('table', { name: 'MYR → BDT rate history' });
+    await expect(checkerHistory).not.toContainText('31.5000000000');
+    const option = pending.getByRole('option').filter({ hasText: '30.25' });
+    await expect(option).toBeAttached();
+    await pending.selectOption((await option.getAttribute('value')) ?? '');
+    await checker.page
+      .getByLabel('Approval reason')
+      .fill('Independent test approval for ledger FX');
+    await checker.page.getByRole('button', { name: 'Approve rate', exact: true }).click();
+    await expect(checkerHistory.getByRole('row').filter({ hasText: '30.25' })).toContainText(
+      'approved',
+    );
+
+    const initialRate = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname.endsWith('/accounting/exchange-rates/receipt') &&
+        response.ok(),
+    );
+    await page.goto(base + '/ticketing/new-sale');
+    await initialRate;
+    const entryDate = page.getByLabel('Accounting date', { exact: true });
+    const badge = page.getByLabel('BDT exchange rate', { exact: true });
+    await entryDate.fill(jan('08'));
+    await expect(badge).toContainText('No BDT rate for the entry date');
+    await entryDate
+      .locator('..')
+      .getByRole('button', { name: 'Open calendar', exact: true })
+      .click();
+    const picker = page.getByRole('dialog', { name: 'Choose date', exact: true });
+    const nextDate = new Intl.DateTimeFormat('en-MY', {
+      dateStyle: 'full',
+      timeZone: 'UTC',
+    }).format(new Date(jan('09') + 'T00:00:00Z'));
+    await picker.getByRole('button', { name: nextDate, exact: true }).click();
+    await expect(entryDate).toHaveValue(jan('09'));
+    await expect(badge).toContainText('1 MYR = 30.25 BDT');
+    await entryDate.fill(jan('10'));
+    await expect(badge).toContainText('1 MYR = 31.5 BDT');
+    await page.getByLabel('Selling amount 1', { exact: true }).fill('100');
+    await expect(page.getByLabel('BDT price 1', { exact: true })).toHaveValue('3,150.00');
+    await entryDate.fill(jan('19'));
+    await expect(badge).toContainText('1 MYR = 31.5 BDT');
+    await entryDate.fill(jan('20'));
+    await expect(badge).toContainText('1 MYR = 32.125 BDT');
+    await entryDate.fill(jan('28'));
+    await expect(page.getByLabel('BDT price 1', { exact: true })).toHaveValue('3,212.50');
+    page.once('dialog', (dialog) => void dialog.accept());
+    await badge.getByRole('link', { name: 'Manage currencies', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Receipt exchange rates', exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'From currency', exact: true })).toHaveValue(
+      'MYR',
+    );
+    await expect(page.getByRole('combobox', { name: 'To currency', exact: true })).toHaveValue(
+      'BDT',
+    );
+    await expect(page.getByLabel('Effective date', { exact: true })).toHaveValue(jan('28'));
   } finally {
-    await context.close();
+    await Promise.all([maker.context.close(), checker.context.close()]);
   }
 });
 
@@ -5109,9 +5992,11 @@ test('Receipt Voucher finds a posted receipt, allocates a collection and lists s
     if (!(await link.isVisible())) await navigation.getByText('Ticketing', { exact: true }).click();
     await link.click();
     await expect(page.getByRole('heading', { name: 'Receipt Voucher', exact: true })).toBeVisible();
-    await page.getByLabel('Find a receipt').fill('VRC200');
-    await page.getByRole('button', { name: 'Find receipt', exact: true }).click();
-    await page.getByRole('combobox', { name: 'Matching posted receipts' }).selectOption(posted.id);
+    await chooseOption(
+      page.getByRole('combobox', { name: 'Find a receipt', exact: true }),
+      posted.id,
+      'VRC200',
+    );
     const receiptNumber = sold.document.documentNumber;
     if (!receiptNumber) throw new Error('Missing posted receipt number');
     const matchedReceipt = page.getByLabel('Receipt number', { exact: true });
@@ -5130,12 +6015,12 @@ test('Receipt Voucher finds a posted receipt, allocates a collection and lists s
     await expect(due).toHaveValue(/^250\.040{0,2}$/);
     const paymentDate = page.getByLabel('Value date 1', { exact: true });
     const paymentReference = page.getByLabel('Payment reference 1', { exact: true });
-    await account.selectOption(bank.id);
+    await chooseOption(account, bank.id);
     await expect(paymentDate).toBeVisible();
     await expect(paymentReference).toBeVisible();
     await expect(paymentReference).toHaveAttribute('aria-required', 'true');
     await paymentReference.fill('SYN-BANK-COMPACT');
-    await account.selectOption(cash.id);
+    await chooseOption(account, cash.id);
     await expect(paymentDate).toBeHidden();
     await expect(paymentReference).toBeHidden();
     await amount.fill('125.02');
@@ -5161,7 +6046,10 @@ test('Receipt Voucher finds a posted receipt, allocates a collection and lists s
     await page.screenshot({ path: testInfo.outputPath('receipt-voucher-desktop.png') });
 
     await openReceiptVoucherOptions(page);
-    await expect(page.getByLabel('Open document 1')).toHaveValue(posted.id);
+    await expect(page.getByLabel('Open document 1')).toHaveAttribute(
+      'data-selected-value',
+      posted.id,
+    );
     await expect(allocation).toHaveValue('125.0200');
     await allocation.fill('125.01');
     await save.click();
@@ -5313,22 +6201,22 @@ test('Sabre imports preserve source evidence, reconcile manual sales and avoid d
   expect((await reader.api(trade + '/sabre/' + stage.id + '/diagnostic')).status()).toBe(403);
   expect((await reader.api(trade + '/sabre/' + stage.id)).status()).toBe(404);
   await page.getByRole('link', { name: 'Review in New Receipt' }).click();
-  await page
-    .getByRole('combobox', { name: 'Issuing branch', exact: true })
-    .selectOption({ label: 'KUL-HQ - Kuala Lumpur HQ (Synthetic)' }, { timeout: 10_000 });
+  await chooseOption(page.getByRole('combobox', { name: 'Issuing branch', exact: true }), {
+    label: 'KUL-HQ - Kuala Lumpur HQ (Synthetic)',
+  });
   await expect(page.getByLabel('Ticket number 1')).toHaveValue('0090000019011');
   await expect(page.getByLabel('Ticket number 2')).toHaveValue('0090000019012');
   await expect(page.getByLabel('Billed customer')).toHaveValue('');
   await expect(page.getByLabel('Supplier cost 1')).toHaveValue('');
   await page.screenshot({ path: testInfo.outputPath('sabre-mapping-review.png'), fullPage: true });
 
-  await page.getByLabel('Billed customer').selectOption(customer.id);
-  await page
-    .getByLabel('Source', { exact: true })
-    .selectOption({ label: 'SBR-REVIEW · Sabre reviewed source' });
-  await page
-    .getByLabel('Route', { exact: true })
-    .selectOption({ label: 'SBR-ROUTE · Sabre reviewed route' });
+  await chooseReceiptCustomer(page, customer.code);
+  await chooseOption(page.getByLabel('Source', { exact: true }), {
+    label: 'SBR-REVIEW · Sabre reviewed source',
+  });
+  await chooseOption(page.getByLabel('Route', { exact: true }), {
+    label: 'SBR-ROUTE · Sabre reviewed route',
+  });
   await page.getByLabel('Accounting date', { exact: true }).fill(jan('24'));
   await page.getByLabel('Travel date').fill(jan('28'));
   for (const row of [1, 2]) {
@@ -5448,11 +6336,9 @@ test('Refund drafts use posted receipt tickets and keep supplier and customer am
   browser,
 }, testInfo) => {
   test.setTimeout(120_000);
-  const [maker, checker, reader] = await Promise.all([
-    actor(browser, 'preparer'),
-    actor(browser, 'checker'),
-    actor(browser, 'reader'),
-  ]);
+  const maker = await actor(browser, 'preparer', true);
+  const checker = await actor(browser, 'checker', true);
+  const reader = await actor(browser, 'reader', true);
   try {
     await Promise.all([maker.stepUp(), checker.stepUp()]);
     const { customer, supplier, bank, cash } = await lookups(maker);
@@ -5468,6 +6354,7 @@ test('Refund drafts use posted receipt tickets and keep supplier and customer am
       passenger: 'Second Synthetic Passenger',
     });
     const posted = await postTicket(maker, checker, original);
+    await postTicket(maker, checker, voucher(customer.id, bank.id, jan('15'), posted.id, '240'));
     const pendingSale = await draftTicket(maker, { ...original, pnr: 'REF002' });
     const base = trade + '/refunds';
     const secondCompany = '01937000-0000-7000-8001-000000000002';
@@ -5478,6 +6365,7 @@ test('Refund drafts use posted receipt tickets and keep supplier and customer am
     ).toBe(404);
     const before = await reports(maker, jan('31'));
     const { page } = maker;
+    page.setDefaultTimeout(12_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     const nav = page.getByRole('navigation', { name: 'Accounting navigation' });
     const refundLink = nav.getByRole('link', { name: 'Refund', exact: true });
@@ -5485,9 +6373,11 @@ test('Refund drafts use posted receipt tickets and keep supplier and customer am
     await refundLink.click();
     await page.getByRole('link', { name: 'New Refund', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'New Refund', exact: true })).toBeVisible();
-    await page.getByLabel('Receipt lookup').fill('REF001');
-    await page.getByRole('button', { name: 'Find receipt' }).click();
-    await page.getByLabel('Posted receipt').selectOption(posted.id);
+    await chooseOption(
+      page.getByRole('combobox', { name: 'Posted receipt', exact: true }),
+      posted.id,
+      'REF001',
+    );
     await expect(page.getByLabel('PNR', { exact: true })).toHaveValue('REF001');
     await expect(page.getByLabel('Billing type')).toHaveValue('Agent');
     await page.getByRole('checkbox', { name: 'Refund ticket ' + firstTicket, exact: true }).check();
@@ -5499,8 +6389,15 @@ test('Refund drafts use posted receipt tickets and keep supplier and customer am
       .selectOption('applied', { timeout: 10000 });
     await page.getByLabel('Supplier refund date', { exact: true }).fill(jan('21'));
     await page.getByLabel('Customer refund date', { exact: true }).fill(jan('22'));
-    await page.getByLabel('Supplier refund amount').fill('73.1234');
-    await page.getByLabel('Customer refund amount').fill('100.0025');
+    const supplierCredit = page.getByLabel('Net supplier credit ' + firstTicket, { exact: true });
+    await supplierCredit.fill('73.1234');
+    await page
+      .getByLabel('Eligible customer amount ' + firstTicket, { exact: true })
+      .fill('100.0025');
+    await expect(page.getByLabel('Supplier refund amount')).toHaveValue('73.1234');
+    await expect(page.getByLabel('Customer refund amount')).toHaveValue('100.0025');
+    await page.getByLabel('Confirmed payout reference').fill('Synthetic refund payout');
+    await page.getByLabel('Backdate reason', { exact: true }).fill(backdateReason);
     await page
       .getByRole('combobox', { name: 'Receive From Account', exact: true })
       .selectOption(bank.id, { timeout: 10000 });
@@ -5513,16 +6410,22 @@ test('Refund drafts use posted receipt tickets and keep supplier and customer am
       window.scrollTo({ top: 0, behavior: 'instant' });
     });
     for (const field of [
-      page.getByLabel('Receipt lookup', { exact: true }),
       page.getByLabel('Posted receipt', { exact: true }),
       page.getByLabel('RA Number', { exact: true }),
       page.getByRole('checkbox', { name: 'Refund ticket ' + firstTicket, exact: true }),
-      page.getByLabel('Supplier refund amount', { exact: true }),
-      page.getByLabel('Customer refund amount', { exact: true }),
       page.getByRole('button', { name: 'Save Draft', exact: true }),
     ]) {
       await expect(field).toBeInViewport({ ratio: 1 });
     }
+    const supplierAmount = page.getByLabel('Supplier refund amount', { exact: true });
+    await supplierAmount.scrollIntoViewIfNeeded();
+    await expect(supplierAmount).toBeInViewport({ ratio: 1 });
+    await expect(page.getByLabel('Customer refund amount', { exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+    await page.evaluate(() => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
     await page.screenshot({ path: testInfo.outputPath('refund-entry-desktop.png') });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.evaluate(() => {
@@ -5533,12 +6436,12 @@ test('Refund drafts use posted receipt tickets and keep supplier and customer am
       .toBeLessThanOrEqual(390);
     await page.screenshot({ path: testInfo.outputPath('refund-entry-mobile.png'), fullPage: true });
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByLabel('Supplier refund amount').fill('73.12345');
+    await supplierCredit.fill('73.12345');
     await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
     await expect(page.getByText(/Amounts accept up to four decimal places/)).toBeVisible();
     await expect(page.getByLabel('Customer refund amount')).toHaveValue('100.0025');
     await expect(page.getByLabel('RA Number')).toHaveValue('SYN-RA-01');
-    await page.getByLabel('Supplier refund amount').fill('73.1234');
+    await supplierCredit.fill('73.1234');
     await page.getByRole('button', { name: 'Save Draft', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Refund', exact: true })).toBeVisible();
     const id = new URL(page.url()).pathname.split('/').at(-1)?.slice('refund-'.length);
@@ -5621,7 +6524,7 @@ test('Refund drafts use posted receipt tickets and keep supplier and customer am
     expect((await value<TicketRefundRecord>(await maker.api(endpoint))).status).toBe('draft');
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: 'Discard Draft', exact: true }).click();
-    await expect(page.getByText('Discarded', { exact: true })).toBeVisible();
+    await expect(page.getByText(/^discarded$/i)).toBeVisible();
     expect(
       (await maker.api(base, 'POST', { operationId: randomUUID(), draft: saved.draft })).status(),
     ).toBe(201);
@@ -5828,9 +6731,7 @@ test('IUR folder delivers once, classifies parties and saves a reviewed receipt'
     if (!row?.customer) throw new Error('Missing synthetic customer');
     await panel.getByRole('link', { name: 'Review IUR' }).click();
     await maker.page.getByRole('checkbox', { name: /original ticket sale/ }).check();
-    await expect(maker.page.getByLabel('Billed customer').locator('option:checked')).toContainText(
-      'DEMO-DIRECT',
-    );
+    await expect(maker.page.getByLabel('Billed customer')).toHaveValue(/^DEMO-DIRECT · /);
     await expect(maker.page.getByLabel('Ticket number 1', { exact: true })).toHaveValue(
       '0000012345',
     );
@@ -5892,11 +6793,11 @@ test('IUR folder delivers once, classifies parties and saves a reviewed receipt'
       .getByRole('link', { name: 'Review IUR' })
       .click();
     await maker.page.getByRole('checkbox', { name: /original ticket sale/ }).check();
-    await maker.page
-      .getByRole('combobox', { name: 'Issuing branch', exact: true })
-      .selectOption({ label: 'KUL-HQ - Kuala Lumpur HQ (Synthetic)' }, { timeout: 10_000 });
+    await chooseOption(maker.page.getByRole('combobox', { name: 'Issuing branch', exact: true }), {
+      label: 'KUL-HQ - Kuala Lumpur HQ (Synthetic)',
+    });
     await expect(maker.page.getByLabel('Billed customer')).toBeDisabled();
-    await maker.page.getByLabel('Source', { exact: true }).selectOption(receiptSource);
+    await chooseOption(maker.page.getByLabel('Source', { exact: true }), receiptSource);
     for (const [label, amount] of Object.entries({
       'Ticket number 1': '0010000012346',
       'Supplier cost 1': '75',
@@ -6068,9 +6969,7 @@ test('Sabre PCC notification verifies tickets and classifies cash and agent cust
     await cash.getByRole('link', { name: 'Review Sabre sale' }).click();
     await expect(page.getByRole('heading', { name: 'Review ENDIR1' })).toBeVisible();
     await page.getByRole('link', { name: 'Review in New Receipt' }).click();
-    await expect(page.getByLabel('Billed customer').locator('option:checked')).toContainText(
-      'DEMO-DIRECT',
-    );
+    await expect(page.getByLabel('Billed customer')).toHaveValue(/^DEMO-DIRECT · /);
     await expect(page.getByLabel('Selling amount 1')).toHaveValue('');
   } finally {
     await maker.context.close();
@@ -6183,9 +7082,10 @@ test('Ticket Compare reconciles posted costs and source files in both directions
   await expect(page.getByRole('heading', { name: 'Ticket Compare', exact: true })).toBeVisible();
   await page.getByLabel('Accounting date from').fill(date);
   await page.getByLabel('Accounting date to').fill(date);
-  await page
-    .getByRole('combobox', { name: 'Source', exact: true })
-    .selectOption('master:' + master.id);
+  await chooseOption(
+    page.getByRole('combobox', { name: 'Source', exact: true }),
+    'master:' + master.id,
+  );
   await page.getByRole('button', { name: 'Load posted tickets' }).click();
   await expect(page.getByText('3 posted tickets loaded')).toBeVisible();
 
@@ -6346,6 +7246,7 @@ test('daily operator register and full print use persisted scope on every page',
       page.getByRole('table', { name: 'Sale receipts' }).locator('tbody tr'),
     ).toHaveCount(50);
     await expect(page.getByLabel('PNR', { exact: true })).toBeHidden();
+    await page.getByRole('button', { name: 'More filters', exact: true }).click();
     await page.getByLabel('Filter by PNR').check();
     await page.getByLabel('PNR', { exact: true }).fill('PRIVATE');
     await page.getByRole('button', { name: 'List View', exact: true }).click();
@@ -6370,11 +7271,12 @@ test('daily operator register and full print use persisted scope on every page',
       ['Status', 'status', 'cancelled'],
       ['Agent / customer', 'customerId', customer.id],
     ] as const;
+    await page.getByRole('button', { name: 'More filters', exact: true }).click();
     for (const [label, key, example] of filterInputs) {
       const activation = page.getByLabel('Filter by ' + label, { exact: true });
       await activation.check();
       const field = page.getByLabel(label, { exact: true });
-      if (['category', 'status', 'customerId'].includes(key)) await field.selectOption(example);
+      if (['category', 'status', 'customerId'].includes(key)) await chooseOption(field, example);
       else await field.fill(example);
       const run = async () => {
         const [request] = await Promise.all([
@@ -6423,6 +7325,7 @@ test('daily operator register and full print use persisted scope on every page',
       await page.locator('body').evaluate((el) => {
         delete el.dataset.printCount;
       });
+      await page.getByRole('button', { name: 'Print', exact: true }).click();
       await page.getByRole('button', { name: label, exact: true }).click();
       await expect(page.locator('body')).toHaveAttribute('data-print-count', '101');
       await expect(page.locator('body')).toHaveAttribute('data-private-rows', '0');
@@ -6509,8 +7412,17 @@ test('daily navigation inventory visits every sidebar destination', async ({ bro
     for (const link of links) {
       const url = new URL(link.href, origin);
       if (url.origin !== origin || !url.pathname.startsWith('/workspace/')) continue;
+      const previous = new URL(developer.page.url());
       const response = await developer.page.goto(link.href);
+      const sameDocument = Boolean(url.hash && previous.pathname === url.pathname);
+      if (response) expect(response.status()).toBe(200);
+      else expect(sameDocument).toBe(true);
       await developer.page.locator('main h1,main h2').first().waitFor();
+      if (url.hash) {
+        const target = developer.page.locator(url.hash);
+        await expect(target).toHaveCount(1);
+        await expect(target).toBeInViewport();
+      }
       const main = developer.page.locator('main').last();
       inventory.push({
         screen: link.label,
@@ -6525,7 +7437,6 @@ test('daily navigation inventory visits every sidebar destination', async ({ bro
     }
     expect(inventory.length).toBeGreaterThan(39);
     await writeFile(info.outputPath('navigation.json'), JSON.stringify(inventory, null, 2));
-    expect(inventory.every((x) => x.http === 200)).toBe(true);
   } finally {
     await developer.context.close();
   }
@@ -6617,8 +7528,8 @@ test('operational handoff through posted receipt and supplier payment screens', 
     await showRegister(supervisor, true);
     const openSavedPlan = async () => {
       await c.page.goto(c.base + '/ticketing/new-receipt');
-      await c.page.getByLabel('Billed customer').selectOption(customer.id);
-      await c.page.getByLabel('Open document 1').selectOption(sold.id);
+      await chooseOption(c.page.getByLabel('Billed customer'), customer.id);
+      await chooseOption(c.page.getByLabel('Open document 1'), sold.id);
       await c.page.getByRole('button', { name: 'Use saved payer and payment rows' }).click();
       await openReceiptVoucherOptions(c.page);
       for (const label of ['Accounting date', 'Payment date', 'Value date 1', 'Value date 2'])
@@ -6670,8 +7581,8 @@ test('operational handoff through posted receipt and supplier payment screens', 
       ['1111', bank.id, 'Debit amount'],
       ['1011', cash.id, 'Credit amount'],
     ] as const) {
-      await finance.page.getByLabel('Account search').fill(code);
-      await account.selectOption(id);
+      await finance.page.getByLabel('Account', { exact: true }).fill(code);
+      await chooseOption(account, id);
       await finance.page
         .getByLabel('Details', { exact: true })
         .fill('Cash desk transfer to settlement bank');
@@ -6701,9 +7612,10 @@ test('operational handoff through posted receipt and supplier payment screens', 
         await nav.getByText('Voucher', { exact: true }).click();
       await supplierLink.click();
       await d.page.getByRole('link', { name: 'New supplier payment' }).click();
-      await d.page
-        .getByRole('combobox', { name: 'Supplier', exact: true })
-        .selectOption(supplier.id);
+      await chooseOption(
+        d.page.getByRole('combobox', { name: 'Supplier', exact: true }),
+        supplier.id,
+      );
       await d.page.getByLabel('Accounting date').fill(jan(day));
       await d.page.getByLabel('Payment date').fill(jan(day));
       await d.page.getByLabel('Backdate reason').fill(backdateReason);
@@ -6755,7 +7667,9 @@ test('operational handoff through posted receipt and supplier payment screens', 
   }
 });
 
-test('A finance reviewer can revise the company refund proposal without activating it', async ({ browser }) => {
+test('A finance reviewer can revise the company refund proposal without activating it', async ({
+  browser,
+}) => {
   const reviewer = await actor(browser, 'developer', true);
   const path = trade + '/refunds/rule';
   try {
@@ -6787,8 +7701,13 @@ test('A finance reviewer can revise the company refund proposal without activati
   }
 });
 
-test('Partial and full refunds apply the selected penalty bearer, offset dues and post once', async ({ browser }) => {
-  test.skip(process.env.ERP_TEST_REFUND_POSTING !== '1', 'Requires the approved synthetic refund policy fixture.');
+test('Partial and full refunds apply the selected penalty bearer, offset dues and post once', async ({
+  browser,
+}) => {
+  test.skip(
+    process.env.ERP_TEST_REFUND_POSTING !== '1',
+    'Requires the approved synthetic refund policy fixture.',
+  );
   const maker = await actor(browser, 'preparer', true);
   const checker = await actor(browser, 'checker', true);
   try {
@@ -6798,44 +7717,160 @@ test('Partial and full refunds apply the selected penalty bearer, offset dues an
     const day = jan('20');
     const path = trade + '/refunds';
     const cases = [
-      { bearer: 'customer', ticket: '0000000998651', gross: '80', penalty: '10', fee: '5', recovery: '45', applied: '50.0000', payout: '15.0000', paid: '50' },
-      { bearer: 'agency', ticket: '0000000998652', gross: '100', penalty: '15', fee: '5', recovery: '55', applied: '0.0000', payout: '95.0000', paid: '100' },
+      {
+        bearer: 'customer',
+        ticket: '0000000998651',
+        gross: '80',
+        penalty: '10',
+        fee: '5',
+        recovery: '45',
+        applied: '50.0000',
+        payout: '15.0000',
+        paid: '50',
+      },
+      {
+        bearer: 'agency',
+        ticket: '0000000998652',
+        gross: '100',
+        penalty: '15',
+        fee: '5',
+        recovery: '55',
+        applied: '0.0000',
+        payout: '95.0000',
+        paid: '100',
+      },
     ] as const;
     for (const c of cases) {
-      const receipt = await postTicket(maker, checker, sale(customer.id, supplier.id, day, c.ticket, '100', '70'));
+      const receipt = await postTicket(
+        maker,
+        checker,
+        sale(customer.id, supplier.id, day, c.ticket, '100', '70'),
+      );
       await postTicket(maker, checker, voucher(customer.id, bank.id, day, receipt.id, c.paid));
-      const source = await value<TicketRefundSource>(await maker.api(path + '/sources/' + receipt.id));
+      const source = await value<TicketRefundSource>(
+        await maker.api(path + '/sources/' + receipt.id),
+      );
       const draft: TicketRefundDraft = {
-        saleId: receipt.id, entryDate: day, tickets: [1], action: 'applied', raNumber: 'SYN-' + c.ticket,
-        supplier: {date: day, amount: c.recovery, accountId: source.supplierControlAccount},
-        customer: {date: day, amount: c.payout, accountId: cash.id},
-        pricing: {lines:[{line:1,gross:c.gross,supplierCredit:c.recovery}], airlinePenalty:c.penalty,
-          agencyFee:c.fee,penaltyBearer:c.bearer,payoutReference:'Synthetic cash voucher '+c.ticket,backdateReason},
+        saleId: receipt.id,
+        entryDate: day,
+        tickets: [1],
+        action: 'applied',
+        raNumber: 'SYN-' + c.ticket,
+        supplier: { date: day, amount: c.recovery, accountId: source.supplierControlAccount },
+        customer: { date: day, amount: c.payout, accountId: cash.id },
+        pricing: {
+          lines: [{ line: 1, gross: c.gross, supplierCredit: c.recovery }],
+          airlinePenalty: c.penalty,
+          agencyFee: c.fee,
+          penaltyBearer: c.bearer,
+          payoutReference: 'Synthetic cash voucher ' + c.ticket,
+          backdateReason,
+        },
       };
-      const {id} = await value<Outcome>(await maker.api(path,'POST',{operationId:randomUUID(),draft}));
+      const { id } = await value<Outcome>(
+        await maker.api(path, 'POST', { operationId: randomUUID(), draft }),
+      );
       const detail = path + '/' + id;
-      const transition = (expectedVersion:number) => ({expectedVersion,operationId:randomUUID()});
+      const transition = (expectedVersion: number) => ({
+        expectedVersion,
+        operationId: randomUUID(),
+      });
       const saved = await value<TicketRefundRecord>(await maker.api(detail));
-      expect(saved.breakdown).toMatchObject({dueOffset:c.applied,payout:c.payout,dueAfter:'0.0000'});
+      expect(saved.breakdown).toMatchObject({
+        dueOffset: c.applied,
+        payout: c.payout,
+        dueAfter: '0.0000',
+      });
       if (process.env.ERP_TEST_REFUND_POLICY_SETTINGS === '1' && c.bearer === 'customer') {
         await exerciseRefundPolicy(maker, checker, day, async () => {
-          expect((await maker.api(detail+'/submit','POST',transition(1))).status()).toBe(422);
+          expect((await maker.api(detail + '/submit', 'POST', transition(1))).status()).toBe(422);
         });
       }
-      await value(await maker.api(detail+'/submit','POST',transition(1)));
-      expect((await maker.api(detail+'/approve','POST',transition(2))).ok()).toBe(false);
-      await value(await checker.api(detail+'/approve','POST',transition(2)));
+      await value(await maker.api(detail + '/submit', 'POST', transition(1)));
+      expect((await maker.api(detail + '/approve', 'POST', transition(2))).ok()).toBe(false);
+      await value(await checker.api(detail + '/approve', 'POST', transition(2)));
       const op = transition(3);
-      const posted = await value<Outcome>(await checker.api(detail+'/post','POST',op));
+      const posted = await value<Outcome>(await checker.api(detail + '/post', 'POST', op));
       expect(posted.journalId).toBeTruthy();
-      expect(await value(await checker.api(detail+'/post','POST',op))).toEqual(posted);
-      expect(await value<TicketRefundRecord>(await maker.api(detail))).toMatchObject({status:'posted',journalId:posted.journalId});
-      const updated = await value<TicketRefundSource>(await maker.api(path+'/sources/'+receipt.id));
+      expect(await value(await checker.api(detail + '/post', 'POST', op))).toEqual(posted);
+      expect(await value<TicketRefundRecord>(await maker.api(detail))).toMatchObject({
+        status: 'posted',
+        journalId: posted.journalId,
+      });
+      const updated = await value<TicketRefundSource>(
+        await maker.api(path + '/sources/' + receipt.id),
+      );
       expect(updated.due).toBe('0.0000');
-      expect(updated.tickets[0]?.grossRemaining).toBe(c.bearer==='agency'?'0.0000':'20.0000');
+      expect(updated.tickets[0]?.grossRemaining).toBe(c.bearer === 'agency' ? '0.0000' : '20.0000');
     }
   } finally {
     await maker.context.close();
     await checker.context.close();
+  }
+});
+
+test('Calendar links a posted supplier bill and reflects its settlement', async ({ browser }) => {
+  const maker = await actor(browser, 'preparer');
+  const checker = await actor(browser, 'checker');
+  try {
+    await maker.stepUp();
+    await checker.stepUp();
+    const { customer, supplier, bank } = await lookups(maker);
+    const document = await postTicket(
+      maker,
+      checker,
+      sale(customer.id, supplier.id, jan('02'), '0000000950194', '150', '100'),
+    );
+    const path = 'operations/calendar';
+    const get = async () =>
+      value<CalendarList>(await maker.api(path + '?from=' + jan('01') + '&to=' + jan('31')));
+    const before = await get();
+    const bill = before.bills.find((item) => item.documentId === document.id);
+    const user = before.assignees.find((candidate) => candidate.name === 'Demo preparer');
+    if (!bill || !user) throw new Error('Missing linked bill or assigned staff member');
+    const saved = await value<{ id: string }>(
+      await maker.api(path, 'POST', {
+        operationId: randomUUID(),
+        kind: 'bill',
+        title: 'Calendar linked supplier bill',
+        notes: '',
+        dueDate: jan('03'),
+        assigneeId: user.id,
+        billId: bill.id,
+        state: 'open',
+        remind: true,
+      }),
+    );
+    expect((await get()).items.find((entry) => entry.id === saved.id)).toMatchObject({
+      dueDate: bill.dueDate,
+      bill: { id: bill.id, settled: false },
+    });
+    await postTicket(maker, checker, {
+      kind: 'supplier_payment',
+      currency: 'MYR',
+      supplierId: supplier.id,
+      businessDate: jan('04'),
+      accountingDate: jan('04'),
+      backdateReason,
+      payments: [
+        {
+          method: 'bank',
+          accountId: bank.id,
+          currency: 'MYR',
+          amount: '100',
+          valueDate: jan('04'),
+          reference: 'CALENDAR-SYNTHETIC-PAY',
+        },
+      ],
+      allocations: [{ itemId: bill.id, amount: '100' }],
+    });
+    const settled = await get();
+    expect(settled.items.find((entry) => entry.id === saved.id)).toMatchObject({
+      bill: { id: bill.id, settled: true },
+      delivery: null,
+    });
+    expect(settled.bills.some((item) => item.id === bill.id)).toBe(false);
+  } finally {
+    await Promise.all([maker.context.close(), checker.context.close()]);
   }
 });

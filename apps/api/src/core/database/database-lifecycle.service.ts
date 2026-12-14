@@ -9,12 +9,15 @@ import {
   inspectPostgresConnectionUrl,
   probeDatabaseReadiness,
   type DatabaseTenantScope,
-  type Prisma,
+  Prisma,
   type PrismaClient,
   type UnifiedPrismaTransactionOptions,
 } from '@erp/database';
 import type { Pool } from 'pg';
 import { ApiConfigService } from '../../config/api-config.service';
+import { RuntimeMetrics } from '../runtime-metrics';
+import { DomainRuleViolationError } from '../../common/errors/domain.exception';
+import { getCurrentAuthenticatedContext } from '../tenancy/authenticated-context';
 
 @Injectable()
 export class DatabaseLifecycleService implements OnModuleDestroy {
@@ -24,7 +27,10 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
   private readonly isConfigured: boolean;
   private readonly redactedTarget: string;
 
-  constructor(private readonly config: ApiConfigService) {
+  constructor(
+    private readonly config: ApiConfigService,
+    private readonly metrics: RuntimeMetrics = new RuntimeMetrics(),
+  ) {
     const dbUrl = this.config.databaseUrl;
     this.redactedTarget = redactConnectionUrl(dbUrl);
 
@@ -60,7 +66,6 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
           {
             target: this.redactedTarget,
             errorName: error.name,
-            errorMessage: error.message,
           },
           'Unexpected idle PostgreSQL pool client error handled safely',
         );
@@ -106,17 +111,41 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
   async runInTenantTransaction<TResult>(
     scope: DatabaseTenantScope,
     callback: (tx: Prisma.TransactionClient) => Promise<TResult>,
-    options?: UnifiedPrismaTransactionOptions,
+    options?: UnifiedPrismaTransactionOptions & { authenticatorPolicyUpdate?: boolean },
   ): Promise<TResult> {
     const started = performance.now();
     try {
-      return await executeUnifiedPrismaTenantTransaction(
+      const result = await executeUnifiedPrismaTenantTransaction(
         this.requirePrismaClient(),
         scope,
-        callback,
+        async (tx) => {
+          const auth = getCurrentAuthenticatedContext();
+          if (
+            !options?.authenticatorPolicyUpdate &&
+            auth?.workspaceAuthenticator?.mode === 'off' &&
+            auth.mfaLevel === 'aal1' &&
+            auth.tenantId === scope.tenantId &&
+            auth.userId === scope.actorId
+          ) {
+            const [row] = await tx.$queryRaw<{ allowed: boolean }[]>(
+              Prisma.sql`SELECT platform.workspace_assurance_satisfied(${auth.mfaLevel}) AS allowed`,
+            );
+            if (!row?.allowed)
+              throw new DomainRuleViolationError({
+                code: 'MFA_ASSURANCE_REQUIRED',
+                statusCode: 403,
+                slug: 'mfa-assurance-required',
+                message: 'The workspace verification policy changed. Verify before continuing.',
+              });
+          }
+          return callback(tx);
+        },
         options,
       );
+      this.metrics.transaction(scope, performance.now() - started, true);
+      return result;
     } catch (error) {
+      this.metrics.transaction(scope, performance.now() - started, false);
       const cause = error as {
         code?: string;
         meta?: { code?: string; driverAdapterError?: { cause?: { originalCode?: string } } };
@@ -156,7 +185,6 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
           {
             target: this.redactedTarget,
             errorName: error.name,
-            errorMessage: error.message,
           },
           'PostgreSQL readiness probe failed',
         );

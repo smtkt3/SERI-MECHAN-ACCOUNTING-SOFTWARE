@@ -2,7 +2,8 @@
 import { DecimalInput } from '@/shared/decimal-input';
 import './daily-entry.css';
 import { DateInput } from '@/shared/date-input';
-import { ReadableChoice } from '@/shared/readable-choice';
+import { SearchSelect } from '@/shared/search-select';
+import { useController } from 'react-hook-form';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 import { useRouter } from 'next/navigation';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -29,11 +30,13 @@ import {
 import { Button } from '@erp/ui/button';
 import { List, Plus, Save, Trash2 } from 'lucide-react';
 import { ApiError, erp } from '@/shared/api';
-import { exact } from '@/shared/format';
+import { exact, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { workflowPath } from '@/entities/workspace';
-import { VoucherIdentity } from './voucher-fields';
+import { useDirectVoucher } from '@/entities/direct-voucher';
+import { showFormIssues } from '@/shared/form-validation';
+import { amountHint, useSavedAccountLabels, VoucherIdentity } from './voucher-fields';
 
 const tags = [
   ['costCentreId', 'cost_centre', 'Cost centre'],
@@ -119,9 +122,14 @@ interface EditorProps {
 
 export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReload }: EditorProps) {
   const router = useRouter();
-  const { company, caps, generation, scope, dirty } = useCompany();
+  const { company, caps, generation, scope, dirty, timezone } = useCompany();
+  const direct = useDirectVoucher('journal', !workflow);
+  const today = localDay(timezone);
   const form = useForm<Fields>({
-    defaultValues: defaults(company.baseCurrency, draft),
+    defaultValues: {
+      ...defaults(company.baseCurrency, draft),
+      ...(!workflow && !draft && { businessDate: today, accountingDate: today }),
+    },
     resolver: zodResolver(formSchema),
     mode: 'onSubmit',
   });
@@ -139,7 +147,10 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
   const [saved, setSaved] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [error, setError] = useState<unknown>();
-  const [issues, setIssues] = useState<{ path: string; message: string }[]>([]);
+  const [issue, setIssue] = useState('');
+  const editor = useRef<HTMLFormElement>(null);
+  const inFlight = useRef(false);
+  const savedLabel = useSavedAccountLabels(Boolean(draft?.lines.length));
   const operation = useRef<{ body: string; id: string } | null>(null);
   const currency = useCompanyQuery<{ items: CompanyCurrencyDto[] }>(
     'accounting/currencies',
@@ -164,7 +175,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
     ]),
   ];
   async function reloadRevision() {
-    if (!onReload || reloading) return;
+    if (!onReload || reloading || inFlight.current) return;
     if (
       form.formState.isDirty &&
       !window.confirm('Replace unsaved entries with the latest saved revision?')
@@ -175,7 +186,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
       const latest = await onReload();
       form.reset(defaults(company.baseCurrency, latest.draft));
       setVersion(latest.version);
-      setIssues([]);
+      setIssue('');
       setError(undefined);
       operation.current = null;
       dirty(false);
@@ -187,8 +198,9 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
     }
   }
   const submit = form.handleSubmit(async (values) => {
+    if (inFlight.current || reloading || !editor.current || direct.busy) return;
     setError(undefined);
-    setIssues([]);
+    setIssue('');
     setSaved(false);
     const savedLines = values.lines.filter(
       (line) =>
@@ -200,15 +212,51 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
         line.departmentId ||
         tags.some(([key]) => line[key]),
     );
+    if (direct.active) {
+      const missing = [
+        ...(!values.businessDate
+          ? [{ field: ['businessDate'], message: 'Choose a business date.' }]
+          : []),
+        ...(!values.accountingDate
+          ? [{ field: ['accountingDate'], message: 'Choose an accounting date.' }]
+          : []),
+        ...(!values.description.trim()
+          ? [{ field: ['description'], message: 'Enter a journal description.' }]
+          : []),
+      ];
+      if (missing.length) {
+        showFormIssues(editor.current, missing);
+        return;
+      }
+      if (savedLines.length < 2) {
+        setIssue('Add at least one debit and one credit line.');
+        return;
+      }
+    }
     const result = journalDraftSchema.safeParse({ ...clean(values), lines: savedLines.map(clean) });
     if (!result.success) {
-      setIssues(
-        result.error.issues.map((issue) => ({
-          path: issue.path.join('.'),
-          message: issue.message,
-        })),
-      );
-      document.getElementById('draft-validation')?.focus();
+      const feedback = result.error.issues.map(({ path }) => {
+        // Blank rows are omitted from the API draft. Keep feedback on the original screen row.
+        const [key, position, field] = path;
+        const savedLine =
+          key === 'lines' && typeof position === 'number' ? savedLines[position] : undefined;
+        const name = String(field ?? key);
+        const messages: Record<string, string> = {
+          accountId: 'Choose an account.',
+          amount: amountHint,
+          description: 'Enter a description or clear the field.',
+          sourceLineId: 'Enter a reference or clear the field.',
+          backdateReason: 'Explain the earlier date in at least 10 characters.',
+          accountingDate: 'Choose a valid accounting date.',
+          businessDate: 'Choose a valid business date.',
+        };
+        return {
+          field: savedLine ? ['lines', values.lines.indexOf(savedLine), name] : path,
+          message: messages[name] ?? 'Check this value.',
+        };
+      });
+      if (showFormIssues(editor.current, feedback).length)
+        setIssue('Check the journal lines before saving.');
       return;
     }
     const fingerprint = JSON.stringify([version, result.data]);
@@ -219,7 +267,15 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
       ...(version && { expectedVersion: version }),
       draft: result.data,
     };
+    inFlight.current = true;
     try {
+      if (direct.active) {
+        const posted = await direct.post({ operationId: operation.current.id, draft: result.data });
+        form.reset(values);
+        dirty(false);
+        router.replace(base + '/journals/' + posted.workflowId);
+        return;
+      }
       const response = await erp<{ workflow: JournalWorkflowSummary }>(
         generation,
         workflow ? workflowPath + '/' + workflow.id + '/draft' : workflowPath,
@@ -236,6 +292,8 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
       else router.push(base + '/journals/' + response.workflow.id + '?saved=1');
     } catch (issue) {
       setError(issue);
+    } finally {
+      inFlight.current = false;
     }
   });
   if (!caps.permissions.includes('accounting.journal.create'))
@@ -246,13 +304,14 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
     );
   return (
     <form
+      ref={editor}
       className="stack journal-daily-entry"
       onSubmit={(event) => void submit(event)}
       noValidate
       onKeyDown={(event) => {
-        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {
           event.preventDefault();
-          void submit();
+          if (!inFlight.current && !reloading && !event.repeat) event.currentTarget.requestSubmit();
         }
       }}
     >
@@ -266,8 +325,8 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
                   <List size={16} /> Data List
                 </WorkspaceLink>
               </Button>
-              <Button type="submit" disabled={form.formState.isSubmitting}>
-                <Save size={15} /> Save draft
+              <Button type="submit" disabled={form.formState.isSubmitting || direct.busy}>
+                <Save size={15} /> {direct.label}
               </Button>
             </>
           }
@@ -290,19 +349,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
           .
         </Notice>
       )}
-      <div id="draft-validation" tabIndex={-1}>
-        {issues.length > 0 && (
-          <Notice title="Check the highlighted draft entries" tone="error">
-            <ul>
-              {issues.map((issue, index) => (
-                <li key={index}>
-                  {issue.path}: {issue.message}
-                </li>
-              ))}
-            </ul>
-          </Notice>
-        )}
-      </div>
+      {issue && <Notice title={issue} tone="error" />}
       <Panel
         title="Voucher details"
         aside={
@@ -319,8 +366,8 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
           />
         }
       >
-        <div className="panel-body commercial-header">
-          <VoucherIdentity workflow={workflow} date={form.watch('accountingDate')} />
+        <VoucherIdentity workflow={workflow} date={form.watch('accountingDate')} />
+        <div className="panel-body commercial-header journal-header">
           <label>
             Business date
             <DateInput
@@ -356,14 +403,17 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
               placeholder="What does this journal record?"
             />
           </label>
-          <label>
-            Backdate reason
-            <input
-              {...form.register('backdateReason')}
-              maxLength={500}
-              placeholder="When applicable"
-            />
-          </label>
+          {((form.watch('accountingDate') && form.watch('accountingDate') < today) ||
+            form.watch('backdateReason')) && (
+            <label>
+              Backdate reason
+              <input
+                {...form.register('backdateReason')}
+                maxLength={500}
+                placeholder="If applicable, at least 10 characters"
+              />
+            </label>
+          )}
         </div>
       </Panel>
       <Panel title="Journal lines" aside={<span className="muted">{fields.length} lines</span>}>
@@ -372,12 +422,16 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
             <thead>
               <tr>
                 <th>#</th>
-                <th>Account</th>
+                <th>
+                  <span className="voucher-required">Account</span>
+                </th>
                 <th>Line description</th>
                 <th>Dimensions</th>
                 <th>Side</th>
                 <th>Currency</th>
-                <th className="amount">Amount</th>
+                <th className="amount">
+                  <span className="voucher-required">Amount</span>
+                </th>
                 <th>Remove</th>
               </tr>
             </thead>
@@ -386,7 +440,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
                 <tr key={field.id}>
                   <td>{index + 1}</td>
                   <td>
-                    <AccountPicker form={form} index={index} />
+                    <AccountPicker form={form} index={index} savedLabel={savedLabel} />
                   </td>
                   <td>
                     <input
@@ -474,13 +528,6 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
                       placeholder="0.0000"
                       {...form.register(lineField(index, 'amount'))}
                     />
-                    {issues
-                      .filter((issue) => issue.path.startsWith('lines.' + String(index) + '.'))
-                      .map((issue) => (
-                        <div key={issue.path} className="field-error">
-                          {issue.path.split('.').at(-1)} {issue.message}
-                        </div>
-                      ))}
                   </td>
                   <td>
                     <Button
@@ -520,10 +567,10 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
         </div>
       </Panel>
       <div className="actions contra-actions">
-        <Button type="submit" disabled={form.formState.isSubmitting}>
-          <Save size={15} /> {form.formState.isSubmitting ? 'Saving…' : 'Save draft'}
+        <Button type="submit" disabled={form.formState.isSubmitting || direct.busy}>
+          <Save size={15} /> {form.formState.isSubmitting ? 'Saving…' : direct.label}
         </Button>
-        {saved && <span role="status">Draft saved</span>}
+        {saved && !form.formState.isDirty && <span role="status">Draft saved</span>}
       </div>
     </form>
   );
@@ -562,8 +609,16 @@ function JournalTotals({ form }: { form: UseFormReturn<Fields> }) {
   );
 }
 
-function AccountPicker({ form, index }: { form: UseFormReturn<Fields>; index: number }) {
-  const value = useWatch({ control: form.control, name: lineField(index, 'accountId') });
+function AccountPicker({
+  form,
+  index,
+  savedLabel,
+}: {
+  form: UseFormReturn<Fields>;
+  index: number;
+  savedLabel: (id: string) => string;
+}) {
+  const { field } = useController({ control: form.control, name: lineField(index, 'accountId') });
   const [search, setSearch] = useState('');
   const pending = useDebouncedValue(search.trim(), 250);
   const { caps } = useCompany();
@@ -577,49 +632,38 @@ function AccountPicker({ form, index }: { form: UseFormReturn<Fields>; index: nu
     },
     caps.permissions.includes('accounting.account.read'),
   );
-  const { onChange, ...field } = form.register(lineField(index, 'accountId'));
+
   const choices = accounts.data?.items ?? [];
-  const [selected, setSelected] = useState<AccountDto>();
-  const options =
-    selected && !choices.some((item) => item.id === selected.id) ? [selected, ...choices] : choices;
+  const label = 'Line ' + String(index + 1) + ' account';
   return (
     <div className="account-input">
-      <input
-        aria-label={'Search accounts for line ' + String(index + 1)}
-        value={search}
-        onChange={(event) => {
-          setSearch(event.target.value);
+      <SearchSelect
+        label={label}
+        hideLabel
+        value={field.value}
+        selectedLabel={field.value ? savedLabel(field.value) : undefined}
+        validationField={field.name}
+        inputRef={field.ref}
+        onBlur={field.onBlur}
+        placeholder="Choose account"
+        searchHint="Account code or name"
+        options={choices.map(({ id, code, name, isControlAccount }) => ({
+          id,
+          label: code + ' · ' + name,
+          detail: isControlAccount ? 'Subledger only' : undefined,
+          disabled: isControlAccount,
+        }))}
+        pending={accounts.isFetching || search.trim() !== pending}
+        onSearch={setSearch}
+        onSelect={(id) => {
+          const account = choices.find((item) => item.id === id);
+          field.onChange(id);
+          if (account)
+            form.setValue(lineField(index, 'classification'), account.classification, {
+              shouldDirty: true,
+            });
         }}
-        placeholder="Search code or name"
-        maxLength={100}
       />
-      <ReadableChoice>
-        <select
-          aria-label={'Line ' + String(index + 1) + ' account'}
-          {...field}
-          value={value}
-          onChange={(event) => {
-            const account = options.find((item) => item.id === event.target.value);
-            setSelected(account);
-            void onChange(event);
-            if (account)
-              form.setValue(lineField(index, 'classification'), account.classification, {
-                shouldDirty: true,
-              });
-          }}
-        >
-          <option value="">Choose account</option>
-          {value && !options.some((item) => item.id === value) && (
-            <option value={value}>Previously selected account</option>
-          )}
-          {options.map((item) => (
-            <option key={item.id} value={item.id} disabled={item.isControlAccount}>
-              {item.code} · {item.name}
-              {item.isControlAccount ? ' (subledger only)' : ''}
-            </option>
-          ))}
-        </select>
-      </ReadableChoice>
       {accounts.error && <Failure error={accounts.error} />}
       {choices.some((item) => item.isControlAccount) && (
         <small className="muted">Subledger accounts require an originating transaction.</small>

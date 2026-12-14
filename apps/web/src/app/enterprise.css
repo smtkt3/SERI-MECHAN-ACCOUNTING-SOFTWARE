@@ -75,13 +75,13 @@
     padding: 8px 12px;
     border-radius: 6px;
   }
-  .sidebar nav a[aria-current='page'],
+  .sidebar nav a:is([aria-current='page'], [aria-current='location']),
   .sidebar nav a.workspace-nav-dashboard[aria-current='page'] {
     background: #2d4972;
     color: #fff;
     font-weight: 650;
   }
-  .sidebar nav a[aria-current='page']::before {
+  .sidebar nav a:is([aria-current='page'], [aria-current='location'])::before {
     background: #8db8ff;
   }
   .sidebar-footer {
@@ -188,6 +188,20 @@
   [aria-invalid='true']:is(input, textarea, select) {
     border-color: var(--error);
     box-shadow: 0 0 0 1px var(--error);
+  }
+  .readable-choice > select[aria-invalid='true'] + .choice-face {
+    border-color: var(--error);
+    box-shadow: 0 0 0 1px var(--error);
+  }
+  .inline-field-error {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    flex-basis: 100%;
+    grid-column: 1 / -1;
+  }
+  label:has(> .inline-field-error) {
+    flex-wrap: wrap;
   }
   :focus-visible {
     outline: 2px solid var(--primary);
@@ -492,29 +506,7 @@
   .drawer-close {
     display: none;
   }
-  .settings-sections {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    padding: 5px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: white;
-    align-self: start;
-  }
-  .settings-sections a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 38px;
-    padding: 0 12px;
-    border-radius: 5px;
-    font-weight: 600;
-    font-size: 13px;
-  }
-  .settings-sections a:hover {
-    background: var(--selected);
-  }
-  .workspace-settings > div[id] {
+  .workspace-settings > [id] {
     scroll-margin-top: 78px;
   }
   .access-page .access-grid thead th,
@@ -567,11 +559,31 @@
 .refund-policy-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
-  gap: .75rem 1.25rem;
-  margin: .75rem 0;
+  gap: 0.75rem 1.25rem;
+  margin: 0.75rem 0;
 }
-.refund-policy-facts dt { font-weight: 600; }
-.refund-policy-facts dd { margin: .25rem 0 0; overflow-wrap: anywhere; }
+.refund-policy-facts dt {
+  font-weight: 600;
+}
+.refund-policy-facts dd {
+  margin: 0.25rem 0 0;
+  overflow-wrap: anywhere;
+}
 
-.exception-bell { position:relative; min-width:40px; }
-.exception-bell b { position:absolute; top:-4px; right:-4px; min-width:17px; border-radius:1em; padding:2px 4px; background:var(--primary, #285fc5); color:white; font-size:10px; line-height:13px; text-align:center; }
+.exception-bell {
+  position: relative;
+  min-width: 40px;
+}
+.exception-bell b {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 17px;
+  border-radius: 1em;
+  padding: 2px 4px;
+  background: var(--primary, #285fc5);
+  color: white;
+  font-size: 10px;
+  line-height: 13px;
+  text-align: center;
+}

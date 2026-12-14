@@ -2,8 +2,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type {
   ActiveDatabaseScopeTier,
+  SectionAccess,
   AuthenticatedRequestContextContract,
   VerifiedJwtIdentity,
+  WorkspaceAuthenticatorState,
 } from '@erp/contracts';
 import type { DatabaseTenantScope } from '@erp/database';
 import type { FastifyRequest } from 'fastify';
@@ -75,11 +77,13 @@ export const ResolvedUserMembershipsSchema = z.object({
 export type ResolvedUserMemberships = z.infer<typeof ResolvedUserMembershipsSchema>;
 
 export interface AuthenticatedRequestContext extends AuthenticatedRequestContextContract {
+  readonly sectionAccess?: SectionAccess;
   readonly locale: string;
   readonly timezone: string;
   readonly userStatus: 'invited' | 'active' | 'suspended' | 'deactivated';
   readonly memberships: ResolvedUserMemberships;
   readonly verifiedJwt: VerifiedJwtIdentity;
+  readonly workspaceAuthenticator?: WorkspaceAuthenticatorState;
 }
 
 export interface AuthenticatedFastifyRequest extends FastifyRequest {
@@ -144,3 +148,16 @@ export const CurrentVerifiedJwt = createParamDecorator(
     return request.verifiedJwt;
   },
 );
+
+export function hasWorkspaceAssurance(
+  ctx: Pick<AuthenticatedRequestContext, 'mfaLevel' | 'workspaceAuthenticator'>,
+  ordinaryDraft = false,
+) {
+  const settings = ctx.workspaceAuthenticator;
+  return (
+    ctx.mfaLevel === 'aal2' ||
+    (ctx.mfaLevel === 'aal1' &&
+      (settings?.mode === 'off' ||
+        (ordinaryDraft && settings?.mode === 'selected' && !settings.verifyDraftPeriods)))
+  );
+}

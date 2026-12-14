@@ -38,6 +38,7 @@ export class AccountingPeriodsService {
     const scope = assertCompanyAccountingAccess(ctx, {
       requiredPermission: 'accounting.period.manage',
       requireMfa: true,
+      ordinaryDraft: input.initialStatus === 'draft' && !input.includeAdjustmentPeriod,
     });
     return this.repo.generatePeriodsForYear(scope, financialYearId, input);
   }

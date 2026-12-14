@@ -7,10 +7,7 @@ import {
   type AssetRevision,
 } from '@erp/contracts';
 import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
-import {
-  RequireMinScope,
-  RequirePermission,
-} from '../../../core/authorization/decorators';
+import { RequireMinScope, RequirePermission } from '../../../core/authorization/decorators';
 import {
   CurrentAuth,
   type AuthenticatedRequestContext,

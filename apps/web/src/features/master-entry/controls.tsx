@@ -1,4 +1,5 @@
 'use client';
+import { SearchSelect } from '@/shared/search-select';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 
 import { useRef, useState, type ReactNode } from 'react';
@@ -18,23 +19,20 @@ export function useMasterSave() {
   const [error, setError] = useState<unknown>();
   const [message, setMessage] = useState('');
 
-  async function save<Result>(
+  async function submit<Result>(
     path: string,
-    body: object,
-    method = 'POST',
-    onSaved?: (result: Result) => void,
-  ) {
+    send: () => Promise<Result>,
+  ): Promise<false | { saved: Result }> {
     if (running.current) return false;
     running.current = true;
     setWorking(true);
     setError(undefined);
     setMessage('');
     try {
-      const result = await erp<Result>(generation, path, scope, {}, { method, body });
+      const result = await send();
       await refreshAfterChange(path);
       setMessage('Changes saved.');
-      onSaved?.(result);
-      return true;
+      return { saved: result };
     } catch (cause) {
       setError(cause);
       return false;
@@ -45,7 +43,10 @@ export function useMasterSave() {
   }
 
   return {
-    save,
+    save: (path: string, body: object, method = 'POST') =>
+      submit(path, () => erp<unknown>(generation, path, scope, {}, { method, body })),
+    saveAccount: (path: string, body: object, method: 'POST' | 'PATCH') =>
+      submit(path, () => erp<AccountDto>(generation, path, scope, {}, { method, body })),
     working,
     feedback: (
       <>
@@ -63,6 +64,7 @@ export function AccountPicker({
   selectedLabel,
   classification,
   disabled = false,
+  validationField,
 }: {
   title: string;
   value: string;
@@ -70,6 +72,7 @@ export function AccountPicker({
   selectedLabel?: string;
   classification?: 'asset';
   disabled?: boolean;
+  validationField?: string;
 }) {
   const [search, setSearch] = useState('');
   const accountQuery = useDebouncedValue(search.trim());
@@ -83,37 +86,23 @@ export function AccountPicker({
   });
   return (
     <div className="master-account-picker">
-      <label>
-        Find {title.toLowerCase()}
-        <input disabled={disabled}
-          type="search"
-          value={search}
-          maxLength={100}
-          onChange={(event) => {
-            setSearch(event.target.value);
-          }}
-        />
-      </label>
-      <label>
-        {title}
-        <select disabled={disabled}
-          required
-          value={value}
-          onChange={(event) => {
-            onChange(event.target.value);
-          }}
-        >
-          <option value="">Choose account</option>
-          {value && !list.data?.items.some((item) => item.id === value) && (
-            <option value={value}>{selectedLabel ?? 'Selected account'}</option>
-          )}
-          {list.data?.items.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.code} · {item.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SearchSelect
+        label={title}
+        value={value}
+        selectedLabel={selectedLabel ?? (value ? 'Selected account' : undefined)}
+        placeholder="Choose account"
+        searchHint="Account code or name"
+        validationField={validationField}
+        required
+        disabled={disabled}
+        pending={list.isFetching || search.trim() !== accountQuery}
+        options={(list.data?.items ?? []).map(({ id, code, name }) => ({
+          id,
+          label: code + ' · ' + name,
+        }))}
+        onSearch={setSearch}
+        onSelect={onChange}
+      />
       {list.error && <Failure error={list.error} />}
     </div>
   );

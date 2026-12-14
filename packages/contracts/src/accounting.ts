@@ -383,32 +383,36 @@ export interface FinancialConfigurationReadinessDto {
 
 // --- 2. Financial Years & Accounting Periods ---
 
-const financialYearCalendar = {
-  code: FinancialCodeSchema.max(32),
-  startDate: IsoDateStringSchema,
-  endDate: IsoDateStringSchema,
-  isInitialTransitionYear: z.boolean().default(false),
-};
-const financialYearDetails = {
-  name: z.string().trim().min(2).max(120),
-  notes: z.string().trim().max(500).optional(),
-};
-const datesInOrder = (year: { startDate: string; endDate: string }) =>
-  year.startDate <= year.endDate;
-const yearDateIssue = {
-  error: 'Financial year startDate cannot be after endDate.',
-  path: ['endDate'],
-};
-
 export const CreateFinancialYearRequestSchema = z
-  .object({ ...financialYearDetails, ...financialYearCalendar })
-  .refine(datesInOrder, yearDateIssue);
+  .object({
+    code: FinancialCodeSchema.optional(),
+    name: z.string().trim().min(2).max(120),
+    startDate: IsoDateStringSchema,
+    endDate: IsoDateStringSchema,
+    isInitialTransitionYear: z.boolean().default(false),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .refine((v) => v.startDate <= v.endDate, {
+    error: 'Financial year startDate cannot be after endDate.',
+  });
 export type CreateFinancialYearRequest = z.infer<typeof CreateFinancialYearRequestSchema>;
 
 export const UpdateFinancialYearRequestSchema = z.strictObject({
-  ...financialYearDetails,
+  name: z.string().trim().min(2).max(120),
+  notes: z.string().trim().max(500).optional(),
   version: z.number().int().positive(),
-  calendar: z.strictObject(financialYearCalendar).refine(datesInOrder, yearDateIssue).optional(),
+  calendar: z
+    .strictObject({
+      code: FinancialCodeSchema.max(32),
+      startDate: IsoDateStringSchema,
+      endDate: IsoDateStringSchema,
+      isInitialTransitionYear: z.boolean().default(false),
+    })
+    .refine((year) => year.startDate <= year.endDate, {
+      error: 'Financial year startDate cannot be after endDate.',
+      path: ['endDate'],
+    })
+    .optional(),
 });
 export type UpdateFinancialYearRequest = z.infer<typeof UpdateFinancialYearRequestSchema>;
 
@@ -525,6 +529,7 @@ export const CreateExchangeRateRequestSchema = z
     rateType: FxRateTypeSchema.default('spot'),
     source: z.string().trim().min(2).max(80).default('manual'),
     notes: z.string().trim().max(500).optional(),
+    enableReportingCurrencies: z.boolean().optional(),
   })
   .refine((v) => v.sourceCurrencyCode !== v.targetCurrencyCode, {
     error:
@@ -547,6 +552,36 @@ export const ExchangeRateListQuerySchema = OffsetPaginationQuerySchema.extend({
   toDate: IsoDateStringSchema.optional(),
 });
 export type ExchangeRateListQuery = z.infer<typeof ExchangeRateListQuerySchema>;
+
+export const CreateReceiptExchangeRateRequestSchema = z
+  .strictObject({
+    sourceCurrencyCode: CurrencyCodeSchema,
+    targetCurrencyCode: CurrencyCodeSchema,
+    rate: ExchangeRateStringSchema,
+    effectiveDate: IsoDateStringSchema,
+  })
+  .refine((value) => value.sourceCurrencyCode !== value.targetCurrencyCode, {
+    path: ['targetCurrencyCode'],
+    error: 'Choose a different target currency.',
+  });
+export type CreateReceiptExchangeRateRequest = z.infer<
+  typeof CreateReceiptExchangeRateRequestSchema
+>;
+
+export const ReceiptExchangeRateListQuerySchema = ExchangeRateListQuerySchema.pick({
+  page: true,
+  limit: true,
+  toDate: true,
+}).extend({
+  sourceCurrencyCode: CurrencyCodeSchema,
+  targetCurrencyCode: CurrencyCodeSchema,
+});
+export type ReceiptExchangeRateListQuery = z.infer<typeof ReceiptExchangeRateListQuerySchema>;
+
+export type ReceiptExchangeRateDto = Pick<
+  ExchangeRateDto,
+  'id' | 'sourceCurrencyCode' | 'targetCurrencyCode' | 'rate' | 'effectiveDate' | 'createdAt'
+>;
 
 export const ExchangeRateConvertQuerySchema = z.object({
   amount: MonetaryAmountStringSchema,
@@ -589,7 +624,7 @@ export interface ExchangeRateDto {
 
 export const CreateAccountRequestSchema = z
   .object({
-    code: AccountCodeSchema,
+    code: AccountCodeSchema.optional(),
     name: z.string().trim().min(2).max(200),
     description: z.string().trim().max(500).nullable().optional(),
     classification: AccountClassificationSchema,

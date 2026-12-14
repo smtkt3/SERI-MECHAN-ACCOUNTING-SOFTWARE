@@ -1,3 +1,4 @@
+import { requestRoute } from '../request-route';
 import {
   Catch,
   HttpException,
@@ -31,7 +32,7 @@ export class GlobalProblemDetailsFilter implements ExceptionFilter {
       getCurrentCorrelationId() ??
       sanitizeOrGenerateCorrelationId(request.headers[CORRELATION_ID_HEADER]);
 
-    const instance = request.url;
+    const instance = requestRoute(request);
 
     let status: number = HttpStatus.INTERNAL_SERVER_ERROR;
     let title = 'Internal Server Error';
@@ -79,20 +80,25 @@ export class GlobalProblemDetailsFilter implements ExceptionFilter {
       code = fastifyErr.code ?? `HTTP_${String(status)}`;
       detail = fastifyErr.message ?? 'Request could not be processed.';
     } else {
-      const errMessage = exception instanceof Error ? exception.message : 'Unknown error';
+      // Never forward raw database or provider messages to application logs.
       this.logger.error(
         {
           correlationId,
           method: request.method,
           url: instance,
           errorName: exception instanceof Error ? exception.name : 'UnknownError',
-          errorMessage: errMessage,
+          statusCode: status,
         },
         'Unhandled application exception',
       );
       if (!this.isProduction && exception instanceof Error) {
         detail = exception.message;
       }
+    }
+
+    // Nest includes the entire original URL in its default unmatched-route message.
+    if (status === 404 && instance === '/unmatched') {
+      detail = 'The requested endpoint was not found.';
     }
 
     const problem = createProblemDetails({

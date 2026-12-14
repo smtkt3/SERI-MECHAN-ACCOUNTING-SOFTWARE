@@ -1,0 +1,226 @@
+/* Size the editor against the available workspace, including a collapsed sidebar. */
+@media screen {
+  .commercial-editor,
+  .commercial-register {
+    container: document / inline-size;
+  }
+  .commercial-editor :is(.commercial-header, .commercial-line-entry, .commercial-fields) {
+    padding: 14px 16px;
+    gap: 12px 16px;
+    align-items: start;
+  }
+  .commercial-editor .document-fields {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .commercial-editor .document-fields [data-field='passengerName'] {
+    grid-column: span 2;
+  }
+  .commercial-editor .document-fields [data-field='note'] {
+    grid-column: 1 / -1;
+  }
+  .commercial-editor[data-kind='incentive'] .document-fields {
+    grid-template-columns: 1fr 1fr 1.4fr 1fr;
+  }
+  .commercial-editor[data-kind='incentive'] [data-field='note'] {
+    grid-column: span 1;
+  }
+  .commercial-editor[data-kind='incentive'] [data-field='address'] {
+    grid-column: span 2;
+  }
+  .commercial-editor[data-kind='hotel'] .document-fields,
+  .commercial-editor .data-grid + .commercial-header {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .commercial-editor .commercial-hotel {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2.25fr);
+    gap: var(--content-gap);
+  }
+  .commercial-hotel .commercial-header [data-field='checkIn'] {
+    grid-column: span 2;
+  }
+  .commercial-editor .commercial-line-entry {
+    grid-template-columns: minmax(0, 2.6fr) minmax(82px, 0.65fr) repeat(2, minmax(125px, 1fr)) auto;
+    align-items: end;
+  }
+  .commercial-editor[data-kind='quotation'] .commercial-line-entry {
+    grid-template-columns: minmax(0, 3fr) minmax(82px, 0.75fr) minmax(125px, 1.25fr) auto;
+  }
+  .commercial-editor .commercial-line-entry > label:not(:first-child) input {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .commercial-editor .commercial-line-entry .button {
+    min-height: var(--field-height);
+  }
+  .commercial-editor .data-grid:has(.grid-empty) .data-grid-tools {
+    display: none;
+  }
+  @container document (width > 600px) {
+    .commercial-editor .data-grid .table-region table {
+      min-width: 580px;
+    }
+    .commercial-editor .data-grid :is(td, th):first-child:not([colspan]) {
+      width: 38%;
+      overflow-wrap: anywhere;
+    }
+    .commercial-editor .data-grid :is(th, td):last-child:not(.amount, [colspan]) {
+      width: 5rem;
+      text-align: center;
+    }
+  }
+  .commercial-editor .data-grid .amount {
+    white-space: nowrap;
+  }
+  .commercial-editor .data-grid td .button {
+    color: var(--error);
+    padding: 0 8px;
+  }
+  .document-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding: 12px 16px;
+    gap: 10px 16px;
+    border-top: 1px solid var(--border);
+    background: #f8fafd;
+  }
+  .document-summary .commercial-checkbox {
+    margin-inline-end: auto;
+    min-height: 34px;
+    cursor: pointer;
+  }
+  .document-summary .contra-totals {
+    gap: 12px 0;
+    max-width: 100%;
+  }
+  .document-summary .contra-totals div {
+    min-width: 7rem;
+    max-width: 100%;
+    padding: 0 18px;
+    text-align: right;
+    border: 0;
+    border-radius: 0;
+  }
+  .document-summary .contra-totals div + div {
+    border-left: 1px solid var(--border);
+  }
+  .document-summary .contra-totals div:last-child {
+    padding-right: 0;
+  }
+  .document-summary .contra-totals dd {
+    font-size: 16px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .document-summary .contra-totals div:last-child :is(dt, dd) {
+    color: var(--primary-dark);
+    font-weight: 720;
+  }
+  .commercial-editor .contra-actions {
+    justify-content: flex-end;
+  }
+  .commercial-editor .contra-actions [type='submit'] {
+    min-width: 130px;
+  }
+  .commercial-register .commercial-header {
+    grid-template-columns: repeat(auto-fit, minmax(min(164px, 100%), 1fr));
+  }
+  @container document (max-width: 1040px) {
+    .commercial-editor:not([data-kind='hotel']) .document-fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .commercial-editor[data-kind='incentive'] [data-field='address'] {
+      grid-column: auto;
+    }
+    .commercial-editor .commercial-hotel {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .commercial-editor .commercial-fields,
+    .commercial-editor .commercial-hotel .commercial-header {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container document (max-width: 760px) {
+    .commercial-editor :is(.commercial-line-entry, .commercial-header, .commercial-fields) {
+      padding: 12px;
+      gap: 10px;
+    }
+    .commercial-editor[data-kind] .commercial-line-entry {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .commercial-editor .commercial-line-entry label:first-child,
+    .commercial-editor[data-kind='quotation'] .commercial-line-entry .button {
+      grid-column: 1 / -1;
+    }
+    .document-summary {
+      padding: 10px 12px;
+    }
+    .document-summary .contra-totals {
+      flex: 1 0 100%;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .document-summary .contra-totals div {
+      min-width: 0;
+      padding: 0;
+    }
+    .document-summary .contra-totals div + div {
+      border: none;
+    }
+  }
+  @container document (max-width: 600px) {
+    /* Keep column headers available to screen readers when rows stack on phones. */
+    .commercial-editor .data-grid thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      clip-path: inset(50%);
+      overflow: hidden;
+    }
+    .commercial-editor .data-grid .table-region :is(table, tbody, tr, .grid-empty) {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      height: auto;
+      white-space: normal;
+    }
+    .commercial-editor .data-grid tbody tr:not(:has(.grid-empty)) {
+      padding: 6px 12px;
+      border-top: 1px solid var(--border);
+    }
+    .content .commercial-editor .data-grid .table-region td:not(.grid-hidden, .grid-empty) {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px 0;
+      gap: 12px;
+      height: auto;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: right;
+      border: 0;
+    }
+    .commercial-editor .data-grid td:not(.grid-empty)::before {
+      content: attr(data-label) / '';
+      flex: none;
+      font-weight: 600;
+      color: #405674;
+    }
+  }
+  @container document (max-width: 570px) {
+    .commercial-editor[data-kind] :is(.document-fields, .commercial-header, .commercial-fields) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .commercial-editor .document-fields [data-field='passengerName'],
+    .commercial-hotel .commercial-header [data-field='checkIn'] {
+      grid-column: auto;
+    }
+    .commercial-editor .contra-actions .button {
+      flex: 1;
+    }
+    .commercial-register .fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

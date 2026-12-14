@@ -2,12 +2,14 @@ import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   accountLedgerQuerySchema,
+  financialStatementsQuerySchema,
   journalPathSchema,
   ledgerDateRangeSchema,
   ledgerManagementQuerySchema,
   postedJournalSearchSchema,
   trialBalanceQuerySchema,
   type AccountLedgerQuery,
+  type FinancialStatementsQuery,
   type LedgerDateRange,
   type LedgerManagementQuery,
   type TrialBalanceQuery,
@@ -91,5 +93,17 @@ export class GeneralLedgerController {
     @Query(new ZodValidationPipe(ledgerManagementQuerySchema)) query: LedgerManagementQuery,
   ) {
     return this.service.management(ctx, query);
+  }
+
+  @Get('financial-statements')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({
+    summary: 'Read comparative financial position and cash flows from one posted-ledger snapshot',
+  })
+  financialStatements(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(financialStatementsQuerySchema)) query: FinancialStatementsQuery,
+  ) {
+    return this.service.financialStatements(ctx, query);
   }
 }

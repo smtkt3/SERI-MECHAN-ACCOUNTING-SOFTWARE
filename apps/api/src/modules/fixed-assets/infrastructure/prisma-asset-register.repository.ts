@@ -49,11 +49,25 @@ export class PrismaAssetRegister implements AssetRegisterPort {
         companyId: scope.companyId,
         actorId: scope.actorId,
       },
-      (tx) =>
-        tx.$queryRaw<{ data: unknown }[]>(Prisma.sql`
-        SELECT assets.asset_draft_register(${scope.subject}, ${scope.aal}, ${scope.correlationId},
-          ${mode}, ${JSON.stringify(payload)}::jsonb) AS data
-      `),
+      (tx) => {
+        const call = Prisma.sql`assets.asset_draft_register(${scope.subject}, ${scope.aal},
+          ${scope.correlationId}, ${mode}, ${JSON.stringify(payload)}::jsonb)`;
+        if (mode !== 'list')
+          return tx.$queryRaw<{ data: unknown }[]>(Prisma.sql`SELECT ${call} AS data`);
+        // Resolve only the already-scoped register rows through the runtime user directory policy.
+        return tx.$queryRaw<{ data: unknown }[]>(Prisma.sql`
+          WITH result AS (SELECT ${call} AS data)
+          SELECT result.data || jsonb_build_object('items', coalesce((
+            SELECT jsonb_agg(
+              (entry.value - 'enteredById') || jsonb_build_object('enteredBy', u.display_name)
+              ORDER BY entry.ordinality
+            )
+            FROM jsonb_array_elements(result.data->'items') WITH ORDINALITY AS entry(value, ordinality)
+            LEFT JOIN platform.users u ON u.id=(entry.value->>'enteredById')::uuid
+          ), '[]'::jsonb)) AS data
+          FROM result
+        `);
+      },
       { isolationLevel: 'ReadCommitted' },
     );
     const error = z

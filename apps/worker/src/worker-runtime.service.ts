@@ -13,6 +13,7 @@ import Redis from 'ioredis';
 import type { Logger } from 'pino';
 import { createRedisProbeOptions } from './queues/redis-connection-policy';
 import { WorkerQueueRegistryService } from './queues/worker-queue-registry.service';
+import { CalendarHealth } from './calendar-health';
 
 export const WORKER_ENV_TOKEN = Symbol('WORKER_ENV_TOKEN');
 
@@ -23,6 +24,7 @@ export interface WorkerRuntimeSummary {
   readonly databaseConfigured: boolean;
   readonly redisConfigured: boolean;
   readonly redisVerified: boolean;
+  readonly calendar: ReturnType<CalendarHealth['summary']>;
   readonly telemetryEnabled: boolean;
   readonly healthServerPort: number | null;
 }
@@ -54,6 +56,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(WORKER_ENV_TOKEN) private readonly env: AppEnvConfig,
     private readonly queueRegistry: WorkerQueueRegistryService,
+    @Inject(CalendarHealth) private readonly calendar: CalendarHealth,
   ) {
     this.mode = env.WORKER_MODE;
     const serviceName =
@@ -75,10 +78,12 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
   }
 
   getSummary(): WorkerRuntimeSummary {
+    const calendar = this.calendar.summary();
+    const calendarReady = calendar.status === 'disabled' || calendar.status === 'ready';
     const status = this.shuttingDown
       ? 'shutting_down'
       : this.mode === 'active'
-        ? this.redisVerified
+        ? this.redisVerified && calendarReady
           ? 'ready'
           : 'unavailable'
         : 'standby';
@@ -90,6 +95,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
       databaseConfigured: Boolean(this.env.DATABASE_URL),
       redisConfigured: Boolean(this.env.REDIS_URL),
       redisVerified: this.redisVerified,
+      calendar,
       telemetryEnabled: this.telemetry.enabled,
       healthServerPort: this.healthServerPort,
     };
@@ -198,9 +204,7 @@ export class WorkerRuntimeService implements OnModuleInit, OnModuleDestroy {
       await this.readinessProbe;
     }
     const summary = this.getSummary();
-    const isReady =
-      !this.shuttingDown &&
-      (this.mode === 'standby' || (this.mode === 'active' && this.redisVerified));
+    const isReady = summary.status === 'standby' || summary.status === 'ready';
     res.statusCode = isReady ? 200 : 503;
     res.end(
       JSON.stringify({

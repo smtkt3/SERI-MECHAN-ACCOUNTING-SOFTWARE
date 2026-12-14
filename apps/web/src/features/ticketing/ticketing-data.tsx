@@ -19,7 +19,7 @@ export function useRoutineDirectory(enabled: boolean) {
     routineEntryPath,
     {},
     enabled,
-    (data) => data?.expiresAt ? Math.max(1000, timeRemaining(data)) : false,
+    (data) => (data?.expiresAt ? Math.max(1000, timeRemaining(data)) : false),
     undefined,
     (data) => Math.max(0, Math.min(timeRemaining(data), 30_000)),
   );
@@ -77,7 +77,13 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
     if (value) sessionStorage.setItem(storage, JSON.stringify(value));
     else sessionStorage.removeItem(storage);
   }
-  async function run(action: string, path: string, values: object, method = 'POST') {
+  async function run(
+    action: string,
+    path: string,
+    values: object,
+    method = 'POST',
+    showFieldError?: (error: unknown) => boolean,
+  ) {
     if (busy.current || (pending && (!pending.absent || pending.action !== action))) return null;
     busy.current = true;
     setWorking(true);
@@ -104,7 +110,7 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
       if (!(cause instanceof ApiError) || cause.status >= 500 || cause.status === 401)
         remember(operation);
       else remember();
-      setError(cause);
+      if (!showFieldError?.(cause)) setError(cause);
       return null;
     } finally {
       busy.current = false;
@@ -119,7 +125,9 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
     try {
       const outcome = await erp<Outcome & { outcome: 'committed' | 'absent' }>(
         generation,
-        (pending.action.startsWith('routine-') ? routineEntryPath + '/operations/' : operationPath) + pending.id,
+        (pending.action.startsWith('routine-')
+          ? routineEntryPath + '/operations/'
+          : operationPath) + pending.id,
         scope,
       );
       if (outcome.outcome === 'absent') {
@@ -175,6 +183,7 @@ export function TicketFeedback({
       {command.message && <Notice title={command.message} />}
       {Boolean(command.error) &&
         (command.error instanceof ApiError &&
+        !command.error.fieldIssuesShown &&
         command.error.code.startsWith('TICKET_') &&
         command.error.detail ? (
           <Notice title="Ticketing action needs attention" tone="error">

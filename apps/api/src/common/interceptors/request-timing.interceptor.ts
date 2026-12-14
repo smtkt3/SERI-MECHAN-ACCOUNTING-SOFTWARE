@@ -1,3 +1,4 @@
+import { requestRoute } from '../request-route';
 import {
   Injectable,
   Logger,
@@ -35,7 +36,7 @@ export class RequestTimingInterceptor implements NestInterceptor {
         this.logger.debug(
           {
             method: request.method,
-            url: request.url,
+            url: requestRoute(request),
             statusCode: reply.statusCode,
             durationMs,
             correlationId,

@@ -3,8 +3,10 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   ApproveExchangeRateRequestSchema,
   CreateExchangeRateRequestSchema,
+  CreateReceiptExchangeRateRequestSchema,
   ExchangeRateConvertQuerySchema,
   ExchangeRateListQuerySchema,
+  ReceiptExchangeRateListQuerySchema,
   UuidParamSchema,
   type ApproveExchangeRateRequest,
   type CreateExchangeRateRequest,
@@ -12,6 +14,9 @@ import {
   type ExchangeRateDto,
   type ExchangeRateListQuery,
   type OffsetPaginatedResult,
+  type CreateReceiptExchangeRateRequest,
+  type ReceiptExchangeRateDto,
+  type ReceiptExchangeRateListQuery,
 } from '@erp/contracts';
 import { ZodValidationPipe } from '../../../../common/pipes/zod-validation.pipe';
 import {
@@ -42,6 +47,30 @@ export class ExchangeRatesController {
     return this.service.list(ctx, query);
   }
 
+  @Get('receipt')
+  @RequirePermission('accounting.currency.read')
+  @ApiOperation({ summary: 'List effective-dated ticket receipt conversion rates' })
+  async listReceiptRates(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(ReceiptExchangeRateListQuerySchema))
+    query: ReceiptExchangeRateListQuery,
+  ): Promise<OffsetPaginatedResult<ReceiptExchangeRateDto>> {
+    return this.service.listReceiptRates(ctx, query);
+  }
+
+  @Post('receipt')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermission('accounting.exchange_rate.manage')
+  @RequireMinScope('company')
+  @ApiOperation({ summary: 'Save a ticket receipt conversion rate effective from the given date' })
+  async saveReceiptRate(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(CreateReceiptExchangeRateRequestSchema))
+    input: CreateReceiptExchangeRateRequest,
+  ): Promise<ReceiptExchangeRateDto> {
+    return this.service.saveReceiptRate(ctx, input);
+  }
+
   @Get('convert')
   @RequirePermission('accounting.currency.read')
   @ApiOperation({
@@ -59,7 +88,10 @@ export class ExchangeRatesController {
   @HttpCode(HttpStatus.CREATED)
   @RequirePermission('accounting.exchange_rate.manage')
   @RequireMinScope('company')
-  @ApiOperation({ summary: 'Enter a manual draft historical exchange rate (NUMERIC(20,10))' })
+  @ApiOperation({
+    summary:
+      'Enter a draft exchange rate and optionally enable missing reporting currencies atomically',
+  })
   async create(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Body(new ZodValidationPipe(CreateExchangeRateRequestSchema)) body: CreateExchangeRateRequest,

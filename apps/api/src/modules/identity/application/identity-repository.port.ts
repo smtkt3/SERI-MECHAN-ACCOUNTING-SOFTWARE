@@ -1,4 +1,6 @@
 import type {
+  AccessRevision,
+  AccessUpdate,
   AssignRoleRequest,
   CompanyUserAccess,
   CreateRoleRequest,
@@ -106,6 +108,11 @@ export interface GlobalUserStatusResult {
 }
 
 export interface IdentityRepositoryPort {
+  sectionAccess(
+    ctx: AuthenticatedRequestContext,
+    userId?: string,
+    input?: AccessUpdate,
+  ): Promise<{ items: AccessRevision[] }>;
   listUsers(
     ctx: AuthenticatedRequestContext,
     page: number,

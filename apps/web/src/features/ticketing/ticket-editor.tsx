@@ -1,17 +1,9 @@
 'use client';
 
-import { ReadableChoice } from '@/shared/readable-choice';
+import { SearchSelect } from '@/shared/search-select';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 import WorkspaceLink from '@/shared/workspace-link';
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type SubmitEvent,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import {
   ArrowDownToLine,
   Building2,
@@ -34,10 +26,8 @@ import {
   collectionPlanSchema,
   recordedSaleDraftSchema,
   recordedWalkInSaleDraftSchema,
-  IsoDateStringSchema,
-  type ExchangeRateDto,
-  type OffsetPaginatedResult,
   type CollectionPlan,
+  type CashCustomerMatches,
   type CollectionSource,
   ticketDraftSchema,
   saleCustomerPhoneSchema,
@@ -56,14 +46,28 @@ import {
   subtractFinancialDecimals,
 } from '@erp/financial-math';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { currencySettingsHref, useEffectiveReceiptRate } from '@/entities/company-exchange-rates';
 import { accountingDay, exact, localDay, summaryMoney } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
-import { TicketFeedback, ticketPath, totalMoney, useRoutineDirectory, useTicketCommand } from './ticketing-data';
+import { showFormIssues, type FormIssue } from '@/shared/form-validation';
+import { receiptSaveIssue, receiptSchemaIssue } from './receipt-field-issues';
+import {
+  TicketFeedback,
+  ticketPath,
+  totalMoney,
+  useRoutineDirectory,
+  useTicketCommand,
+} from './ticketing-data';
 import { ReceiptVoucherFields, SaleReceivingAccount, TenderRows } from './receipt-voucher-fields';
 import { PasteTickets } from './paste-tickets';
 import { SaleTicketRow, hasPassengerName } from './sale-ticket-row';
 import { useSaleTicketPrint } from './sale-ticket-print';
 import { SaleEntryRail } from './sale-entry-rail';
+import {
+  ReceiptCustomerPicker,
+  receiptCashCustomer,
+  type ReceiptCustomer,
+} from './receipt-customer-picker';
 import { SaleSettlementDialog } from './sale-settlement-dialog';
 import { receiptBdtPrice, sumReceiptBdtPrices } from './receipt-bdt';
 import { input } from './entry-field';
@@ -110,21 +114,10 @@ const payment = (currency: string, date: string): Payment => ({
   amount: '',
 });
 
-function options(
-  values: { id: string; name: string; code: string }[],
-  placeholder: string,
-): ReactNode {
-  return (
-    <>
-      <option value="">{placeholder}</option>
-      {values.map((value) => (
-        <option key={value.id} value={value.id}>
-          {value.code} · {value.name}
-        </option>
-      ))}
-    </>
-  );
+function masterChoices(values: readonly { id: string; name: string; code: string }[]) {
+  return values.map(({ id, name, code }) => ({ id, label: name, detail: code }));
 }
+
 function ticketStockIssuer(
   ticketNumber: string,
   carrier: string,
@@ -170,7 +163,9 @@ function parseSaleDetails(
     return receiptOnly
       ? walkInReceiptDetailsSchema.safeParse(details)
       : walkInSaleDraftSchema.safeParse(details);
-  return receiptOnly ? saleReceiptDetailsSchema.safeParse(details) : ticketDraftSchema.safeParse(details);
+  return receiptOnly
+    ? saleReceiptDetailsSchema.safeParse(details)
+    : ticketDraftSchema.safeParse(details);
 }
 
 function changeRow<T>(values: T[], index: number, changes: Partial<T>) {
@@ -250,17 +245,12 @@ export function TicketEditor({
   function updatePlan(next: CollectionPlan) {
     if (!plan.payments.length) setPlanCustomer(draft.customerId);
     setPlan(next);
+    if (!next.payments.length) setPaymentPlanOpen(false);
     setFormChecked(false);
     setValidation([]);
     dirty(true);
   }
-  const [search, setSearch] = useState('');
-  const customerQuery = useDebouncedValue(search.trim());
-  const lookups = useCompanyQuery<TicketLookups>(
-    ticketPath + '/lookups',
-    customerQuery ? { search: customerQuery } : {},
-    kind === 'sale' && caps.permissions.includes('travel.master.read'),
-  );
+  const [pickedCustomer, setPickedCustomer] = useState<ReceiptCustomer>();
   const all = useCompanyQuery<TicketLookups>(
     ticketPath + '/lookups',
     {},
@@ -269,8 +259,10 @@ export function TicketEditor({
   const recordingReceipt = kind === 'sale' && !documentId && !sabreObservationId && !iurFileId;
   const showMasters = kind === 'sale' && caps.permissions.includes('travel.master.read');
   const routineDraft = useRoutineDirectory(
-    showMasters && !recordingReceipt &&
-      caps.permissions.includes('travel.master.manage') && caps.permissions.includes('travel.ticketing.draft'),
+    showMasters &&
+      !recordingReceipt &&
+      caps.permissions.includes('travel.master.manage') &&
+      caps.permissions.includes('travel.ticketing.draft'),
   );
   const receiptOptions = useCompanyQuery<TicketReceiptOptions>(
     ticketPath + '/masters/receipt-options',
@@ -279,22 +271,13 @@ export function TicketEditor({
   );
   const carriers = receiptOptions.data?.carriers;
   const mayReadBdtRate = caps.permissions.includes('accounting.currency.read');
-  const baseToBdtRates = useCompanyQuery<OffsetPaginatedResult<ExchangeRateDto>>(
-    'accounting/exchange-rates',
-    {
-      sourceCurrencyCode: currency,
-      targetCurrencyCode: 'BDT',
-      status: 'approved',
-      rateType: 'spot',
-      toDate: draft.accountingDate,
-      limit: '1',
-    },
-    kind === 'sale' &&
-      currency !== 'BDT' &&
-      mayReadBdtRate &&
-      IsoDateStringSchema.safeParse(draft.accountingDate).success,
+  const baseToBdtRates = useEffectiveReceiptRate(
+    currency,
+    'BDT',
+    draft.accountingDate,
+    kind === 'sale' && mayReadBdtRate,
   );
-  const configuredBdtRate = baseToBdtRates.data?.items[0];
+  const configuredBdtRate = baseToBdtRates.rate;
   const baseToBdtRate = currency === 'BDT' ? '1' : configuredBdtRate?.rate;
   const years = useCompanyQuery<{ items: FinancialYearDto[] }>(
     'accounting/financial-years',
@@ -305,6 +288,7 @@ export function TicketEditor({
     (item) => draft.accountingDate >= item.startDate && draft.accountingDate <= item.endDate,
   );
   const [validation, setValidation] = useState<string[]>([]);
+  const receiptForm = useRef<HTMLFormElement>(null);
   const [formChecked, setFormChecked] = useState(false);
   const [settlementOpen, setSettlementOpen] = useState(false);
   const { printTicket, ticketPrintCopy } = useSaleTicketPrint();
@@ -327,9 +311,14 @@ export function TicketEditor({
         if (current.kind !== 'sale') return current;
         const ticket = current.lines[index];
         if (!ticket) return current;
-        const previousStockIssuer = ticketStockIssuer(ticket.ticketNumber, ticket.carrier, carriers);
+        const previousStockIssuer = ticketStockIssuer(
+          ticket.ticketNumber,
+          ticket.carrier,
+          carriers,
+        );
         const inferredIssuer =
-          patch.ticketNumber !== undefined && (!ticket.issuer || ticket.issuer === previousStockIssuer)
+          patch.ticketNumber !== undefined &&
+          (!ticket.issuer || ticket.issuer === previousStockIssuer)
             ? { issuer: ticketStockIssuer(patch.ticketNumber, ticket.carrier, carriers) }
             : {};
         return {
@@ -347,19 +336,53 @@ export function TicketEditor({
       (sabreObservationId ? 'sabre-' + sabreObservationId : 'new-' + kind + (itemId ?? '')),
   );
   const customer =
-    (lookups.data?.customers ?? []).find((p) => p.id === draft.customerId) ??
-    all.data?.customers.find((p) => p.id === draft.customerId);
+    all.data?.customers.find((party) => party.id === draft.customerId) ??
+    (pickedCustomer?.id === draft.customerId ? pickedCustomer : undefined);
   const availableCredit = customer?.availableCredit;
   const captureCustomerPhone = showMasters && !sabreObservationId && !iurFileId;
   const customerRecordPhone = saleCustomerPhoneSchema.safeParse(customer?.phone).data;
   const [walkInMode, setWalkIn] = useState<boolean>();
   const walkIn = walkInMode ?? customer?.kind === 'direct';
   const canCreateWalkIn = recordingReceipt && caps.permissions.includes('travel.master.manage');
-  const customers =
-    lookups.data?.customers.filter((p) => p.active && p.kind === (walkIn ? 'direct' : 'agent')) ??
-    [];
-  const selectedCustomers =
-    customer && !customers.some((p) => p.id === customer.id) ? [customer, ...customers] : customers;
+  const typedPhone = draft.kind === 'sale' ? (draft.customerPhone?.trim() ?? '') : '';
+  const debouncedPhone = useDebouncedValue(typedPhone);
+  const lookupPhone = saleCustomerPhoneSchema.safeParse(debouncedPhone).data;
+  const matchEnabled =
+    recordingReceipt &&
+    captureCustomerPhone &&
+    walkInMode !== false &&
+    customer?.kind !== 'agent' &&
+    Boolean(lookupPhone) &&
+    typedPhone === debouncedPhone;
+  const phoneLookup = useCompanyQuery<CashCustomerMatches>(
+    ticketPath + '/cash-customers/phone',
+    {},
+    matchEnabled,
+    undefined,
+    { phone: lookupPhone },
+  );
+  const matches = matchEnabled ? phoneLookup.data?.items : undefined;
+  const matchedCustomer = matches?.find((match) => match.id === draft.customerId);
+  const phoneSelection = useRef<{ id: string; filledPassenger?: string }>(undefined);
+  useEffect(() => {
+    if (!matches?.length || draft.kind !== 'sale' || draft.customerId) return;
+    setWalkIn(true);
+    const [match] = matches;
+    if (!match || matches.length !== 1 || phoneLookup.data?.hasMore) return;
+    const first = draft.lines[0];
+    const filledPassenger = first && !first.passenger.trim() ? match.name : undefined;
+    phoneSelection.current = { id: match.id, filledPassenger };
+    setDraft({
+      ...draft,
+      customerId: match.id,
+      lines: filledPassenger
+        ? changeRow(draft.lines, 0, { passenger: filledPassenger })
+        : draft.lines,
+    });
+  }, [draft, matches, phoneLookup.data?.hasMore]);
+
+  const selectedCustomer =
+    customer ?? (matchedCustomer ? receiptCashCustomer(matchedCustomer) : undefined);
   const sourceOptions = receiptOptions.data?.sources ?? [];
   const savedSourceName =
     initial?.kind === 'sale' && !initial.sourceId ? initial.purchaseSource : undefined;
@@ -381,8 +404,9 @@ export function TicketEditor({
   const routeCarrier = carriers?.find(
     (entry) => entry.id === selectedRoute?.details?.carrierId,
   )?.code;
-  const flightType = receiptOptions.data?.sectors.find((entry) => entry.id === selectedRoute?.details?.sectorId)
-    ?.details?.flightType;
+  const flightType = receiptOptions.data?.sectors.find(
+    (entry) => entry.id === selectedRoute?.details?.sectorId,
+  )?.details?.flightType;
   const activeCarrier = defaultCarrier ?? routeCarrier ?? '';
   const removeTicket = useCallback(
     (index: number) => {
@@ -428,7 +452,8 @@ export function TicketEditor({
                   ...row,
                   carrier,
                   issuer:
-                    !row.issuer || row.issuer === ticketStockIssuer(row.ticketNumber, row.carrier, carriers)
+                    !row.issuer ||
+                    row.issuer === ticketStockIssuer(row.ticketNumber, row.carrier, carriers)
                       ? ticketStockIssuer(row.ticketNumber, carrier, carriers)
                       : row.issuer,
                 }
@@ -463,15 +488,25 @@ export function TicketEditor({
     if (onSaved && documentId === id) onSaved();
     else router.push(base + '/ticketing/' + id);
   }
+  function reportIssues(issues: FormIssue[]) {
+    const rest =
+      recordingReceipt && receiptForm.current
+        ? showFormIssues(receiptForm.current, issues)
+        : issues;
+    setValidation(rest.flatMap((issue) => (issue.message ? [issue.message] : [])));
+  }
   function validate(draft: TicketDraft, receiptOnly = false) {
     setValidation([]);
     if (draft.kind === 'sale') {
       draft = {
         ...draft,
-        ...(captureCustomerPhone && draft.customerPhone === undefined && customerRecordPhone && {
-          customerPhone: customerRecordPhone,
-        }),
-        issuedByStaff: draft.issuedByStaff ?? (profile.displayName.trim().slice(0, 120) || undefined),
+        ...(captureCustomerPhone &&
+          draft.customerPhone === undefined &&
+          customerRecordPhone && {
+            customerPhone: customerRecordPhone,
+          }),
+        issuedByStaff:
+          draft.issuedByStaff ?? (profile.displayName.trim().slice(0, 120) || undefined),
         lines: draft.lines.map((row) => {
           const carrier = row.carrier || activeCarrier;
           return {
@@ -484,26 +519,51 @@ export function TicketEditor({
       };
     }
     if (draft.kind === 'sale' && all.data?.branches?.length && !draft.branchId) {
-      setValidation(['Select the issuing branch.']);
+      reportIssues([{ field: 'branchId', message: 'Select the issuing branch.' }]);
       return undefined;
     }
-    if (!recordingReceipt && !receiptOnly && draft.kind === 'sale' && !draft.supplierId && !routineDraft) {
+    if (
+      !recordingReceipt &&
+      !receiptOnly &&
+      draft.kind === 'sale' &&
+      !draft.supplierId &&
+      !routineDraft
+    ) {
       setValidation(['Select a supplier.']);
       return undefined;
     }
     const createWalkInCustomer = walkIn && !draft.customerId && canCreateWalkIn;
-    if (draft.kind === 'sale' && !draft.customerId && !createWalkInCustomer) {
-      setValidation([walkIn ? 'Select a direct customer.' : 'Select an agent.']);
+    if (createWalkInCustomer && matchEnabled && (matches?.length || phoneLookup.data?.hasMore)) {
+      reportIssues([
+        {
+          field: 'customerId',
+          message: 'Select the billed customer who matches this phone number.',
+        },
+      ]);
       return undefined;
     }
-    const parsed = draft.kind === 'sale'
-      ? parseSaleDetails(draft, receiptOnly, createWalkInCustomer, recordingReceipt)
-      : ticketDraftSchema.safeParse(draft);
+    if (draft.kind === 'sale' && !draft.customerId && !createWalkInCustomer) {
+      reportIssues([
+        { field: 'customerId', message: walkIn ? 'Select a direct customer.' : 'Select an agent.' },
+      ]);
+      return undefined;
+    }
+    const parsed =
+      draft.kind === 'sale'
+        ? parseSaleDetails(draft, receiptOnly, createWalkInCustomer, recordingReceipt)
+        : ticketDraftSchema.safeParse(draft);
+    if (!parsed.success && recordingReceipt) {
+      reportIssues(
+        parsed.error.issues.map((issue) => receiptSchemaIssue(issue.path, issue.message)),
+      );
+      return undefined;
+    }
     if (!parsed.success) {
       setValidation(
         parsed.error.issues.map((issue) => {
           const [field, row, name] = issue.path;
-          if (field === 'customerPhone') return 'Enter a customer phone number with 7 to 15 digits.';
+          if (field === 'customerPhone')
+            return 'Enter a customer phone number with 7 to 15 digits.';
           if (field === 'purchaseSource') {
             return receiptOptions.isSuccess && sourceOptions.length === 0
               ? 'Add a source in Master Entry → Sources Info, then select it.'
@@ -513,7 +573,8 @@ export function TicketEditor({
             const ticket = 'Ticket ' + String(row + 1) + ' — ';
             if (name === 'carrier' || name === 'issuer')
               return ticket + 'Select the carrier in Receipt Details.';
-            if (name === 'ticketNumber') return ticket + 'Enter a ticket number with 8 to 18 digits.';
+            if (name === 'ticketNumber')
+              return ticket + 'Enter a ticket number with 8 to 18 digits.';
             return ticket + String(name) + ': ' + issue.message;
           }
           return issue.path.join(' / ') + ': ' + issue.message;
@@ -548,6 +609,35 @@ export function TicketEditor({
           )
         ) {
           if (canPlanCollection) openPaymentPlan();
+          if (recordingReceipt) {
+            const issues = result.success
+              ? plan.payments.flatMap((row, index): FormIssue[] => [
+                  ...(row.valueDate > draft.accountingDate
+                    ? [
+                        {
+                          field: ['payments', index, 'valueDate'],
+                          message: 'Use a transaction date on or before the entry date.',
+                        },
+                      ]
+                    : []),
+                  ...(row.method === 'bank' && !row.reference?.trim()
+                    ? [
+                        {
+                          field: ['payments', index, 'reference'],
+                          message: 'Enter the bank transaction reference.',
+                        },
+                      ]
+                    : []),
+                ])
+              : result.error.issues.map((issue) => receiptSchemaIssue(issue.path, issue.message));
+            if (planCustomer !== draft.customerId)
+              issues.push({
+                field: 'customerId',
+                message: 'Confirm the payment for the new billed customer in Payment.',
+              });
+            reportIssues(issues);
+            return undefined;
+          }
           setValidation(
             result.success
               ? ['Review the billed customer, payment dates and bank references.']
@@ -560,24 +650,44 @@ export function TicketEditor({
             totalMoney(parsed.data.lines.map((p) => p.sell)),
           )
         ) {
-          setValidation(['The intended collection exceeds this sale.']);
+          if (recordingReceipt && plan.payments.length === 1) {
+            openPaymentPlan();
+            reportIssues([
+              {
+                field: 'payments.0.amount',
+                message: 'The intended collection exceeds the selling total.',
+              },
+            ]);
+          } else setValidation(['The intended collection exceeds this sale.']);
           return undefined;
         }
       }
       const seen = new Set<string>();
-      const failures: string[] = [];
+      const failures: FormIssue[] = [];
       for (const [index, row] of parsed.data.lines.entries()) {
         const key = row.issuer + ':' + row.ticketNumber;
         const label = 'Ticket ' + String(index + 1) + ' — ';
         if (!iurFileId && !sabreObservationId && !hasPassengerName(row.passenger))
-          failures.push(label + 'Enter the passenger name.');
-        if (seen.has(key)) failures.push(label + 'This issuer and ticket number are repeated.');
+          failures.push({
+            field: ['lines', index, 'passenger'],
+            message: (recordingReceipt ? '' : label) + 'Enter the passenger name.',
+          });
+        if (seen.has(key))
+          failures.push({
+            field: ['lines', index, 'ticketNumber'],
+            message:
+              (recordingReceipt ? '' : label) + 'This issuer and ticket number are repeated.',
+          });
         seen.add(key);
         if (parseFinancialDecimal(row.supplierTax).greaterThan(row.cost))
-          failures.push(label + 'Supplier tax must fit within the supplier cost.');
+          failures.push({
+            field: ['lines', index, 'cost'],
+            message:
+              (recordingReceipt ? '' : label) + 'Supplier tax must fit within the supplier cost.',
+          });
       }
       if (failures.length) {
-        setValidation(failures);
+        reportIssues(failures);
         return undefined;
       }
     }
@@ -608,6 +718,20 @@ export function TicketEditor({
         ...(documentId && { expectedVersion: version }),
       },
       documentId ? 'PATCH' : 'POST',
+      recordingReceipt && checked.kind === 'sale'
+        ? (error) => {
+            const issue = receiptSaveIssue(
+              error,
+              checked,
+              localDay(timezone),
+              checked.lines.length,
+            );
+            if (!issue || !receiptForm.current) return false;
+            if (issue.field === 'payments.0.accountId') openPaymentPlan();
+            if (issue.field === 'customerPhone' && matchEnabled) void phoneLookup.refetch();
+            return showFormIssues(receiptForm.current, [issue]).length === 0;
+          }
+        : undefined,
     );
     if (result) {
       if (createWalkInCustomer) await refreshAfterChange(ticketPath + '/parties');
@@ -676,8 +800,12 @@ export function TicketEditor({
       >
         <Save size={16} />{' '}
         {recordingReceipt
-          ? (command.working ? 'Submitting…' : 'Submit')
-          : (command.working ? 'Saving draft…' : 'Save draft')}
+          ? command.working
+            ? 'Submitting…'
+            : 'Submit'
+          : command.working
+            ? 'Saving draft…'
+            : 'Save draft'}
       </Button>
     </>
   );
@@ -690,8 +818,11 @@ export function TicketEditor({
         onChange={(e) => {
           const selected = e.target.checked;
           setWalkIn(selected);
-          setSearch('');
-          if (customer && (customer.kind === 'direct') !== selected) {
+          if (
+            (customer || matchedCustomer) &&
+            ((customer?.kind ?? 'direct') === 'direct') !== selected
+          ) {
+            phoneSelection.current = undefined;
             set({ ...draft, customerId: '', customerPhone: undefined });
           }
         }}
@@ -775,7 +906,7 @@ export function TicketEditor({
           go(outcome.id);
         }}
       />
-      {lookups.error && <Failure error={lookups.error} />}
+      {all.error && <Failure error={all.error} />}
       {receiptOptions.error && (
         <div className="stack">
           <Failure error={receiptOptions.error} />
@@ -802,6 +933,8 @@ export function TicketEditor({
       )}
       <form
         className={draft.kind === 'sale' ? 'ticket-sale-form' : 'stack receipt-voucher-form'}
+        ref={receiptForm}
+        noValidate={recordingReceipt}
         onSubmit={submitReceipt}
         onInvalidCapture={(event) => {
           const disclosure = (event.target as HTMLElement).closest('details');
@@ -823,64 +956,69 @@ export function TicketEditor({
                 <div className="receipt-detail-body">
                   <div className="receipt-section-row receipt-section-entry">
                     <section className="receipt-group">
-                      <h3><Building2 size={15} aria-hidden /> Branch &amp; Source</h3>
+                      <h3>
+                        <Building2 size={15} aria-hidden /> Branch &amp; Source
+                      </h3>
                       <div className="receipt-group-fields receipt-branch-fields">
-                        <label>
-                          Issuing branch
-                          <select
-                            value={draft.branchId ?? ''}
-                            onChange={(e) => { set({ ...draft, branchId: e.target.value || undefined }); }}
-                          >
-                            <option value="">Select branch</option>
-                            {all.data?.branches?.map((branch) => (
-                              <option key={branch.id} value={branch.id}>
-                                {branch.code} - {branch.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label>
-                          <span>
-                            Source <span aria-hidden="true">*</span>
-                          </span>
-                          <ReadableChoice>
-                            <select
-                              aria-label="Source"
-                              value={draft.sourceId ?? (draft.purchaseSource ? savedSourceOption : '')}
-                              onChange={(event) => {
-                                const sourceId = event.target.value;
-                                const selected = sourceOptions.find((entry) => entry.id === sourceId);
-                                set({
-                                  ...draft,
-                                  sourceId: selected?.id,
-                                  purchaseSource:
-                                    sourceId === savedSourceOption
-                                      ? (savedSourceName ?? '')
-                                      : (selected?.name ?? ''),
-                                });
-                              }}
-                            >
-                              {options(
-                                historicSource ? [historicSource, ...sourceOptions] : sourceOptions,
-                                'Select source',
-                              )}
-                              {savedSourceName && (
-                                <option value={savedSourceOption}>Saved · {savedSourceName}</option>
-                              )}
-                            </select>
-                          </ReadableChoice>
-                        </label>
+                        <SearchSelect
+                          label="Issuing branch"
+                          validationField="branchId"
+                          placeholder="Select branch"
+                          searchHint="Branch name or code"
+                          options={(all.data?.branches ?? []).map(({ id, code, name }) => ({
+                            id,
+                            label: code + ' - ' + name,
+                          }))}
+                          value={draft.branchId}
+                          pending={all.isFetching}
+                          onSelect={(branchId) => {
+                            set({ ...draft, branchId: branchId || undefined });
+                          }}
+                        />
+                        <SearchSelect
+                          label="Source *"
+                          ariaLabel="Source"
+                          validationField="sourceId"
+                          placeholder="Select source"
+                          searchHint="Source name or code"
+                          value={draft.sourceId ?? (draft.purchaseSource ? savedSourceOption : '')}
+                          options={[
+                            ...masterChoices(
+                              historicSource ? [historicSource, ...sourceOptions] : sourceOptions,
+                            ),
+                            ...(savedSourceName
+                              ? [{ id: savedSourceOption, label: 'Saved · ' + savedSourceName }]
+                              : []),
+                          ]}
+                          pending={showMasters && receiptOptions.isFetching}
+                          onSelect={(sourceId) => {
+                            if (sourceId === draft.sourceId) return;
+                            const selected = sourceOptions.find((entry) => entry.id === sourceId);
+                            set({
+                              ...draft,
+                              sourceId: selected?.id,
+                              purchaseSource:
+                                sourceId === savedSourceOption
+                                  ? (savedSourceName ?? '')
+                                  : (selected?.name ?? ''),
+                            });
+                          }}
+                        />
                       </div>
                     </section>
                     <section className="receipt-group">
-                      <h3><ReceiptText size={15} aria-hidden /> Receipt</h3>
+                      <h3>
+                        <ReceiptText size={15} aria-hidden /> Receipt
+                      </h3>
                       <div className="receipt-group-fields receipt-number-fields">
                         <label>
                           Receipt number
                           <input
                             aria-label="Receipt number"
                             readOnly
-                            value={documentNumber ?? (recordingReceipt ? 'On submission' : 'On posting')}
+                            value={
+                              documentNumber ?? (recordingReceipt ? 'On submission' : 'On posting')
+                            }
                           />
                         </label>
                         {!captureCustomerPhone && walkInControl}
@@ -892,24 +1030,81 @@ export function TicketEditor({
                           Customer phone
                           <input
                             type="tel"
+                            data-validation-field="customerPhone"
                             autoComplete="off"
                             maxLength={35}
                             placeholder="+60 12-345 6789"
                             value={
                               draft.customerPhone === undefined
-                                ? customerRecordPhone ?? ''
-                                : draft.customerPhone ?? ''
+                                ? (customerRecordPhone ?? '')
+                                : (draft.customerPhone ?? '')
                             }
                             onChange={(event) => {
-                              set({ ...draft, customerPhone: event.target.value.trim() ? event.target.value : null });
+                              const customerPhone = event.target.value.trim()
+                                ? event.target.value
+                                : null;
+                              const automatic = phoneSelection.current;
+                              if (
+                                automatic?.id === draft.customerId &&
+                                customerPhone?.trim() !== typedPhone
+                              ) {
+                                phoneSelection.current = undefined;
+                                const clearPassenger =
+                                  automatic.filledPassenger &&
+                                  draft.lines[0]?.passenger === automatic.filledPassenger;
+                                set({
+                                  ...draft,
+                                  customerPhone,
+                                  customerId: '',
+                                  lines: clearPassenger
+                                    ? changeRow(draft.lines, 0, { passenger: '' })
+                                    : draft.lines,
+                                });
+                              } else set({ ...draft, customerPhone });
                             }}
                           />
+                          {matchEnabled &&
+                            (phoneLookup.isFetching ||
+                              matches !== undefined ||
+                              phoneLookup.error) && (
+                              <small role="status">
+                                {phoneLookup.isFetching
+                                  ? 'Looking for a cash customer…'
+                                  : matchedCustomer
+                                    ? (matchedCustomer.hasReceipts
+                                        ? 'Returning customer · '
+                                        : 'Customer found · ') + matchedCustomer.name
+                                    : matches?.length
+                                      ? matches.length > 1 || phoneLookup.data?.hasMore
+                                        ? 'Several customers share this number. Choose the billed customer.'
+                                        : 'Customer found · ' + (matches[0]?.name ?? '')
+                                      : phoneLookup.error
+                                        ? 'Customer lookup is unavailable. You can select a billed customer.'
+                                        : 'No cash customer found for this number.'}
+                              </small>
+                            )}
+                          {matchedCustomer && caps.permissions.includes('travel.master.manage') && (
+                            <WorkspaceLink
+                              className="text-link"
+                              target="_blank"
+                              rel="noreferrer"
+                              href={
+                                base +
+                                '/master-entry/customer?search=' +
+                                encodeURIComponent(matchedCustomer.code)
+                              }
+                            >
+                              Edit customer name
+                            </WorkspaceLink>
+                          )}
                         </label>
                         {walkInControl}
                       </div>
                     )}
                     <section className="receipt-group">
-                      <h3><CalendarDays size={15} aria-hidden /> Dates</h3>
+                      <h3>
+                        <CalendarDays size={15} aria-hidden /> Dates
+                      </h3>
                       <div className="receipt-group-fields receipt-date-fields">
                         {input(
                           'Accounting date',
@@ -924,7 +1119,7 @@ export function TicketEditor({
                                   : draft.businessDate,
                             });
                           },
-                          { date: true, caption: 'Entry date' },
+                          { date: true, caption: 'Entry date', field: 'accountingDate' },
                         )}
                         <label>
                           Fiscal year
@@ -934,7 +1129,9 @@ export function TicketEditor({
                             value={year?.code ?? ''}
                             title={
                               year
-                                ? accountingDay(year.startDate) + ' \u2013 ' + accountingDay(year.endDate)
+                                ? accountingDay(year.startDate) +
+                                  ' \u2013 ' +
+                                  accountingDay(year.endDate)
                                 : undefined
                             }
                             placeholder={years.data ? 'No matching year' : 'From entry date'}
@@ -946,99 +1143,98 @@ export function TicketEditor({
                           (travelDate) => {
                             set({ ...draft, travelDate });
                           },
-                          { date: true, caption: 'Travel date *' },
+                          { date: true, caption: 'Travel date *', field: 'travelDate' },
                         )}
                       </div>
                     </section>
                   </div>
                   <div className="receipt-section-row receipt-section-party">
                     <section className="receipt-group">
-                      <h3><Users size={15} aria-hidden /> Agent &amp; Balance</h3>
+                      <h3>
+                        <Users size={15} aria-hidden /> Agent &amp; Balance
+                      </h3>
                       <div className="receipt-group-fields receipt-party-fields">
-                        <div className="receipt-customer-field">
-                          <label>
-                            <span>
-                              {walkIn ? 'Direct customer' : 'Agent'} <span aria-hidden="true">*</span>
-                            </span>
-                            <ReadableChoice>
-                              <select
-                                aria-label="Billed customer"
-                                disabled={Boolean(iurFileId && initial?.customerId)}
-                                value={draft.customerId}
-                                onChange={(event) => {
-                                  const party = selectedCustomers.find(
-                                    (item) => item.id === event.target.value,
-                                  );
-                                  setWalkIn(party ? party.kind === 'direct' : walkIn);
-                                  set({ ...draft, customerId: event.target.value, customerPhone: undefined });
-                                }}
-                              >
-                                {options(
-                                  selectedCustomers,
-                                  walkIn
-                                    ? (canCreateWalkIn ? 'Create customer on save' : 'Select direct customer')
-                                    : 'Select agent',
-                                )}
-                              </select>
-                            </ReadableChoice>
-                          </label>
-                          {!(iurFileId && initial?.customerId) && (
-                            <details className="receipt-customer-search">
-                              <summary>{walkIn ? 'Find customer' : 'Find agent'}</summary>
-                              {input('Search by code or name', search, setSearch)}
-                            </details>
-                          )}
-                        </div>
+                        <ReceiptCustomerPicker
+                          key={walkIn ? 'cash' : 'agent'}
+                          walkIn={walkIn}
+                          selected={selectedCustomer}
+                          choices={all.data?.customers}
+                          phoneMatches={matches}
+                          canCreate={canCreateWalkIn}
+                          disabled={Boolean(iurFileId && initial?.customerId)}
+                          onSelect={(party) => {
+                            setPickedCustomer(party);
+                            const selectedByPhone =
+                              party && matches?.some((match) => match.id === party.id);
+                            const filledPassenger =
+                              selectedByPhone && !draft.lines[0]?.passenger.trim()
+                                ? party.name
+                                : undefined;
+                            phoneSelection.current = selectedByPhone
+                              ? { id: party.id, filledPassenger }
+                              : undefined;
+                            if (party) setWalkIn(party.kind === 'direct');
+                            set({
+                              ...draft,
+                              customerId: party?.id ?? '',
+                              customerPhone: selectedByPhone ? draft.customerPhone : undefined,
+                              lines: filledPassenger
+                                ? changeRow(draft.lines, 0, { passenger: filledPassenger })
+                                : draft.lines,
+                            });
+                          }}
+                        />
                         <label>
                           Limit balance
                           <input
                             readOnly
-                            value={availableCredit ? currency + ' ' + exact(availableCredit) : '\u2014'}
+                            value={
+                              availableCredit ? currency + ' ' + exact(availableCredit) : '\u2014'
+                            }
                           />
                         </label>
                         <label>
                           Sale margin
-                          <input readOnly value={currency + ' ' + summaryMoney(difference, currency)} />
+                          <input
+                            readOnly
+                            value={currency + ' ' + summaryMoney(difference, currency)}
+                          />
                         </label>
                       </div>
                     </section>
                     <section className="receipt-group">
-                      <h3><Route size={15} aria-hidden /> Route &amp; Sector</h3>
+                      <h3>
+                        <Route size={15} aria-hidden /> Route &amp; Sector
+                      </h3>
                       <div className="receipt-group-fields receipt-route-fields">
-                        <label>
-                          <span>
-                            Route <span aria-hidden="true">*</span>
-                          </span>
-                          <ReadableChoice>
-                            <select
-                              aria-label="Route"
-                              value={draft.routeId ?? ''}
-                              disabled={showMasters && receiptOptions.isFetching}
-                              onChange={(event) => {
-                                const selected = routeOptions.find(
-                                  (entry) => entry.id === event.target.value,
-                                );
-                                const carrier = carriers?.find(
-                                  (entry) => entry.id === selected?.details?.carrierId,
-                                )?.code;
-                                applyCarrier(
-                                  {
-                                    ...draft,
-                                    routeId: selected?.id,
-                                    route: selected?.name,
-                                    sector: selected?.sector ?? '',
-                                  },
-                                  carrier && /^[A-Z0-9]{2,3}$/.test(carrier) ? carrier : '',
-                                );
-                              }}
-                            >
-                              {options(
-                                historicRoute ? [historicRoute, ...routeOptions] : routeOptions,
-                                'Enter route / sector manually',
-                              )}
-                            </select>
-                          </ReadableChoice>
-                        </label>
+                        <SearchSelect
+                          label="Route *"
+                          ariaLabel="Route"
+                          validationField="routeId"
+                          placeholder="Enter route / sector manually"
+                          searchHint="Route name or code"
+                          value={draft.routeId}
+                          options={masterChoices(
+                            historicRoute ? [historicRoute, ...routeOptions] : routeOptions,
+                          )}
+                          disabled={showMasters && receiptOptions.isFetching}
+                          onSelect={(routeId) => {
+                            if (routeId === draft.routeId) return;
+                            const selected = routeOptions.find((entry) => entry.id === routeId);
+                            const carrier = carriers?.find(
+                              (entry) => entry.id === selected?.details?.carrierId,
+                            )?.code;
+                            applyCarrier(
+                              {
+                                ...draft,
+                                routeId: selected?.id,
+                                route: selected?.name,
+                                sector: selected?.sector ?? '',
+                              },
+                              carrier && /^[A-Z0-9]{2,3}$/.test(carrier) ? carrier : '',
+                            );
+                          }}
+                        />
                         {draft.routeId ? (
                           <label>
                             Sector
@@ -1051,7 +1247,7 @@ export function TicketEditor({
                             (sector) => {
                               set({ ...draft, sector });
                             },
-                            { caption: 'Sector *' },
+                            { caption: 'Sector *', field: 'sector' },
                           )
                         )}
                       </div>
@@ -1059,7 +1255,9 @@ export function TicketEditor({
                   </div>
                   <div className="receipt-section-row receipt-section-reference">
                     <section className="receipt-group">
-                      <h3><Tag size={15} aria-hidden /> Ticket Meta</h3>
+                      <h3>
+                        <Tag size={15} aria-hidden /> Ticket Meta
+                      </h3>
                       <div className="receipt-group-fields receipt-reference-fields">
                         <label>
                           Type
@@ -1075,34 +1273,29 @@ export function TicketEditor({
                             }
                           />
                         </label>
-                        <label>
-                          Carrier
-                          <ReadableChoice>
-                            <select
-                              aria-label="Default carrier"
-                              value={activeCarrier}
-                              onChange={(event) => {
-                                applyCarrier(draft, event.target.value);
-                              }}
-                            >
-                              <option value="">Select carrier</option>
-                              {carriers
-                                ?.filter((entry) => /^[A-Z0-9]{2,3}$/.test(entry.code))
-                                .map((entry) => (
-                                  <option key={entry.id} value={entry.code}>
-                                    {entry.code} &middot; {entry.name}
-                                  </option>
-                                ))}
-                            </select>
-                          </ReadableChoice>
-                        </label>
+                        <SearchSelect
+                          label="Carrier"
+                          ariaLabel="Default carrier"
+                          validationField="carrier"
+                          placeholder="Select carrier"
+                          searchHint="Carrier name or code"
+                          value={activeCarrier}
+                          selectedLabel={activeCarrier}
+                          pending={showMasters && receiptOptions.isFetching}
+                          options={(carriers ?? [])
+                            .filter((entry) => /^[A-Z0-9]{2,3}$/.test(entry.code))
+                            .map(({ code, name }) => ({ id: code, label: code + ' · ' + name }))}
+                          onSelect={(code) => {
+                            applyCarrier(draft, code);
+                          }}
+                        />
                         {input(
                           'PNR',
                           draft.pnr,
                           (pnr) => {
                             set({ ...draft, pnr });
                           },
-                          { caption: 'PNR *' },
+                          { caption: 'PNR *', field: 'pnr' },
                         )}
                         <label>
                           Tickets
@@ -1114,12 +1307,13 @@ export function TicketEditor({
                           (invoiceReference) => {
                             set({ ...draft, invoiceReference: invoiceReference || undefined });
                           },
-                          { caption: 'Tax invoice reference' },
+                          { caption: 'Tax invoice reference', field: 'invoiceReference' },
                         )}
                         <label className="sale-receipt-note">
                           Note
                           <textarea
                             aria-label="Notes"
+                            data-validation-field="notes"
                             value={draft.notes ?? ''}
                             rows={1}
                             maxLength={500}
@@ -1199,20 +1393,18 @@ export function TicketEditor({
                             ')'
                           : baseToBdtRates.isFetching
                             ? 'Loading BDT rate'
-                            : baseToBdtRates.isError
+                            : baseToBdtRates.error
                               ? 'BDT rate unavailable'
                               : mayReadBdtRate
-                                ? 'No approved BDT rate for the entry date'
+                                ? 'No BDT rate for the entry date'
                                 : 'BDT rate access required'}
-                      {currency !== 'BDT' &&
-                        mayReadBdtRate &&
-                        !configuredBdtRate &&
-                        !baseToBdtRates.isFetching &&
-                        !baseToBdtRates.isError && (
-                          <WorkspaceLink href={base + '/report-settings'}>
-                            Report Settings
-                          </WorkspaceLink>
-                        )}
+                      {currency !== 'BDT' && mayReadBdtRate && (
+                        <WorkspaceLink
+                          href={currencySettingsHref(base, currency, 'BDT', draft.accountingDate)}
+                        >
+                          Manage currencies
+                        </WorkspaceLink>
+                      )}
                     </span>
                   </div>
                 }
@@ -1286,7 +1478,16 @@ export function TicketEditor({
                     ))}
                   </div>
                 </div>
-                <div className="ticket-sale-action">{editorActions}</div>
+                <div className="ticket-sale-action">
+                  {recordingReceipt && canPlanCollection && (
+                    <small className="muted" aria-live="polite">
+                      {plan.payments.length
+                        ? 'Payment entered · ' + draft.currency + ' ' + exact(planned)
+                        : 'No payment entered'}
+                    </small>
+                  )}
+                  {editorActions}
+                </div>
               </Panel>
             </div>
             <SaleEntryRail
@@ -1377,8 +1578,8 @@ export function TicketEditor({
                   {savedPlan.payments.map((row, index) => (
                     <p key={index}>
                       {row.method} ·{' '}
-                      {lookups.data?.accounts.find((account) => account.id === row.accountId)
-                        ?.name ?? row.accountId}{' '}
+                      {all.data?.accounts.find((account) => account.id === row.accountId)?.name ??
+                        row.accountId}{' '}
                       · {row.currency} {exact(row.amount)} ·{' '}
                       {row.valueDate ? accountingDay(row.valueDate) : 'Unavailable'} ·{' '}
                       {row.reference ?? 'No reference'}
@@ -1416,7 +1617,7 @@ export function TicketEditor({
           draft={draft}
           suppliers={all.data?.suppliers.filter((supplier) => supplier.active) ?? []}
           supplierOptional={routineDraft}
-          backdated={draft.accountingDate < today}
+          backdated={Boolean(draft.accountingDate) && draft.accountingDate < today}
           close={() => {
             setSettlementOpen(false);
           }}

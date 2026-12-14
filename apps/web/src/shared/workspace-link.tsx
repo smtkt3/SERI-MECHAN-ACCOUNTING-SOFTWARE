@@ -2,7 +2,9 @@
 import Link from 'next/link';
 import { useLinkStatus } from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
+import { accessPath, allowsPage } from '@erp/contracts';
+import { SectionContext } from './section-context';
 import type { ComponentProps } from 'react';
 import { confirmWorkspaceNavigation } from './dirty-navigation';
 
@@ -25,6 +27,7 @@ export default function WorkspaceLink({
   ...props
 }: ComponentProps<typeof Link> & { warmOnIntent?: boolean }) {
   const router = useRouter();
+  const policy = useContext(SectionContext);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   function cancel() {
     clearTimeout(timer.current);
@@ -50,6 +53,11 @@ export default function WorkspaceLink({
       nextWarmup = Date.now() + 750;
       router.prefetch(target);
     }, 120);
+  }
+  if (policy && typeof props.href === 'string' && props.href.startsWith('/workspace/')) {
+    const relative = '/' + props.href.split('/').slice(4).join('/');
+    const [section, action] = accessPath(relative, policy);
+    if (!allowsPage(policy, section, action)) return null;
   }
   return (
     <Link

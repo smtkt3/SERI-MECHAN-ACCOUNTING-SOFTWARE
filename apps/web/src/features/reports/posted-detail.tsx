@@ -15,7 +15,7 @@ import {
   type PostedJournalLine,
 } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { ledgerPath, workflowPath } from '@/entities/workspace';
+import { workspaceAssuranceSatisfied, ledgerPath, workflowPath } from '@/entities/workspace';
 import { erp } from '@/shared/api';
 import { accountingDay, exact, localDay } from '@/shared/format';
 import { Grid } from '@/shared/table';
@@ -232,7 +232,7 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
             className="panel-body stack"
             onSubmit={(event) => {
               event.preventDefault();
-              if (caps.mfaLevel !== 'aal2' && !confirmed) {
+              if (!workspaceAssuranceSatisfied(caps) && !confirmed) {
                 setVerify(true);
                 return;
               }
@@ -272,7 +272,7 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
             </label>
             <div className="actions">
               <Button type="submit" disabled={busy}>
-                {caps.mfaLevel === 'aal2' || confirmed
+                {workspaceAssuranceSatisfied(caps) || confirmed
                   ? 'Create reversal draft'
                   : 'Verify to request reversal'}
               </Button>

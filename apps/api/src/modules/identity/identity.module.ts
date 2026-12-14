@@ -1,3 +1,4 @@
+import { WorkspaceAuthenticatorController } from './presentation/workspace-authenticator.controller';
 import { Module } from '@nestjs/common';
 import {
   AUTHORITATIVE_IDENTITY_VERIFIER,
@@ -29,6 +30,7 @@ import { WorkspaceEventsController } from './presentation/workspace-events.contr
 
 @Module({
   controllers: [
+    WorkspaceAuthenticatorController,
     MeController,
     UsersController,
     PlatformUsersController,

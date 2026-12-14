@@ -1,0 +1,84 @@
+.posted-voucher-copy {
+  display: none;
+}
+
+@page posted-voucher {
+  size: A4 portrait;
+  margin: 15mm;
+  @bottom-right {
+    content: 'Page ' counter(page) ' of ' counter(pages);
+    font: 8pt sans-serif;
+  }
+}
+
+@media print {
+  body:has(> .posted-voucher-copy) {
+    background: white;
+    min-height: 0;
+    height: auto;
+  }
+  body:has(> .posted-voucher-copy) > :not(.posted-voucher-copy) {
+    display: none !important;
+  }
+  body > .posted-voucher-copy {
+    display: block;
+    page: posted-voucher;
+    color: #162d49;
+    font:
+      10pt/1.45 Arial,
+      sans-serif;
+    overflow-wrap: anywhere;
+    print-color-adjust: exact;
+  }
+  .posted-voucher-copy header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10mm;
+  }
+  .posted-voucher-copy h1 {
+    margin: 5mm 0 0;
+    font-size: 18pt;
+    font-weight: 700;
+  }
+  .posted-voucher-copy p {
+    margin: 1mm 0 4mm;
+  }
+  .posted-voucher-copy table {
+    border-collapse: collapse;
+    width: 100%;
+    min-width: 0;
+    font-size: 9pt;
+    margin: 5mm 0;
+  }
+  .posted-voucher-copy tr {
+    break-inside: avoid;
+  }
+  .posted-voucher-copy :is(th, td) {
+    position: static;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    vertical-align: top;
+    text-align: left;
+    padding: 2.2mm;
+    border-bottom: 1px solid #c9d5e3;
+  }
+  .posted-voucher-copy thead th {
+    background: #162d49;
+    color: white;
+  }
+  .posted-voucher-copy :is(td, th):nth-last-child(-n + 2) {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .posted-voucher-copy .voucher-total > * {
+    background: #e9f1fb;
+    color: #162d49;
+    font-weight: bold;
+    border-top: 1px solid #162d49;
+  }
+  .posted-voucher-copy tr:has(+ .voucher-total) {
+    break-after: avoid;
+  }
+}

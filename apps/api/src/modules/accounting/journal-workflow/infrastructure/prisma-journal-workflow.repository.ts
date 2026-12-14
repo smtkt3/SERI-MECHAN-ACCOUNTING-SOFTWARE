@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { postingCommandSchema, verifyJournalEffects } from '@erp/accounting-engine';
 import type {
   ContraAccount,
+  DirectVoucherInput,
+  DirectVoucherOptions,
+  DirectVoucherResult,
   ContraAccountQuery,
   JournalApprovalContext,
   JournalReviewSnapshot,
@@ -242,6 +245,38 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
       items: rows.slice(0, limit),
       nextCursor: rows.length > limit ? (rows[limit - 1]?.id ?? null) : null,
     };
+  }
+
+  async directOptions(scope: ResolvedCompanyAccountingContext) {
+    const [row] = await this.scoped(scope, (tx) =>
+      tx.$queryRaw<{ value: DirectVoucherOptions }[]>(Prisma.sql`
+        SELECT accounting.direct_voucher_options(${scope.actorSubject}) AS value`),
+    );
+    return row?.value ?? { kinds: [] };
+  }
+
+  async postConfirmed(scope: ResolvedCompanyAccountingContext, input: DirectVoucherInput) {
+    try {
+      return await this.scoped(scope, async (tx) => {
+        const [row] = await tx.$queryRaw<
+          {
+            value: {
+              result: DirectVoucherResult;
+              command: unknown;
+              receipt: NonNullable<WorkflowTransition['receipt']>;
+            };
+          }[]
+        >(Prisma.sql`
+          SELECT accounting.submit_confirmed_voucher(
+            ${scope.actorSubject}, ${scope.mfaLevel}, ${scope.correlationId}, ${JSON.stringify(input)}::jsonb
+          ) AS value`);
+        if (!row?.value) throw new Error('Missing voucher posting receipt');
+        verifyJournalEffects(postingCommandSchema.parse(row.value.command), row.value.receipt);
+        return row.value.result;
+      });
+    } catch (error) {
+      throw translatePostingFailure(error);
+    }
   }
 
   private scoped<T>(

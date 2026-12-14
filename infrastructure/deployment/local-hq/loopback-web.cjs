@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 
 const redirect = Buffer.from(
   'HTTP/1.1 308 Permanent Redirect\r\nLocation: https://127.0.0.1:4866/sign-in\r\n' +
-  'Cache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+    'Cache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
 );
 
 const listener = net.createServer((client) => {
@@ -59,13 +59,13 @@ async function verify() {
       return;
     } catch (error) {
       if (attempt === 5) throw error;
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      await new Promise((resolve) => setTimeout(resolve, 2000));
     }
   }
 }
 
 if (process.argv[2] === '--verify') {
-  verify().catch(error => {
+  verify().catch((error) => {
     process.stderr.write('HQ publish check: ' + error.message + '\n');
     process.exitCode = 1;
   });

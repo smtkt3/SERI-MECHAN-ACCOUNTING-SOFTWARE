@@ -48,9 +48,14 @@ export async function exerciseRefundPolicy(
     professionalApprovalRef: 'SYN-FIN-SIGNOFF-01',
   };
   expect((await maker.api(apiPath + '/approve', 'POST', approval)).status()).toBe(403);
-  expect((await checker.api(apiPath + '/approve', 'POST', {
-    ...approval, expectedVersion: pending.version + 1,
-  })).status()).toBe(409);
+  expect(
+    (
+      await checker.api(apiPath + '/approve', 'POST', {
+        ...approval,
+        expectedVersion: pending.version + 1,
+      })
+    ).status(),
+  ).toBe(409);
   // A second browser session must review the same immutable submission before approval.
   await verifyPending();
   const review = await open(checker);

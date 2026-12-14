@@ -1,0 +1,59 @@
+model CalendarEntry {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  kind            String
+  title           String   @db.VarChar(150)
+  notes           String   @default("") @db.VarChar(4000)
+  dueDate         DateTime @map("due_date") @db.Date
+  dueTime         DateTime? @map("due_time") @db.Time(0)
+  assigneeId      String   @map("assignee_id") @db.Uuid
+  creatorId       String   @map("creator_id") @db.Uuid
+  billId          String?  @map("bill_id") @db.Uuid
+  accountId       String?  @map("account_id") @db.Uuid
+  state           String
+  remind          Boolean
+  reminderEnabledAt DateTime? @map("reminder_enabled_at") @db.Timestamptz(6)
+  reminderOffsets Json? @map("reminder_offsets")
+  version         Int      @default(1)
+  lastOperationId String   @map("last_operation_id") @db.Uuid
+  lastFingerprint String   @map("last_fingerprint") @db.Char(64)
+  updatedAt       DateTime @map("updated_at") @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  company         Company  @relation(fields:[tenantId,companyId], references:[tenantId,id], onDelete:Restrict,onUpdate:Restrict)
+  assignee        User     @relation("CalendarAssignee",fields:[assigneeId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  creator         User     @relation("CalendarCreator",fields:[creatorId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  bill            TicketOpenItem? @relation(fields:[tenantId,companyId,billId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
+  account         Account? @relation(fields:[tenantId,companyId,accountId], references:[tenantId,companyId,id], onDelete:Restrict,onUpdate:Restrict,map:"calendar_entries_payable_account_fk")
+  deliveries      CalendarEmailDelivery[]
+
+  @@unique([tenantId,companyId,id])
+  @@unique([tenantId,companyId,lastOperationId])
+  @@index([tenantId,companyId,dueDate,id], map:"calendar_entries_company_due")
+  @@map("calendar_entries")
+  @@schema("business")
+}
+
+model CalendarEmailDelivery {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  companyId  String    @map("company_id") @db.Uuid
+  entryId    String    @map("entry_id") @db.Uuid
+  assigneeId String    @map("assignee_id") @db.Uuid
+  dueDate    DateTime  @map("due_date") @db.Date
+  daysBefore Int       @default(1) @map("days_before") @db.SmallInt
+  recipient  String    @db.VarChar(320)
+  state      String
+  attempts   Int       @default(0)
+  retryAt    DateTime  @map("retry_at") @db.Timestamptz(6)
+  leaseId    String?   @map("lease_id") @db.Uuid
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(6)
+  providerId String?   @map("provider_id") @db.VarChar(180)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(6)
+  entry      CalendarEntry @relation(fields:[tenantId,companyId,entryId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"calendar_email_entry_fk")
+  assignee   User @relation(fields:[assigneeId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+
+  @@unique([tenantId,companyId,entryId,dueDate,assigneeId,daysBefore], map:"calendar_email_schedule_key")
+  @@index([tenantId,companyId,state,dueDate,id], map:"calendar_email_cleanup")
+  @@map("calendar_email_deliveries")
+  @@schema("business")
+}

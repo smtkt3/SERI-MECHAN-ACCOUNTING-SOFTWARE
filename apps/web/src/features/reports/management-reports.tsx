@@ -10,24 +10,29 @@ import {
   type LedgerManagementReport,
   type LedgerManagementView,
   type ManagementAccount,
+  type TrialBalanceReport,
 } from '@erp/contracts';
 import { useCompany } from '@/entities/company-session';
 import { ledgerPath } from '@/entities/workspace';
+import { erp } from '@/shared/api';
 import { accountingDay, exact, localDay } from '@/shared/format';
 import { Grid } from '@/shared/table';
 import { AccountGroupReport } from './account-group-report';
+import { comparativeDate, verifyCashReport, verifyIncomeStatement } from './ledger-print-data';
+import { CashReportPdf, IncomeStatementPdf } from './ledger-print-documents';
 import { PageHeading, Panel } from '@/shared/ui';
 import {
   DateFields,
   ReportActions,
   ReportPagination,
+  ReportRanges,
   ReportStatus,
   useReportPages,
 } from './report-controls';
 
 const titles = {
   'balance-sheet': 'Balance Sheet',
-  'profit-loss': 'Profit & Loss Statement',
+  'profit-loss': 'Income & Expense',
   'cash-book': 'Cash Book',
   'receipts-and-payments': 'Receipts and Payments',
 };
@@ -39,8 +44,16 @@ const balance = (value: string, sign: 'debit' | 'credit') =>
 const aggregate = (rows: ManagementAccount[], value: (row: ManagementAccount) => string) =>
   rows.reduce((sum, row) => addFinancialDecimals(sum, value(row)), parseFinancialDecimal('0'));
 
-export function ManagementReports({ base, view }: { base: string; view: LedgerManagementView }) {
-  const { timezone, company } = useCompany();
+export function ManagementReports({
+  base,
+  view,
+  synthetic = false,
+}: {
+  base: string;
+  view: LedgerManagementView;
+  synthetic?: boolean;
+}) {
+  const { timezone, company, generation, scope } = useCompany();
   const today = localDay(timezone);
   const params = useSearchParams();
   const candidate = {
@@ -54,14 +67,67 @@ export function ManagementReports({ base, view }: { base: string; view: LedgerMa
   const [applied, setApplied] = useState(initial);
   const [includeProfit, setIncludeProfit] = useState(true);
   const [invalid, setInvalid] = useState(false);
-  const report = useReportPages<LedgerManagementReport>(ledgerPath + '/management', {
-    ...applied,
-    view,
-    limit: '50',
-  });
+  const dirty = dates.from !== applied.from || dates.to !== applied.to;
+  const profit = view === 'profit-loss';
+  const book = view === 'cash-book';
+  const cash = book || view === 'receipts-and-payments';
+  const report = useReportPages<
+    LedgerManagementReport,
+    ReturnType<typeof verifyIncomeStatement> | ReturnType<typeof verifyCashReport>
+  >(
+    ledgerPath + '/management',
+    { ...applied, view, limit: '50' },
+    dirty,
+    profit
+      ? {
+          summaryOnly: true,
+          prepare: async ([current], signal) => {
+            if (!current) throw new Error('The income and expense report is unavailable.');
+            const comparison = {
+              from: comparativeDate(current.from),
+              to: comparativeDate(current.to),
+            };
+            const trial = (from: string, to: string) =>
+              erp<TrialBalanceReport>(
+                generation,
+                ledgerPath + '/trial-balance',
+                scope,
+                { from, to, grouped: 'true', limit: '25' },
+                { signal },
+              );
+            const [prior, currentControl, priorControl] = await Promise.all([
+              erp<LedgerManagementReport>(
+                generation,
+                ledgerPath + '/management',
+                scope,
+                { ...comparison, view, limit: '1' },
+                { signal },
+              ),
+              trial(current.from, current.to),
+              trial(comparison.from, comparison.to),
+            ]);
+            return verifyIncomeStatement(current, prior, currentControl, priorControl);
+          },
+        }
+      : cash
+        ? {
+            prepare: async (pages, signal) => {
+              const control = book
+                ? undefined
+                : await erp<LedgerManagementReport>(
+                    generation,
+                    ledgerPath + '/management',
+                    scope,
+                    { ...applied, view: 'cash-book', limit: '1' },
+                    { signal },
+                  );
+              return verifyCashReport(pages, book, control);
+            },
+          }
+        : undefined,
+  );
   const data = report.pages[0];
   const items = report.pages.flatMap((page) => page.items);
-  const cash = view === 'cash-book' || view === 'receipts-and-payments';
   const sheet = view === 'balance-sheet';
   return (
     <div className="stack financial-report">
@@ -69,7 +135,7 @@ export function ManagementReports({ base, view }: { base: string; view: LedgerMa
         title={titles[view]}
         subtitle={company.legalName + ' · ' + company.baseCurrency}
       />
-      <Panel title="Reporting dates">
+      <Panel title="Reporting dates" aside={<ReportRanges dates={dates} onChange={setDates} />}>
         <form
           className="report-filters"
           onSubmit={(event) => {
@@ -77,8 +143,7 @@ export function ManagementReports({ base, view }: { base: string; view: LedgerMa
             const valid = ledgerManagementQuerySchema.safeParse({ ...dates, view });
             setInvalid(!valid.success);
             if (!valid.success) return;
-            if (!report.index && dates.from === applied.from && dates.to === applied.to)
-              void report.query.refetch();
+            if (!report.index && !dirty) void report.query.refetch();
             setApplied(dates);
             report.reset();
           }}
@@ -98,9 +163,11 @@ export function ManagementReports({ base, view }: { base: string; view: LedgerMa
           )}
           <ReportActions
             print={report.print}
-            canPrint={Boolean(data)}
+            canPrint={report.canPrint}
+            dirty={dirty}
             busy={report.printing}
             viewLabel={cash ? 'List' : 'View'}
+            printLabel={profit || cash ? 'Print / Save PDF' : 'Print'}
           />
         </form>
       </Panel>
@@ -119,7 +186,7 @@ export function ManagementReports({ base, view }: { base: string; view: LedgerMa
               base={base}
               data={data}
               rows={items.filter((item): item is CashReportMovement => 'journalId' in item)}
-              book={view === 'cash-book'}
+              book={book}
             />
           ) : (
             <FinancialRows
@@ -136,11 +203,25 @@ export function ManagementReports({ base, view }: { base: string; view: LedgerMa
             hasNext={Boolean(report.query.data?.nextCursor)}
             next={report.next}
             previous={report.previous}
-            busy={report.query.isFetching || report.printing}
+            busy={dirty || report.query.isFetching || report.printing}
             count={items.length}
           />
         </>
       )}
+      {report.printData &&
+        ('current' in report.printData ? (
+          <IncomeStatementPdf
+            {...report.printData}
+            legalName={company.legalName}
+            synthetic={synthetic}
+          />
+        ) : (
+          <CashReportPdf
+            snapshot={report.printData}
+            legalName={company.legalName}
+            synthetic={synthetic}
+          />
+        ))}
     </div>
   );
 }

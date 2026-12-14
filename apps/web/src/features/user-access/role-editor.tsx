@@ -1,5 +1,7 @@
 'use client';
 
+import { unmatchedSchemaMessage } from '@/shared/form-validation';
+
 import { useState, type SubmitEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -21,7 +23,6 @@ import { actions, workflows } from './workflows';
 interface RoleDraft {
   role?: RoleDto;
   name: string;
-  code: string;
   description: string;
   selected: ReadonlySet<string>;
 }
@@ -77,7 +78,6 @@ export function RoleEditor({ roles }: { roles: readonly RoleDto[] }) {
     setDraft({
       role,
       name: role?.name ?? '',
-      code: role?.code ?? '',
       description: role?.description ?? '',
       selected: new Set(role?.permissions),
     });
@@ -120,12 +120,11 @@ export function RoleEditor({ roles }: { roles: readonly RoleDto[] }) {
         })
       : CreateRoleRequestSchema.safeParse({
           ...fields,
-          code: draft.code,
           scopeLevel: 'company',
           permissionCodes,
         });
     if (!parsed.success) {
-      mutation.setNotice(parsed.error.issues[0]?.message ?? 'Review the role and its permissions.');
+      mutation.setNotice(unmatchedSchemaMessage(event.currentTarget, parsed.error.issues));
       return;
     }
     const saved = await mutation.submit<RoleDto>(
@@ -137,7 +136,7 @@ export function RoleEditor({ roles }: { roles: readonly RoleDto[] }) {
     if (saved) {
       setRoleId(saved.id);
       setDraft(undefined);
-      mutation.setNotice('Role saved. Select a user below to assign it.');
+      mutation.setNotice('Role saved. Assign it under User Accessibility → Permissions.');
     }
   }
 
@@ -206,6 +205,7 @@ export function RoleEditor({ roles }: { roles: readonly RoleDto[] }) {
             <label>
               Role name
               <input
+                data-validation-field="name"
                 value={draft.name}
                 onChange={(event) => {
                   setDraft({ ...draft, name: event.target.value });
@@ -217,20 +217,12 @@ export function RoleEditor({ roles }: { roles: readonly RoleDto[] }) {
             </label>
             <label>
               Role code
-              <input
-                value={draft.code}
-                onChange={(event) => {
-                  setDraft({ ...draft, code: event.target.value });
-                }}
-                readOnly={Boolean(draft.role)}
-                required
-                minLength={3}
-                maxLength={64}
-              />
+              <input value={draft.role?.code ?? 'Assigned on save'} readOnly />
             </label>
             <label>
               Description
               <input
+                data-validation-field="description"
                 value={draft.description}
                 onChange={(event) => {
                   setDraft({ ...draft, description: event.target.value });

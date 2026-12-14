@@ -1,7 +1,10 @@
+import { allowsSection, type SectionAccess } from '@erp/contracts';
 import WorkspaceLink from '@/shared/workspace-link';
-import { inboxPermissions } from '@/features/workspace/permissions';
+import { inboxPermissions, settingsAccess } from '@/features/workspace/permissions';
+import { useUrlFragment } from '@/shared/use-url-fragment';
 import {
   Banknote,
+  CalendarDays,
   Check,
   CodeXml,
   ChevronDown,
@@ -9,7 +12,6 @@ import {
   FileCheck2,
   Inbox,
   LayoutDashboard,
-  LockKeyhole,
   Settings2,
   SquarePen,
   Ticket,
@@ -26,11 +28,22 @@ const supplierPayments: NavigationItem = {
   path: '/payment-vouchers/supplier',
   permissions: ['travel.ticketing.read', 'travel.ticketing.cost', 'travel.ticketing.pay'],
 };
+const calendar: NavigationItem = {
+  title: 'Calendar',
+  path: '/calendar',
+  permissions: ['platform.company.read'],
+};
 const dashboard: NavigationItem = { title: 'Dashboard', path: '' };
 const settings = {
   title: 'Settings',
   path: '/settings',
   permissions: ['platform.company.read'],
+} satisfies NavigationItem;
+const settingsOverview: NavigationItem = { ...settings, title: 'Overview' };
+const currencySettings = {
+  title: 'Currencies',
+  path: '/settings/currencies',
+  permissions: ['platform.company.read', 'accounting.currency.read'],
 } satisfies NavigationItem;
 const accountingSettings = {
   title: 'Accounting settings',
@@ -48,7 +61,7 @@ const groups: readonly {
   title: string;
   icon: typeof Ticket;
   items: readonly NavigationItem[];
-  showRestricted?: boolean;
+  permissions?: readonly string[];
 }[] = [
   {
     title: 'Ticketing',
@@ -160,10 +173,11 @@ const groups: readonly {
         permissions: ['travel.reporting.read'],
       },
       { title: 'Balance Sheet', path: '/balance-sheet', permissions: ['accounting.ledger.read'] },
+      { title: 'Cash Flow', path: '/cash-flow', permissions: ['accounting.ledger.read'] },
       { title: 'Cash Book', path: '/cash-book', permissions: ['accounting.ledger.read'] },
       { title: 'Cash Customer', path: '/cash-customer', permissions: ['travel.reporting.read'] },
       {
-        title: 'Profit & Loss Statement',
+        title: 'Income & Expense',
         path: '/profit-loss',
         permissions: ['accounting.ledger.read'],
       },
@@ -180,6 +194,11 @@ const groups: readonly {
       { title: 'Posted journals', path: '/posted', permissions: ['accounting.ledger.read'] },
       { title: 'General Ledger', path: '/ledger', permissions: ['accounting.ledger.read'] },
       { title: 'Trial Balance', path: '/trial-balance', permissions: ['accounting.ledger.read'] },
+      {
+        title: 'Ticket reporting',
+        path: '/ticket-dashboard',
+        permissions: ['travel.reporting.read'],
+      },
     ],
   },
   {
@@ -260,19 +279,51 @@ const groups: readonly {
   {
     title: 'User Accessibility',
     icon: Settings2,
-    showRestricted: true,
     items: [
-      { title: 'Events', path: '/user-access/events', permissions: ['identity.permission.read'] },
       {
-        title: 'Register',
+        title: 'Users',
         path: '/user-access/register',
         permissions: ['identity.role.read', 'identity.invitation.read'],
       },
+      { title: 'Roles', path: '/user-access/roles', permissions: ['identity.role.read'] },
       {
-        title: 'Accessibility',
+        title: 'Permissions',
         path: '/user-access/accessibility',
-        permissions: ['identity.user.read', 'identity.role.read', 'identity.permission.read'],
+        permissions: [
+          'identity.user.read',
+          'identity.role.read',
+          'identity.permission.read',
+          'identity.role.assign',
+        ],
       },
+      {
+        title: 'Activity log',
+        path: '/user-access/history',
+        permissions: ['identity.user.read', 'identity.role.assign', 'identity.role.read'],
+      },
+      { title: 'Events', path: '/user-access/events', permissions: ['identity.permission.read'] },
+    ],
+  },
+  {
+    title: settings.title,
+    icon: Settings2,
+    permissions: settings.permissions,
+    items: [
+      settingsOverview,
+      currencySettings,
+      { title: 'Staff', path: '/settings#staff' },
+      { title: 'Account and sign-in', path: '/settings#sign-in' },
+      {
+        title: 'Refund posting policy',
+        path: '/settings#refund-posting-policy',
+        permissions: ['accounting.configuration.read'],
+      },
+      { title: 'Refund rules', path: '/settings#refund-rules' },
+      accountingSettings,
+      { title: 'MyInvois', path: '/settings#myinvois' },
+      { title: 'BSPlink', path: '/settings#bsplink' },
+      { title: 'Sabre', path: '/settings#sabre' },
+      { title: 'Client walkthrough', path: '/settings#client-demo' },
     ],
   },
 ];
@@ -281,11 +332,12 @@ const items: NavigationItem[] = groups.flatMap((group) => group.items);
 
 export function workspaceNavigationItem(route: string, id?: string): NavigationItem | undefined {
   if (route === 'payment-vouchers' && id?.startsWith('supplier')) return supplierPayments;
-  if (route === 'settings') return settings;
+  if (route === 'settings') return id === 'currencies' ? currencySettings : settings;
   if (route === 'report-settings') return accountingSettings;
   if (route === 'exceptions') return exceptionInbox;
+  if (route === 'calendar') return calendar;
   if (route === 'ticketing' && id === 'developer-hub') return developerHub;
-  if (!route || (route === 'ticket-dashboard' && !id)) return dashboard;
+  if (!route) return dashboard;
   const section = '/' + route;
   const selected =
     route === 'ticketing' && /^refund-(?:new(?:-[a-f0-9-]{36})?|[a-f0-9-]{36})$/.test(id ?? '')
@@ -304,58 +356,102 @@ export function WorkspaceNavigation({
   route,
   id,
   permissions,
+  access,
+  roles,
   companyScoped,
   onExpandRail,
+  onSectionNavigate,
 }: {
   base: string;
   route: string;
   id?: string;
   permissions: readonly string[];
+  access?: SectionAccess;
+  roles: readonly string[];
   companyScoped: boolean;
   onExpandRail: () => void;
+  onSectionNavigate: () => void;
 }) {
   const current = workspaceNavigationItem(route, id);
+  const fragment = useUrlFragment();
+  const onSettingsOverview = current === settings;
+  const { staffAdmin, canReadRefundRules } = settingsAccess(permissions, roles);
   return (
     <nav aria-label="Accounting navigation" className="workspace-navigation">
-      <WorkspaceLink
-        warmOnIntent={companyScoped}
-        href={base}
-        aria-label="Dashboard"
-        title="Dashboard"
-        className="workspace-nav-dashboard"
-        aria-current={current === dashboard ? 'page' : undefined}
-      >
-        <LayoutDashboard size={17} aria-hidden="true" />
-        <span>Dashboard</span>
-      </WorkspaceLink>
-      {companyScoped && inboxPermissions.some((permission) => permissions.includes(permission)) && (
+      {allowsSection(access, '/') && (
         <WorkspaceLink
-          warmOnIntent
-          href={base + exceptionInbox.path}
-          aria-label="Exception Inbox"
-          title="Exception Inbox"
+          warmOnIntent={companyScoped}
+          href={base}
+          aria-label="Dashboard"
+          title="Dashboard"
           className="workspace-nav-dashboard"
-          aria-current={current === exceptionInbox ? 'page' : undefined}
+          aria-current={current === dashboard ? 'page' : undefined}
         >
-          <Inbox size={17} aria-hidden="true" /> <span>Exception Inbox</span>
+          <LayoutDashboard size={17} aria-hidden="true" />
+          <span>Dashboard</span>
         </WorkspaceLink>
       )}
       {companyScoped &&
+        allowsSection(access, calendar.path) &&
+        permissions.includes('platform.company.read') && (
+          <WorkspaceLink
+            href={base + calendar.path}
+            aria-label="Calendar"
+            title="Calendar"
+            className="workspace-nav-dashboard"
+            aria-current={current === calendar ? 'page' : undefined}
+          >
+            <CalendarDays size={17} aria-hidden="true" /> <span>Calendar</span>
+          </WorkspaceLink>
+        )}
+      {companyScoped &&
+        allowsSection(access, exceptionInbox.path) &&
+        inboxPermissions.some((permission) => permissions.includes(permission)) && (
+          <WorkspaceLink
+            warmOnIntent
+            href={base + exceptionInbox.path}
+            aria-label="Exception Inbox"
+            title="Exception Inbox"
+            className="workspace-nav-dashboard"
+            aria-current={current === exceptionInbox ? 'page' : undefined}
+          >
+            <Inbox size={17} aria-hidden="true" /> <span>Exception Inbox</span>
+          </WorkspaceLink>
+        )}
+      {companyScoped &&
         groups.map((group) => {
-          const visible = group.items
+          if (group.permissions?.some((code) => !permissions.includes(code))) return null;
+          const entries =
+            access && group.title === 'Voucher' ? [...group.items, supplierPayments] : group.items;
+          const visible = entries
+            .filter((item) => {
+              if (item.path === '/settings#staff') return staffAdmin;
+              if (item.path === '/settings#refund-rules') return canReadRefundRules;
+              return true;
+            })
             .map((item) =>
-              item.path === '/payment-vouchers' && !permissions.includes('accounting.ledger.read')
+              !access &&
+              item.path === '/payment-vouchers' &&
+              !permissions.includes('accounting.ledger.read')
                 ? supplierPayments
                 : item,
             )
-            .map((item) => ({
-              item,
-              restricted: item.permissions?.some((code) => !permissions.includes(code)) ?? false,
-            }))
-            .filter(({ restricted }) => !restricted || group.showRestricted === true);
+            .filter(
+              (item) =>
+                allowsSection(access, item.path) &&
+                !item.permissions?.some((code) => !permissions.includes(code)),
+            )
+            .map((item) => ({ item }));
           if (visible.length === 0) return null;
+          const activeItem =
+            current === supplierPayments && permissions.includes('accounting.ledger.read')
+              ? visible.find(({ item }) => item.path === '/payment-vouchers')?.item
+              : onSettingsOverview && group.title === settings.title
+                ? (visible.find(({ item }) => item.path === settings.path + fragment)?.item ??
+                  settingsOverview)
+                : current;
           const selected =
-            visible.some(({ item }) => item === current) ||
+            visible.some(({ item }) => item === activeItem) ||
             (group.title === 'Reports' && route === 'ticket-dashboard' && Boolean(id));
           return (
             <details key={group.title} className="workspace-nav-group" open={selected}>
@@ -365,39 +461,41 @@ export function WorkspaceNavigation({
                 <ChevronDown size={14} className="workspace-nav-chevron" aria-hidden="true" />
               </summary>
               <ul>
-                {visible.map(({ item, restricted }) => (
-                  <li key={item.title}>
-                    <WorkspaceLink
-                      warmOnIntent={!restricted}
-                      href={base + item.path}
-                      aria-current={item === current ? 'page' : undefined}
-                      title={restricted ? 'Requires company user-management access' : undefined}
-                    >
-                      {item.title}
-                      {restricted && (
-                        <LockKeyhole className="workspace-nav-lock" size={13} aria-hidden="true" />
+                {visible.map(({ item }) => {
+                  const hash = item.path.split('#')[1];
+                  const section =
+                    hash ?? (item === settingsOverview ? 'settings-overview' : undefined);
+                  const active = item === activeItem ? (hash ? 'location' : 'page') : undefined;
+                  return (
+                    <li key={item.title}>
+                      {onSettingsOverview && section ? (
+                        <a href={'#' + section} aria-current={active} onClick={onSectionNavigate}>
+                          {item.title}
+                        </a>
+                      ) : (
+                        <WorkspaceLink
+                          warmOnIntent
+                          href={
+                            base +
+                            (item.path === '/ticketing/new-receipt' &&
+                            !allowsSection(access, item.path, 'create')
+                              ? '/ticketing/receipt-vouchers'
+                              : item.path)
+                          }
+                          aria-current={active}
+                        >
+                          {item.title}
+                        </WorkspaceLink>
                       )}
-                    </WorkspaceLink>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             </details>
           );
         })}
       {companyScoped &&
-        settings.permissions.every((permission) => permissions.includes(permission)) && (
-          <WorkspaceLink
-            warmOnIntent
-            href={base + settings.path}
-            aria-label="Settings"
-            title="Settings"
-            className="workspace-nav-dashboard"
-            aria-current={current === settings ? 'page' : undefined}
-          >
-            <Settings2 size={17} aria-hidden="true" /> <span>{settings.title}</span>
-          </WorkspaceLink>
-        )}
-      {companyScoped &&
+        allowsSection(access, developerHub.path) &&
         developerHub.permissions.every((permission) => permissions.includes(permission)) && (
           <WorkspaceLink
             warmOnIntent

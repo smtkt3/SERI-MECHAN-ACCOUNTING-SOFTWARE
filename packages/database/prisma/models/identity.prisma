@@ -86,6 +86,11 @@ enum PermissionSensitivity {
 }
 
 model User {
+  receiptExchangeRates   ReceiptExchangeRate[]
+  assignedCalendarEntries CalendarEntry[] @relation("CalendarAssignee")
+  createdCalendarEntries CalendarEntry[] @relation("CalendarCreator")
+  calendarEmailDeliveries CalendarEmailDelivery[]
+  workspaceAuthenticatorSettings WorkspaceAuthenticatorSetting[]
   ticketRefundRuleDrafts TicketRefundRuleDraft[]
   ownedOperationalExceptions      ExceptionCase[] @relation("OperationalExceptionOwner")
   createdOperationalExceptions    ExceptionCase[] @relation("OperationalExceptionCreator")
@@ -182,7 +187,25 @@ model TenantMembership {
   @@schema("platform")
 }
 
+model CompanyAccessRevision {
+ id String @id @default(uuid(7)) @db.Uuid
+ tenantId String @map("tenant_id") @db.Uuid
+ companyId String @map("company_id") @db.Uuid
+ userId String @map("user_id") @db.Uuid
+ changedBy String @map("changed_by") @db.Uuid
+ version Int
+ policy Json? @db.JsonB
+ changedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("changed_at") @db.Timestamptz(6)
+ member CompanyMembership @relation("AccessMember",fields:[tenantId,companyId,userId],references:[tenantId,companyId,userId],onDelete:Restrict,onUpdate:Restrict,map:"access_revision_member")
+ editor CompanyMembership @relation("AccessEditor",fields:[tenantId,companyId,changedBy],references:[tenantId,companyId,userId],onDelete:Restrict,onUpdate:Restrict,map:"access_revision_actor")
+ @@unique([tenantId,companyId,userId,version],map:"access_revision_unique")
+ @@map("company_access_revisions")
+ @@schema("platform")
+}
+
 model CompanyMembership {
+  accessChanges CompanyAccessRevision[] @relation("AccessMember")
+  accessEdits CompanyAccessRevision[] @relation("AccessEditor")
   assignedOperationalExceptions ExceptionCase[]
   id                 String           @id @default(uuid(7)) @db.Uuid
   tenantId           String           @map("tenant_id") @db.Uuid

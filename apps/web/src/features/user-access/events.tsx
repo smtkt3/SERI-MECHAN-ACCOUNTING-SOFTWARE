@@ -1,5 +1,7 @@
 'use client';
 
+import { unmatchedSchemaMessage } from '@/shared/form-validation';
+
 import { useState, type SubmitEvent } from 'react';
 import {
   workspaceWorkflows,
@@ -79,7 +81,7 @@ export function EventsPage() {
       workflow: edit.workflow,
     });
     if (!parsed.success) {
-      mutation.setNotice(parsed.error.issues[0]?.message ?? 'Enter a valid event name.');
+      mutation.setNotice(unmatchedSchemaMessage(event.currentTarget, parsed.error.issues));
       return;
     }
     const id = edit.saved?.id;
@@ -157,6 +159,7 @@ export function EventsPage() {
                       autoComplete="off"
                       required
                       maxLength={120}
+                      data-validation-field="name"
                       value={edit.name}
                       onChange={(event) => {
                         setEdit({ ...edit, name: event.target.value });
@@ -166,6 +169,7 @@ export function EventsPage() {
                   <label>
                     Linked workflow
                     <select
+                      data-validation-field="workflow"
                       value={edit.workflow ?? ''}
                       onChange={(event) => {
                         const workflow =

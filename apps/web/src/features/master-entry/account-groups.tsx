@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import type { useEditorChanges } from '@/shared/use-editor-changes';
+
+import { useLayoutEffect, useState } from 'react';
 import {
   AccountClassificationSchema,
   AccountGroupCommandSchema,
@@ -8,6 +10,7 @@ import {
   type AccountGroupDto,
 } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
+import { showFormIssues } from '@/shared/form-validation';
 import { Failure, Notice, Panel } from '@/shared/ui';
 import { RegisterTable, useMasterSave } from './controls';
 
@@ -18,11 +21,13 @@ const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slic
 type SubgroupAction = 'rename' | 'move' | 'archive' | 'restore' | 'delete';
 
 export function AccountSubgroups({
+  edits,
   subgroups,
   initialClassification,
   loading,
   error,
 }: {
+  edits: ReturnType<typeof useEditorChanges>;
   subgroups: readonly AccountGroupDto[];
   initialClassification: AccountClassification;
   loading: boolean;
@@ -30,9 +35,9 @@ export function AccountSubgroups({
 }) {
   const [classification, setClassification] = useState(initialClassification);
   const [newName, setNewName] = useState('');
+  useLayoutEffect(edits.sync);
   const [operation, setOperation] = useState<{ action: SubgroupAction; row: AccountGroupDto }>();
   const mutation = useMasterSave();
-  const [issue, setIssue] = useState('');
   const rows = subgroups.filter((item) => item.classification === classification);
   const busy = mutation.working || loading || Boolean(error);
 
@@ -40,14 +45,19 @@ export function AccountSubgroups({
     return rows.filter((item) => item.id !== source.id && item.status === 'active');
   }
 
-  async function save(input: unknown) {
+  async function save(form: HTMLFormElement, input: unknown) {
     const parsed = AccountGroupCommandSchema.safeParse(input);
-    setIssue(
-      parsed.success
-        ? ''
-        : (parsed.error.issues[0]?.message ?? 'Check the reporting category details.'),
-    );
-    return parsed.success && mutation.save(accountGroupPath, parsed.data);
+    if (!parsed.success) {
+      showFormIssues(
+        form,
+        parsed.error.issues.map((issue) => ({
+          field: issue.path.map(String),
+          message: issue.message,
+        })),
+      );
+      return false;
+    }
+    return mutation.save(accountGroupPath, parsed.data);
   }
 
   function actionButton(row: AccountGroupDto, action: SubgroupAction, label: string) {
@@ -58,7 +68,7 @@ export function AccountSubgroups({
         disabled={busy}
         aria-label={label + ' ' + row.name}
         onClick={() => {
-          setOperation({ action, row });
+          if (edits.canReplace('category-action')) setOperation({ action, row });
         }}
       >
         {label}
@@ -69,19 +79,15 @@ export function AccountSubgroups({
   return (
     <Panel title="Manage Reporting Categories">
       {mutation.feedback}
-      {issue && (
-        <Notice title="Check the reporting category details" tone="error">
-          {issue}
-        </Notice>
-      )}
       {Boolean(error) && <Failure error={error} />}
       {loading && <Notice title="Loading reporting categories" />}
       <div className="master-entry-controls">
         <form
+          {...edits.bind('category')}
           className="ticket-fields"
           onSubmit={(event) => {
             event.preventDefault();
-            void save({
+            void save(event.currentTarget, {
               action: 'create',
               classification,
               name: newName,
@@ -93,10 +99,12 @@ export function AccountSubgroups({
           <label>
             Group Type
             <select
+              data-filter=""
               aria-label="Group type for reporting categories"
               value={classification}
               disabled={mutation.working}
               onChange={(event) => {
+                if (!edits.canReplace('category-action')) return;
                 setClassification(AccountClassificationSchema.parse(event.target.value));
                 setOperation(undefined);
               }}
@@ -130,10 +138,11 @@ export function AccountSubgroups({
           <form
             className="ticket-fields"
             key={operation.row.id + operation.action}
+            {...edits.bind('category-action')}
             onSubmit={(event) => {
               event.preventDefault();
               const form = event.currentTarget;
-              void save({
+              void save(form, {
                 ...Object.fromEntries(new FormData(form)),
                 action: operation.action,
                 id: operation.row.id,

@@ -99,10 +99,13 @@ const identities = [
   'reader',
   'administrator',
   'developer',
+  'currency-approver',
   ...(dailyStaff ? ['operator-a', 'operator-b', 'outside', 'limited-reviewer'] : []),
   ...(process.env.ERP_TEST_HANDOFF === '1' ? ['cashier-c', 'accounts-d', 'supervisor'] : []),
   ...(exceptionFixture ? ['inbox-probe'] : []),
-  ...(process.env.ERP_TEST_FINANCE_RULE === '1' ? ['policy-preparer', 'policy-reviewer', 'policy-only-officer'] : []),
+  ...(process.env.ERP_TEST_FINANCE_RULE === '1'
+    ? ['policy-preparer', 'policy-reviewer', 'policy-only-officer']
+    : []),
   ...(bspFixture ? ['bsp-receiver'] : []),
 ].map((name) => ({
   who: name,
@@ -122,7 +125,8 @@ const identities = [
     },
   ],
 }));
-const [preparer, checker, executor, reader, administrator, developer] = identities;
+const [preparer, checker, executor, reader, administrator, developer, currencyApprover] =
+  identities;
 const uid = () => randomUUID();
 const fixtureStarted = performance.now();
 function traceStartup(stage, details = {}) {
@@ -199,7 +203,7 @@ for (const pool of [admin, owner]) {
     ),
   );
 }
-let auth, api, child, controls, https, startWeb, ensWorker, iurBridge, bspWorker;
+let auth, api, child, controls, https, startWeb, ensWorker, iurBridge, bspWorker, calendarWorker;
 const faultsEnabled =
   process.env.ERP_TEST_RELIABILITY === '1' && Boolean(process.env.ERP_BROWSER_CONTROL_KEY);
 const relays = new Map();
@@ -216,6 +220,7 @@ function stopDatabase() {
   return (draining ??= (async () => {
     await ensWorker?.onModuleDestroy();
     bspWorker?.onModuleDestroy();
+    calendarWorker?.onModuleDestroy();
     iurBridge?.kill();
     releaseHeldClients();
     await api?.close();
@@ -435,7 +440,10 @@ async function configuration() {
     fy = uid();
   const run = (query, args) => admin.query(query, args);
   if (process.env.ERP_TEST_DIRECTORY_REHEARSAL === '1') {
-    await run('INSERT INTO config.hq_directory_rehearsal(tenant_id,company_id) VALUES($1,$2)', [tenant, primary.id]);
+    await run('INSERT INTO config.hq_directory_rehearsal(tenant_id,company_id) VALUES($1,$2)', [
+      tenant,
+      primary.id,
+    ]);
   }
   const priorYear = String(parseInt(today, 10) - 1);
   const policyStart =
@@ -463,11 +471,15 @@ async function configuration() {
   const ticketingPolicy = await configureTicketingFixture(admin, tenant, primary.id, start);
   if (process.env.ERP_TEST_CONFIRMED_TICKET_SALE === '1') {
     const source = uid();
-    const { rows: [branch] } = await run(
+    const {
+      rows: [branch],
+    } = await run(
       "SELECT id FROM platform.branches WHERE tenant_id=$1 AND company_id=$2 AND status='active' ORDER BY code LIMIT 1",
       [tenant, primary.id],
     );
-    const { rows: [supplier] } = await run(
+    const {
+      rows: [supplier],
+    } = await run(
       "SELECT id FROM travel.ticket_parties WHERE tenant_id=$1 AND company_id=$2 AND kind='supplier' AND code='DEMO-SOURCE'",
       [tenant, primary.id],
     );
@@ -883,6 +895,7 @@ try {
     });
   }
   await bind(checker, 'finance_controller', primary);
+  await bind(currencyApprover, 'approving_officer', primary);
   if (process.env.ERP_TEST_REFUND_POSTING === '1') {
     const reviewRole = uid();
     await admin.query(
@@ -898,7 +911,10 @@ try {
   if (process.env.ERP_TEST_REFUND_POLICY_SETTINGS === '1') {
     await bind(preparer, 'approving_officer', primary);
   }
-  if (process.env.ERP_TEST_RECEIPT_BDT === '1' || process.env.ERP_TEST_REFUND_POLICY_SETTINGS === '1') {
+  if (
+    process.env.ERP_TEST_RECEIPT_BDT === '1' ||
+    process.env.ERP_TEST_REFUND_POLICY_SETTINGS === '1'
+  ) {
     await bind(checker, 'approving_officer', primary);
   }
   if (process.env.ERP_TEST_FINANCE_RULE === '1') {
@@ -909,13 +925,32 @@ try {
     );
     await admin.query(
       'INSERT INTO platform.role_permissions(role_id,permission_id) SELECT $1,id FROM platform.permissions WHERE code=ANY($2::text[])',
-      [roleId, ['platform.company.read', 'platform.branch.read', 'accounting.configuration.read', 'accounting.posting_config.manage',
-        'accounting.financial_year.read', 'accounting.financial_year.manage', 'accounting.period.read', 'accounting.period.manage']],
+      [
+        roleId,
+        [
+          'platform.company.read',
+          'platform.branch.read',
+          'accounting.configuration.read',
+          'accounting.posting_config.manage',
+          'accounting.financial_year.read',
+          'accounting.financial_year.manage',
+          'accounting.period.read',
+          'accounting.period.manage',
+        ],
+      ],
     );
     // The browser rehearsal needs a company with an empty fiscal calendar.
     const policyCompany = apiOnly ? primary : second;
-    await bind(identities.find((user) => user.who === 'policy-preparer'), 'fixture_policy_preparation', policyCompany);
-    await bind(identities.find((user) => user.who === 'policy-reviewer'), 'approving_officer', policyCompany);
+    await bind(
+      identities.find((user) => user.who === 'policy-preparer'),
+      'fixture_policy_preparation',
+      policyCompany,
+    );
+    await bind(
+      identities.find((user) => user.who === 'policy-reviewer'),
+      'approving_officer',
+      policyCompany,
+    );
     const policyOnlyRole = uid();
     await admin.query(
       "INSERT INTO platform.roles(id,code,name,scope_level,is_system,updated_at) VALUES($1,'fixture_policy_only_officer','HQ Approving Officer (refund policy)','company',true,now())",
@@ -923,9 +958,22 @@ try {
     );
     await admin.query(
       'INSERT INTO platform.role_permissions(role_id,permission_id) SELECT $1,id FROM platform.permissions WHERE code=ANY($2::text[])',
-      [policyOnlyRole, ['platform.company.read', 'platform.branch.read', 'accounting.configuration.read', 'accounting.configuration.approve', 'accounting.account.read']],
+      [
+        policyOnlyRole,
+        [
+          'platform.company.read',
+          'platform.branch.read',
+          'accounting.configuration.read',
+          'accounting.configuration.approve',
+          'accounting.account.read',
+        ],
+      ],
     );
-    await bind(identities.find((user) => user.who === 'policy-only-officer'), 'fixture_policy_only_officer', policyCompany);
+    await bind(
+      identities.find((user) => user.who === 'policy-only-officer'),
+      'fixture_policy_only_officer',
+      policyCompany,
+    );
   }
   await bind(executor, 'finance_controller', primary);
   if (process.env.ERP_TEST_DISCLOSURE === '1') {
@@ -945,6 +993,16 @@ try {
   traceStartup(startupStage);
   await bindExceptionFixtures();
   await configuration();
+  if (process.env.ERP_LOCAL_AUTHENTICATOR === '1') {
+    await admin.query(
+      'INSERT INTO config.workspace_authenticator_settings (tenant_id,administrator_id) VALUES ($1,$2)',
+      [tenant, administrator.id],
+    );
+    for (const user of [preparer, checker]) await bind(user, 'approving_officer', primary);
+    await admin.query(
+      readFileSync(resolve(root, 'tests/browser/local-authenticator-demo-access.sql'), 'utf8'),
+    );
+  }
   if (process.env.ERP_TEST_EXCEPTION_COVERAGE === '1') {
     if (!apiOnly || !exceptionFixture || rehearseUpgrade)
       throw new Error('Exception coverage requires a fresh owned API fixture');
@@ -965,14 +1023,20 @@ try {
   const profileKey = randomBytes(32).toString('hex');
   const privateStore = storageToken ? ownedStorage(storageToken) : undefined;
   startupStage = 'synthetic auth';
-  const recoveryDirectory = process.env.ERP_LOCAL_RECOVERY_INBOX || mkdtempSync(resolve(tmpdir(), 'seri-demo-mail-'));
+  const recoveryDirectory =
+    process.env.ERP_LOCAL_RECOVERY_INBOX || mkdtempSync(resolve(tmpdir(), 'seri-demo-mail-'));
   mkdirSync(recoveryDirectory, { recursive: true, mode: 0o700 });
   auth = await startAuthFixture(identities, privateStore, {
     origin,
     async deliver(email, link) {
-      const recipient = identities.find(person => person.email === email);
-      if (!recipient || !/^[a-z0-9-]+$/.test(recipient.who)) throw Error('Unknown synthetic mailbox.');
-      writeFileSync(resolve(recoveryDirectory, recipient.who + '.url'), '[InternetShortcut]\r\nURL=' + link + '\r\n', {mode:0o600});
+      const recipient = identities.find((person) => person.email === email);
+      if (!recipient || !/^[a-z0-9-]+$/.test(recipient.who))
+        throw Error('Unknown synthetic mailbox.');
+      writeFileSync(
+        resolve(recoveryDirectory, recipient.who + '.url'),
+        '[InternetShortcut]\r\nURL=' + link + '\r\n',
+        { mode: 0o600 },
+      );
     },
   });
   if (apiOnly && privateStore && process.send && process.env.ERP_TEST_RECOVERY === '1') {
@@ -1147,6 +1211,13 @@ try {
       : null;
   const releaseGateTrace =
     process.env.ERP_TEST_RELEASE_GATE_TRACE === '1' && Boolean(process.env.ERP_BROWSER_CONTROL_KEY);
+  const localCalendar =
+    process.env.ERP_LOCAL_CALENDAR === '1' ||
+    (process.env.ERP_DEMO_DEV === '1' && process.env.ERP_LOCAL_AUTHENTICATOR === '1');
+  const calendarWorkerPath = resolve(root, 'apps/worker/dist/calendar-reminder-worker.service.js');
+  if (localCalendar && existsSync(calendarWorkerPath)) {
+    process.env.ERP_CALENDAR_WORKER_TOKEN = randomBytes(32).toString('hex');
+  }
   api = await createApiApplication({
     envOverrides: {
       ...sabreFixture,
@@ -1169,7 +1240,9 @@ try {
       DATABASE_URL: apiRuntime.href,
       DATABASE_POOL_MAX: '6',
       ...(exceptionFixture && { DATABASE_CONNECT_TIMEOUT_MS: '20000' }),
-      RATE_LIMIT_MAX: '1000',
+      // The isolated API suite creates a populated ledger through the full
+      // maker/checker workflow, with all actors sharing a single loopback IP.
+      RATE_LIMIT_MAX: apiOnly ? '2500' : '1000',
       CORS_ALLOWED_ORIGINS: origin,
       SWAGGER_ENABLED: 'false',
       ...(storageToken ? { SUPABASE_SERVICE_ROLE_KEY: storageToken } : {}),
@@ -1204,6 +1277,24 @@ try {
     );
   }
   traceStartup('restricted API ready');
+  if (localCalendar && existsSync(calendarWorkerPath)) {
+    const { CalendarReminderWorker } =
+      await import('../../apps/worker/dist/calendar-reminder-worker.service.js');
+    process.env.ERP_CALENDAR_WEB_ORIGIN = 'http://127.0.0.1:' + port;
+    process.env.ERP_CALENDAR_CAPTURE_DIRECTORY ??= resolve(recoveryDirectory, 'calendar');
+    process.env.ERP_CALENDAR_RELAY = JSON.stringify({
+      apiOrigin: 'http://127.0.0.1:' + apiPort,
+      authOrigin: auth.origin,
+      publishableKey: 'local-fixture-publishable-only',
+      email: administrator.email,
+      password: fixturePassword,
+      tenantId: tenant,
+      companyId: primary.id,
+      intervalSeconds: 30,
+    });
+    calendarWorker = new CalendarReminderWorker({ NODE_ENV: 'test', WORKER_MODE: 'active' });
+    calendarWorker.onModuleInit();
+  }
   businessPort = apiPort;
   if (faultsEnabled) relays.set('api', await ownedRelay(apiPort));
   const fixtureRelay =

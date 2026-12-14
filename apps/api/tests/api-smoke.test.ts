@@ -176,7 +176,7 @@ describe('@erp/api Phase 01B Development/Test Smoke & Security Contracts (Fastif
   it('returns RFC 9457 Problem Details for unknown routes', async () => {
     const response = await app.inject({
       method: 'GET',
-      url: '/api/v1/non-existent-route',
+      url: '/api/v1/non-existent-route?search=private-fixture-value',
       headers: {
         [CORRELATION_ID_HEADER]: 'smoke-404-corr',
       },
@@ -190,6 +190,8 @@ describe('@erp/api Phase 01B Development/Test Smoke & Security Contracts (Fastif
     const parsed = ProblemDetailsSchema.safeParse(body);
     expect(parsed.success).toBe(true);
     expect(body.status).toBe(404);
+    expect(body.instance).toBe('/unmatched');
+    expect(response.body).not.toContain('private-fixture-value');
     expect(body.correlationId).toBe('smoke-404-corr');
   });
 

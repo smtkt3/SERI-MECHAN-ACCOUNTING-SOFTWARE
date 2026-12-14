@@ -1,4 +1,6 @@
 'use client';
+
+import { workspaceAssuranceSatisfied } from '@/entities/workspace';
 import { refreshAuthorization } from '@/entities/company-queries';
 
 import { useRef, useState, type ReactNode } from 'react';
@@ -27,7 +29,7 @@ export function useAccessAction() {
     requestScope: ApiScope = scope,
   ) {
     if (busy.current) return undefined;
-    if (caps.mfaLevel !== 'aal2') {
+    if (!workspaceAssuranceSatisfied(caps)) {
       setMfa(true);
       return undefined;
     }

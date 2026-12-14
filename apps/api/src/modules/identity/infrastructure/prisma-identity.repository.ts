@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type {
+  AccessRevision,
+  AccessUpdate,
   AssignRoleRequest,
   CompanyUserAccess,
   CreateRoleRequest,
@@ -987,6 +989,85 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
     });
   }
 
+  async sectionAccess(ctx: AuthenticatedRequestContext, userId?: string, input?: AccessUpdate) {
+    const scope = toDatabaseTenantScope(ctx);
+    const companyId = scope.companyId;
+    const deny = () =>
+      new DomainRuleViolationError({
+        statusCode: 403,
+        code: 'INSUFFICIENT_PERMISSIONS',
+        slug: 'section-access-denied',
+        message: 'Select another active, non-administrator member of this company.',
+      });
+    if (!companyId || scope.scopeLevel !== 'company') throw deny();
+    return this.db.runInTenantTransaction(scope, async (tx) => {
+      if (input) {
+        if (!userId || userId === ctx.userId) throw deny();
+        await this.lockTenantAndVerifyActorAuthority(
+          tx,
+          ctx,
+          scope.tenantId,
+          'identity.role.assign',
+        );
+        const where = { tenantId: scope.tenantId, companyId, userId };
+        const target = await tx.companyMembership.findFirst({
+          where,
+          select: { status: true, user: { select: { isPlatformAdmin: true, status: true } } },
+        });
+        const protectedRole = await tx.roleAssignment.findFirst({
+          where: {
+            tenantId: scope.tenantId,
+            userId,
+            status: 'active',
+            OR: [{ scopeLevel: 'tenant' }, { scopeLevel: 'company', companyId }],
+            role: { rolePermissions: { some: { permission: { code: 'identity.role.assign' } } } },
+          },
+          select: { id: true },
+        });
+        if (
+          target?.status !== 'active' ||
+          target.user.status !== 'active' ||
+          target.user.isPlatformAdmin ||
+          protectedRole
+        )
+          throw deny();
+        const [last] = await tx.$queryRaw<{ version: number }[]>(Prisma.sql`
+          SELECT version FROM platform.company_access_revisions WHERE user_id=${userId}::uuid
+          AND company_id=${companyId}::uuid AND tenant_id=${scope.tenantId}::uuid ORDER BY version DESC LIMIT 1`);
+        if ((last?.version ?? 0) !== input.version)
+          throw new DomainRuleViolationError({
+            statusCode: 409,
+            code: 'ACCESS_VERSION_CONFLICT',
+            slug: 'access-version-conflict',
+            message: 'Access has changed. Reload before saving.',
+          });
+        await tx.$executeRaw(Prisma.sql`INSERT INTO platform.company_access_revisions
+          (id,tenant_id,company_id,user_id,changed_by,version,policy)
+          VALUES (${randomUUID()}::uuid,${scope.tenantId}::uuid,${companyId}::uuid,${userId}::uuid,
+             ${ctx.userId}::uuid,${input.version + 1},${input.policy ? JSON.stringify(input.policy) : null}::jsonb)`);
+        await this.securityAudit.recordInTransaction(tx, {
+          tenantId: scope.tenantId,
+          companyId,
+          actorUserId: ctx.userId,
+          actorSubject: ctx.externalSubject,
+          targetType: 'company_section_access',
+          targetId: userId,
+          action: 'identity.section_access.changed',
+          outcome: 'success',
+          correlationId: ctx.correlationId,
+          metadata: { version: input.version + 1, restricted: !!input.policy },
+        });
+      }
+      const items = await tx.$queryRaw<AccessRevision[]>(Prisma.sql`
+        SELECT r.user_id AS "userId",r.version,r.policy,r.changed_at AS "changedAt",a.display_name AS "changedBy",u.display_name AS name
+          FROM platform.company_access_revisions r JOIN platform.users u ON u.id=r.user_id JOIN platform.users a ON a.id=r.changed_by
+          WHERE r.tenant_id=${scope.tenantId}::uuid AND r.company_id=${companyId}::uuid
+          ${userId ? Prisma.sql`AND r.user_id=${userId}::uuid` : Prisma.empty}
+          ORDER BY r.changed_at DESC,r.version DESC LIMIT 100`);
+      return { items };
+    });
+  }
+
   async findCompanyUserAccess(
     ctx: AuthenticatedRequestContext,
     userId: string,
@@ -1002,8 +1083,13 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
           select: { status: true },
         });
         if (!membership) return null;
+        const activeGrant: Prisma.RoleAssignmentWhereInput = {
+          status: 'active',
+          role: { status: 'active' },
+          AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] }],
+        };
         const roles = await tx.roleAssignment.findMany({
-          where: { ...where, branchId: null, scopeLevel: 'company', status: 'active' },
+          where: { ...where, branchId: null, scopeLevel: 'company', ...activeGrant },
           include: { role: { select: { code: true, name: true } } },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         });
@@ -1020,7 +1106,27 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
           status: role.status,
           createdAt: role.createdAt.toISOString(),
         }));
-        return { membershipStatus: membership.status, assignments };
+        if (!ctx.effectivePermissions.has('identity.role.assign'))
+          return { membershipStatus: membership.status, assignments };
+        const effective = await tx.roleAssignment.findMany({
+          where: {
+            tenantId: scope.tenantId,
+            userId,
+            ...activeGrant,
+            OR: [{ scopeLevel: 'tenant' }, { scopeLevel: 'company', companyId: scope.companyId }],
+          },
+          select: {
+            role: {
+              select: { rolePermissions: { select: { permission: { select: { code: true } } } } },
+            },
+          },
+        });
+        const permissions = [
+          ...new Set(
+            effective.flatMap((r) => r.role.rolePermissions.map((p) => p.permission.code)),
+          ),
+        ].sort();
+        return { membershipStatus: membership.status, assignments, permissions };
       },
       { isolationLevel: 'RepeatableRead' },
     );
@@ -1109,10 +1215,27 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
           });
         }
 
+        let code = input.code;
+        if (!code) {
+          const slug = input.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .slice(0, 48)
+            .replace(/^-|-$/g, '');
+          const baseCode = 'custom-' + (slug || 'role');
+          const existing = await tx.role.findMany({
+            where: { tenantId: scope.tenantId, code: { startsWith: baseCode } },
+            select: { code: true },
+          });
+          const usedCodes = new Set(existing.map((role) => role.code));
+          code = baseCode;
+          for (let suffix = 2; usedCodes.has(code); suffix++)
+            code = baseCode + '-' + String(suffix);
+        }
         const created = await tx.role.create({
           data: {
             tenantId: scope.tenantId,
-            code: input.code,
+            code,
             name: input.name,
             description: input.description ?? null,
             scopeLevel: AccessScopeLevel[input.scopeLevel],

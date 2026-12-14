@@ -25,7 +25,15 @@ export function passwordMinimumLength() {
 export function webSettings() {
   const app = origin('ERP_WEB_ORIGIN');
   const auth = origin('ERP_WEB_AUTH_ORIGIN');
-  const api = origin('ERP_WEB_API_ORIGIN');
+  // A synthetic workspace can attach one newer runtime to the same local Auth
+  // fixture. Resolve it here so server startup and interactive requests agree.
+  const attached =
+    process.env.NODE_ENV === 'development' &&
+    process.env.ERP_WEB_SYNTHETIC === '1' &&
+    process.env.ERP_WEB_LOCAL_API_ORIGIN &&
+    auth === process.env.ERP_WEB_LOCAL_AUTH_ORIGIN &&
+    app === process.env.ERP_WEB_LOCAL_APP_ORIGIN;
+  const api = origin(attached ? 'ERP_WEB_LOCAL_API_ORIGIN' : 'ERP_WEB_API_ORIGIN');
   const key = process.env.ERP_WEB_AUTH_PUBLISHABLE_KEY;
   const synthetic = process.env.ERP_WEB_SYNTHETIC === '1';
   if (!key || (!synthetic && !key.startsWith('sb_publishable_'))) {

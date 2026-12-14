@@ -196,7 +196,7 @@ export function SupplierCorrectionEditor({
                 }}
               />
             </label>
-            {date < localDay(timezone) && (
+            {date && date < localDay(timezone) && (
               <label>
                 Backdate reason
                 <input

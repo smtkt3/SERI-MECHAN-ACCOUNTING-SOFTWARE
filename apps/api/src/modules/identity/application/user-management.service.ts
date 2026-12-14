@@ -1,3 +1,4 @@
+import type { AccessUpdate } from '@erp/contracts';
 import { Inject, Injectable } from '@nestjs/common';
 import type { GrantMembershipRequest, OffsetPaginatedResult, UserSummaryDto } from '@erp/contracts';
 import { DomainRuleViolationError } from '../../../common/errors/domain.exception';
@@ -106,6 +107,29 @@ export class UserManagementService {
       });
     }
     return user;
+  }
+
+  async sectionAccess(ctx: AuthenticatedRequestContext, userId?: string, input?: AccessUpdate) {
+    this.authz.assertAuthorized(ctx, {
+      permission: 'identity.role.assign',
+      minScope: 'company',
+      isWrite: !!input,
+      requireMfa: !!input,
+    });
+    this.authz.assertAuthorized(ctx, { permission: 'identity.user.read', minScope: 'company' });
+    if (
+      ctx.scopeLevel !== 'company' ||
+      ctx.roleCodes.includes('external_auditor') ||
+      ctx.sectionAccess
+    )
+      throw new DomainRuleViolationError({
+        statusCode: 403,
+        slug: 'restricted-operator',
+        code: 'INSUFFICIENT_PERMISSIONS',
+        message: 'Company administrator access required.',
+      });
+    if (userId) await this.getCompanyUserAccess(ctx, userId);
+    return this.repo.sectionAccess(ctx, userId, input);
   }
 
   async getCompanyUserAccess(ctx: AuthenticatedRequestContext, userId: string) {

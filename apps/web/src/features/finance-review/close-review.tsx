@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { AccountingPeriodDto, FinancialYearDto, TrialBalanceReport } from '@erp/contracts';
 import { decimalsEqual } from '@erp/financial-math';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { ledgerPath } from '@/entities/workspace';
+import { workspaceAssuranceSatisfied, ledgerPath } from '@/entities/workspace';
 import { accountingDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { EvidenceExport } from './review-controls';
@@ -117,9 +117,7 @@ export function CloseReview({ base }: { base: string }) {
           key={active.id}
           base={base}
           period={active}
-          canAttest={
-            caps.permissions.includes('accounting.period.lock')
-          }
+          canAttest={caps.permissions.includes('accounting.period.lock')}
         />
       )}
     </div>
@@ -316,7 +314,7 @@ function CloseChecklist({
             <label className="finance-review-check">
               <input
                 type="checkbox"
-                disabled={caps.mfaLevel !== 'aal2' || !ready || !report}
+                disabled={!workspaceAssuranceSatisfied(caps) || !ready || !report}
                 checked={Boolean(currentAttestation)}
                 onChange={(event) => {
                   setAttestation(

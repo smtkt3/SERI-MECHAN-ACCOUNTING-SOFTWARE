@@ -823,6 +823,8 @@ export class PrismaFinancialConfigurationRepository implements FinancialConfigur
           makerUserId: pendingVersion.createdByUserId,
           approverUserId: ctx.actorUserId,
           mfaVerified: ctx.mfaLevel === 'aal2',
+          passwordAssuranceAllowed:
+            ctx.mfaLevel === 'aal1' && ctx.workspaceAuthenticator?.mode === 'off',
           operation: 'financial_configuration_approval',
         });
         if (!sodDecision.allowed) {

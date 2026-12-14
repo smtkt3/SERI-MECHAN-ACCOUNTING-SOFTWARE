@@ -1,6 +1,9 @@
 import type { JournalPostingReceipt, PostingCommandInput } from '@erp/accounting-engine';
 import type {
   ContraAccount,
+  DirectVoucherInput,
+  DirectVoucherOptions,
+  DirectVoucherResult,
   ContraAccountQuery,
   JournalApprovalContext,
   JournalReviewSnapshot,
@@ -61,6 +64,11 @@ export interface WorkflowHistoryEvent {
 }
 
 export interface JournalWorkflowRepository {
+  directOptions(scope: ResolvedCompanyAccountingContext): Promise<DirectVoucherOptions>;
+  postConfirmed(
+    scope: ResolvedCompanyAccountingContext,
+    input: DirectVoucherInput,
+  ): Promise<DirectVoucherResult>;
   receiveRegister(
     scope: ResolvedCompanyAccountingContext,
     query: ReceiveVoucherQuery,

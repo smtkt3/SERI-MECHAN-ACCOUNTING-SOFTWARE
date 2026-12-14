@@ -178,6 +178,8 @@ model Currency {
   accounts                    Account[]
   journalEntryBaseCurrencyRef JournalEntry[]            @relation("JournalEntry_baseCurrencyRef")
   journalLineCurrency         JournalLine[]             @relation("JournalLine_currency")
+  sourceReceiptRates          ReceiptExchangeRate[]     @relation("ReceiptFxSourceCurrency")
+  targetReceiptRates          ReceiptExchangeRate[]     @relation("ReceiptFxTargetCurrency")
 
   ticketReceiptPayments TicketReceiptPayment[]
   ticketDocuments       TicketDocument[]
@@ -226,6 +228,26 @@ model CompanyFinancialProfile {
   @@schema("config")
 }
 
+model VoucherPostingRule {
+  id String @id @default(uuid(7)) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  policyVersionId String @map("policy_version_id") @db.Uuid
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  installedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("installed_at") @db.Timestamptz(6)
+  roles String[]
+  kinds String[]
+  accounts Json @db.JsonB
+  authorityRef String @map("authority_ref")
+  policy AccountingPolicyVersion @relation(fields: [tenantId,companyId,policyVersionId], references: [tenantId,companyId,id], onDelete: Restrict, onUpdate: Restrict, map: "voucher_rule_version")
+  authorizations PostingAuthorization[]
+
+  @@unique([tenantId,companyId,id],map:"voucher_rule_scope")
+  @@index([tenantId,companyId,installedAt(sort: Desc),id(sort: Desc)],map:"voucher_rule_active")
+  @@map("voucher_posting_rules")
+  @@schema("config")
+}
+
 model AccountingPolicyVersion {
   id                      String                   @id @default(uuid(7)) @db.Uuid
   tenantId                String                   @map("tenant_id") @db.Uuid
@@ -255,6 +277,7 @@ model AccountingPolicyVersion {
   reportingCurrency  Currency?               @relation("PolicyReportingCurrency", fields: [reportingCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_policy_versions_reporting_currency")
   journalEntryPolicy JournalEntry[]          @relation("JournalEntry_policy")
   ticketSaleAuthorizations PostingAuthorization[]
+  voucherPostingRules VoucherPostingRule[]
   ticketCollectionApprovals TicketCollectionApproval[]
 
   @@unique([tenantId, companyId, id], map: "uq_accounting_policy_versions_scope_id")
@@ -341,6 +364,27 @@ model ExchangeRate {
   @@schema("config")
 }
 
+model ReceiptExchangeRate {
+  id                 String   @id @default(uuid(7)) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  companyId          String   @map("company_id") @db.Uuid
+  sourceCurrencyCode String   @map("source_currency_code") @db.Char(3)
+  targetCurrencyCode String   @map("target_currency_code") @db.Char(3)
+  rate               Decimal  @db.Decimal(20, 10)
+  effectiveDate      DateTime @map("effective_date") @db.Date
+  createdByUserId    String   @map("created_by_user_id") @db.Uuid
+  createdAt          DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+
+  company        Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_receipt_exchange_rates_company")
+  sourceCurrency Currency @relation("ReceiptFxSourceCurrency", fields: [sourceCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_receipt_exchange_rates_source")
+  targetCurrency Currency @relation("ReceiptFxTargetCurrency", fields: [targetCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_receipt_exchange_rates_target")
+  createdBy      User     @relation(fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_receipt_exchange_rates_creator")
+
+  @@index([tenantId, companyId, sourceCurrencyCode, targetCurrencyCode, effectiveDate(sort: Desc), createdAt(sort: Desc), id(sort: Desc)], map: "idx_receipt_exchange_rates_pair_date")
+  @@map("receipt_exchange_rates")
+  @@schema("config")
+}
+
 model DocumentNumberingPolicy {
   id                   String                 @id @default(uuid(7)) @db.Uuid
   tenantId             String                 @map("tenant_id") @db.Uuid
@@ -395,5 +439,17 @@ model FinancialDimension {
   @@unique([tenantId, companyId, dimensionType, code], map: "uq_financial_dimensions_company_type_code")
   @@index([tenantId, companyId, dimensionType, status], map: "idx_financial_dimensions_company_type_status")
   @@map("financial_dimensions")
+  @@schema("config")
+}
+
+model WorkspaceAuthenticatorSetting {
+  tenantId String @id @map("tenant_id") @db.Uuid
+  administratorId String @map("administrator_id") @db.Uuid
+  mode String @default("on") @db.VarChar(12)
+  verifyDraftPeriods Boolean @default(true) @map("verify_draft_periods")
+  version Int @default(1)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "workspace_authenticator_settings_tenant_id_fkey")
+  administrator User @relation(fields: [administratorId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "workspace_authenticator_settings_administrator_id_fkey")
+  @@map("workspace_authenticator_settings")
   @@schema("config")
 }

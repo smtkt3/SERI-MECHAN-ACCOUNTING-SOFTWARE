@@ -1,3 +1,4 @@
+import { requestRoute } from '../../common/request-route';
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { BRANCH_ID_HEADER, COMPANY_ID_HEADER, TENANT_ID_HEADER } from '@erp/contracts';
@@ -7,6 +8,7 @@ import {
   IS_PUBLIC_KEY,
 } from '../authorization/decorators';
 import type { AuthenticatedFastifyRequest } from './authenticated-context';
+import { WorkspaceAuthenticatorService } from '../authorization/workspace-authenticator.service';
 import { TenantScopeResolutionService } from './tenant-scope-resolution.service';
 
 function readHeader(
@@ -25,6 +27,7 @@ export class ScopeResolutionGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly scopeResolver: TenantScopeResolutionService,
+    private readonly workspaceAuthenticator: WorkspaceAuthenticatorService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -62,12 +65,16 @@ export class ScopeResolutionGuard implements CanActivate {
       {
         allowUnscoped: allowUnscoped || allowUnprovisioned,
         allowUnprovisioned,
-        requestPath: request.url,
+        requestPath: requestRoute(request),
       },
     );
 
     if (authContext) {
-      request.authContext = authContext;
+      const policies = await this.workspaceAuthenticator.resolve(authContext);
+      const effectivePermissions = new Set(authContext.effectivePermissions);
+      if (policies.sectionAccess && !policies.sectionAccess.privateFields.includes('cost'))
+        effectivePermissions.delete('travel.ticketing.cost');
+      request.authContext = { ...authContext, ...policies, effectivePermissions };
     }
     return true;
   }

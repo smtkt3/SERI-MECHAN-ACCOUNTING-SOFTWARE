@@ -130,7 +130,7 @@ Agent and Customer Info extend the existing ticketing parties. The encrypted pro
 | Fare, Commission, Net, Tax, Cost and Sell | Legacy component and calculator relationships remain unresolved. Phase 08 uses explicit selling, supplier cost and supplier-document tax values. |
 | Baggage, Reissue and Advance              | Legacy inclusions and existing funds remain unresolved. Excess or prior-advance application is outside this receipt contract.                    |
 | Tax Invoice                               | Optional retained source reference, with statutory invoicing handled separately.                                                                 |
-| Refund                                    | Priced refunds offset the original due and record evidenced settlement under an approved company policy.                                                |
+| Refund                                    | Priced refunds offset the original due and record evidenced settlement under an approved company policy.                                         |
 
 The [Sabre import follow-up](./sabre-import.md) lets staff retrieve known references, reconcile existing sales and prepare drafts from confirmed original issue evidence. [Source-linked payment corrections](./supplier-payment-corrections.md) support a selected amount per original allocation and full remaining corrections. Further work covers BSP matching, airline-collected cards, supplier prepayments, advance application, source reversals, cross-currency collections, refunds, reissues, and provider discovery and supplementary document feeds.
 

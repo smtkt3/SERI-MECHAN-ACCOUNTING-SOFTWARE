@@ -104,7 +104,7 @@ export class FinancialYearsController {
   @HttpCode(HttpStatus.CREATED)
   @RequirePermission('accounting.period.manage')
   @RequireMinScope('company')
-  @RequireMfa()
+  @CheckMfaInUseCase()
   @ApiOperation({
     summary:
       'Idempotently generate gapless monthly accounting periods for a financial year (MFA AAL2)',

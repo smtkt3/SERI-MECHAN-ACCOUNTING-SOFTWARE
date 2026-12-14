@@ -5,15 +5,21 @@ import {
   ticketCompareDatabaseSchema,
   ticketCompareSourcesSchema,
   ticketRefundCompareDatabaseSchema,
-  ticketRefundOptionsSchema, refundRuleDraftSchema,
+  ticketRefundOptionsSchema,
+  refundRuleDraftSchema,
   ticketRefundPageSchema,
   ticketRefundRecordSchema,
   ticketRefundSourceSchema,
   ticketRefundSourcesSchema,
   ticketSaleRegisterSchema,
   ticketReceiptOptionsSchema,
+  ticketDirectoryCode,
+  ticketMasterCreateSchema,
+  routineEntrySchema,
   ticketIssuanceSummarySchema,
   cashCustomerReportSchema,
+  cashCustomerMatchesSchema,
+  cashCustomerProfileSchema,
   ticketReportDefaultsSchema,
   type CashCustomerQuery,
   type TicketCompareDates,
@@ -113,7 +119,8 @@ export class TicketingService {
     const scope = requireJournalCompany(ctx, 'travel.ticketing.cost');
     if (action === 'save' || action === 'discard')
       requireJournalCompany(ctx, 'travel.ticketing.draft');
-    if (action === 'submit' || action === 'withdraw') requireJournalCompany(ctx, 'travel.ticketing.draft');
+    if (action === 'submit' || action === 'withdraw')
+      requireJournalCompany(ctx, 'travel.ticketing.draft');
     if (action === 'approve') requireJournalCompany(ctx, 'travel.ticketing.approve', true);
     if (action === 'post') {
       requireJournalCompany(ctx, 'travel.ticketing.post', true);
@@ -141,7 +148,11 @@ export class TicketingService {
       case 'operation':
         return z
           .discriminatedUnion('outcome', [
-            z.object({ outcome: z.literal('committed'), id: z.uuid(), journalId: z.uuid().optional() }),
+            z.object({
+              outcome: z.literal('committed'),
+              id: z.uuid(),
+              journalId: z.uuid().optional(),
+            }),
             z.object({ outcome: z.literal('absent') }),
           ])
           .parse(result);
@@ -160,7 +171,11 @@ export class TicketingService {
   }
 
   configureReceivingAccount(ctx: AuthenticatedRequestContext, input: object) {
-    const scope = requireJournalCompany(ctx, 'accounting.posting_config.manage', ctx.mfaLevel === 'unknown');
+    const scope = requireJournalCompany(
+      ctx,
+      'accounting.posting_config.manage',
+      ctx.mfaLevel === 'unknown',
+    );
     return this.repo.write(scope, 'receiving-account', null, input);
   }
 
@@ -168,6 +183,31 @@ export class TicketingService {
     const scope = requireJournalCompany(ctx, 'travel.ticketing.read');
     if (query.phone) requireJournalCompany(ctx, 'travel.master.read');
     return ticketSaleRegisterSchema.parse(await this.repo.salesRegister(scope, query));
+  }
+
+  async findCashCustomers(ctx: AuthenticatedRequestContext, text: string, byPhone: boolean) {
+    requireJournalCompany(ctx, 'travel.master.read');
+    const scope = requireJournalCompany(
+      ctx,
+      byPhone ? 'travel.ticketing.draft' : 'travel.reporting.read',
+    );
+    return cashCustomerMatchesSchema.parse(await this.repo.findCashCustomers(scope, text, byPhone));
+  }
+
+  async cashCustomerProfile(ctx: AuthenticatedRequestContext, customerId: string, cursor?: string) {
+    requireJournalCompany(ctx, 'travel.master.read');
+    requireJournalCompany(ctx, 'travel.ticketing.read');
+    const scope = requireJournalCompany(ctx, 'travel.reporting.read');
+    const profile = await this.repo.cashCustomerProfile(scope, customerId, cursor);
+    if (!profile) {
+      throw new DomainRuleViolationError({
+        code: 'TICKET_NOT_FOUND',
+        statusCode: 404,
+        slug: 'cash-customer-unavailable',
+        message: 'The cash customer profile is unavailable.',
+      });
+    }
+    return cashCustomerProfileSchema.parse(profile);
   }
 
   async cashCustomers(ctx: AuthenticatedRequestContext, query: CashCustomerQuery) {
@@ -207,12 +247,31 @@ export class TicketingService {
       manage ? 'travel.master.manage' : 'travel.master.read',
       manage && ctx.mfaLevel === 'unknown',
     );
+    if (mode === 'create' || mode === 'routine-save') {
+      const entry =
+        mode === 'create' ? ticketMasterCreateSchema.parse(input) : routineEntrySchema.parse(input);
+      if (entry.code === undefined && entry.kind !== 'carrier') {
+        return this.repo.master(scope, mode, {
+          ...entry,
+          code: ticketDirectoryCode(entry.kind, entry.operationId),
+        });
+      }
+    }
     const result = await this.repo.master(scope, mode, input);
     return mode === 'receipt-options' ? ticketReceiptOptionsSchema.parse(result) : result;
   }
 
-  saveParty(ctx: AuthenticatedRequestContext, id: string | null, input: TicketPartyInput, masterEntry = false) {
-    const scope = requireJournalCompany(ctx, 'travel.master.manage', !masterEntry || ctx.mfaLevel === 'unknown');
+  saveParty(
+    ctx: AuthenticatedRequestContext,
+    id: string | null,
+    input: TicketPartyInput,
+    masterEntry = false,
+  ) {
+    const scope = requireJournalCompany(
+      ctx,
+      'travel.master.manage',
+      !masterEntry || ctx.mfaLevel === 'unknown',
+    );
     if (
       (input.profile === undefined) !== (input.expectedProfileVersion === undefined) ||
       (input.profile && input.kind === 'supplier') ||
@@ -224,11 +283,31 @@ export class TicketingService {
         slug: 'party-profile-invalid',
         message: 'Check the party type and private profile version.',
       });
-    return this.repo.writeParty(scope, id, input, masterEntry);
+    if (id && !input.code) {
+      throw new DomainRuleViolationError({
+        statusCode: 422,
+        code: 'PARTY_CODE_REQUIRED',
+        slug: 'party-code-required',
+        message: 'Use the existing code when updating a party.',
+      });
+    }
+    return this.repo.writeParty(
+      scope,
+      id,
+      {
+        ...input,
+        code: input.code ?? ticketDirectoryCode(input.kind, input.operationId),
+      },
+      masterEntry,
+    );
   }
 
   partyProfile(ctx: AuthenticatedRequestContext, id: string, masterEntry = false) {
-    const scope = requireJournalCompany(ctx, 'travel.master.manage', !masterEntry || ctx.mfaLevel === 'unknown');
+    const scope = requireJournalCompany(
+      ctx,
+      'travel.master.manage',
+      !masterEntry || ctx.mfaLevel === 'unknown',
+    );
     return this.repo.readPartyProfile(scope, id, masterEntry);
   }
 

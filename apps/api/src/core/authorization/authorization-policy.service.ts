@@ -9,6 +9,7 @@ import { DomainRuleViolationError } from '../../common/errors/domain.exception';
 import { ApiConfigService } from '../../config/api-config.service';
 import {
   hasMinimumScope,
+  hasWorkspaceAssurance,
   type AuthenticatedRequestContext,
 } from '../tenancy/authenticated-context';
 
@@ -76,7 +77,11 @@ export class AuthorizationPolicyService {
       (requirements.requireMfa ?? permissionRequiresMfa(requirements.permission)) &&
       this.config.mfaEnforcementMode === 'enforced';
 
-    if (mustEnforceMfa && ctx.mfaLevel !== 'aal2') {
+    const sufficientAssurance =
+      requirements.permission === 'platform.tenant.manage'
+        ? ctx.mfaLevel === 'aal2'
+        : hasWorkspaceAssurance(ctx);
+    if (mustEnforceMfa && !sufficientAssurance) {
       throw new DomainRuleViolationError({
         statusCode: 403,
         slug: 'mfa-assurance-required',

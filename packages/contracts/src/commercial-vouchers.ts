@@ -134,6 +134,8 @@ const totals = z.strictObject({
 });
 const summary = z.strictObject({
   id,
+  workflowId: id.optional(),
+  journalNumber: z.string().optional(),
   kind: commercialKindSchema,
   number: z.string(),
   revision: z.number().int().positive(),

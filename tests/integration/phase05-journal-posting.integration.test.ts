@@ -1783,12 +1783,49 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       }
     }
 
-    async function phase07Data() {
+    async function phase07Data(stage: 'phase07' | 'current') {
       const snapshot = await admin.connect();
       try {
         await snapshot.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const manifest = await dataManifest(snapshot);
+        if (stage === 'phase07') {
+          // Account groups, direct sales, vouchers and grant expiry add nullable fields
+          // without a backfill. Predict only those additions, retaining all original values.
+          // Use dataManifest's full-row ordering and hash against the unmodified current data.
+          const expected = await snapshot.query<{ name: string; rows: number; digest: string }>(`
+            WITH upgraded(name, value) AS (
+              SELECT 'accounting.accounts', ('{"account_group_id":null}'::jsonb || to_jsonb(a))::text
+              FROM accounting.accounts a
+              UNION ALL
+              SELECT 'accounting.posting_authorizations',
+                ('{"ticket_sale_policy_id":null,"voucher_rule_id":null,"voucher_operation_id":null,
+                   "voucher_request_hash":null,"voucher_invoice_id":null,"voucher_kind":null}'::jsonb || to_jsonb(p))::text
+              FROM accounting.posting_authorizations p
+              UNION ALL
+              SELECT 'platform.role_assignments', ('{"expires_at":null}'::jsonb || to_jsonb(r))::text
+              FROM platform.role_assignments r
+            )
+            SELECT name, count(*)::int AS rows,
+              md5(coalesce(string_agg(value, chr(10) ORDER BY value), '')) AS digest
+            FROM upgraded GROUP BY name
+          `);
+          expect(expected.rows).toHaveLength(3);
+          for (const { name, rows, digest } of expected.rows) {
+            expect(manifest[name]).toMatchObject({ rows });
+            manifest[name] = { rows, digest };
+          }
+        } else {
+          const defaults = await snapshot.query(`
+            SELECT
+              (SELECT count(account_group_id)::int FROM accounting.accounts) AS grouped,
+              (SELECT count(ticket_sale_policy_id)::int FROM accounting.posting_authorizations) AS direct,
+              (SELECT count(*)::int FROM accounting.posting_authorizations WHERE approved_by_id IS NULL) AS unapproved,
+              (SELECT count(expires_at)::int FROM platform.role_assignments) AS expiring
+          `);
+          expect(defaults.rows).toEqual([{ grouped: 0, direct: 0, unapproved: 0, expiring: 0 }]);
+        }
         return Object.fromEntries(
-          Object.entries(await dataManifest(snapshot)).filter(
+          Object.entries(manifest).filter(
             ([table]) => table !== 'public._prisma_migrations' && table !== 'platform.permissions',
           ),
         );
@@ -1867,11 +1904,11 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       expect(phase07).toContain('20261129060000_phase06_manual_workflow_ledger');
       expect(phase07).toContain('20261129070000_phase07_workflow_approval_projection');
       expect(await oldEvidence()).toEqual(before);
-      const beforeTicketing = await phase07Data();
+      const beforeTicketing = await phase07Data('phase07');
       expect(migration(['migrate', 'deploy'])).toContain(
         '20261130080000_phase08_ticketing_and_collections',
       );
-      const afterTicketing = await phase07Data();
+      const afterTicketing = await phase07Data('current');
       expect(
         Object.fromEntries(Object.keys(beforeTicketing).map((key) => [key, afterTicketing[key]])),
       ).toEqual(beforeTicketing);
@@ -2081,6 +2118,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       );
       expect(sources.rows.map((row: { name: string }) => row.name).sort()).toEqual([
         'issued_ticket_occurrences',
+        'ticket_collection_approvals',
         'ticket_documents',
         'ticket_master_changes',
         'ticket_master_entries',

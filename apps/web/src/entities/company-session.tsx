@@ -19,12 +19,16 @@ import {
   entitlementKey,
   invalidateResources,
   isMasterChange,
+  isReferenceRead,
   masterChange,
   permissionKey,
+  postingChange,
   refreshAuthorization,
   refreshMasterReads,
 } from './company-queries';
 import type { WorkspaceScope } from './workspace';
+import { allowsSection, type SectionAction } from '@erp/contracts';
+import '@/shared/section-access.css';
 
 type Scoped = WorkspaceScope & {
   dirty: (value: boolean) => void;
@@ -90,9 +94,16 @@ export function CompanySession({
   const refreshAfterChange = useCallback(
     async (path: string, posted = false, target: ApiScope = workspace.scope) => {
       const change = masterChange(path);
+      const notification = change ?? postingChange(path, posted);
+      if (
+        notification &&
+        target.tenantId === workspace.scope.tenantId &&
+        target.companyId === workspace.scope.companyId
+      ) {
+        channel.current?.postMessage(notification);
+      }
       if (change) {
-        channel.current?.postMessage(change);
-        await refreshMasterReads(client, workspace, change);
+        await refreshMasterReads(client, workspace, change, target);
       } else {
         await invalidateResources(client, workspace, changedReads(path, posted), target);
       }
@@ -108,6 +119,75 @@ export function CompanySession({
   );
   return <CompanyContext.Provider value={context}>{children}</CompanyContext.Provider>;
 }
+export function SectionBoundary({
+  section,
+  detail,
+  children,
+}: {
+  section: string;
+  detail: boolean;
+  children: ReactNode;
+}) {
+  const workspace = useCompany();
+  const policy = workspace.caps.sectionAccess;
+  const context = useMemo(() => {
+    if (!policy) return workspace;
+    const can = (a: SectionAction) => allowsSection(policy, section, a);
+    const create = can('create'),
+      edit = can('edit'),
+      post = can('post'),
+      cancel = can('cancel');
+    const permissions = workspace.caps.permissions.filter((code) => {
+      if (
+        [
+          'accounting.journal.post',
+          'accounting.journal.approve',
+          'travel.ticketing.approve',
+          'travel.ticketing.post',
+        ].includes(code)
+      )
+        return post;
+      if (code.endsWith('.export')) return can('print');
+      if (code === 'operations.exceptions.scan') return create;
+      if (code === 'operations.exceptions.configure') return edit;
+      if (code === 'accounting.journal.create')
+        return section === '/master-entry/asset' ? create || edit : detail ? edit : create;
+      if (code === 'accounting.posting_config.manage' || code === 'accounting.period.manage')
+        return edit;
+      if (code === 'travel.ticketing.correct') return edit;
+      if (code === 'travel.ticketing.collect' && section === '/ticketing')
+        return (
+          allowsSection(policy, '/ticketing/new-receipt', 'create') &&
+          (detail || allowsSection(policy, '/ticketing/new-receipt', 'post'))
+        );
+      if (
+        code === 'travel.ticketing.draft' ||
+        code === 'travel.ticketing.collect' ||
+        code === 'travel.ticketing.pay'
+      )
+        return detail ? edit : create;
+      if (code === 'travel.master.manage' || code === 'accounting.financial_year.manage')
+        return create || edit || cancel;
+      if (code.endsWith('.create') || code === 'identity.user.invite') return create;
+      if (code.endsWith('.update')) return edit;
+      if (code.endsWith('.deactivate')) return cancel;
+      return true;
+    });
+    return { ...workspace, caps: { ...workspace.caps, permissions } };
+  }, [workspace, policy, section, detail]);
+  if (!policy) return children;
+  return (
+    <CompanyContext.Provider value={context}>
+      <div
+        style={{ display: 'contents' }}
+        className={allowsSection(policy, section, 'print') ? '' : 'access-no-print'}
+      >
+        {children}
+      </div>
+    </CompanyContext.Provider>
+  );
+}
+
 export function useCompany() {
   const value = useContext(CompanyContext);
   if (!value) throw new Error('Company context is required');
@@ -124,13 +204,6 @@ export function useCompanyQuery<T>(
   const workspace = useCompany();
   const client = useQueryClient();
   const { generation, scope } = workspace;
-  const reference = [
-    'accounting/currencies',
-    'accounting/financial-years',
-    'travel/ticketing/masters',
-    'travel/ticketing/masters/receipt-options',
-    'travel/ticketing/lookups',
-  ].includes(path);
   const query = useQuery<T>({
     queryKey: companyReadKey(workspace, path, parameters, enabled, readBody, workspace.entitlement),
     queryFn: async ({ signal }) => {
@@ -156,7 +229,7 @@ export function useCompanyQuery<T>(
       // A return visit can render the last result while the current user's GET revalidates it.
       gcTime: 30_000,
     }),
-    ...(reference && { staleTime: 15_000, gcTime: 30_000 }),
+    ...(isReferenceRead(path) && { staleTime: 15_000, gcTime: 30_000 }),
     ...(freshFor && {
       gcTime: 15_000,
       staleTime: (entry: { state: { data: T | undefined } }) => freshFor(entry.state.data),

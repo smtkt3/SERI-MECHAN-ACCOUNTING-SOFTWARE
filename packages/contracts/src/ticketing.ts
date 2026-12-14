@@ -159,6 +159,56 @@ export const saleCustomerPhoneSchema = z
   .regex(/^\+?[0-9(). -]+$/)
   .refine((value) => /^\d{7,15}$/.test(value.replace(/\D/g, '')));
 
+export const cashCustomerPhoneLookupSchema = z.strictObject({ phone: saleCustomerPhoneSchema });
+export const cashCustomerSearchSchema = z.strictObject({ search: text(140) });
+export const cashCustomerProfileQuerySchema = z.strictObject({ cursor: id.optional() });
+
+const cashCustomerIdentitySchema = z.object({
+  id,
+  code: z.string(),
+  name: z.string(),
+  phone: z.string().nullable(),
+  active: z.boolean(),
+  hasReceipts: z.boolean(),
+});
+export const cashCustomerMatchesSchema = z.object({
+  items: z.array(cashCustomerIdentitySchema),
+  hasMore: z.boolean(),
+});
+export const cashCustomerProfileSchema = z.object({
+  customer: cashCustomerIdentitySchema,
+  totals: z.object({
+    receipts: z.number().int().nonnegative(),
+    tickets: z.number().int().nonnegative(),
+    lastPurchase: day.nullable(),
+  }),
+  routes: z.array(
+    z.object({
+      sector: z.string(),
+      tickets: z.number().int().nonnegative(),
+      lastTravel: day.nullable(),
+    }),
+  ),
+  items: z.array(
+    z.object({
+      id,
+      number: z.string(),
+      kind: z.enum(['sale', 'receipt']),
+      status: z.enum(['draft', 'submitted', 'approved', 'posting', 'posted', 'cancelled']),
+      date: day,
+      travelDate: day.nullable(),
+      sector: z.string().nullable(),
+      route: z.string().nullable(),
+      tickets: z.number().int().nonnegative(),
+      currency,
+      amount: money.nullable(),
+    }),
+  ),
+  nextCursor: id.nullable(),
+});
+export type CashCustomerMatches = z.output<typeof cashCustomerMatchesSchema>;
+export type CashCustomerProfile = z.output<typeof cashCustomerProfileSchema>;
+
 export const ticketSaleDraftSchema = z.strictObject({
   ...dates,
   kind: z.literal('sale'),
@@ -314,7 +364,10 @@ export const walkInSaleCreateSchema = z.strictObject({
   draft: walkInSaleDraftSchema,
   collectionPlan: collectionPlanSchema.optional(),
 });
-export const recordedSaleDraftSchema = saleEntryDraftSchema.omit({ supplierId: true, settlementReference: true });
+export const recordedSaleDraftSchema = saleEntryDraftSchema.omit({
+  supplierId: true,
+  settlementReference: true,
+});
 export const recordedWalkInSaleDraftSchema = recordedSaleDraftSchema.omit({ customerId: true });
 export const recordSaleSchema = ticketCreateSchema.omit({ planSource: true }).extend({
   recordReceipt: z.literal(true),
@@ -324,7 +377,9 @@ export const recordWalkInSaleSchema = walkInSaleCreateSchema.extend({
   recordReceipt: z.literal(true),
   draft: recordedWalkInSaleDraftSchema,
 });
-export type WalkInSaleCreate = z.output<typeof walkInSaleCreateSchema | typeof recordWalkInSaleSchema>;
+export type WalkInSaleCreate = z.output<
+  typeof walkInSaleCreateSchema | typeof recordWalkInSaleSchema
+>;
 export const ticketDocumentCreateSchema = z.union([
   ticketCreateSchema,
   walkInSaleCreateSchema,
@@ -337,13 +392,32 @@ export const ticketApprovalSchema = ticketVersionSchema.extend({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   executor: z.enum(['preparer', 'approver']),
 });
+const partyCode = z
+  .string()
+  .trim()
+  .regex(/^[A-Z0-9][A-Z0-9._-]{0,39}$/);
+
+const directoryCodePrefixes = {
+  agent: 'AGT',
+  direct: 'CUS',
+  supplier: 'SUP',
+  route: 'RTE',
+  sector: 'SEC',
+  source: 'SRC',
+  hotel: 'HTL',
+} as const;
+
+export function ticketDirectoryCode(kind: keyof typeof directoryCodePrefixes, operationId: string) {
+  const suffix = BigInt('0x' + operationId.replaceAll('-', ''))
+    .toString(36)
+    .toUpperCase();
+  return directoryCodePrefixes[kind] + '-' + suffix;
+}
+
 export const ticketPartySchema = z.strictObject({
   ...operation,
   kind: z.enum(['agent', 'direct', 'supplier']),
-  code: z
-    .string()
-    .trim()
-    .regex(/^[A-Z0-9][A-Z0-9._-]{0,39}$/),
+  code: partyCode.optional(),
   name: text(140),
   termsDays: z.number().int().min(0).max(365),
   creditLimit: money.nullable(),
@@ -418,36 +492,57 @@ export type TicketCompareDatabaseRow = TicketCompareDatabase['rows'][number];
 export type TicketRefundCompareDatabase = z.output<typeof ticketRefundCompareDatabaseSchema>;
 export type TicketRefundCompareRow = TicketRefundCompareDatabase['rows'][number];
 export const ticketMasterKindSchema = z.enum(['carrier', 'route', 'sector', 'source', 'hotel']);
+const masterCode = text(40)
+  .regex(/^[a-z0-9][a-z0-9/._-]*$/i)
+  .transform((value) => value.toUpperCase());
 export const ticketMasterCreateSchema = z
   .strictObject({
     ...operation,
     kind: ticketMasterKindSchema,
-    code: text(40)
-      .regex(/^[a-z0-9][a-z0-9/._-]*$/i)
-      .transform((value) => value.toUpperCase()),
+    code: masterCode.optional(),
     name: text(80),
     sector: text(80).optional(),
     active: z.boolean().optional(),
     details: masterDetailsSchema.optional(),
+  })
+  .refine((entry) => entry.kind !== 'carrier' || entry.code !== undefined, {
+    path: ['code'],
+    error: 'Enter the airline code used on tickets.',
   })
   .refine((entry) => (entry.kind === 'route') === (entry.sector !== undefined), {
     path: ['sector'],
     error: 'Enter the sector for a route.',
   });
 // ADR-028 uses distinct request shapes so protected values cannot be overwritten.
-export const routinePartySchema = ticketPartySchema.pick({
-  operationId: true, code: true, name: true, phone: true,
-}).extend({ kind: z.enum(['agent', 'direct']), id: id.optional() });
-export const routineMasterSchema = ticketMasterCreateSchema.safeExtend({
-  active: z.never().optional(),
-  details: masterDetailsSchema.omit({
-    costPrice: true, sellPrice: true, taxAmount: true, taxPercent: true, accountId: true,
-  }).optional(),
-  id: id.optional(),
-  expectedVersion: version.optional(),
-}).refine((entry) => Boolean(entry.id) === Boolean(entry.expectedVersion));
+export const routinePartySchema = ticketPartySchema
+  .pick({
+    operationId: true,
+    code: true,
+    name: true,
+    phone: true,
+  })
+  .extend({ kind: z.enum(['agent', 'direct']), id: id.optional() })
+  .refine((entry) => !entry.id || entry.code !== undefined, { path: ['code'] });
+export const routineMasterSchema = ticketMasterCreateSchema
+  .safeExtend({
+    active: z.never().optional(),
+    details: masterDetailsSchema
+      .omit({
+        costPrice: true,
+        sellPrice: true,
+        taxAmount: true,
+        taxPercent: true,
+        accountId: true,
+      })
+      .optional(),
+    id: id.optional(),
+    expectedVersion: version.optional(),
+  })
+  .refine((entry) => Boolean(entry.id) === Boolean(entry.expectedVersion))
+  .refine((entry) => !entry.id || entry.code !== undefined, { path: ['code'] });
 export const routinePartyFormSchema = ticketPartySchema.extend({
-  id: id.optional(), kind: z.enum(['agent', 'direct']),
+  id: id.optional(),
+  kind: z.enum(['agent', 'direct']),
 });
 export const routineEntrySchema = z.union([routinePartySchema, routineMasterSchema]);
 export const ticketMasterQuerySchema = z.strictObject({
@@ -458,6 +553,7 @@ export const ticketMasterQuerySchema = z.strictObject({
 });
 export const ticketMasterEditSchema = ticketMasterCreateSchema.safeExtend({
   id,
+  code: masterCode,
   expectedVersion: version,
 });
 export type TicketMasterKind = z.output<typeof ticketMasterKindSchema>;
@@ -477,14 +573,16 @@ const receiptOption = z.object({
   code: text(40),
   name: text(80),
   sector: text(80).nullable(),
-  details: z.object({
-    carrierId: masterDetailsSchema.shape.carrierId,
-    sectorId: masterDetailsSchema.shape.sectorId,
-    flightType: masterDetailsSchema.shape.flightType,
-    costPrice: masterDetailsSchema.shape.costPrice,
-    sellPrice: masterDetailsSchema.shape.sellPrice,
-    taxAmount: masterDetailsSchema.shape.taxAmount,
-  }).optional(),
+  details: z
+    .object({
+      carrierId: masterDetailsSchema.shape.carrierId,
+      sectorId: masterDetailsSchema.shape.sectorId,
+      flightType: masterDetailsSchema.shape.flightType,
+      costPrice: masterDetailsSchema.shape.costPrice,
+      sellPrice: masterDetailsSchema.shape.sellPrice,
+      taxAmount: masterDetailsSchema.shape.taxAmount,
+    })
+    .optional(),
 });
 export const ticketReceiptOptionsSchema = z.strictObject({
   sources: z.array(receiptOption).max(250),
@@ -554,6 +652,7 @@ export const ticketSaleRegisterQuerySchema = z
     category: passengerCategory.optional(),
     preparer: z.literal('me').optional(),
     page: saleRegisterPage.optional(),
+    includeSnapshot: z.boolean().optional(),
     sort: z.enum(['newest', 'oldest']).optional(),
     focusId: id.optional(),
     pageSize: z.enum(['25', '50', '100']).transform(Number).optional(),

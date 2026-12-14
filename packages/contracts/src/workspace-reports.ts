@@ -13,6 +13,73 @@ export const ledgerManagementQuerySchema = ledgerDateRangeSchema.safeExtend({
 export type LedgerManagementQuery = z.output<typeof ledgerManagementQuerySchema>;
 export type LedgerManagementView = LedgerManagementQuery['view'];
 
+export const financialStatementsQuerySchema = z
+  .strictObject({
+    from: IsoDateStringSchema,
+    to: IsoDateStringSchema,
+    compareTo: IsoDateStringSchema.optional(),
+  })
+  .refine(({ from, to, compareTo }) => from <= to && (!compareTo || compareTo <= to), {
+    error: 'Choose dates in reporting order.',
+  });
+export type FinancialStatementsQuery = z.output<typeof financialStatementsQuerySchema>;
+
+export interface StatementPositionLine {
+  code: string;
+  name: string;
+  category: string;
+  current: string;
+  comparative: string;
+}
+
+export interface StatementCashAccount {
+  code: string;
+  name: string;
+  opening: string;
+  closing: string;
+  positionClosing: string;
+}
+
+export type StatementCashLine =
+  | 'ticketCustomers'
+  | 'ticketSuppliers'
+  | 'ticketRefunds'
+  | 'operatingReceipts'
+  | 'operatingPayments'
+  | 'tax'
+  | 'assetPurchases'
+  | 'shareIssues'
+  | 'unclassified';
+
+export interface StatementPeriod {
+  from: string;
+  to: string;
+  positionDate: string;
+  hasPositionHistory: boolean;
+  hasCashHistory: boolean;
+  positionDifference: string;
+  cashOpening: string;
+  cashClosing: string;
+  cashDifference: string;
+  cashPositionDifference: string;
+  cashPositionClosing: string;
+  movements: Partial<Record<StatementCashLine, string>>;
+  unclassifiedCount: number;
+  mixedCurrency: boolean;
+  negativeCash: boolean;
+}
+
+export interface FinancialStatementsReport extends ReportContext {
+  legalName: string;
+  registrationNumber: string | null;
+  framework: 'mpers' | 'mfrs' | null;
+  current: StatementPeriod;
+  comparative: StatementPeriod;
+  position: StatementPositionLine[];
+  cashAccounts: StatementCashAccount[];
+  exceptions: { id: string; number: string; date: string; amount: string }[];
+}
+
 export const trialBalanceQuerySchema = ledgerDateRangeSchema.safeExtend({
   subgroup: AccountReportingSubcategorySchema.optional(),
   grouped: z

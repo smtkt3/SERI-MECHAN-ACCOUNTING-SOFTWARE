@@ -13,6 +13,13 @@ import type { ResolvedCompanyAccountingContext } from '../../shared/application/
 import type { JournalPostingRepository } from '../application/journal-posting.port';
 
 const failures = {
+  VOUCHER_POLICY_UNAVAILABLE: 422,
+  VOUCHER_MAPPING_REQUIRED: 422,
+  VOUCHER_POSTING_ABSENT: 404,
+  COMMERCIAL_VOUCHER_POSTED: 409,
+  COMMERCIAL_VOUCHER_INVALID: 422,
+  COMMERCIAL_VOUCHER_LOOKUP: 422,
+  TICKET_OPERATION_MISMATCH: 409,
   TICKET_SOURCE_REVERSAL_REQUIRED: 422,
   POSTING_SCOPE_REQUIRED: 403,
   POSTING_PERMISSION_REQUIRED: 403,

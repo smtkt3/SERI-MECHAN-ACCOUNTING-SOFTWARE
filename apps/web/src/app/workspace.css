@@ -184,11 +184,11 @@ label {
   background: #1b3552;
   text-decoration: none;
 }
-.sidebar nav a[aria-current='page'] {
+.sidebar nav a:is([aria-current='page'], [aria-current='location']) {
   background: #254666;
   color: white;
 }
-.sidebar nav a[aria-current='page']::before {
+.sidebar nav a:is([aria-current='page'], [aria-current='location'])::before {
   content: '';
   position: absolute;
   width: 3px;
@@ -2006,16 +2006,8 @@ input[inputmode='decimal'] {
 .cheque-fields .cheque-note {
   grid-column: 1 / -1;
 }
-.cheque-amounts,
-.cheque-lookup {
+.cheque-amounts {
   border-top: 1px solid var(--border);
-}
-.cheque-lookup > summary {
-  width: fit-content;
-  padding: 8px 14px;
-  cursor: pointer;
-  font-size: 0.83rem;
-  color: var(--primary);
 }
 .cheque-save,
 .cheque-pagination {
@@ -2235,6 +2227,10 @@ input[inputmode='decimal'] {
 }
 
 @media print {
+  .cash-customer-directory {
+    display: none !important;
+  }
+
   body:has(.master-entry) .master-entry-controls,
   body:has(.master-entry) .master-entry button,
   body:has(.master-entry) .master-entry td .actions,

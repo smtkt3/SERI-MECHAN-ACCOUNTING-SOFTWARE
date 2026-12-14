@@ -1,4 +1,6 @@
 'use client';
+import { SearchSelect } from '@/shared/search-select';
+import { useDebouncedValue } from '@/shared/use-debounced-value';
 import { DecimalInput } from '@/shared/decimal-input';
 import { DateInput } from '@/shared/date-input';
 
@@ -57,13 +59,22 @@ function DocumentFields({
   );
 }
 
-export function PartyProfileFields({ agent, value, disabled = false }: { agent: boolean; value: PartyProfile; disabled?: boolean }) {
+export function PartyProfileFields({
+  agent,
+  value,
+  disabled = false,
+}: {
+  agent: boolean;
+  value: PartyProfile;
+  disabled?: boolean;
+}) {
   const [identity, setIdentity] = useState(false);
   const [sectorSearch, setSectorSearch] = useState('');
   const [sectorId, setSectorId] = useState(value.sectorId ?? '');
+  const sectorQuery = useDebouncedValue(sectorSearch.trim());
   const sectors = useCompanyQuery<TicketMasterEntry[]>(
     ticketPath + '/masters',
-    { kind: 'sector', search: sectorSearch },
+    { kind: 'sector', search: sectorQuery },
     !agent && !disabled,
   );
   return (
@@ -127,37 +138,27 @@ export function PartyProfileFields({ agent, value, disabled = false }: { agent: 
                 Date of birth
                 <DateInput name="profile-birthDate" type="date" defaultValue={value.birthDate} />
               </label>
-              <label>
-                Find sector
-                <input
-                  type="search"
-                  maxLength={80}
-                  value={sectorSearch}
-                  onChange={(event) => {
-                    setSectorSearch(event.target.value);
-                  }}
-                />
-              </label>
-              <label>
-                Sector
-                <select
-                  name="profile-sectorId"
-                  value={sectorId}
-                  onChange={(event) => {
-                    setSectorId(event.target.value);
-                  }}
-                >
-                  <option value="">Choose sector</option>
-                  {sectorId && !sectors.data?.some((option) => option.id === sectorId) && (
-                    <option value={sectorId}>Selected sector</option>
-                  )}
-                  {sectors.data?.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.code} · {entry.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <SearchSelect
+                label="Sector"
+                name="profile-sectorId"
+                placeholder="Choose sector"
+                searchHint="Sector name or code"
+                emptyMessage={
+                  sectors.error ? 'Sector search is unavailable.' : 'No matching sectors.'
+                }
+                maxLength={80}
+                value={sectorId}
+                selectedLabel={sectorId ? 'Selected sector' : undefined}
+                disabled={disabled}
+                options={(sectors.data ?? []).map(({ id, code, name }) => ({
+                  id,
+                  label: name,
+                  detail: code,
+                }))}
+                pending={sectors.isFetching || sectorSearch.trim() !== sectorQuery}
+                onSearch={setSectorSearch}
+                onSelect={setSectorId}
+              />
               <label>
                 Relation
                 <select name="profile-relation" defaultValue={value.relation ?? ''}>

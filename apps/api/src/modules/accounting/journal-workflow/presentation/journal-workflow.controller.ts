@@ -14,6 +14,7 @@ import {
   contraAccountQuerySchema,
   receiveVoucherQuerySchema,
   createJournalDraftSchema,
+  directVoucherSchema,
   createJournalReversalSchema,
   reviseJournalDraftSchema,
   reviseJournalReversalSchema,
@@ -45,6 +46,29 @@ import { JournalWorkflowService } from '../application/journal-workflow.service'
 @Controller({ path: 'accounting/journal-workflows', version: '1' })
 export class JournalWorkflowController {
   constructor(private readonly service: JournalWorkflowService) {}
+
+  @Get('direct')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({ summary: 'List eligible confirmed voucher types for this operator and company' })
+  directOptions(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.directOptions(ctx);
+  }
+
+  @Post('direct')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('accounting.journal.post')
+  @RequireMfa()
+  @ApiOperation({
+    summary: 'Post a new confirmed voucher atomically or reconcile its original operation',
+    description:
+      'Supply operationId and either a journal draft or a commercial invoice. Set checkOnly to look up the same submission without creating a document.',
+  })
+  postConfirmed(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(directVoucherSchema)) input: z.output<typeof directVoucherSchema>,
+  ) {
+    return this.service.postConfirmed(ctx, input);
+  }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)

@@ -1,11 +1,11 @@
 'use client';
 
 import { DateInput } from '@/shared/date-input';
-import { ReadableChoice } from '@/shared/readable-choice';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 
 import { useId, useRef, useState, type ReactNode } from 'react';
-import { Plus, Search, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
+import { SearchSelect } from '@/shared/search-select';
 import type {
   FinancialYearDto,
   TicketDetail,
@@ -37,6 +37,7 @@ function Field({
   type,
   money,
   issueId,
+  validationField,
   required,
 }: {
   label: string;
@@ -46,6 +47,7 @@ function Field({
   type?: 'date';
   money?: boolean;
   issueId?: string;
+  validationField?: string;
   required?: boolean;
 }) {
   return (
@@ -53,6 +55,7 @@ function Field({
       {caption ?? label}
       <DateInput
         aria-label={label}
+        data-validation-field={validationField}
         aria-invalid={issueId ? true : undefined}
         aria-describedby={issueId}
         aria-required={required}
@@ -97,8 +100,9 @@ export function ReceiptVoucherFields({
       draft.payments.some((row) => row.valueDate !== draft.businessDate),
   );
   const [receiptSearch, setReceiptSearch] = useState('');
-  const [requestedReceipt, setRequestedReceipt] = useState('');
+  const receiptQuery = useDebouncedValue(receiptSearch.trim());
   const [customerSearch, setCustomerSearch] = useState('');
+  const [chosenCustomer, setChosenCustomer] = useState<TicketParty>();
   const [manualAllocation, setManualAllocation] = useState(() =>
     draft.allocations.some((allocation) => Boolean(allocation.amount)),
   );
@@ -122,8 +126,8 @@ export function ReceiptVoucherFields({
   );
   const receipts = useCompanyQuery<{ items: CollectionSource[] }>(
     ticketPath + '/collection-sources',
-    { search: requestedReceipt },
-    Boolean(requestedReceipt),
+    { search: receiptQuery },
+    Boolean(receiptQuery),
   );
   const matches = receipts.data?.items;
   const selectedItem = draft.allocations.length === 1 ? draft.allocations[0]?.itemId : undefined;
@@ -143,7 +147,10 @@ export function ReceiptVoucherFields({
       ? receipt.data
       : undefined;
   const saleDraft = sale?.draft.kind === 'sale' ? sale.draft : undefined;
-  const party = sale?.terms ?? choices.data?.customers.find((item) => item.id === draft.customerId);
+  const party =
+    sale?.terms ??
+    choices.data?.customers.find((item) => item.id === draft.customerId) ??
+    (chosenCustomer?.id === draft.customerId ? chosenCustomer : undefined);
   const customerChoices = new Map<string, TicketParty>();
   if (party?.id === draft.customerId) customerChoices.set(party.id, party);
   for (const item of (customerQuery ? customers.data : choices.data)?.customers ?? [])
@@ -180,7 +187,6 @@ export function ReceiptVoucherFields({
   function selectReceipt(row: CollectionSource) {
     change({ ...draft, customerId: row.customerId, allocations: [newAllocation(row.id)] });
     if (!quickAllocation) setOptionsOpen(true);
-    setRequestedReceipt('');
     setReceiptSearch('');
   }
 
@@ -205,33 +211,30 @@ export function ReceiptVoucherFields({
   function openReceipt(row: Allocation, index: number) {
     const number = String(index + 1);
     return (
-      <label>
-        Open receipt
-        <ReadableChoice>
-          <select
-            aria-label={'Open document ' + number}
-            value={row.itemId}
-            disabled={!draft.customerId}
-            onChange={(event) => {
-              allocationLine(index, { itemId: event.target.value });
-            }}
-          >
-            <option value="">Select open receipt</option>
-            {row.itemId && !items.data?.some((item) => item.id === row.itemId) && (
-              <option value={row.itemId}>
-                {source.data?.documentNumber ??
-                  sale?.document.documentNumber ??
-                  'Previously selected receipt'}
-              </option>
-            )}
-            {items.data?.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.documentNumber} &middot; {exact(item.remaining)} due
-              </option>
-            ))}
-          </select>
-        </ReadableChoice>
-      </label>
+      <SearchSelect
+        label="Open receipt"
+        ariaLabel={'Open document ' + number}
+        value={row.itemId}
+        disabled={!draft.customerId}
+        selectedLabel={
+          row.itemId
+            ? (source.data?.documentNumber ??
+              sale?.document.documentNumber ??
+              'Previously selected receipt')
+            : undefined
+        }
+        placeholder="Select open receipt"
+        searchHint="Receipt number"
+        pending={items.isFetching}
+        options={(items.data ?? []).map(({ id, documentNumber, remaining }) => ({
+          id,
+          label: documentNumber,
+          detail: exact(remaining) + ' due',
+        }))}
+        onSelect={(itemId) => {
+          allocationLine(index, { itemId });
+        }}
+      />
     );
   }
   const summary = (
@@ -302,69 +305,36 @@ export function ReceiptVoucherFields({
         <div className="voucher-fields compact-voucher-receipt">
           <div className="compact-receipt-lookup">
             {draft.allocations.length === 1 && (
-              <div className="voucher-lookup">
-                <label>
-                  Receipt
-                  <input
-                    aria-label="Find a receipt"
-                    value={receiptSearch}
-                    maxLength={100}
-                    placeholder="Receipt number or PNR"
-                    onChange={(event) => {
-                      setReceiptSearch(event.target.value);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault();
-                        const search = receiptSearch.trim();
-                        if (!search) return;
-                        if (requestedReceipt === search) void receipts.refetch();
-                        else setRequestedReceipt(search);
-                      }
-                    }}
-                  />
-                </label>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={!receiptSearch.trim()}
-                  onClick={() => {
-                    if (requestedReceipt === receiptSearch.trim()) void receipts.refetch();
-                    else setRequestedReceipt(receiptSearch.trim());
-                  }}
-                >
-                  <Search size={15} /> Find receipt
-                </Button>
-                {requestedReceipt && !receipts.error && (
-                  <label className="compact-matched-receipts">
-                    Matching posted receipts
-                    <ReadableChoice>
-                      <select
-                        aria-label="Matching posted receipts"
-                        value=""
-                        onChange={(event) => {
-                          const selected = matches?.find((item) => item.id === event.target.value);
-                          if (selected) selectReceipt(selected);
-                        }}
-                      >
-                        <option value="">
-                          {receipts.isFetching
-                            ? 'Searching...'
-                            : matches?.length
-                              ? 'Select a receipt'
-                              : 'No matching receipts with a balance'}
-                        </option>
-                        {matches?.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.documentNumber} &middot; {item.customer} &middot;{' '}
-                            {exact(item.outstanding)} due
-                          </option>
-                        ))}
-                      </select>
-                    </ReadableChoice>
-                  </label>
-                )}
-              </div>
+              <SearchSelect
+                label="Receipt"
+                ariaLabel="Find a receipt"
+                value={selectedItem}
+                selectedLabel={
+                  source.data?.documentNumber ?? sale?.document.documentNumber ?? undefined
+                }
+                placeholder="Find a receipt"
+                searchHint="Receipt number or PNR"
+                emptyMessage={
+                  receiptQuery
+                    ? 'No matching receipts with a balance.'
+                    : 'Enter a receipt number or PNR.'
+                }
+                options={(matches ?? []).map((item) => ({
+                  id: item.id,
+                  label: item.documentNumber + ' · ' + item.customer,
+                  detail: exact(item.outstanding) + ' due',
+                }))}
+                pending={
+                  (Boolean(receiptQuery) && receipts.isFetching) ||
+                  receiptSearch.trim() !== receiptQuery
+                }
+                onSearch={setReceiptSearch}
+                onSelect={(id) => {
+                  const selected = matches?.find((item) => item.id === id);
+                  if (selected) selectReceipt(selected);
+                  else if (!id) allocationLine(0, { itemId: '' });
+                }}
+              />
             )}
             {(source.data ?? sale) && (
               <output className="compact-matched-receipt" aria-label="Receipt number">
@@ -376,35 +346,30 @@ export function ReceiptVoucherFields({
           <Field label="Issue date" value={saleDraft && accountingDay(saleDraft.businessDate)} />
           <Field label="Travel date" value={saleDraft && accountingDay(saleDraft.travelDate)} />
           <Field label="Source" value={saleDraft?.purchaseSource} />
-          <label>
-            Agent / customer
-            <ReadableChoice>
-              <select
-                aria-label="Billed customer"
-                value={draft.customerId}
-                onChange={(event) => {
-                  setManualAllocation(false);
-                  change({
-                    ...draft,
-                    customerId: event.target.value,
-                    allocations: [{ itemId: '', amount: '' }],
-                  });
-                }}
-              >
-                <option value="">Select agent or direct customer</option>
-                {draft.customerId && !customerChoices.has(draft.customerId) && (
-                  <option value={draft.customerId}>
-                    {sale?.document.customer ?? 'Selected customer'}
-                  </option>
-                )}
-                {[...customerChoices.values()].map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.code} &middot; {item.name}
-                  </option>
-                ))}
-              </select>
-            </ReadableChoice>
-          </label>
+          <SearchSelect
+            label="Agent / customer"
+            ariaLabel="Billed customer"
+            value={draft.customerId}
+            selectedLabel={
+              draft.customerId ? (sale?.document.customer ?? 'Selected customer') : undefined
+            }
+            placeholder="Select agent or direct customer"
+            searchHint="Customer name or code"
+            options={[...customerChoices.values()].map(({ id, code, name }) => ({
+              id,
+              label: code + ' · ' + name,
+            }))}
+            pending={
+              (customerQuery ? customers.isFetching : choices.isFetching) ||
+              customerSearch.trim() !== customerQuery
+            }
+            onSearch={setCustomerSearch}
+            onSelect={(id) => {
+              setChosenCustomer(customerChoices.get(id));
+              setManualAllocation(false);
+              change({ ...draft, customerId: id, allocations: [{ itemId: '', amount: '' }] });
+            }}
+          />
         </div>
         <div className="voucher-fields compact-voucher-sale">
           <Field label="Route" value={saleDraft?.route ?? saleDraft?.sector} />
@@ -473,13 +438,6 @@ export function ReceiptVoucherFields({
             value={draft.businessDate}
             change={(businessDate) => {
               change({ ...draft, businessDate });
-            }}
-          />
-          <Field
-            label="Find customer"
-            value={customerSearch}
-            change={(value) => {
-              setCustomerSearch(value.slice(0, 100));
             }}
           />
           <Field
@@ -597,23 +555,18 @@ function eligibleReceivingAccounts(
   );
 }
 
-function accountOptions(accounts: ReceivingAccount[]) {
-  return accounts.map((item) => (
-    <option key={item.id} value={item.id}>
-      {item.code} &middot; {item.name}
-    </option>
-  ));
-}
-
-function GroupedAccountOptions({ accounts }: { accounts: ReceivingAccount[] }) {
-  const cash = accounts.filter((account) => account.method === 'cash');
-  const bank = accounts.filter((account) => account.method === 'bank');
-  return (
-    <>
-      {cash.length > 0 && <optgroup label="Cash">{accountOptions(cash)}</optgroup>}
-      {bank.length > 0 && <optgroup label="Bank">{accountOptions(bank)}</optgroup>}
-    </>
-  );
+function accountOptions(accounts: ReceivingAccount[], grouped: boolean) {
+  const sorted = grouped
+    ? [
+        ...accounts.filter((item) => item.method === 'cash'),
+        ...accounts.filter((item) => item.method === 'bank'),
+      ]
+    : accounts;
+  return sorted.map(({ id, code, name, method }) => ({
+    id,
+    label: code + ' · ' + name,
+    group: grouped ? (method === 'cash' ? 'Cash' : 'Bank') : undefined,
+  }));
 }
 
 export function SaleReceivingAccount({
@@ -653,40 +606,39 @@ export function SaleReceivingAccount({
   const previousAccount = choices.find((account) => account.id === accountId);
   return (
     <div className="sale-subtotal-account">
-      <ReadableChoice>
-        <select
-          aria-label="Receiving account"
-          aria-controls={payment ? 'sale-payment-plan' : undefined}
-          aria-describedby={hint ? issueId : undefined}
-          aria-invalid={Boolean(saved && lookup.isSuccess) || undefined}
-          disabled={Boolean(dateIssue) || !options.length}
-          value={accountId}
-          onChange={(event) => {
-            const account = options.find((option) => option.id === event.target.value);
-            if (!account) return;
-            onSelect({
-              accountId: account.id,
-              method: account.method,
-              currency: payment?.currency ?? currency,
-              valueDate: date,
-              amount: payment?.amount ?? '',
-            });
-            setOtherDate(undefined);
-          }}
-        >
-          <option value="" disabled>
-            {lookup.isLoading ? 'Loading accounts…' : 'Choose receiving account'}
-          </option>
-          {saved && (
-            <option value={accountId} disabled>
-              {previousAccount
-                ? previousAccount.code + ' · ' + previousAccount.name
-                : 'Previously selected account'}
-            </option>
-          )}
-          <GroupedAccountOptions accounts={options} />
-        </select>
-      </ReadableChoice>
+      <SearchSelect
+        label="Receiving account"
+        hideLabel
+        validationField="payments.0.accountId"
+        controlsId={payment ? 'sale-payment-plan' : undefined}
+        descriptionId={hint ? issueId : undefined}
+        invalid={Boolean(saved && lookup.isSuccess) || undefined}
+        disabled={Boolean(dateIssue) || !options.length}
+        value={accountId}
+        allowClear={false}
+        placeholder={lookup.isLoading ? 'Loading accounts…' : 'Choose receiving account'}
+        searchHint="Account code or name"
+        selectedLabel={
+          accountId
+            ? previousAccount
+              ? previousAccount.code + ' · ' + previousAccount.name
+              : 'Previously selected account'
+            : undefined
+        }
+        options={accountOptions(options, true)}
+        onSelect={(id) => {
+          const account = options.find((option) => option.id === id);
+          if (!account) return;
+          onSelect({
+            accountId: account.id,
+            method: account.method,
+            currency: payment?.currency ?? currency,
+            valueDate: date,
+            amount: payment?.amount ?? '',
+          });
+          setOtherDate(undefined);
+        }}
+      />
       {hint && <small id={issueId}>{hint}</small>}
       {!payment && (otherDate !== undefined || (lookup.isSuccess && !options.length)) && (
         <Field label="Payment transaction date" type="date" value={date} change={setOtherDate} />
@@ -746,12 +698,7 @@ export function TenderRows({
   const splitAccounts = firstPayment && eligibleAccounts(splitMethod, firstPayment.valueDate);
 
   const manageAccounts = caps.permissions.includes('accounting.account.read') && (
-    <a
-      className="text-link"
-      href={base + '/master-entry/account'}
-      target="_blank"
-      rel="noreferrer"
-    >
+    <a className="text-link" href={base + '/master-entry/account'} target="_blank" rel="noreferrer">
       Manage receiving accounts
     </a>
   );
@@ -888,6 +835,7 @@ export function TenderRows({
             <>
               <Field
                 label={'Value date ' + number}
+                validationField={'payments.' + String(index) + '.valueDate'}
                 caption={isBank ? 'Bank transaction date' : 'Cash transaction date'}
                 issueId={dateIssue ? messageId + '-date' : undefined}
                 type="date"
@@ -900,6 +848,7 @@ export function TenderRows({
               {(!salePlan || isBank || row.reference) && (
                 <Field
                   label={'Payment reference ' + number}
+                  validationField={'payments.' + String(index) + '.reference'}
                   caption={isBank ? 'Bank reference (required)' : 'Cash reference'}
                   required={isBank}
                   issueId={missingReference ? messageId + '-reference' : undefined}
@@ -939,53 +888,56 @@ export function TenderRows({
                 </label>
               )}
               {!primarySalePayment && (
-                <label>
-                  {single ? 'Receive Account' : bothMethods ? 'Account' : isBank ? 'Bank account' : 'Cash account'}
-                  <ReadableChoice>
-                    <select
-                      aria-label={'Receiving account ' + number}
-                      aria-invalid={Boolean(accountHint) || undefined}
-                      aria-describedby={accountHint ? messageId + '-account' : undefined}
-                      disabled={Boolean(dateIssue)}
-                      value={row.accountId}
-                      onChange={(event) => {
-                        const accountId = event.target.value;
-                        const account = options.find((entry) => entry.id === accountId);
-                        paymentLine(
-                          index,
-                          account && account.method !== row.method
-                            ? { accountId, method: account.method, reference: undefined }
-                            : { accountId },
-                        );
-                      }}
-                    >
-                      <option value="">
-                        {bothMethods
-                          ? 'Select receiving account'
+                <div>
+                  <SearchSelect
+                    label={
+                      single
+                        ? 'Receive Account'
+                        : bothMethods
+                          ? 'Account'
                           : isBank
-                            ? 'Select bank account'
-                            : 'Select cash account'}
-                      </option>
-                      {accountUnavailable && (
-                        <option value={row.accountId} disabled>
-                          {previousAccount
-                            ? previousAccount.code + ' - ' + previousAccount.name
-                            : 'Previously selected account'}
-                        </option>
-                      )}
-                      {bothMethods ? (
-                        <GroupedAccountOptions accounts={options} />
-                      ) : (
-                        accountOptions(options)
-                      )}
-                    </select>
-                  </ReadableChoice>
+                            ? 'Bank account'
+                            : 'Cash account'
+                    }
+                    ariaLabel={'Receiving account ' + number}
+                    validationField={'payments.' + String(index) + '.accountId'}
+                    invalid={Boolean(accountHint) || undefined}
+                    descriptionId={accountHint ? messageId + '-account' : undefined}
+                    disabled={Boolean(dateIssue)}
+                    value={row.accountId}
+                    placeholder={
+                      bothMethods
+                        ? 'Select receiving account'
+                        : isBank
+                          ? 'Select bank account'
+                          : 'Select cash account'
+                    }
+                    searchHint="Account code or name"
+                    selectedLabel={
+                      row.accountId
+                        ? previousAccount
+                          ? previousAccount.code + ' · ' + previousAccount.name
+                          : 'Previously selected account'
+                        : undefined
+                    }
+                    options={accountOptions(options, bothMethods)}
+                    onSelect={(accountId) => {
+                      const account = options.find((entry) => entry.id === accountId);
+                      paymentLine(
+                        index,
+                        account && account.method !== row.method
+                          ? { accountId, method: account.method, reference: undefined }
+                          : { accountId },
+                      );
+                    }}
+                  />
                   {accountHint && <small id={messageId + '-account'}>{accountHint}</small>}
-                </label>
+                </div>
               )}
               {!single && paymentDetails}
               <Field
                 label={'Payment amount ' + number}
+                validationField={'payments.' + String(index) + '.amount'}
                 caption={
                   single
                     ? 'Amount (' + currency + ')'

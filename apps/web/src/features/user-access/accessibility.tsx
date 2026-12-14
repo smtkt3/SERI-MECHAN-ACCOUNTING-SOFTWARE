@@ -2,21 +2,22 @@
 
 import { useState, type SubmitEvent } from 'react';
 import { Check, Minus } from 'lucide-react';
+import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
+import { SectionEditor } from './section-editor';
 import {
   UserStatusTransitionRequestSchema,
   workspaceWorkflows,
+  type WorkspaceEvent,
   type CompanyUserAccess,
   type OffsetPaginatedResult,
   type RoleAssignmentDto,
   type RoleDto,
   type UserSummaryDto,
-  type WorkspaceEvent,
 } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { AccessPages, AccessTable, useAccessAction } from './controls';
-import { RoleEditor } from './role-editor';
 import { actions, delegableCompanyRoles, workflows } from './workflows';
 
 export function AccessibilityPage() {
@@ -26,7 +27,6 @@ export function AccessibilityPage() {
   const [roleId, setRoleId] = useState('');
   const [remove, setRemove] = useState<RoleAssignmentDto>();
   const [reason, setReason] = useState('');
-  const [search, setSearch] = useState('');
   const mutation = useAccessAction();
 
   const users = useCompanyQuery<OffsetPaginatedResult<UserSummaryDto>>('users', {
@@ -34,10 +34,6 @@ export function AccessibilityPage() {
     limit: '50',
   });
   const roles = useCompanyQuery<{ items: RoleDto[] }>('roles');
-  const labels = useCompanyQuery<OffsetPaginatedResult<WorkspaceEvent>>('workspace-events', {
-    linked: 'true',
-    limit: '100',
-  });
   const access = useCompanyQuery<CompanyUserAccess>(
     user ? 'users/' + user.id + '/company-access' : '',
     {},
@@ -62,10 +58,24 @@ export function AccessibilityPage() {
     (role) => !assignments.some((assignment) => assignment.roleId === role.id),
   );
   const rolePreview = choices.find((role) => role.id === roleId);
-  const permissionSet = new Set(assignedRoles.flatMap((role) => role.permissions));
+  const labels = useCompanyQuery<OffsetPaginatedResult<WorkspaceEvent>>(
+    'workspace-events',
+    {
+      linked: 'true',
+      limit: '100',
+    },
+    !!currentUser &&
+      caps.permissions.includes('identity.permission.read') &&
+      (!caps.sectionAccess ||
+        caps.sectionAccess.sections['/user-access/events']?.includes('view') === true),
+  );
+  const permissionSet = new Set(
+    access.data?.permissions ?? assignedRoles.flatMap((role) => role.permissions),
+  );
+
   const previewSet = new Set([...permissionSet, ...(rolePreview?.permissions ?? [])]);
   const hasAuditorRole =
-    assignedRoles.some((role) => role.code === 'external_auditor') ||
+    assignedRoles.some((r) => r.code === 'external_auditor') ||
     rolePreview?.code === 'external_auditor';
 
   function reset() {
@@ -111,8 +121,7 @@ export function AccessibilityPage() {
 
   return (
     <div className="stack access-page">
-      <PageHeading title="Accessibility" subtitle={company.legalName} />
-      <RoleEditor roles={roleList} />
+      <PageHeading title="Permissions" subtitle={company.legalName} />
       {mutation.feedback}
       <Panel title="User and company roles">
         <form
@@ -127,6 +136,7 @@ export function AccessibilityPage() {
                 required
                 value={user?.id ?? ''}
                 onChange={(event) => {
+                  if (!confirmWorkspaceNavigation()) return;
                   setUser(users.data?.items.find((item) => item.id === event.target.value));
                   reset();
                 }}
@@ -157,46 +167,50 @@ export function AccessibilityPage() {
             )}
           </div>
           {access.data && canManage && isActive && (
-            <fieldset className="ticket-inset">
-              <legend>Role to assign</legend>
-              {choices.length ? (
-                <div className="ticket-fields">
-                  {choices.map((role) => (
-                    <label key={role.id}>
-                      <span>
-                        <input
-                          type="checkbox"
-                          checked={roleId === role.id}
-                          disabled={mutation.working}
-                          onChange={(event) => {
-                            setRoleId(event.target.checked ? role.id : '');
-                            setRemove(undefined);
-                          }}
-                        />{' '}
-                        {role.name}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              ) : (
-                <p className="muted">There are no additional roles you can assign to this user.</p>
-              )}
-            </fieldset>
-          )}
-          {user && canManage && isActive && (
-            <div className="ticket-action-row">
-              <Button type="submit" disabled={!rolePreview || mutation.working}>
-                Assign role
-              </Button>
-              <Button type="button" variant="outline" disabled={mutation.working} onClick={reset}>
-                Reset
-              </Button>
-            </div>
+            <details className="ticket-inset">
+              <summary style={{ cursor: 'pointer' }}>Assign another company role</summary>
+              <fieldset className="ticket-inset">
+                <legend>Role to assign</legend>
+                {choices.length ? (
+                  <div className="ticket-fields">
+                    {choices.map((role) => (
+                      <label key={role.id}>
+                        <span>
+                          <input
+                            type="checkbox"
+                            checked={roleId === role.id}
+                            disabled={mutation.working}
+                            onChange={(event) => {
+                              setRoleId(event.target.checked ? role.id : '');
+                              setRemove(undefined);
+                            }}
+                          />{' '}
+                          {role.name}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted">
+                    There are no additional roles you can assign to this user.
+                  </p>
+                )}
+              </fieldset>
+              <div className="ticket-action-row">
+                <Button type="submit" disabled={!rolePreview || mutation.working}>
+                  Assign role
+                </Button>
+                <Button type="button" variant="outline" disabled={mutation.working} onClick={reset}>
+                  Reset
+                </Button>
+              </div>
+            </details>
           )}
         </form>
         <AccessPages
           pagination={users.data?.pagination}
           onPage={(next) => {
+            if (!confirmWorkspaceNavigation()) return;
             setPage(next);
             setUser(undefined);
             reset();
@@ -271,25 +285,23 @@ export function AccessibilityPage() {
           </form>
         )}
       </Panel>
-      {access.data && roles.data && (
-        <Panel title="Workflow access">
-          <p className="ticket-inset muted">
-            {rolePreview ? 'Preview with ' + rolePreview.name + ' added. ' : ''}The matrix shows
-            direct company roles. Approval and record-state rules apply.
+      {currentUser && access.data && roles.data && (
+        <SectionEditor
+          key={currentUser.id}
+          user={currentUser}
+          users={users.data?.items ?? []}
+          grants={permissionSet}
+          canManage={canManage && isActive}
+        />
+      )}
+      {currentUser && access.data && roles.data && (
+        <details className="ticket-inset" key={'role-preview-' + currentUser.id}>
+          <summary>Role permissions before section limits</summary>
+          <p className="muted">
+            {rolePreview ? 'Preview with ' + rolePreview.name + ' added. ' : ''}
+            These are the permissions from roles. The employee’s section and record limits still
+            apply.
           </p>
-          <div className="ticket-fields">
-            <label>
-              Find workflow{' '}
-              <input
-                type="search"
-                maxLength={120}
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                }}
-              />
-            </label>
-          </div>
           {labels.error && <Failure error={labels.error} />}
           <AccessTable
             title="Workflow access matrix"
@@ -299,10 +311,6 @@ export function AccessibilityPage() {
               const workflow = workflows[key];
               const event = labels.data?.items.find((item) => item.workflow === key);
               const name = event?.name ?? workflow.title;
-              if (
-                !(name + ' ' + workflow.title).toLowerCase().includes(search.trim().toLowerCase())
-              )
-                return [];
               return [
                 <tr key={key}>
                   <th scope="row">
@@ -336,7 +344,7 @@ export function AccessibilityPage() {
               ];
             })}
           </AccessTable>
-        </Panel>
+        </details>
       )}
     </div>
   );

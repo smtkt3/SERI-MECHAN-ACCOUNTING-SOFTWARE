@@ -1,5 +1,9 @@
 'use client';
 
+import { SearchSelect } from '@/shared/search-select';
+
+import { showFormIssues, unmatchedSchemaMessage } from '@/shared/form-validation';
+
 import { DecimalInput } from '@/shared/decimal-input';
 import { DateInput } from '@/shared/date-input';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
@@ -219,7 +223,7 @@ export function SupplierPaymentEditor({
         .map(([itemId, v]) => ({ itemId, amount: v })),
     });
     if (!parsed.success) {
-      setError(parsed.error.issues.map((i) => i.path.join(' · ') + ' — ' + i.message).join('\n'));
+      setError(unmatchedSchemaMessage(e.currentTarget, parsed.error.issues));
       return;
     }
     if (residual(amount, allocated) !== '0.0000') {
@@ -227,7 +231,33 @@ export function SupplierPaymentEditor({
       return;
     }
     if (paymentDate > date || date > today || (date < today && reason.trim().length < 10)) {
-      setError('Check the payment dates and enter a backdate reason of at least ten characters.');
+      const issues = showFormIssues(e.currentTarget, [
+        ...(paymentDate > date
+          ? [
+              {
+                field: 'payments.0.valueDate',
+                message: 'Use a payment date on or before the accounting date.',
+              },
+            ]
+          : []),
+        ...(date > today
+          ? [
+              {
+                field: 'accountingDate',
+                message: 'Use today’s accounting date or an earlier date.',
+              },
+            ]
+          : []),
+        ...(date < today && reason.trim().length < 10
+          ? [
+              {
+                field: 'backdateReason',
+                message: 'Enter a backdate reason of at least ten characters.',
+              },
+            ]
+          : []),
+      ]);
+      setError(issues.map((issue) => issue.message).join(' '));
       return;
     }
     setError('');
@@ -264,7 +294,7 @@ export function SupplierPaymentEditor({
         onChangeCapture={() => {
           dirty(true);
         }}
-        className="stack"
+        className="stack supplier-payment-form"
         onSubmit={(event) => {
           void save(event);
         }}
@@ -272,38 +302,32 @@ export function SupplierPaymentEditor({
         <fieldset disabled={command.working || Boolean(command.pending && !command.pending.absent)}>
           <Panel title="Payment details">
             <div className="form-grid">
-              <label>
-                Find supplier
-                <input
-                  value={supplierSearch}
-                  onChange={(e) => {
-                    setSupplierSearch(e.target.value);
-                  }}
-                />
-              </label>
-              <label>
-                Supplier
-                <select
-                  required
-                  value={supplier}
-                  onChange={(e) => {
-                    setSupplier(e.target.value);
-                    setAllocations({});
-                  }}
-                >
-                  <option value="">Choose supplier</option>
-                  {options.data?.suppliers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <SearchSelect
+                label="Supplier"
+                required
+                validationField="supplierId"
+                placeholder="Choose supplier"
+                searchHint="Supplier name or code"
+                value={supplier}
+                selectedLabel={supplier ? 'Selected supplier' : undefined}
+                options={(options.data?.suppliers ?? []).map(({ id, name, code }) => ({
+                  id,
+                  label: name,
+                  detail: code,
+                }))}
+                pending={options.isFetching || supplierSearch.trim() !== supplierQuery}
+                onSearch={setSupplierSearch}
+                onSelect={(id) => {
+                  setSupplier(id);
+                  setAllocations({});
+                }}
+              />
               <label>
                 Accounting date
                 <DateInput
                   required
                   type="date"
+                  data-validation-field="accountingDate"
                   value={date}
                   onChange={(e) => {
                     setDate(e.target.value);
@@ -315,6 +339,7 @@ export function SupplierPaymentEditor({
                 <DateInput
                   required
                   type="date"
+                  data-validation-field="payments.0.valueDate"
                   value={paymentDate}
                   onChange={(e) => {
                     setPaymentDate(e.target.value);
@@ -325,6 +350,7 @@ export function SupplierPaymentEditor({
                 Funding account
                 <select
                   required
+                  data-validation-field="payments.0.accountId"
                   value={account}
                   onChange={(e) => {
                     setAccount(e.target.value);
@@ -343,6 +369,7 @@ export function SupplierPaymentEditor({
                 <input
                   required
                   maxLength={120}
+                  data-validation-field="payments.0.reference"
                   value={reference}
                   onChange={(e) => {
                     setReference(e.target.value);
@@ -353,18 +380,20 @@ export function SupplierPaymentEditor({
                 Payment outflow ({currency})
                 <DecimalInput
                   required
+                  data-validation-field="payments.0.amount"
                   value={amount}
                   onChange={(e) => {
                     setAmount(e.target.value);
                   }}
                 />
               </label>
-              {date < today && (
+              {date && date < today && (
                 <label>
                   Backdate reason
                   <input
                     required
                     minLength={10}
+                    data-validation-field="backdateReason"
                     value={reason}
                     onChange={(e) => {
                       setReason(e.target.value);
@@ -397,11 +426,11 @@ export function SupplierPaymentEditor({
                     <th>Source voucher</th>
                     <th>Reference</th>
                     <th>Due date</th>
-                    <th>Face amount</th>
-                    <th>Previously allocated</th>
-                    <th>Available</th>
-                    <th>Allocation</th>
-                    <th>Projected remaining</th>
+                    <th className="amount">Face amount</th>
+                    <th className="amount">Previously allocated</th>
+                    <th className="amount">Available</th>
+                    <th className="amount">Allocation</th>
+                    <th className="amount">Projected remaining</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -417,7 +446,7 @@ export function SupplierPaymentEditor({
                       </td>
                       <td>{i.reference}</td>
                       <td>{i.dueDate ? accountingDay(i.dueDate) : 'Unavailable'}</td>
-                      <td>{exact(i.faceAmount)}</td>
+                      <td className="amount">{exact(i.faceAmount)}</td>
                       <td className="amount">{residual(i.faceAmount, i.remaining)}</td>
                       <td className="amount">{exact(i.remaining)}</td>
                       <td>
@@ -429,7 +458,7 @@ export function SupplierPaymentEditor({
                           }}
                         />
                       </td>
-                      <td>{residual(i.remaining, allocations[i.id] ?? '')}</td>
+                      <td className="amount">{residual(i.remaining, allocations[i.id] ?? '')}</td>
                     </tr>
                   ))}
                 </tbody>

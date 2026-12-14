@@ -2,7 +2,9 @@ import '@fontsource-variable/inter';
 import '@fontsource/ibm-plex-mono/400.css';
 import './workspace.css';
 import './enterprise.css';
+import './workspace-polish.css';
 import type { ReactNode } from 'react';
+import { FormValidation } from '@/shared/form-validation-mount';
 
 export const metadata = {
   title: 'Seri Mechan Accounting',
@@ -11,7 +13,10 @@ export const metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en-MY">
-      <body>{children}</body>
+      <body>
+        <FormValidation />
+        {children}
+      </body>
     </html>
   );
 }

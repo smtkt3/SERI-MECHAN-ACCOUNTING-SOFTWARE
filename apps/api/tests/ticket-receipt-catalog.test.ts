@@ -18,7 +18,10 @@ const result = { sources: [], routes: [], carriers: [], sectors: [] };
 function repository() {
   const runInTenantTransaction = vi.fn();
   const db = { runInTenantTransaction } as unknown as DatabaseLifecycleService;
-  return { runInTenantTransaction, repo: new PrismaTicketingRepository(db, {} as ApiConfigService) };
+  return {
+    runInTenantTransaction,
+    repo: new PrismaTicketingRepository(db, {} as ApiConfigService),
+  };
 }
 
 describe('receipt catalog timeouts', () => {

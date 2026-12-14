@@ -23,7 +23,11 @@ import { CompanySession } from '@/entities/company-session';
 import { entitlementKey, permissionKey } from '@/entities/company-queries';
 import { companyPath, type Profile, type Company, type Capabilities } from '@/entities/workspace';
 import { useSessionState } from './workspace-session';
+import { allowsPage, allowsSection, accessPath, expiredAccess } from '@erp/contracts';
+import { SectionContext } from '@/shared/section-context';
 import { WorkspaceNavigation, workspaceNavigationItem } from './workspace-navigation';
+import { RecentPages } from './recent-pages';
+import { SaveNotice } from './save-notice';
 import dynamic from 'next/dynamic';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -126,10 +130,12 @@ export function Workspace({ children }: { children: ReactNode }) {
       scope &&
       initial?.profile.id === profile.data?.id &&
       initial?.capabilities?.activeScope.companyId === scope.companyId &&
-      initial?.capabilities?.activeScope.tenantId === scope.tenantId
+      initial.capabilities.activeScope.tenantId === scope.tenantId
         ? initial.capabilities
         : undefined,
-    refetchOnMount: false,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+    refetchInterval: 15000,
     queryFn: ({ signal }) => erp<Capabilities>(generation, 'me/permissions', scope, {}, { signal }),
     enabled: !!scope && !!profile.data,
   });
@@ -151,10 +157,27 @@ export function Workspace({ children }: { children: ReactNode }) {
     enabled: !!scope && eligibleScope,
   });
   const base = company ? companyPath(company) : '/workspace';
-  const page = workspaceNavigationItem(route, id);
+  const access = caps.data?.sectionAccess;
+  const [section, action] = accessPath('/' + route + '/' + (id ?? ''), access);
+  const currentPage = workspaceNavigationItem(route, id);
+  const page =
+    allowsPage(access, section, action) &&
+    !currentPage?.permissions?.some((code) => !caps.data?.permissions.includes(code))
+      ? currentPage
+      : undefined;
   const blocked = company && caps.data && !eligibleScope;
   const permissions = eligibleScope ? (caps.data?.permissions ?? []) : [];
-  const canSearch = searchPermissions.some((code) => permissions.includes(code));
+  const canSearch =
+    searchPermissions.some((code) => permissions.includes(code)) &&
+    [
+      '/ticketing',
+      '/ticketing/new-receipt',
+      '/posted',
+      '/hotel-invoices',
+      '/incentive-invoices',
+      '/quotations',
+      '/tax-invoices',
+    ].some((key) => allowsSection(access, key));
   useEffect(() => {
     if (!canSearch) return;
     function shortcut(event: KeyboardEvent) {
@@ -279,7 +302,12 @@ export function Workspace({ children }: { children: ReactNode }) {
           route={route}
           id={id}
           permissions={permissions}
+          access={access}
+          roles={caps.data?.roles ?? []}
           companyScoped={eligibleScope}
+          onSectionNavigate={() => {
+            setMobile(false);
+          }}
         />
         <div className="sidebar-footer" title="Company-scoped workspace">
           <ShieldCheck size={14} aria-hidden="true" /> <span>Company-scoped workspace</span>
@@ -319,16 +347,17 @@ export function Workspace({ children }: { children: ReactNode }) {
               aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
               aria-controls="workspace-navigation"
             >
-              {collapsed ? (
-                <PanelLeftOpen size={19} />
-              ) : (
-                <PanelLeftClose size={19} />
-              )}
+              {collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
             </Button>
             <Building2 size={17} aria-hidden="true" />
             {companies.data?.items.length ? (
               <select
                 aria-label="Legal company"
+                title={
+                  company
+                    ? company.legalName + ' · ' + company.baseCurrency
+                    : 'Select legal company'
+                }
                 value={company ? base : ''}
                 onChange={(event) => {
                   const url = event.currentTarget.value;
@@ -357,9 +386,9 @@ export function Workspace({ children }: { children: ReactNode }) {
             )}
           </div>
           <div className="profile">
-            {eligibleScope && permissions.includes(exceptionPermission) && (
-              <ExceptionNotifications base={base} />
-            )}
+            {eligibleScope &&
+              allowsSection(access, '/exceptions') &&
+              permissions.includes(exceptionPermission) && <ExceptionNotifications base={base} />}
             {canSearch && (
               <Button
                 type="button"
@@ -391,20 +420,30 @@ export function Workspace({ children }: { children: ReactNode }) {
           </div>
         </header>
         <main className="content" id="page-content">
-          <nav className="breadcrumbs" aria-label="Breadcrumb">
-            <WorkspaceLink href={base}>Accounting</WorkspaceLink>
-            <ChevronRight size={12} aria-hidden="true" />
-            <span>
-              {page?.title ?? (route === 'ticket-dashboard' ? 'Statement' : 'Accounting')}
-            </span>
-          </nav>
+          <div className="workspace-trail">
+            <nav className="breadcrumbs" aria-label="Breadcrumb">
+              <WorkspaceLink href={base}>Accounting</WorkspaceLink>
+              <ChevronRight size={12} aria-hidden="true" />
+              <span>{page?.title ?? 'Workspace'}</span>
+            </nav>
+            {eligibleScope && caps.data && profile.data && (
+              <RecentPages
+                key={generation + base + profile.data.id + entitlementKey(caps.data)}
+                base={base}
+                page={
+                  page?.permissions?.some((code) => !permissions.includes(code)) ? undefined : page
+                }
+              />
+            )}
+          </div>
           {Boolean(signoutError) && <Failure error={signoutError} />}
           {content}
         </main>
+        {eligibleScope && <SaveNotice generation={generation} companyId={company.id} />}
       </div>
     </div>
   );
-  if (!eligibleScope || !profile.data || !company || !caps.data || !scope) return shell;
+  if (!eligibleScope || !profile.data || !caps.data || !scope) return shell;
   return (
     <CompanySession
       value={{
@@ -415,9 +454,16 @@ export function Workspace({ children }: { children: ReactNode }) {
         caps: caps.data,
         timezone: details.data?.timezone ?? profile.data.timezone,
       }}
-      key={profile.data.id + ':' + company.id + ':' + entitlementKey(caps.data, false)}
+      key={
+        profile.data.id +
+        ':' +
+        company.id +
+        ':' +
+        entitlementKey(caps.data, false) +
+        String(access && expiredAccess(access))
+      }
     >
-      {shell}
+      <SectionContext.Provider value={access}>{shell}</SectionContext.Provider>
     </CompanySession>
   );
 }

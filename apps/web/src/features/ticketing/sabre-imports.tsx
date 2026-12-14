@@ -24,6 +24,7 @@ import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketEditor } from './ticket-editor';
 import { SabreReceiptInbox } from './sabre-receipt-inbox';
 import { IurInbox } from './sabre-iur';
+import { RuntimePanel } from './runtime-panel';
 import { ticketPath } from './ticketing-data';
 
 const path = ticketPath + '/sabre';
@@ -173,7 +174,7 @@ export function SabreImports({ base, developer = false }: { base: string; develo
         title={developer ? 'Developer Hub' : 'Sabre Imports'}
         subtitle={
           developer
-            ? 'Redacted upstream responses for your authorised Sabre connection.'
+            ? 'Service health and redacted Sabre responses for this company.'
             : 'Retrieve a known booking and review its issued tickets before creating a sale.'
         }
         actions={
@@ -189,6 +190,20 @@ export function SabreImports({ base, developer = false }: { base: string; develo
           </>
         }
       />
+      {developer && (
+        <RuntimePanel
+          base={base}
+          sabre={
+            list.error
+              ? 'Unavailable'
+              : !list.data
+                ? 'Checking…'
+                : connection
+                  ? connection.environment + ' configured'
+                  : 'Not configured'
+          }
+        />
+      )}
       {developer && <SabreReceiptInbox base={base} diagnostics />}
       {developer && <IurInbox base={base} diagnostics />}
       {list.error && <Failure error={list.error} />}
@@ -249,11 +264,11 @@ export function SabreImports({ base, developer = false }: { base: string; develo
               </label>
               <label>
                 Retrieved from (UTC)
-                <DateInput type="date" name="from" />
+                <DateInput type="date" name="from" timeZone="UTC" />
               </label>
               <label>
                 Retrieved to (UTC)
-                <DateInput type="date" name="to" />
+                <DateInput type="date" name="to" timeZone="UTC" />
               </label>
               <label>
                 Outcome

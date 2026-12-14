@@ -37,7 +37,7 @@ export function ResetPassword({ minimumLength }: { minimumLength: number }) {
       return;
     }
     if (Array.from(password).length < minimumLength) {
-      setMessage('Use at least ' + minimumLength + ' characters.');
+      setMessage('Use at least ' + String(minimumLength) + ' characters.');
       return;
     }
     setMessage('');
@@ -56,7 +56,7 @@ export function ResetPassword({ minimumLength }: { minimumLength: number }) {
   }
   return (
     <main className="sign-in">
-      <form className="signin-form panel" onSubmit={(event) => void change(event)}>
+      <form method="post" className="signin-form panel" onSubmit={(event) => void change(event)}>
         <h1>{invited ? 'Set your password' : 'Reset password'}</h1>
         {done ? (
           <Notice title="Password updated. Sign in with your new password." />

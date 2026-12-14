@@ -555,8 +555,7 @@ try {
   await measure('cold receipt navigation', () => navigate(base + '/ticketing'));
   await measure('warm dashboard navigation', () => navigate(base));
   await measure('warm receipt navigation', () => navigate(base + '/ticketing'));
-  const toggle = page.getByLabel('Filter by PNR', { exact: true });
-  await toggle.check();
+  await page.getByLabel('Search by', { exact: true }).selectOption('pnr');
   const field = page.getByLabel('PNR', { exact: true });
   await field.fill('UXPROB');
   await measure('apply receipt filter', async () => {

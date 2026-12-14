@@ -1,0 +1,329 @@
+.statement-paper {
+  --statement-ink: #122744;
+  --statement-rule: #c5d4e4;
+  max-width: 880px;
+  width: 100%;
+  margin-inline: auto;
+  padding: clamp(16px, 3vw, 40px);
+  color: var(--statement-ink);
+  background: #fff;
+  border: 1px solid var(--statement-rule);
+  border-radius: 12px;
+}
+
+.statement-letterhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-bottom: 2px solid #176da0;
+  padding-bottom: 14px;
+  font-size: 0.85rem;
+}
+
+.statement-logo {
+  position: relative;
+  display: block;
+  width: 223px;
+  max-width: 100%;
+  aspect-ratio: 1010 / 152;
+  overflow: hidden;
+}
+
+.statement-logo img {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: block;
+  width: 100%;
+  height: auto;
+  clip-path: inset(0 0 32% 0);
+}
+
+.statement-title {
+  margin-block: 18px;
+}
+
+.statement-title h2 {
+  margin: 0 0 5px;
+  font-size: clamp(1.2rem, 3vw, 1.6rem);
+}
+
+.statement-title p,
+.statement-notes p {
+  margin: 4px 0;
+}
+
+.statement-title p:last-child,
+.statement-source,
+.statement-code {
+  color: #415a77;
+  font-size: 0.8em;
+}
+
+.statement-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.statement-table th,
+.statement-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--statement-rule);
+  text-align: left;
+}
+
+.statement-table th[scope='row'] {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.statement-table td,
+.statement-table thead th:not(:first-child) {
+  text-align: right;
+}
+
+.statement-table td {
+  white-space: nowrap;
+}
+
+.statement-table thead th {
+  background: #122744;
+  color: #fff;
+}
+
+.statement-group th {
+  background: #edf4fa;
+  padding-top: 9px;
+}
+
+.statement-table .statement-subtotal :is(th, td),
+.statement-table .statement-total :is(th, td) {
+  font-weight: 700;
+  border-top: 1px solid #7b93ad;
+}
+
+.statement-total {
+  background: #e1eef9;
+}
+
+.statement-code {
+  margin-inline-end: 8px;
+}
+
+.statement-notes {
+  margin-block-start: 16px;
+  padding-block-start: 8px;
+  border-top: 1px solid var(--statement-rule);
+  font-size: 0.8rem;
+}
+
+.statement-notes h3 {
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+}
+
+.statement-notes ul {
+  margin-block: 5px;
+  padding-inline-start: 20px;
+}
+
+.statement-export {
+  display: none;
+}
+
+:is(.statement-cash-table, .statement-party-table) caption {
+  margin: 12px 0 5px;
+  font-weight: 700;
+  text-align: left;
+}
+
+:is(.statement-cash-table, .statement-party-table) td.statement-text,
+:is(.statement-cash-table, .statement-party-table) thead th.statement-text {
+  text-align: left;
+}
+
+:is(.statement-cash-table, .statement-party-table) .statement-wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media screen {
+  .financial-statement,
+  .financial-statement .statement-controls {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  .statement-controls .report-filters > label {
+    flex: 1 1 150px;
+    min-width: 0;
+    max-width: 260px;
+  }
+  .statement-controls .report-filters .report-year {
+    flex-basis: 240px;
+    max-width: 100%;
+  }
+  .financial-statement .statement-paper {
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .financial-statement .statement-table {
+    min-width: 0;
+  }
+  .financial-statement .statement-table th {
+    position: static;
+  }
+  .financial-statement .statement-table thead th {
+    white-space: normal;
+  }
+  .financial-statement .statement-table th[scope='row'] {
+    min-width: 9rem;
+  }
+}
+@media screen and (max-width: 520px) {
+  .statement-controls .report-filters > label {
+    max-width: none;
+    flex-basis: 125px;
+  }
+  .statement-controls .report-filters > :is(.report-year, .button) {
+    flex: 1 0 100%;
+  }
+  .financial-statement .statement-paper {
+    padding: 12px;
+  }
+  .financial-statement .statement-table :is(td, th) {
+    padding: 6px 4px;
+  }
+}
+
+@page financial-statement-page {
+  size: A4 portrait;
+  margin: 13mm 14mm 16mm;
+
+  @bottom-left {
+    content: 'Financial statement';
+    color: #415a77;
+    font: 8pt sans-serif;
+  }
+
+  @bottom-right {
+    content: 'Page ' counter(page) ' of ' counter(pages);
+    color: #415a77;
+    font: 8pt sans-serif;
+  }
+}
+
+@page trial-balance-page {
+  size: A4 landscape;
+  margin: 13mm 14mm 16mm;
+
+  @bottom-right {
+    content: 'Page ' counter(page) ' of ' counter(pages);
+    color: #415a77;
+    font: 8pt sans-serif;
+  }
+}
+
+@media print {
+  html:has(.financial-statement) {
+    page: financial-statement-page;
+  }
+
+  html:has(.statement-landscape) {
+    page: trial-balance-page;
+  }
+
+  .statement-export {
+    display: block;
+  }
+
+  .financial-report:has(> .statement-export) > :not(.statement-export) {
+    display: none !important;
+  }
+
+  body:has(.financial-statement) {
+    background: #fff;
+  }
+
+  html:has(.financial-statement),
+  body:has(.financial-statement),
+  .shell:has(.financial-statement),
+  .content:has(.financial-statement) {
+    height: auto;
+    min-height: 0;
+    padding: 0;
+  }
+
+  .financial-statement .statement-controls {
+    display: none !important;
+  }
+
+  .financial-statement .statement-paper {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    print-color-adjust: exact;
+  }
+
+  .statement-letterhead,
+  .statement-title,
+  .statement-table tr {
+    break-inside: avoid;
+  }
+
+  .statement-table {
+    font-size: 9pt;
+  }
+
+  :is(.statement-cash-table, .statement-party-table) {
+    min-width: 0;
+    line-height: 1.25;
+  }
+
+  :is(.statement-cash-table, .statement-party-table) th {
+    position: static;
+    font-size: inherit;
+  }
+
+  :is(.statement-trial-table, .statement-cash-table, .statement-party-table) :is(th, td) {
+    padding-block: 4px;
+  }
+
+  .statement-trial-table thead th[scope='colgroup'] {
+    border-inline-start: 1px solid #68809d;
+    text-align: center;
+  }
+
+  .statement-trial-table td:nth-child(even) {
+    border-inline-start: 1px solid var(--statement-rule);
+  }
+
+  .statement-trial-table thead tr:last-child th {
+    text-align: right;
+  }
+
+  .statement-scope {
+    font-size: 9pt;
+  }
+
+  .statement-table th[scope='row'] {
+    background: transparent;
+    color: inherit;
+  }
+
+  .statement-table thead {
+    display: table-header-group;
+  }
+
+  .statement-table .statement-group {
+    break-after: avoid;
+  }
+
+  .statement-notes h3 {
+    break-after: avoid;
+  }
+}

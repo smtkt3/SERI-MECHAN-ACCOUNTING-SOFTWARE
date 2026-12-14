@@ -331,6 +331,7 @@ describe(
         'platform.branch_memberships',
         'platform.branches',
         'platform.companies',
+        'platform.company_access_revisions',
         'platform.company_memberships',
         'platform.departments',
         'platform.external_identities',

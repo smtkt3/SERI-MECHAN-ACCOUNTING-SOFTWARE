@@ -6,6 +6,9 @@ import type {
   ExchangeRateDto,
   ExchangeRateListQuery,
   OffsetPaginatedResult,
+  CreateReceiptExchangeRateRequest,
+  ReceiptExchangeRateDto,
+  ReceiptExchangeRateListQuery,
 } from '@erp/contracts';
 import { Prisma } from '@erp/database';
 import {
@@ -21,6 +24,10 @@ import { DatabaseLifecycleService } from '../../../../core/database/database-lif
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 import { toIsoDateString } from '../../shared/domain/accounting-policies';
 import {
+  lockCompanyCurrencies,
+  writeCompanyCurrency,
+} from '../../shared/infrastructure/company-currency.writer';
+import {
   FinancialConfigAuditWriter,
   rethrowAccountingDbError,
 } from '../../shared/infrastructure/financial-config-audit.writer';
@@ -28,6 +35,44 @@ import type {
   ExchangeRateConversionResultDto,
   ExchangeRateRepositoryPort,
 } from '../application/exchange-rate.port';
+
+function normalizeEnteredRate(value: string): string {
+  try {
+    return parsePositiveExchangeRate(value);
+  } catch (err) {
+    throw new DomainRuleViolationError({
+      statusCode: 422,
+      slug: 'invalid-exchange-rate',
+      code: err instanceof FinancialMathError ? err.code : 'INVALID_EXCHANGE_RATE',
+      message: err instanceof Error ? err.message : 'Invalid exchange rate decimal value.',
+      fieldErrors: [
+        {
+          field: 'rate',
+          code: 'INVALID_EXCHANGE_RATE',
+          message: 'Enter a positive exchange rate.',
+        },
+      ],
+    });
+  }
+}
+
+function mapReceiptRate(row: {
+  id: string;
+  sourceCurrencyCode: string;
+  targetCurrencyCode: string;
+  rate: Prisma.Decimal;
+  effectiveDate: Date;
+  createdAt: Date;
+}): ReceiptExchangeRateDto {
+  return {
+    id: row.id,
+    sourceCurrencyCode: row.sourceCurrencyCode,
+    targetCurrencyCode: row.targetCurrencyCode,
+    rate: row.rate.toFixed(10),
+    effectiveDate: toIsoDateString(row.effectiveDate),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
 
 @Injectable()
 export class PrismaExchangeRateRepository implements ExchangeRateRepositoryPort {
@@ -134,26 +179,108 @@ export class PrismaExchangeRateRepository implements ExchangeRateRepositoryPort 
     });
   }
 
+  async listReceiptRates(
+    ctx: ResolvedCompanyAccountingContext,
+    query: ReceiptExchangeRateListQuery,
+  ): Promise<OffsetPaginatedResult<ReceiptExchangeRateDto>> {
+    return this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+      const where: Prisma.ReceiptExchangeRateWhereInput = {
+        tenantId: ctx.tenantId,
+        companyId: ctx.companyId,
+        sourceCurrencyCode: query.sourceCurrencyCode,
+        targetCurrencyCode: query.targetCurrencyCode,
+        ...(query.toDate && { effectiveDate: { lte: new Date(query.toDate + 'T00:00:00Z') } }),
+      };
+      const [total, rows] = await Promise.all([
+        tx.receiptExchangeRate.count({ where }),
+        tx.receiptExchangeRate.findMany({
+          where,
+          orderBy: [{ effectiveDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+          skip: (query.page - 1) * query.limit,
+          take: query.limit,
+        }),
+      ]);
+      return {
+        items: rows.map(mapReceiptRate),
+        pagination: {
+          page: query.page,
+          limit: query.limit,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / query.limit)),
+        },
+      };
+    });
+  }
+
+  async saveReceiptRate(
+    ctx: ResolvedCompanyAccountingContext,
+    input: CreateReceiptExchangeRateRequest,
+  ): Promise<ReceiptExchangeRateDto> {
+    const rate = normalizeEnteredRate(input.rate);
+    try {
+      return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
+        await lockCompanyCurrencies(tx, ctx);
+        const active = await tx.currency.findMany({
+          where: {
+            code: { in: [input.sourceCurrencyCode, input.targetCurrencyCode] },
+            status: 'active',
+          },
+          select: { code: true },
+        });
+        const invalid = (['sourceCurrencyCode', 'targetCurrencyCode'] as const).find(
+          (field) => !active.some(({ code }) => code === input[field]),
+        );
+        if (invalid) {
+          const message = 'Choose an active currency.';
+          throw new DomainRuleViolationError({
+            statusCode: 422,
+            slug: 'invalid-currency',
+            code: 'INVALID_CURRENCY_CODE',
+            message,
+            fieldErrors: [{ field: invalid, code: 'INVALID_CURRENCY_CODE', message }],
+          });
+        }
+        const saved = mapReceiptRate(
+          await tx.receiptExchangeRate.create({
+            data: {
+              tenantId: ctx.tenantId,
+              companyId: ctx.companyId,
+              sourceCurrencyCode: input.sourceCurrencyCode,
+              targetCurrencyCode: input.targetCurrencyCode,
+              effectiveDate: new Date(input.effectiveDate + 'T00:00:00Z'),
+              rate,
+              createdByUserId: ctx.actorUserId,
+            },
+          }),
+        );
+        await this.auditWriter.recordInTransaction(tx, {
+          tenantId: ctx.tenantId,
+          companyId: ctx.companyId,
+          actorUserId: ctx.actorUserId,
+          actorSubject: ctx.actorSubject,
+          entityType: 'receipt_exchange_rate',
+          entityId: saved.id,
+          action: 'receipt_exchange_rate.saved',
+          newValues: { ...saved },
+          correlationId: ctx.correlationId,
+        });
+        return saved;
+      });
+    } catch (err) {
+      rethrowAccountingDbError(err, 'Unable to save the receipt exchange rate.');
+    }
+  }
+
   async createRate(
     ctx: ResolvedCompanyAccountingContext,
     input: CreateExchangeRateRequest,
   ): Promise<ExchangeRateDto> {
-    let normalizedRate: string;
-    try {
-      normalizedRate = parsePositiveExchangeRate(input.rate);
-    } catch (err) {
-      throw new DomainRuleViolationError({
-        statusCode: 422,
-        slug: 'invalid-exchange-rate',
-        code: err instanceof FinancialMathError ? err.code : 'INVALID_EXCHANGE_RATE',
-        message: err instanceof Error ? err.message : 'Invalid exchange rate decimal value.',
-      });
-    }
+    const normalizedRate = normalizeEnteredRate(input.rate);
 
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
-        // Verify BOTH source & target currencies are enabled for this legal company (or base currency)
-        const [company, enabledCurrencies] = await Promise.all([
+        if (input.enableReportingCurrencies) await lockCompanyCurrencies(tx, ctx);
+        const [company, configuredCurrencies] = await Promise.all([
           tx.company.findFirst({
             where: { tenantId: ctx.tenantId, id: ctx.companyId },
             select: { baseCurrency: true },
@@ -162,16 +289,41 @@ export class PrismaExchangeRateRepository implements ExchangeRateRepositoryPort 
             where: {
               tenantId: ctx.tenantId,
               companyId: ctx.companyId,
-              status: 'active',
               currencyCode: { in: [input.sourceCurrencyCode, input.targetCurrencyCode] },
             },
-            select: { currencyCode: true },
+            select: {
+              currencyCode: true,
+              status: true,
+              isTransactionEnabled: true,
+              isSettlementEnabled: true,
+            },
           }),
         ]);
 
-        const enabledSet = new Set(enabledCurrencies.map((c) => c.currencyCode.trim()));
-        if (company) {
-          enabledSet.add(company.baseCurrency.trim());
+        const configured = new Map(
+          configuredCurrencies.map((currency) => [currency.currencyCode.trim(), currency]),
+        );
+        const enabledSet = new Set(
+          configuredCurrencies
+            .filter((currency) => currency.status === 'active')
+            .map((currency) => currency.currencyCode.trim()),
+        );
+        if (company) enabledSet.add(company.baseCurrency.trim());
+
+        if (input.enableReportingCurrencies) {
+          for (const code of [input.sourceCurrencyCode, input.targetCurrencyCode]) {
+            if (enabledSet.has(code)) continue;
+            const existing = configured.get(code);
+            await writeCompanyCurrency(tx, this.auditWriter, ctx, {
+              currencyCode: code,
+              isTransactionEnabled: existing?.isTransactionEnabled ?? false,
+              isSettlementEnabled: existing?.isSettlementEnabled ?? false,
+              isReportingEnabled: true,
+              status: 'active',
+              reason: 'Reporting currency enabled with manual exchange rate entry',
+            });
+            enabledSet.add(code);
+          }
         }
 
         if (!enabledSet.has(input.sourceCurrencyCode)) {
@@ -276,6 +428,8 @@ export class PrismaExchangeRateRepository implements ExchangeRateRepositoryPort 
           makerUserId: existing.createdByUserId,
           approverUserId: ctx.actorUserId,
           mfaVerified: ctx.mfaLevel === 'aal2',
+          passwordAssuranceAllowed:
+            ctx.mfaLevel === 'aal1' && ctx.workspaceAuthenticator?.mode === 'off',
           operation: 'exchange_rate_approval',
         });
         if (!sod.allowed) {

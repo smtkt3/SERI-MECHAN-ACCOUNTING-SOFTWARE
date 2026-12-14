@@ -1,10 +1,10 @@
 'use client';
+import { SearchSelect } from '@/shared/search-select';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 import WorkspaceLink from '@/shared/workspace-link';
 
 import { useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Printer, Search } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import {
   cashCustomerQuerySchema,
@@ -15,6 +15,9 @@ import {
 } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { PendingReceipts } from '@/entities/pending-receipts';
+import { CashCustomerDetails, CashCustomerDirectory } from './cash-customer-profile';
+import { verifyPartyStatement } from './ledger-print-data';
+import { PartyStatementPdf } from './ledger-print-documents';
 import { accountingDay, exact, localDay } from '@/shared/format';
 import { Grid } from '@/shared/table';
 import { PageHeading, Panel } from '@/shared/ui';
@@ -22,6 +25,7 @@ import {
   DateFields,
   ReportActions,
   ReportPagination,
+  ReportRanges,
   ReportStatus,
   useReportPages,
 } from './report-controls';
@@ -29,7 +33,15 @@ import {
 const ticketing = 'travel/ticketing';
 const dateLabel = (from: string, to: string) => accountingDay(from) + ' to ' + accountingDay(to);
 
-export function PartyStatement({ base, supplier }: { base: string; supplier: boolean }) {
+export function PartyStatement({
+  base,
+  supplier,
+  synthetic,
+}: {
+  base: string;
+  supplier: boolean;
+  synthetic: boolean;
+}) {
   const { caps, company, timezone } = useCompany();
   const params = useSearchParams();
   const today = localDay(timezone);
@@ -56,9 +68,17 @@ export function PartyStatement({ base, supplier }: { base: string; supplier: boo
   const parties = supplier
     ? lookups.data?.suppliers
     : lookups.data?.customers.filter((party) => party.kind === 'agent');
-  const report = useReportPages<TicketStatement>(
+  const dirty = Boolean(
+    selection &&
+    (selection.id !== partyId || selection.from !== dates.from || selection.to !== dates.to),
+  );
+  const report = useReportPages<TicketStatement, ReturnType<typeof verifyPartyStatement>>(
     ticketing + '/statements/' + (selection?.id ?? ''),
     selection ? { from: selection.from, to: selection.to, asOf: selection.asOf } : null,
+    dirty,
+    selection
+      ? { prepare: (pages) => verifyPartyStatement(pages, selection, company.id, supplier) }
+      : undefined,
   );
   const data = report.pages[0];
   const rows = report.pages.flatMap((page) => page.entries);
@@ -71,7 +91,10 @@ export function PartyStatement({ base, supplier }: { base: string; supplier: boo
           company.legalName + ' · ' + (supplier ? 'Ticket supplier payables' : 'Agent receivables')
         }
       />
-      <Panel title={type + ' and reporting dates'}>
+      <Panel
+        title={type + ' and reporting dates'}
+        aside={canLookup && <ReportRanges dates={dates} onChange={setDates} />}
+      >
         <form
           className="report-filters"
           onSubmit={(event) => {
@@ -80,13 +103,7 @@ export function PartyStatement({ base, supplier }: { base: string; supplier: boo
             const valid = Boolean(partyId) && ticketReportQuerySchema.safeParse(range).success;
             setInvalid(!valid);
             if (!valid) return;
-            if (
-              selection?.id === partyId &&
-              selection.from === range.from &&
-              selection.to === range.to &&
-              !report.index
-            )
-              void report.query.refetch();
+            if (selection && !dirty && !report.index) void report.query.refetch();
             setSelection({ id: partyId, ...range });
             report.reset();
           }}
@@ -94,45 +111,28 @@ export function PartyStatement({ base, supplier }: { base: string; supplier: boo
           <DateFields dates={dates} onChange={setDates} />
           {canLookup && (
             <>
-              <label>
-                Find {type.toLowerCase()}
-                <input
-                  type="search"
-                  maxLength={100}
-                  value={search}
-                  placeholder="Code or name"
-                  onChange={(event) => {
-                    setSearch(event.target.value);
-                  }}
-                />
-              </label>
-              <label>
-                {type}
-                <select
-                  aria-label={type}
-                  required
-                  value={partyId}
-                  onChange={(event) => {
-                    setPartyId(event.target.value);
-                  }}
-                >
-                  <option value="">Select {type.toLowerCase()}</option>
-                  {partyId && !parties?.some((party) => party.id === partyId) && (
-                    <option value={partyId}>Selected {type.toLowerCase()}</option>
-                  )}
-                  {parties?.map((party) => (
-                    <option key={party.id} value={party.id}>
-                      {party.code} · {party.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <SearchSelect
+                label={type}
+                required
+                value={partyId}
+                placeholder={'Select ' + type.toLowerCase()}
+                searchHint="Code or name"
+                selectedLabel={partyId ? 'Selected ' + type.toLowerCase() : undefined}
+                options={(parties ?? []).map(({ id, code, name }) => ({
+                  id,
+                  label: code + ' · ' + name,
+                }))}
+                pending={lookups.isFetching || search.trim() !== searchTerm}
+                onSearch={setSearch}
+                onSelect={setPartyId}
+              />
               <ReportActions
                 print={report.print}
                 busy={report.printing}
-                canPrint={Boolean(data)}
+                canPrint={report.canPrint}
+                dirty={dirty}
                 viewLabel="Date View"
-                printLabel="Date Print"
+                printLabel="Print / Save PDF"
               />
             </>
           )}
@@ -163,7 +163,7 @@ export function PartyStatement({ base, supplier }: { base: string; supplier: boo
         <>
           {!data.complete && (
             <p className="muted">
-              Statement coverage is incomplete. A control mapping or source document is missing.
+              The company ledger control check requires review or is unavailable for this statement.
             </p>
           )}
           <Panel
@@ -217,7 +217,7 @@ export function PartyStatement({ base, supplier }: { base: string; supplier: boo
                 {
                   key: 'type',
                   label: 'Type',
-                  render: (row) => transactionLabels[row.kind] ?? row.kind,
+                  render: (row) => transactionLabel(row.kind),
                 },
                 { key: 'date', label: 'Accounting date', render: (row) => accountingDay(row.date) },
                 { key: 'due', label: 'Due date', render: (row) => accountingDay(row.dueDate) },
@@ -240,10 +240,18 @@ export function PartyStatement({ base, supplier }: { base: string; supplier: boo
               next={report.next}
               previous={report.previous}
               hasNext={Boolean(report.query.data?.nextCursor)}
-              busy={report.printing || report.query.isFetching}
+              busy={dirty || report.printing || report.query.isFetching}
             />
           </Panel>
         </>
+      )}
+      {report.printData && (
+        <PartyStatementPdf
+          snapshot={report.printData}
+          legalName={company.legalName}
+          synthetic={synthetic}
+          label={transactionLabel}
+        />
       )}
     </div>
   );
@@ -255,40 +263,50 @@ const transactionLabels: Record<string, string> = {
   collection: 'Collection',
   supplier_payment: 'Supplier payment',
   supplier_correction: 'Supplier payment accounting correction',
+  refund: 'Refund offset',
 };
+
+const transactionLabel = (kind: string) => transactionLabels[kind] ?? kind;
 
 function titleFor(supplier: boolean) {
   return supplier ? 'Source Statement' : 'Agent Statement';
 }
 
-export function CashCustomer({ base }: { base: string }) {
+export function CashCustomer({ base, id }: { base: string; id?: string }) {
+  if (id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
+    return <CashCustomerDetails key={id} base={base} id={id} />;
+  return <CashCustomerRegister base={base} />;
+}
+
+function CashCustomerRegister({ base }: { base: string }) {
   const { timezone, company, caps } = useCompany();
   const today = localDay(timezone);
   const [year, setYear] = useState(today.slice(0, 4));
   const [limitYear, setLimitYear] = useState(true);
   const [receipt, setReceipt] = useState('');
-  const [pendingYear, setPendingYear] = useState('');
   const [applied, setApplied] = useState<Record<string, string>>({
     from: year + '-01-01',
     to: today,
   });
   const [invalid, setInvalid] = useState(false);
-  const report = useReportPages<CashCustomerReport>(ticketing + '/cash-customers', applied);
+  const to = limitYear && year !== today.slice(0, 4) ? year + '-12-31' : today;
+  const from = limitYear ? year + '-01-01' : undefined;
+  const dirty =
+    applied.from !== from || applied.to !== to || (applied.receipt ?? '') !== receipt.trim();
+  const report = useReportPages<CashCustomerReport>(ticketing + '/cash-customers', applied, dirty);
   const data = report.pages[0];
   const rows = report.pages.flatMap((page) => page.items);
   function apply(dueOnly: boolean) {
-    const to = limitYear && year !== today.slice(0, 4) ? year + '-12-31' : today;
     const next = {
       to,
-      ...(limitYear && { from: year + '-01-01' }),
+      ...(from && { from }),
       ...(receipt.trim() && { receipt: receipt.trim() }),
       ...(dueOnly && { dueOnly: 'true' }),
     };
     const valid = cashCustomerQuerySchema.safeParse(next);
     setInvalid(!valid.success);
     if (!valid.success) return;
-    setPendingYear(limitYear ? year : '');
-    if (!report.index && JSON.stringify(applied) === JSON.stringify(next))
+    if (!report.index && !dirty && Boolean(applied.dueOnly) === dueOnly)
       void report.query.refetch();
     setApplied(next);
     report.reset();
@@ -299,6 +317,7 @@ export function CashCustomer({ base }: { base: string }) {
         title="Cash Customer"
         subtitle={company.legalName + ' · Direct customer receipts'}
       />
+      <CashCustomerDirectory base={base} />
       <Panel title="Receipt filters">
         <form
           className="report-filters"
@@ -341,10 +360,14 @@ export function CashCustomer({ base }: { base: string }) {
               }}
             />
           </label>
-          <div className="actions report-actions">
-            <Button type="submit" disabled={report.printing}>
-              <Search size={15} /> List View
-            </Button>
+          <ReportActions
+            print={report.print}
+            canPrint={report.canPrint}
+            dirty={dirty}
+            busy={report.printing}
+            viewLabel="List View"
+            printLabel={applied.dueOnly ? 'Due List Print' : 'List Print'}
+          >
             <Button
               type="button"
               variant="outline"
@@ -355,17 +378,7 @@ export function CashCustomer({ base }: { base: string }) {
             >
               Due List
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!data || report.printing}
-              onClick={() => {
-                void report.print();
-              }}
-            >
-              <Printer size={15} /> {applied.dueOnly ? 'Due List Print' : 'List Print'}
-            </Button>
-          </div>
+          </ReportActions>
         </form>
       </Panel>
       {invalid && <p role="alert">Enter a valid four-digit calendar year.</p>}
@@ -375,7 +388,7 @@ export function CashCustomer({ base }: { base: string }) {
           base={base}
           filters={{
             partyKind: 'direct',
-            ...(pendingYear && { from: pendingYear + '-01-01', to: pendingYear + '-12-31' }),
+            ...(applied.from && applied.to && { from: applied.from, to: applied.to }),
             ...(applied.receipt && { receiptNumber: applied.receipt }),
           }}
         />
@@ -452,7 +465,7 @@ export function CashCustomer({ base }: { base: string }) {
             next={report.next}
             previous={report.previous}
             hasNext={Boolean(report.query.data?.nextCursor)}
-            busy={report.printing || report.query.isFetching}
+            busy={dirty || report.printing || report.query.isFetching}
           />
         </Panel>
       )}

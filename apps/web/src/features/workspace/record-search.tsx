@@ -1,4 +1,5 @@
 'use client';
+import { allowsSection } from '@erp/contracts';
 import WorkspaceLink from '@/shared/workspace-link';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -73,22 +74,28 @@ function SearchDialog({ base, close }: { base: string; close: () => void }) {
     else searchField.current?.focus();
   }, [selected]);
   const active = term.length >= 3;
+  const show = (path: string) => allowsSection(caps.sectionAccess, path);
+  const sale = show('/ticketing'),
+    receipt = show('/ticketing/new-receipt');
   const serial = term.replace(/[\s-]/g, '');
   const tickets = useCompanyQuery<{ items: TicketDocument[]; nextCursor: string | null }>(
     ticketPath + '/documents',
-    { search: /^\d{8,18}$/.test(serial) ? serial : term },
-    active && caps.permissions.includes('travel.ticketing.read'),
+    {
+      search: /^\d{8,18}$/.test(serial) ? serial : term,
+      ...(sale !== receipt && { kind: sale ? 'sale' : 'receipt' }),
+    },
+    active && (sale || receipt) && caps.permissions.includes('travel.ticketing.read'),
   );
   const journals = useCompanyQuery<{ items: PostedJournal[] }>(
     ledgerPath + '/journals/search',
     { search: term },
-    active && caps.permissions.includes('accounting.ledger.read'),
+    active && show('/posted') && caps.permissions.includes('accounting.ledger.read'),
   );
   const canCost = active && caps.permissions.includes('travel.ticketing.cost');
-  const hotel = useCommercialSearch('hotel', term, canCost);
-  const incentive = useCommercialSearch('incentive', term, canCost);
-  const quotation = useCommercialSearch('quotation', term, canCost);
-  const tax = useCommercialSearch('tax-invoice', term, canCost);
+  const hotel = useCommercialSearch('hotel', term, canCost && show('/hotel-invoices'));
+  const incentive = useCommercialSearch('incentive', term, canCost && show('/incentive-invoices'));
+  const quotation = useCommercialSearch('quotation', term, canCost && show('/quotations'));
+  const tax = useCommercialSearch('tax-invoice', term, canCost && show('/tax-invoices'));
   const queries = [tickets, journals, hotel, incentive, quotation, tax];
   const results: Result[] = [
     ...(tickets.data?.items ?? []).map((item): Result => ({

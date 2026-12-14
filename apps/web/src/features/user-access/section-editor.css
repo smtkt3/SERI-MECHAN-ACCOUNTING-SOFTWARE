@@ -1,0 +1,187 @@
+.section-editor {
+  padding: 16px;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.section-editor p {
+  margin: 0;
+}
+.section-editor fieldset {
+  display: grid;
+  gap: 14px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.section-editor label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.section-editor input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  accent-color: #185bd1;
+  margin: 0;
+  cursor: pointer;
+}
+.section-editor input:disabled {
+  cursor: default;
+}
+.access-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(202px, 1fr));
+  gap: 12px;
+}
+.access-options label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.access-copy,
+.access-bar,
+.access-footer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.access-copy {
+  flex-wrap: nowrap;
+}
+.access-fields {
+  background: #f6f9fe;
+  padding: 14px;
+  border: 1px solid #dbe4f3;
+  border-radius: 8px;
+}
+.access-fields > div {
+  display: flex;
+  gap: 12px 22px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.access-bar {
+  align-items: center;
+}
+.access-bar label {
+  flex: 1;
+  min-width: 180px;
+}
+.access-bar label input {
+  max-width: 380px;
+}
+.access-badge,
+.access-matrix summary span {
+  background: #e5efff;
+  padding: 4px 10px;
+  border-radius: 14px;
+  color: #174c9c;
+  font-weight: 600;
+  font-size: 12px;
+}
+.access-matrix {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.access-matrix details {
+  border: 1px solid #d9e2ef;
+  border-radius: 8px;
+  overflow: hidden;
+  min-width: 0;
+}
+.access-matrix summary,
+.access-role-list summary,
+.access-revision summary {
+  cursor: pointer;
+  padding: 12px 15px;
+  font-weight: 600;
+  color: #122e55;
+}
+.access-matrix details[open] summary {
+  background: #f2f6fd;
+}
+.access-matrix summary span {
+  float: right;
+  margin-top: -3px;
+}
+.access-table-scroll {
+  overflow-x: auto;
+}
+.access-matrix table {
+  width: 100%;
+  min-width: 696px;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.access-matrix tr > * {
+  text-align: center;
+  padding: 9px 6px;
+  border-top: 1px solid #e7edf5;
+  color: #163354;
+}
+.access-matrix tr > *:first-child {
+  text-align: left;
+  width: 29%;
+  padding-left: 16px;
+  white-space: normal;
+}
+.access-matrix tbody th {
+  font-weight: 500;
+}
+.access-matrix tr:hover td,
+.access-matrix tr:hover th {
+  background: #f7faff;
+}
+.access-matrix small,
+.access-preview small {
+  display: block;
+  font-weight: 400;
+  color: #526785;
+}
+.access-footer {
+  justify-content: flex-end;
+  position: sticky;
+  bottom: 0;
+  background: white;
+  border-top: 1px solid #d9e2ef;
+  padding-top: 12px;
+  z-index: 2;
+}
+.access-role-list p {
+  margin: 0;
+  padding: 10px 15px;
+  overflow-wrap: anywhere;
+}
+.access-preview {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+.access-preview > strong {
+  grid-column: 1/-1;
+}
+.access-preview > div {
+  padding: 12px;
+  border: 1px solid #d6e3f4;
+  border-radius: 8px;
+  background: #f8faff;
+  line-height: 1.6;
+}
+.access-preview b {
+  color: #124aa9;
+}
+.access-preview > div > div {
+  padding: 6px 0;
+}
+.access-revision {
+  border-bottom: 1px solid #e3eaf1;
+}

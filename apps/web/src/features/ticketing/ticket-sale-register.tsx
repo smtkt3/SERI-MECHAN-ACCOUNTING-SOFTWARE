@@ -1,15 +1,28 @@
 'use client';
 
 import { DateInput } from '@/shared/date-input';
-import { ReadableChoice } from '@/shared/readable-choice';
+import { SearchSelect } from '@/shared/search-select';
+import { showFormIssues } from '@/shared/form-validation';
 import './entry.css';
+import './receipt-filters.css';
 
 import WorkspaceLink from '@/shared/workspace-link';
 import { useEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { ClipboardList, Filter, Pin, Plus, Printer, Ticket } from 'lucide-react';
+import {
+  ChevronDown,
+  ClipboardList,
+  ListFilter,
+  Pin,
+  Plus,
+  Printer,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Ticket,
+} from 'lucide-react';
 import { z } from 'zod';
 import { Button } from '@erp/ui/button';
 import {
@@ -25,6 +38,7 @@ import { accountingDay, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { SabreReceiptInbox } from './sabre-receipt-inbox';
 import { IurInbox } from './sabre-iur';
+import { prepareReceiptPrint, receiptPrintLimit, type ReceiptPrintPosition } from './receipt-print';
 import { SaleRows, TicketRows } from './receipt-register-tables';
 import { ticketPath } from './ticketing-data';
 
@@ -56,6 +70,8 @@ const viewSchema = z.object({
   pin: z.boolean(),
 });
 const registerPath = ticketPath + '/sales-register';
+const searchKeys = ['receiptNumber', 'pnr', 'ticket', 'phone', 'customerId'];
+
 export function TicketSaleRegisterPage({ base }: { base: string }) {
   const workspace = useCompany();
   const { caps, generation, profile, scope, timezone, company } = workspace;
@@ -107,6 +123,11 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
   const [pin, setPin] = useState(returnView?.pin ?? false);
   const [formVersion, setFormVersion] = useState(0);
   const [viewMessage, setViewMessage] = useState('');
+  const [advanced, setAdvanced] = useState(false);
+  const [tools, setTools] = useState<'print' | 'view'>();
+  const [dirty, setDirty] = useState(false);
+  const [searchBy, setSearchBy] = useState('receiptNumber');
+  const [searchValues, setSearchValues] = useState(filter);
   const [enabled, setEnabled] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(Object.keys(filter).map((key) => [key, true])),
   );
@@ -117,10 +138,11 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
   const canCost = caps.permissions.includes('travel.ticketing.cost');
   const canCreate = canCost && caps.permissions.includes('travel.ticketing.draft');
   const canReadMaster = caps.permissions.includes('travel.master.read');
+  const usingBuyer = searchBy === 'customerId' || enabled.customerId === true;
   const buyers = useCompanyQuery<TicketLookups>(
     ticketPath + '/lookups',
     {},
-    canReadMaster && Boolean(enabled.customerId),
+    canReadMaster && (usingBuyer || Boolean(filter.customerId)),
   );
   const sectorField = useRef<HTMLInputElement>(null);
   const carrierField = useRef<HTMLInputElement>(null);
@@ -147,6 +169,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
   const list = useCompanyQuery<TicketSaleRegister>(registerPath, {}, true, undefined, {
     ...filter,
     focusId: lastSale,
+    includeSnapshot: false,
   });
   const data = list.isError ? undefined : list.data;
   const tableRegion = useRef<HTMLDivElement>(null);
@@ -159,6 +182,24 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
   }, [data, returnView]);
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / (data?.pageSize ?? 50)));
 
+  function edited() {
+    exportRequest.current?.abort();
+    setContinuation(undefined);
+    setDirty(true);
+    setViewMessage('');
+    setIssues([]);
+  }
+
+  function searchValue(key: string) {
+    return {
+      value: searchValues[key] ?? '',
+      required: key !== searchBy,
+      onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+        setSearchValues({ ...searchValues, [key]: event.target.value });
+      },
+    };
+  }
+
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const next = Object.fromEntries(
@@ -169,9 +210,24 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
     if (!reviewer || enabled.preparer) next.preparer = 'me';
     const parsed = ticketSaleRegisterQuerySchema.safeParse(next);
     if (!parsed.success) {
-      setIssues(parsed.error.issues.map((issue) => issue.path.join(' · ') + ' — ' + issue.message));
+      const unmatched = showFormIssues(
+        event.currentTarget,
+        parsed.error.issues.map(({ path, message }) => ({
+          field: path,
+          message:
+            path[0] === 'phone'
+              ? 'Enter at least three digits and use only phone number characters.'
+              : path[0] === 'ticket'
+                ? 'Enter a ticket number with 3 to 18 digits.'
+                : message,
+        })),
+      );
+      setIssues(unmatched.map(({ message }) => message ?? 'Check this filter.'));
       return;
     }
+    setDirty(false);
+    setTools(undefined);
+    setViewMessage('');
     setIssues([]);
     setMode(event.nativeEvent.submitter?.getAttribute('value') === 'details' ? 'details' : 'list');
     const requested = { ...next, pageSize };
@@ -193,48 +249,54 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
   }
   const exportRequest = useRef<AbortController | null>(null);
   const [printing, setPrinting] = useState(false);
-  const [printRows, setPrintRows] = useState<Sale[]>();
-  useEffect(
-    () => () => exportRequest.current?.abort(),
-    [viewKey, generation, filter, caps.permissions],
-  );
-  async function print(printMode: Mode) {
-    if (exportRequest.current || !data) return;
+  const [progress, setProgress] = useState(0);
+  const [printBatch, setPrintBatch] = useState<{ rows: Sale[]; start: number }>();
+  const [continuation, setContinuation] = useState<ReceiptPrintPosition>();
+  const printRows = printBatch?.rows;
+  useEffect(() => {
+    setContinuation(undefined);
+    return () => exportRequest.current?.abort();
+  }, [viewKey, generation, filter, caps.permissions]);
+  async function print(printMode: Mode, resume?: ReceiptPrintPosition) {
+    if (exportRequest.current || !data || dirty || list.isFetching) return;
+    setTools(undefined);
     const controller = new AbortController();
     exportRequest.current = controller;
     setPrinting(true);
+    setProgress(resume?.offset ?? 0);
     setViewMessage('');
+    setIssues([]);
     try {
-      const rows: Sale[] = [];
-      let snapshot: string | undefined;
-      for (let page = 1; ; page++) {
-        const batch = await erp<TicketSaleRegister>(
-          generation,
-          registerPath,
-          scope,
-          {},
-          {
-            method: 'POST',
-            signal: controller.signal,
-            body: { ...filter, page: String(page), pageSize: '100' },
-          },
-        );
-        if (controller.signal.aborted) return;
-        if (!batch.snapshot || batch.page !== page || (page > 1 && snapshot !== batch.snapshot))
-          throw new Error('The register changed during printing. Refresh and print again.');
-        snapshot = batch.snapshot;
-        rows.push(...batch.items);
-        if (rows.length === batch.total) break;
-        if (!batch.items.length || rows.length > batch.total)
-          throw new Error('Incomplete receipt list. Refresh and print again.');
-      }
+      const batch = await prepareReceiptPrint({
+        mode: printMode,
+        total: data.total,
+        oldest: filter.sort === 'oldest',
+        signal: controller.signal,
+        resume,
+        onProgress: setProgress,
+        load: (page) =>
+          erp<TicketSaleRegister>(
+            generation,
+            registerPath,
+            scope,
+            {},
+            {
+              method: 'POST',
+              signal: controller.signal,
+              body: { ...filter, page: String(page), pageSize: '100' },
+            },
+          ),
+      });
+      controller.signal.throwIfAborted();
       flushSync(() => {
-        setPrintRows(rows);
+        setPrintBatch(batch);
         setMode(printMode);
       });
       window.print();
+      setContinuation(batch.next);
     } catch (error) {
       if (!controller.signal.aborted) {
+        setContinuation(undefined);
         setIssues([
           error instanceof Error ? error.message : 'The full register could not be loaded.',
         ]);
@@ -243,7 +305,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
     } finally {
       exportRequest.current = null;
       if (!controller.signal.aborted) setMode(mode);
-      setPrintRows(undefined);
+      setPrintBatch(undefined);
       setPrinting(false);
     }
   }
@@ -253,7 +315,15 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
         viewFields.flatMap((field) => (filter[field] ? [[field, filter[field]]] : [])),
       );
       localStorage.setItem(viewKey, JSON.stringify({ filter: saved, mode, pin }));
-      setViewMessage('Current filters and layout saved.');
+      const skipped = optionalFilters.filter(({ key }) => filter[key] && !saved[key]);
+      setViewMessage(
+        skipped.length
+          ? 'View saved. Excluded filters include ' +
+              skipped.map(({ label }) => label).join(', ') +
+              '.'
+          : 'Current filters and layout saved.',
+      );
+      setTools(undefined);
     } catch {
       setViewMessage('This browser could not save the view.');
     }
@@ -270,6 +340,11 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
         throw new Error('Invalid view');
       const next = { ...view.filter, ...(!reviewer && { preparer: 'me' }) };
       setFilter(next);
+      setSearchBy('receiptNumber');
+      setSearchValues(next);
+      setDirty(false);
+      setAdvanced(false);
+      setTools(undefined);
       setEnabled(Object.fromEntries(Object.keys(next).map((key) => [key, true])));
       setPageSize(view.filter.pageSize ?? '50');
       setWithDates(Boolean(view.filter.from && view.filter.to));
@@ -296,8 +371,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
         <input
           name="receiptNumber"
           aria-label="Receipt number"
-          required
-          defaultValue={filter.receiptNumber ?? ''}
+          {...searchValue('receiptNumber')}
           maxLength={80}
           placeholder="Enter a receipt number"
         />
@@ -357,40 +431,34 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
       available: canReadMaster,
       field: (
         <>
-          <ReadableChoice>
-            <select
-              aria-label="Apply a route’s sector and carrier"
-              value=""
-              onChange={(event) => {
-                const route = routes.data?.find((item) => item.id === event.target.value);
-                const carrier = carriers.data?.find(
-                  (item) => item.id === route?.details?.carrierId,
-                );
-                if (!route?.sector || !carrier || !sectorField.current || !carrierField.current)
-                  return;
-                sectorField.current.value = route.sector;
-                carrierField.current.value = carrier.code;
-                setEnabled((previous) => ({ ...previous, sector: true, carrier: true }));
-                setViewMessage(
-                  'Sector and carrier filled from ' + route.name + '. Choose List View to apply.',
-                );
-              }}
-            >
-              <option value="">Fill sector and carrier</option>
-              {routes.data?.map((route) => (
-                <option
-                  key={route.id}
-                  value={route.id}
-                  disabled={
-                    !route.sector ||
-                    !carriers.data?.some((carrier) => carrier.id === route.details?.carrierId)
-                  }
-                >
-                  {route.code} · {route.name}
-                </option>
-              ))}
-            </select>
-          </ReadableChoice>
+          <SearchSelect
+            label="Apply a route’s sector and carrier"
+            hideLabel
+            placeholder="Fill sector and carrier"
+            searchHint="Search by name or code"
+            pending={routes.isFetching || carriers.isFetching}
+            options={(routes.data ?? []).map((route) => ({
+              id: route.id,
+              label: route.code + ' · ' + route.name,
+              disabled:
+                !route.sector ||
+                !carriers.data?.some((carrier) => carrier.id === route.details?.carrierId),
+            }))}
+            value=""
+            onSelect={(id) => {
+              const route = routes.data?.find((item) => item.id === id);
+              const carrier = carriers.data?.find((item) => item.id === route?.details?.carrierId);
+              if (!route?.sector || !carrier || !sectorField.current || !carrierField.current)
+                return;
+              sectorField.current.value = route.sector;
+              carrierField.current.value = carrier.code;
+              edited();
+              setEnabled((previous) => ({ ...previous, sector: true, carrier: true }));
+              setViewMessage(
+                'Sector and carrier filled from ' + route.name + '. Choose List View to apply.',
+              );
+            }}
+          />
           {routes.error && <Failure error={routes.error} />}
           {carriers.error && <Failure error={carriers.error} />}
         </>
@@ -434,8 +502,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
           type="tel"
           name="phone"
           aria-label="Phone"
-          required
-          defaultValue={filter.phone ?? ''}
+          {...searchValue('phone')}
           maxLength={35}
           autoComplete="off"
           placeholder="Customer phone"
@@ -449,8 +516,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
         <input
           name="pnr"
           aria-label="PNR"
-          required
-          defaultValue={filter.pnr ?? ''}
+          {...searchValue('pnr')}
           maxLength={35}
           placeholder="Booking reference"
         />
@@ -461,21 +527,24 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
       label: 'Agent / customer',
       available: canReadMaster,
       field: (
-        <ReadableChoice>
-          <select
-            name="customerId"
-            aria-label="Agent / customer"
-            required
-            defaultValue={filter.customerId ?? ''}
-          >
-            <option value="">Select a customer</option>
-            {buyers.data?.customers.map((buyer) => (
-              <option key={buyer.id} value={buyer.id}>
-                {buyer.code} · {buyer.name}
-              </option>
-            ))}
-          </select>
-        </ReadableChoice>
+        <SearchSelect
+          label="Agent / customer"
+          hideLabel
+          name="customerId"
+          required={searchBy !== 'customerId'}
+          placeholder="Select a customer"
+          searchHint="Search by name or code"
+          pending={buyers.isFetching}
+          options={(buyers.data?.customers ?? []).map((buyer) => ({
+            id: buyer.id,
+            label: buyer.code + ' · ' + buyer.name,
+          }))}
+          value={searchValues.customerId}
+          onSelect={(customerId) => {
+            setSearchValues({ ...searchValues, customerId });
+            edited();
+          }}
+        />
       ),
     },
     {
@@ -517,8 +586,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
         <input
           name="ticket"
           aria-label="Ticket"
-          required
-          defaultValue={filter.ticket ?? ''}
+          {...searchValue('ticket')}
           inputMode="numeric"
           pattern="[0-9]+"
           maxLength={18}
@@ -528,6 +596,11 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
     },
   ].filter(({ available }) => available !== false);
 
+  const searchOptions = searchKeys.flatMap((field) =>
+    optionalFilters.filter(({ key }) => key === field),
+  );
+  const otherFilters = optionalFilters.filter(({ key }) => key !== searchBy);
+  const enabledCount = otherFilters.filter(({ key }) => enabled[key]).length;
   const appliedFilters = [
     ...(filter.from && filter.to
       ? [
@@ -593,7 +666,15 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
       <IurInbox base={base} />
       <div className="sale-register-filters">
         <Panel title="Find ticket sales">
-          <form key={formVersion} onSubmit={submit} className="stack">
+          <form
+            key={formVersion}
+            onSubmit={submit}
+            onChange={(event) => {
+              if (!(event.target instanceof HTMLInputElement && event.target.role === 'combobox'))
+                edited();
+            }}
+            className="stack"
+          >
             <div className="sale-register-fields">
               <fieldset className="register-date-range">
                 <legend>
@@ -631,6 +712,30 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                   </label>
                 </div>
               </fieldset>
+              <div className="register-quick-search">
+                <label>
+                  Search by
+                  <select
+                    aria-label="Search by"
+                    value={searchBy}
+                    onChange={(event) => {
+                      const key = event.target.value;
+                      setEnabled((current) => ({ ...current, [searchBy]: false, [key]: false }));
+                      setSearchBy(key);
+                    }}
+                  >
+                    {searchOptions.map(({ key, label }) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="register-query" key={searchBy}>
+                  <span aria-hidden="true">Search</span>
+                  {searchOptions.find(({ key }) => key === searchBy)?.field}
+                </div>
+              </div>
               <fieldset className="register-user-filter">
                 <legend>
                   <label>
@@ -646,29 +751,35 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                     User
                   </label>
                 </legend>
-                <input
-                  aria-label="Entered by"
-                  readOnly
-                  value={
-                    !reviewer || enabled.preparer
-                      ? profile.displayName
-                      : supervisor
-                        ? 'All permitted preparers'
-                        : 'Authorized review records'
-                  }
-                />
+                <span className="register-preparer">
+                  {!reviewer || enabled.preparer
+                    ? profile.displayName
+                    : supervisor
+                      ? 'All permitted users'
+                      : 'Review access'}
+                </span>
               </fieldset>
               <label>
                 Sort receipts
-                <select name="sort" defaultValue={filter.sort ?? 'newest'}>
+                <select
+                  aria-label="Sort receipts"
+                  name="sort"
+                  defaultValue={filter.sort ?? 'newest'}
+                >
                   <option value="newest">Newest entry first</option>
                   <option value="oldest">Oldest entry first</option>
                 </select>
               </label>
             </div>
-            <div className="register-optional-filters">
-              <div className="register-filter-options" role="group" aria-label="Optional filters">
-                {optionalFilters.map(({ key, label }) => (
+            <div className="register-optional-filters" hidden={!advanced && !enabledCount}>
+              <div
+                className="register-filter-options"
+                id="register-options"
+                hidden={!advanced}
+                role="group"
+                aria-label="Optional filters"
+              >
+                {otherFilters.map(({ key, label }) => (
                   <label className="register-filter-option" key={key}>
                     <input
                       type="checkbox"
@@ -687,9 +798,9 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                 className="register-filter-grid"
                 role="group"
                 aria-label="Filter values"
-                hidden={!optionalFilters.some(({ key }) => enabled[key])}
+                hidden={!enabledCount}
               >
-                {optionalFilters.map(({ key, label, field }) => (
+                {otherFilters.map(({ key, label, field }) => (
                   <fieldset
                     className="register-filter-field"
                     key={key}
@@ -726,6 +837,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                 ))}
               </datalist>
             </div>
+            {buyers.error && usingBuyer && <Failure error={buyers.error} />}
             {issues.length > 0 && (
               <Notice title="Check the receipt filters" tone="error">
                 <ul>
@@ -735,8 +847,12 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                 </ul>
               </Notice>
             )}
-            <div className="applied-register-filters" aria-label="Applied filters">
-              <strong>Applied filters</strong>
+            <div
+              className="applied-register-filters"
+              aria-label="Applied filters"
+              aria-live="polite"
+            >
+              <strong>Showing</strong>
               {appliedFilters.length ? (
                 appliedFilters.map(({ key, label, value }) => (
                   <span key={key}>
@@ -746,20 +862,47 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
               ) : (
                 <span>All permitted receipts</span>
               )}
+              {dirty && <b>Choose a list view to apply changes.</b>}
             </div>
             <div className="register-toolbar">
               <div className="actions" role="group" aria-label="Receipt search actions">
-                <Button type="submit" value="list">
-                  <Filter size={15} /> List View
+                <Button
+                  type="submit"
+                  value="list"
+                  variant={mode === 'list' || dirty ? 'primary' : 'outline'}
+                >
+                  <Search size={15} /> List View
                 </Button>
-                <Button type="submit" value="details" variant="outline">
+                <Button
+                  type="submit"
+                  value="details"
+                  variant={mode === 'details' && !dirty ? 'primary' : 'outline'}
+                >
                   <Ticket size={15} /> List Details View
                 </Button>
+                <Button
+                  variant="outline"
+                  aria-controls="register-options"
+                  aria-expanded={advanced}
+                  onClick={() => {
+                    setAdvanced(!advanced);
+                  }}
+                >
+                  <ListFilter size={15} /> More filters
+                  {enabledCount > 0 && ' (' + String(enabledCount) + ')'}
+                </Button>
+              </div>
+              <div className="actions" role="group" aria-label="Receipt print and view actions">
                 <Button
                   type="button"
                   variant="ghost"
                   onClick={() => {
                     setFilter(defaults);
+                    setSearchValues(defaults);
+                    setSearchBy('receiptNumber');
+                    setAdvanced(false);
+                    setDirty(false);
+                    setTools(undefined);
                     setEnabled({ preparer: !reviewer });
                     setPageSize('50');
                     setWithDates(false);
@@ -774,18 +917,86 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                 <Button
                   type="button"
                   variant="ghost"
+                  disabled={list.isFetching || dirty}
                   onClick={() => {
                     void list.refetch();
                   }}
                 >
-                  Refresh
+                  <RefreshCw size={14} /> Refresh
+                </Button>
+                <Button
+                  variant="outline"
+                  aria-expanded={tools === 'print'}
+                  disabled={!data?.items.length || list.isFetching || printing || dirty}
+                  onClick={() => {
+                    setTools(tools === 'print' ? undefined : 'print');
+                  }}
+                >
+                  <Printer size={15} /> {printing ? 'Preparing…' : 'Print'}{' '}
+                  <ChevronDown size={13} />
+                </Button>
+                <Button
+                  variant="outline"
+                  aria-expanded={tools === 'view'}
+                  onClick={() => {
+                    setTools(tools === 'view' ? undefined : 'view');
+                  }}
+                >
+                  <SlidersHorizontal size={14} /> View options <ChevronDown size={13} />
                 </Button>
               </div>
-              <div className="actions" role="group" aria-label="Receipt print and view actions">
+            </div>
+            {printing && (
+              <div className="register-tools">
+                <span role="status">
+                  Preparing receipts · {progress} of {data?.total}
+                </span>
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={!data?.items.length || list.isFetching || printing}
+                  onClick={() => {
+                    exportRequest.current?.abort();
+                  }}
+                >
+                  Cancel print
+                </Button>
+              </div>
+            )}
+            {continuation && !printing && !dirty && (
+              <div className="register-tools">
+                <span role="status">
+                  Prepared through receipt {continuation.offset} of {continuation.total}. Use Print
+                  to restart from the first receipt.
+                </span>
+                <Button
+                  type="button"
+                  disabled={list.isFetching || !data}
+                  onClick={() => {
+                    void print(continuation.mode, continuation);
+                  }}
+                >
+                  <Printer size={15} /> Continue from receipt {continuation.offset + 1}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setContinuation(undefined);
+                  }}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            )}
+            {tools === 'print' && (
+              <div className="register-tools" role="group" aria-label="Print all matching receipts">
+                <span className="muted">
+                  Large lists print in batches of up to {receiptPrintLimit} rows.
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!data?.items.length || list.isFetching || printing || dirty}
                   onClick={() => {
                     void print('list');
                   }}
@@ -795,16 +1006,20 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={!data?.items.length || list.isFetching || printing}
+                  disabled={!data?.items.length || list.isFetching || printing || dirty}
                   onClick={() => {
                     void print('details');
                   }}
                 >
                   <Printer size={15} /> List Details Print · all matches
                 </Button>
+              </div>
+            )}
+            {tools === 'view' && (
+              <div className="register-tools" role="group" aria-label="Receipt view preferences">
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant={pin ? 'primary' : 'outline'}
                   onClick={() => {
                     setPin((value) => !value);
                   }}
@@ -812,14 +1027,14 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                 >
                   <Pin size={15} /> Pin receipt number
                 </Button>
-                <Button type="button" variant="ghost" onClick={saveView}>
+                <Button type="button" variant="outline" disabled={dirty} onClick={saveView}>
                   Save current view
                 </Button>
-                <Button type="button" variant="ghost" onClick={loadView}>
+                <Button type="button" variant="outline" onClick={loadView}>
                   Load saved view
                 </Button>
               </div>
-            </div>
+            )}
             {viewMessage && (
               <p className="muted" role="status">
                 {viewMessage}
@@ -858,8 +1073,15 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
                 ? accountingDay(filter.from) + ' – ' + accountingDay(filter.to)
                 : 'All entry dates'}{' '}
               ·{' '}
-              {printRows
-                ? 'All ' + String(printRows.length) + ' matching receipts'
+              {printBatch
+                ? printBatch.rows.length === data.total
+                  ? 'All ' + String(data.total) + ' matching receipts'
+                  : 'Receipts ' +
+                    String(printBatch.start + 1) +
+                    '–' +
+                    String(printBatch.start + printBatch.rows.length) +
+                    ' of ' +
+                    String(data.total)
                 : 'Page ' + String(data.page) + ' of ' + String(pages)}
             </p>
             <div

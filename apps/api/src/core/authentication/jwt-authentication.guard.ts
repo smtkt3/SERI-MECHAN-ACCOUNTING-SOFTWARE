@@ -1,3 +1,4 @@
+import { requestRoute } from '../../common/request-route';
 import { Injectable, Logger, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { DomainRuleViolationError } from '../../common/errors/domain.exception';
@@ -41,11 +42,11 @@ export class JwtAuthenticationGuard implements CanActivate {
     if (!rawHeader?.toLowerCase().startsWith('bearer ')) {
       await this.securityAudit.recordStandalone({
         targetType: 'http_route',
-        targetId: request.url,
+        targetId: requestRoute(request),
         action: 'auth.jwt.rejected',
         outcome: 'denied',
         reason: 'MISSING_OR_MALFORMED_BEARER_HEADER',
-        metadata: { method: request.method, path: request.url },
+        metadata: { method: request.method, path: requestRoute(request) },
       });
       throw new DomainRuleViolationError({
         statusCode: 401,
@@ -64,16 +65,16 @@ export class JwtAuthenticationGuard implements CanActivate {
       const reasonCode =
         error instanceof JwtVerificationError ? error.reasonCode : 'TOKEN_VERIFICATION_FAILED';
       this.logger.warn(
-        { reasonCode, method: request.method, path: request.url },
+        { reasonCode, method: request.method, path: requestRoute(request) },
         'Rejected unverified or invalid Bearer JWT',
       );
       await this.securityAudit.recordStandalone({
         targetType: 'http_route',
-        targetId: request.url,
+        targetId: requestRoute(request),
         action: 'auth.jwt.rejected',
         outcome: 'denied',
         reason: reasonCode,
-        metadata: { method: request.method, path: request.url },
+        metadata: { method: request.method, path: requestRoute(request) },
       });
       throw new DomainRuleViolationError({
         statusCode: 401,

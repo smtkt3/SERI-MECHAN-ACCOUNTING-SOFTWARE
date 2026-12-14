@@ -1,0 +1,10 @@
+.access-no-print :is(button, a):has(:is(.lucide-printer, .lucide-file-down)),
+.access-no-print [aria-label*='print' i],
+.access-no-print .register-tools[aria-label*='Print'] {
+  display: none !important;
+}
+@media print {
+  body:has(.access-no-print) .shell {
+    display: none !important;
+  }
+}

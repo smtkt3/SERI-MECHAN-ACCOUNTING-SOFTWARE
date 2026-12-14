@@ -1,10 +1,14 @@
+import { requestRoute } from '../../common/request-route';
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { permissionRequiresMfa, type PermissionCode } from '@erp/permissions';
 import { DomainRuleViolationError } from '../../common/errors/domain.exception';
 import { ApiConfigService } from '../../config/api-config.service';
 import { SecurityAuditWriterService } from '../security/security-audit-writer.service';
-import type { AuthenticatedFastifyRequest } from '../tenancy/authenticated-context';
+import {
+  hasWorkspaceAssurance,
+  type AuthenticatedFastifyRequest,
+} from '../tenancy/authenticated-context';
 import { IS_PUBLIC_KEY, REQUIRE_MFA_KEY, REQUIRED_PERMISSION_KEY } from './decorators';
 
 /**
@@ -50,7 +54,12 @@ export class MfaAssuranceGuard implements CanActivate {
     const auth = request.authContext;
     const observedAal = auth?.mfaLevel ?? request.verifiedJwt?.aal ?? 'unknown';
 
-    if (observedAal !== 'aal2') {
+    const workspaceAuthority =
+      requiredPermission &&
+      requiredPermission !== 'platform.tenant.manage' &&
+      auth &&
+      hasWorkspaceAssurance(auth);
+    if (observedAal !== 'aal2' && !workspaceAuthority) {
       await this.securityAudit.recordStandalone({
         tenantId: auth?.tenantId ?? null,
         companyId: auth?.companyId ?? null,
@@ -58,12 +67,12 @@ export class MfaAssuranceGuard implements CanActivate {
         actorUserId: auth?.userId ?? null,
         actorSubject: auth?.externalSubject ?? request.verifiedJwt?.authUserId ?? null,
         targetType: 'mfa_policy',
-        targetId: requiredPermission ?? request.url,
+        targetId: requiredPermission ?? requestRoute(request),
         action: 'authz.mfa.denied',
         outcome: 'denied',
         correlationId: auth?.correlationId,
         reason: `INSUFFICIENT_AAL_${observedAal.toUpperCase()}`,
-        metadata: { requiredAal: 'aal2', observedAal, path: request.url },
+        metadata: { requiredAal: 'aal2', observedAal, path: requestRoute(request) },
       });
       throw new DomainRuleViolationError({
         statusCode: 403,

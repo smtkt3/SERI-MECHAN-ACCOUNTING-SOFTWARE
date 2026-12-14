@@ -17,6 +17,8 @@ import {
 import { runWithCorrelationContext, sanitizeOrGenerateCorrelationId } from '@erp/observability';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
+import { RuntimeMetrics } from './core/runtime-metrics';
+import type { AuthenticatedFastifyRequest } from './core/tenancy/authenticated-context';
 import { GlobalProblemDetailsFilter } from './common/filters/global-problem-details.filter';
 import { RequestTimingInterceptor } from './common/interceptors/request-timing.interceptor';
 import { ApiConfigService } from './config/api-config.service';
@@ -72,6 +74,21 @@ export async function createApiApplication(
 
   const config = app.get(ApiConfigService);
   const fastifyInstance = app.getHttpAdapter().getInstance();
+  const metrics = app.get(RuntimeMetrics);
+  fastifyInstance.addHook('onResponse', (request, reply, done) => {
+    const ctx = (request as AuthenticatedFastifyRequest).authContext;
+    const template = request.routeOptions.url;
+    if (ctx && template)
+      metrics.request(
+        ctx,
+        request.method,
+        template,
+        reply.statusCode,
+        reply.elapsedTime,
+        request.id,
+      );
+    done();
+  });
 
   // Propagate the unified Fastify request ID in AsyncLocalStorage across the full request lifecycle
   fastifyInstance.addHook('onRequest', (request, reply, done) => {

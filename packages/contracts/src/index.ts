@@ -20,6 +20,7 @@ export * from './cheques';
 export * from './workspace-reports';
 export * from './master-entry';
 export * from './workspace-access';
+export * from './section-access';
 export * from './portal-settings';
 
 export * from './bsp-validation';
@@ -27,3 +28,4 @@ export * from './operations-exceptions';
 export * from './refund-rule';
 export * from './refund-posting-policy';
 export * from './staff-recovery';
+export * from './calendar';

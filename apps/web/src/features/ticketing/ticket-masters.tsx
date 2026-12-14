@@ -1,24 +1,26 @@
 'use client';
+import { allowsSection } from '@erp/contracts';
+
+import { useEditorChanges } from '@/shared/use-editor-changes';
+
+import { showFormIssues, unmatchedSchemaMessage } from '@/shared/form-validation';
 import { DecimalInput } from '@/shared/decimal-input';
+import { SearchSelect } from '@/shared/search-select';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 
 import { useState, type SubmitEvent } from 'react';
-import { Plus, Save } from 'lucide-react';
+import { Building2, Hotel, MapPin, Plane, Plus, Route, Save } from 'lucide-react';
 import {
   masterDetailsSchema,
   ticketMasterCreateSchema,
+  ticketMasterEditSchema,
   type MasterDetails,
   type TicketMasterEntry,
   type TicketMasterKind,
 } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import {
-  AccountPicker,
-  label,
-  PrintRegister,
-  RegisterTable,
-} from '@/features/master-entry/controls';
+import { AccountPicker, PrintRegister, RegisterTable } from '@/features/master-entry/controls';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, useTicketCommand } from './ticketing-data';
 
@@ -28,6 +30,13 @@ export const masterTitles: Record<TicketMasterKind, string> = {
   sector: 'Sectors Info',
   source: 'Sources Info',
   hotel: 'Hotel Info',
+};
+const masterIcons = {
+  carrier: Plane,
+  route: Route,
+  sector: MapPin,
+  source: Building2,
+  hotel: Hotel,
 };
 const path = ticketPath + '/masters';
 type MasterField = [keyof MasterDetails, string, string?];
@@ -50,11 +59,16 @@ const fields: Record<TicketMasterKind, MasterField[]> = {
 };
 
 export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
-  const { caps, company } = useCompany();
+  const MasterIcon = masterIcons[kind];
+  const { caps, company, dirty } = useCompany();
+  const edits = useEditorChanges(dirty);
   const [search, setSearch] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [editor, setEditor] = useState<TicketMasterEntry | 'new'>();
   const [accountId, setAccountId] = useState('');
+  const [sectorId, setSectorId] = useState('');
+  const [sectorName, setSectorName] = useState<string>();
+  const [carrierId, setCarrierId] = useState('');
   const [sectorSearch, setSectorSearch] = useState('');
   const [carrierSearch, setCarrierSearch] = useState('');
   const [issue, setIssue] = useState('');
@@ -90,7 +104,11 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
   const listFields = configuredFields.filter(([key]) => key !== 'fax' && key !== 'address');
 
   function edit(entry?: TicketMasterEntry) {
+    if ((editor && entry?.id === current?.id) || !edits.canReplace()) return;
     setAccountId(entry?.details?.accountId ?? '');
+    setSectorId(entry?.details?.sectorId ?? '');
+    setSectorName(entry?.sector ?? undefined);
+    setCarrierId(entry?.details?.carrierId ?? '');
     setSectorSearch('');
     setCarrierSearch('');
     setEditor(entry ?? 'new');
@@ -109,18 +127,17 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
     }
     let sector: string | undefined;
     if (kind === 'route') {
-      const selected = sectors.data?.find((entry) => entry.id === data.get('sectorId'));
-      if (selected?.id) {
-        details.sectorId = selected.id;
-        sector = selected.name;
-      } else if (current?.details?.sectorId === data.get('sectorId') && current.sector) {
-        details.sectorId = current.details.sectorId;
-        sector = current.sector;
+      if (sectorId && sectorName) {
+        details.sectorId = sectorId;
+        sector = sectorName;
       }
-      const carrierId = data.get('carrierId');
-      if (typeof carrierId === 'string' && carrierId) details.carrierId = carrierId;
+      if (carrierId) details.carrierId = carrierId;
       if (!sector || !details.carrierId) {
-        setIssue('Choose a sector and carrier.');
+        const remaining = showFormIssues(event.currentTarget, [
+          ...(!sector ? [{ field: 'sectorId', message: 'Select the sector.' }] : []),
+          ...(!details.carrierId ? [{ field: 'carrierId', message: 'Select the carrier.' }] : []),
+        ]);
+        setIssue(remaining.map((issue) => issue.message).join(' '));
         return;
       }
     }
@@ -131,32 +148,32 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
     if (kind === 'source') details.accountId = accountId;
     const validated = masterDetailsSchema.safeParse(details);
     if (!validated.success) {
-      const first = validated.error.issues[0];
-      setIssue(
-        label(String(first?.path[0] ?? 'Details')) +
-          ' · ' +
-          (first?.message ?? 'Check the entered fields.'),
-      );
+      setIssue(unmatchedSchemaMessage(event.currentTarget, validated.error.issues));
       return;
     }
-    const parsed = ticketMasterCreateSchema.safeParse({
+    const schema = current ? ticketMasterEditSchema : ticketMasterCreateSchema;
+    const parsed = schema.safeParse({
       operationId: crypto.randomUUID(),
       kind,
       name: data.get('name'),
-      code: data.get('code'),
+      ...(current
+        ? { id: current.id, expectedVersion: current.version, code: current.code }
+        : kind === 'carrier'
+          ? { code: data.get('code') }
+          : {}),
       active: data.get('active') === 'on',
       details: validated.data,
       ...(sector && { sector }),
     });
     if (!parsed.success) {
-      setIssue(parsed.error.issues[0]?.message ?? 'Check the entered fields.');
+      setIssue(unmatchedSchemaMessage(event.currentTarget, parsed.error.issues));
       return;
     }
     if (
       await command.run(
         current ? 'master-edit' : 'master-create',
         path,
-        { ...parsed.data, ...(current && { id: current.id, expectedVersion: current.version }) },
+        parsed.data,
         current ? 'PATCH' : 'POST',
       )
     ) {
@@ -169,9 +186,11 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
     <div className="stack master-entry">
       <PageHeading
         title={masterTitles[kind]}
+        icon={<MasterIcon size={21} />}
         subtitle={company.legalName}
         actions={
-          manage && (
+          manage &&
+          allowsSection(caps.sectionAccess, '/master-entry/' + kind, 'create') && (
             <Button
               onClick={() => {
                 edit();
@@ -197,17 +216,19 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
       {editor && (
         <div className="master-entry-controls">
           <Panel title={(current ? 'Edit ' : 'New ') + kind}>
-            <form key={current?.id ?? 'new'} onSubmit={(event) => void save(event)}>
+            <form
+              key={current?.id ?? 'new'}
+              {...edits.bind()}
+              onSubmit={(event) => void save(event)}
+            >
               <div className="ticket-fields">
                 <label>
-                  {subject} code
-                  <input
-                    name="code"
-                    required
-                    maxLength={40}
-                    defaultValue={current?.code}
-                    readOnly={Boolean(current)}
-                  />
+                  {kind === 'carrier' ? 'Airline code' : subject + ' code'}
+                  {kind === 'carrier' && !current ? (
+                    <input name="code" required maxLength={40} />
+                  ) : (
+                    <input value={current?.code ?? 'Assigned on save'} readOnly />
+                  )}
                 </label>
                 <label>
                   {subject} name
@@ -215,67 +236,46 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                 </label>
                 {kind === 'route' && (
                   <>
-                    <label>
-                      Find sector
-                      <input
-                        type="search"
-                        maxLength={80}
-                        value={sectorSearch}
-                        onChange={(event) => {
-                          setSectorSearch(event.target.value);
-                        }}
-                      />
-                    </label>
-                    <label>
-                      Sector
-                      <select
-                        name="sectorId"
-                        required
-                        defaultValue={current?.details?.sectorId ?? ''}
-                      >
-                        <option value="">Choose sector</option>
-                        {current?.details?.sectorId &&
-                          !sectors.data?.some(
-                            (entry) => entry.id === current.details?.sectorId,
-                          ) && <option value={current.details.sectorId}>{current.sector}</option>}
-                        {sectors.data?.map((entry) => (
-                          <option value={entry.id} key={entry.id}>
-                            {entry.code} · {entry.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <SearchSelect
+                      label="Sector"
+                      name="sectorId"
+                      required
+                      placeholder="Choose sector"
+                      searchHint="Sector name or code"
+                      maxLength={80}
+                      value={sectorId}
+                      selectedLabel={sectorName}
+                      options={(sectors.data ?? []).map(({ id, code, name }) => ({
+                        id,
+                        label: name,
+                        detail: code,
+                      }))}
+                      pending={sectors.isFetching || sectorSearch.trim() !== sectorQuery}
+                      onSearch={setSectorSearch}
+                      onSelect={(id) => {
+                        setSectorId(id);
+                        setSectorName(sectors.data?.find((entry) => entry.id === id)?.name);
+                      }}
+                    />
                     {sectors.error && <Failure error={sectors.error} />}
-                    <label>
-                      Find carrier
-                      <input
-                        type="search"
-                        maxLength={80}
-                        value={carrierSearch}
-                        onChange={(event) => {
-                          setCarrierSearch(event.target.value);
-                        }}
-                      />
-                    </label>
-                    <label>
-                      Carrier
-                      <select
-                        name="carrierId"
-                        required
-                        defaultValue={current?.details?.carrierId ?? ''}
-                      >
-                        <option value="">Choose carrier</option>
-                        {current?.details?.carrierId &&
-                          !carriers.data?.some(
-                            (entry) => entry.id === current.details?.carrierId,
-                          ) && <option value={current.details.carrierId}>Current carrier</option>}
-                        {carriers.data?.map((entry) => (
-                          <option value={entry.id} key={entry.id}>
-                            {entry.code} · {entry.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <SearchSelect
+                      label="Carrier"
+                      name="carrierId"
+                      required
+                      placeholder="Choose carrier"
+                      searchHint="Carrier name or code"
+                      maxLength={80}
+                      value={carrierId}
+                      selectedLabel={carrierId ? 'Current carrier' : undefined}
+                      options={(carriers.data ?? []).map(({ id, code, name, details }) => ({
+                        id,
+                        label: code + ' · ' + name,
+                        detail: details?.fullName,
+                      }))}
+                      pending={carriers.isFetching || carrierSearch.trim() !== carrierQuery}
+                      onSearch={setCarrierSearch}
+                      onSelect={setCarrierId}
+                    />
                     {carriers.error && <Failure error={carriers.error} />}
                   </>
                 )}
@@ -285,7 +285,11 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                     {type === 'textarea' ? (
                       <textarea name={key} maxLength={500} defaultValue={current?.details?.[key]} />
                     ) : type === 'decimal' ? (
-                      <DecimalInput name={key} maxLength={200} defaultValue={current?.details?.[key]} />
+                      <DecimalInput
+                        name={key}
+                        maxLength={200}
+                        defaultValue={current?.details?.[key]}
+                      />
                     ) : (
                       <input
                         name={key}
@@ -380,7 +384,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                 {kind === 'sector' && <td>{row.details?.flightType ?? '—'}</td>}
                 <td>{row.active === false ? 'Inactive' : 'Active'}</td>
                 <td>
-                  {manage && (
+                  {manage && allowsSection(caps.sectionAccess, '/master-entry/' + kind, 'edit') && (
                     <Button
                       variant="ghost"
                       onClick={() => {

@@ -110,7 +110,10 @@ export async function completeRecovery(
     signal: AbortSignal.timeout(8000),
   });
   if (!result.ok) {
-    const issue = await result.json().catch(() => null) as { code?: string; error_code?: string } | null;
+    const issue = (await result.json().catch(() => null)) as {
+      code?: string;
+      error_code?: string;
+    } | null;
     const code = issue?.error_code ?? issue?.code;
     if (code === 'weak_password') return 'PASSWORD_TOO_WEAK';
     if (code === 'same_password') return 'PASSWORD_UNCHANGED';

@@ -18,11 +18,32 @@ import type {
 } from './sabre.port';
 
 export const TICKET_REPOSITORY = Symbol('TICKET_REPOSITORY');
-export type TicketMasterMode = 'list' | 'receipt-options' | 'create' | 'edit' | 'operation' | 'routine-status' | 'routine-save' | 'routine-operation';
+export type TicketMasterMode =
+  | 'list'
+  | 'receipt-options'
+  | 'create'
+  | 'edit'
+  | 'operation'
+  | 'routine-status'
+  | 'routine-save'
+  | 'routine-operation';
 export type CommercialVoucherMode = 'list' | 'detail' | 'save';
 export type TicketCompareMode = 'sources' | 'rows';
 export type TicketRefundAction =
-  'list' | 'sources' | 'source' | 'options' | 'detail' | 'save' | 'discard' | 'operation' | 'rule' | 'save-rule' | 'submit' | 'approve' | 'post' | 'withdraw';
+  | 'list'
+  | 'sources'
+  | 'source'
+  | 'options'
+  | 'detail'
+  | 'save'
+  | 'discard'
+  | 'operation'
+  | 'rule'
+  | 'save-rule'
+  | 'submit'
+  | 'approve'
+  | 'post'
+  | 'withdraw';
 export type TicketWrite =
   | 'receiving-account'
   | 'collection-policy'
@@ -92,6 +113,16 @@ export interface TicketingRepository {
     scope: ResolvedCompanyAccountingContext,
     query: TicketSaleRegisterQuery,
   ): Promise<unknown>;
+  findCashCustomers(
+    scope: ResolvedCompanyAccountingContext,
+    text: string,
+    byPhone: boolean,
+  ): Promise<unknown>;
+  cashCustomerProfile(
+    scope: ResolvedCompanyAccountingContext,
+    customerId: string,
+    cursor?: string,
+  ): Promise<unknown>;
   cashCustomers(
     scope: ResolvedCompanyAccountingContext,
     query: CashCustomerQuery,
@@ -121,7 +152,10 @@ export interface TicketingRepository {
     id: string | null,
     input: object,
   ): Promise<TicketMutationResult>;
-  createWalkInSale(scope: ResolvedCompanyAccountingContext, input: WalkInSaleCreate): Promise<TicketMutationResult>;
+  createWalkInSale(
+    scope: ResolvedCompanyAccountingContext,
+    input: WalkInSaleCreate,
+  ): Promise<TicketMutationResult>;
   writeParty(
     scope: ResolvedCompanyAccountingContext,
     id: string | null,

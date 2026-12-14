@@ -2,6 +2,8 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type {
   AccountLedgerQuery,
+  FinancialStatementsQuery,
+  FinancialStatementsReport,
   LedgerAccount,
   LedgerDateRange,
   LedgerManagementQuery,
@@ -23,6 +25,7 @@ import { DatabaseLifecycleService } from '../../../../core/database/database-lif
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 import type { GeneralLedgerRepository } from '../application/general-ledger.port';
 import { managementQuery } from './management-report.sql';
+import { financialStatementsQuery } from './financial-statements.sql';
 import { accountGroupBreakdown } from './account-group-breakdown.sql';
 
 const header = Prisma.sql`j.id, j.journal_number AS "journalNumber",
@@ -277,6 +280,21 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
           this.cursor.pack(context, metadata.ledgerVersion, [item.key]),
         ),
       };
+    });
+  }
+
+  async financialStatements(
+    scope: ResolvedCompanyAccountingContext,
+    query: FinancialStatementsQuery,
+  ): Promise<FinancialStatementsReport> {
+    return this.snapshot(scope, async (tx) => {
+      await this.requireCompleteLedger(tx, scope, query.to);
+      const metadata = await this.reportContext(tx, scope, query);
+      const [statement] = await tx.$queryRaw<
+        Omit<FinancialStatementsReport, keyof ReportContext>[]
+      >(financialStatementsQuery(scope, query));
+      if (!statement) throw new Error('Financial statements are unavailable.');
+      return { ...metadata, ...statement };
     });
   }
 

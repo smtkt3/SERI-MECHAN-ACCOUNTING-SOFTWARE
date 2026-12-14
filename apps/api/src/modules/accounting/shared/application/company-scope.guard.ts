@@ -1,7 +1,10 @@
 import type { PermissionCode } from '@erp/permissions';
 import { DomainRuleViolationError } from '../../../../common/errors/domain.exception';
 import type { AuthenticatedRequestContext } from '../../../../core/tenancy/authenticated-context';
-import { hasMinimumScope } from '../../../../core/tenancy/authenticated-context';
+import {
+  hasMinimumScope,
+  hasWorkspaceAssurance,
+} from '../../../../core/tenancy/authenticated-context';
 
 export interface ResolvedCompanyAccountingContext {
   readonly tenantId: string;
@@ -10,6 +13,7 @@ export interface ResolvedCompanyAccountingContext {
   readonly actorSubject: string;
   readonly correlationId: string;
   readonly mfaLevel: 'aal1' | 'aal2' | 'unknown';
+  readonly workspaceAuthenticator?: AuthenticatedRequestContext['workspaceAuthenticator'];
   readonly roleCodes: readonly string[];
   readonly mayReadTicketCost?: boolean;
 }
@@ -43,6 +47,7 @@ export function assertCompanyAccountingAccess(
     readonly requiredPermission: PermissionCode;
     readonly requireMfa?: boolean;
     readonly allowBranchRead?: boolean;
+    readonly ordinaryDraft?: boolean;
   },
 ): ResolvedCompanyAccountingContext {
   if (!ctx.tenantId) {
@@ -83,7 +88,7 @@ export function assertCompanyAccountingAccess(
     });
   }
 
-  if (options.requireMfa && ctx.mfaLevel !== 'aal2') {
+  if (options.requireMfa && !hasWorkspaceAssurance(ctx, options.ordinaryDraft)) {
     throw new DomainRuleViolationError({
       statusCode: 403,
       slug: 'mfa-assurance-required',
@@ -99,6 +104,7 @@ export function assertCompanyAccountingAccess(
     actorSubject: ctx.externalSubject,
     correlationId: ctx.correlationId,
     mfaLevel: ctx.mfaLevel,
+    workspaceAuthenticator: ctx.workspaceAuthenticator,
     roleCodes: ctx.roleCodes,
     mayReadTicketCost: ctx.effectivePermissions.has('travel.ticketing.cost'),
   };

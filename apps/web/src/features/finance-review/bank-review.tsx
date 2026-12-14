@@ -1,4 +1,7 @@
 'use client';
+
+import { SearchSelect } from '@/shared/search-select';
+import { useDebouncedValue } from '@/shared/use-debounced-value';
 import WorkspaceLink from '@/shared/workspace-link';
 
 import { useMemo, useState } from 'react';
@@ -37,6 +40,7 @@ export function BankReview({ base }: { base: string }) {
   const [dates, setDates] = useState({ from: `${today.slice(0, 7)}-01`, to: today });
   const [account, setAccount] = useState<AccountDto>();
   const [search, setSearch] = useState('');
+  const term = useDebouncedValue(search.trim());
   const [bank, setBank] = useState<Statement<BankRow> | null>(null);
   const [gateway, setGateway] = useState<Statement<GatewayRow> | null>(null);
   const [run, setRun] = useState(0);
@@ -45,7 +49,7 @@ export function BankReview({ base }: { base: string }) {
   const accounts = useCompanyQuery<OffsetPaginatedResult<AccountDto>>('accounting/accounts', {
     limit: '100',
     isPostingAccount: 'true',
-    ...(search.trim() && { search: search.trim() }),
+    ...(term && { search: term }),
   });
   const banks = (accounts.data?.items ?? []).filter(
     ({ accountSubtype, isControlAccount }) =>
@@ -170,38 +174,20 @@ export function BankReview({ base }: { base: string }) {
               reset();
             }}
           />
-          <label>
-            Find bank account
-            <input
-              maxLength={100}
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-              }}
-            />
-          </label>
-          <label>
-            Bank account
-            <select
-              value={accountId}
-              onChange={(event) => {
-                setAccount(banks.find(({ id }) => id === event.target.value));
-                reset();
-              }}
-            >
-              <option value="">Select bank account</option>
-              {account && !banks.some(({ id }) => id === account.id) && (
-                <option value={account.id}>
-                  {account.code} · {account.name}
-                </option>
-              )}
-              {banks.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.code} · {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SearchSelect
+            label="Bank account"
+            placeholder="Select bank account"
+            searchHint="Account code or name"
+            value={accountId}
+            selectedLabel={account && account.code + ' · ' + account.name}
+            options={banks.map(({ id, code, name }) => ({ id, label: code + ' · ' + name }))}
+            pending={accounts.isFetching || search.trim() !== term}
+            onSearch={setSearch}
+            onSelect={(id) => {
+              setAccount(banks.find((item) => item.id === id));
+              reset();
+            }}
+          />
           <Button
             type="submit"
             disabled={

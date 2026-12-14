@@ -14,10 +14,10 @@ The checker received HTTP 403 from the finance rule review, operational refund o
 
 ## Scope and controls
 
-| Staff | HQ assignment | End condition |
-| --- | --- | --- |
+| Staff      | HQ assignment                                                                                                                              | End condition                                                                                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `preparer` | Prepare the FY2026 calendar, twelve monthly draft periods and the commercial refund proposal using the permission list in the review file. | Revoke after the draft readback or on termination of the setup session. The database also enforces a one-hour maximum for the issued grant. |
-| `checker` | Independently review the saved proposal through Settings. The role excludes operational ticket access, ticket costs and the ledger. | Company-scoped assignment subject to normal access review and revocation. |
+| `checker`  | Independently review the saved proposal through Settings. The role excludes operational ticket access, ticket costs and the ledger.        | Company-scoped assignment subject to normal access review and revocation.                                                                   |
 
 The checker receives `accounting.refund_policy.approve` for the dedicated Settings approval operation. The existing general finance approval endpoint retains its original guard. The preparer’s company-scoped grant includes calendar writes and posting-configuration management for up to one hour. Membership resolution applies the expiry even to an already signed-in staff member. The installation records each grant and its expiry in the security audit. The owner closes the setup grant after readback.
 
@@ -33,4 +33,3 @@ Bind the installation, tenant, company, individually verified identities, duties
 The draft commercial proposal and executable refund posting policy have separate lifecycles. Approval of this onboarding decision authorizes neither policy activation nor any posting.
 
 [Identity and authorisation architecture](ADR-012-authentication-and-authorisation.md) · [Replacement sign-in and verification](../../../infrastructure/deployment/local-hq/README.md)
-

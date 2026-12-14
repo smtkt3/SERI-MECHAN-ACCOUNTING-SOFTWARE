@@ -1,0 +1,60 @@
+@media screen {
+  .cheque-workspace {
+    container: cheque / inline-size;
+  }
+  .content .cheque-workspace .page-heading {
+    margin-bottom: 2px;
+  }
+  .cheque-workspace .cheque-fields {
+    padding: 14px 16px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .cheque-workspace fieldset.cheque-fields {
+    align-items: start;
+  }
+  .cheque-workspace .cheque-flag {
+    margin-top: 22px;
+    cursor: pointer;
+  }
+  .cheque-workspace .cheque-amounts:not(:has(> :nth-child(5))) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .cheque-workspace .cheque-amounts:not(:has(> :nth-child(4))) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cheque-workspace .cheque-save {
+    padding: 0;
+    gap: 10px;
+    justify-content: space-between;
+  }
+  .cheque-workspace .cheque-save small {
+    flex: 1 1 260px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: left;
+  }
+  .cheque-workspace .cheque-save .button {
+    min-width: 112px;
+  }
+  .cheque-workspace form.cheque-fields {
+    grid-template-columns: 1fr 1fr 2fr auto;
+  }
+  .cheque-workspace .cheque-fields [role='alert'] {
+    grid-column: 1 / -1;
+    color: var(--error);
+  }
+  @container cheque (max-width: 920px) {
+    .content .cheque-workspace .cheque-fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container cheque (max-width: 480px) {
+    .content .cheque-workspace .cheque-fields {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 12px;
+    }
+    .cheque-workspace .cheque-flag {
+      margin-top: 0;
+    }
+  }
+}

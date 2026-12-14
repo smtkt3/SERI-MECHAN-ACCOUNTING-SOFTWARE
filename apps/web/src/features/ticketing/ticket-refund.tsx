@@ -1,11 +1,14 @@
 'use client';
+import { allowsSection } from '@erp/contracts';
 
+import { SearchSelect } from '@/shared/search-select';
+import { useDebouncedValue } from '@/shared/use-debounced-value';
 import { DecimalInput } from '@/shared/decimal-input';
 import { DateInput } from '@/shared/date-input';
 import { useRouter } from 'next/navigation';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useEffect, useId, useState } from 'react';
-import { FilePlus2, List, Save, Search } from 'lucide-react';
+import { FilePlus2, List, Save, Search, Ticket, Undo2 } from 'lucide-react';
 import {
   ticketRefundDraftSchema,
   type TicketRefundDraft,
@@ -84,6 +87,7 @@ function RefundRegister({ base, canWrite }: { base: string; canWrite: boolean })
     <div className="stack ticket-refund">
       <PageHeading
         title="Refund"
+        icon={<Undo2 size={21} />}
         actions={
           canWrite && (
             <Button asChild>
@@ -262,7 +266,7 @@ function RefundForm({
       },
   );
   const [input, setInput] = useState('');
-  const [search, setSearch] = useState('');
+  const search = useDebouncedValue(input.trim());
   const [validation, setValidation] = useState<string>();
   const source = useCompanyQuery<TicketRefundSource>(
     path + '/sources/' + draft.saleId,
@@ -355,6 +359,7 @@ function RefundForm({
     <div className="stack ticket-refund ticket-refund-editor">
       <PageHeading
         title={saved ? 'Refund' : 'New Refund'}
+        icon={<Undo2 size={21} />}
         actions={
           <>
             <Button asChild variant="outline">
@@ -364,16 +369,19 @@ function RefundForm({
             </Button>
             {saved && (
               <>
-                {saved.status === 'draft' && saved.isOwner && saved.draft.pricing && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={edited || command.working}
-                    onClick={() => void transition('submit')}
-                  >
-                    Submit for review
-                  </Button>
-                )}
+                {allowsSection(caps.sectionAccess, '/ticketing/refund', 'post') &&
+                  saved.status === 'draft' &&
+                  saved.isOwner &&
+                  saved.draft.pricing && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={edited || command.working}
+                      onClick={() => void transition('submit')}
+                    >
+                      Submit for review
+                    </Button>
+                  )}
                 {saved.status === 'submitted' &&
                   saved.canReview &&
                   caps.permissions.includes('travel.ticketing.approve') && (
@@ -394,21 +402,23 @@ function RefundForm({
                     Post refund
                   </Button>
                 )}
-                {saved.isOwner && (saved.status === 'submitted' || saved.status === 'approved') && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={command.working}
-                    onClick={() => void transition('withdraw')}
-                  >
-                    Return to draft
-                  </Button>
-                )}
+                {allowsSection(caps.sectionAccess, '/ticketing/refund', 'cancel') &&
+                  saved.isOwner &&
+                  (saved.status === 'submitted' || saved.status === 'approved') && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={command.working}
+                      onClick={() => void transition('withdraw')}
+                    >
+                      Return to draft
+                    </Button>
+                  )}
               </>
             )}
             {canWrite && (!saved || (saved.status === 'draft' && saved.isOwner)) && (
               <>
-                {saved && (
+                {saved && allowsSection(caps.sectionAccess, '/ticketing/refund', 'cancel') && (
                   <Button
                     type="button"
                     variant="outline"
@@ -442,64 +452,53 @@ function RefundForm({
         </Notice>
       )}
       <Panel title="Refund and receipt">
-        <div className="refund-meta refund-fields">
-          <label>
-            Refund No.
-            <input readOnly value={saved?.reference ?? ''} placeholder="Assigned on save" />
-          </label>
-          <label>
-            Entry Date
-            <DateInput
-              type="date"
-              form={refundFormId}
-              required
-              disabled={isLocked}
-              value={draft.entryDate}
-              onChange={(event) => {
-                update({ entryDate: event.target.value });
-              }}
-            />
-          </label>
-          {saved && <span className="refund-state">{saved.status}</span>}
-        </div>
-        <div className="refund-receipt-entry">
-          {!saved && (
-            <form
-              className="refund-search"
-              onSubmit={(event) => {
-                event.preventDefault();
-                setSearch(input.trim());
-              }}
-            >
-              <label>
-                Receipt lookup
-                <input
-                  value={input}
-                  placeholder="Receipt number or PNR"
-                  maxLength={100}
-                  onChange={(event) => {
-                    setInput(event.target.value);
-                  }}
-                />
-              </label>
-              <Button type="submit" variant="outline">
-                <Search size={16} /> Find receipt
-              </Button>
-            </form>
-          )}
-          <div className="refund-fields refund-receipt-choice">
+        <div className="refund-lookup">
+          <div className="refund-meta refund-fields">
             <label>
-              Receipt
+              Refund No.
+              <input readOnly value={saved?.reference ?? ''} placeholder="Assigned on save" />
+            </label>
+            <label>
+              Entry Date
+              <DateInput
+                type="date"
+                form={refundFormId}
+                required
+                disabled={isLocked}
+                value={draft.entryDate}
+                onChange={(event) => {
+                  update({ entryDate: event.target.value });
+                }}
+              />
+            </label>
+            {saved && <span className="refund-state">{saved.status}</span>}
+          </div>
+          <div className="refund-receipt-entry">
+            <div className="refund-fields refund-receipt-choice">
               {saved ? (
-                <input readOnly value={saved.receiptNumber} />
+                <ReadField label="Receipt" value={saved.receiptNumber} />
               ) : (
-                <select
-                  aria-label="Posted receipt"
+                <SearchSelect
+                  label="Receipt"
+                  ariaLabel="Posted receipt"
                   disabled={isLocked}
                   value={draft.saleId}
-                  onChange={(event) => {
+                  selectedLabel={
+                    draft.saleId ? (sale?.number ?? 'Loading selected receipt…') : undefined
+                  }
+                  placeholder="Select posted receipt"
+                  searchHint="Receipt number or PNR"
+                  emptyMessage="No posted receipts found."
+                  options={(receipts.data ?? []).map(({ id, number, pnr, customer }) => ({
+                    id,
+                    label: number + ' · ' + pnr + ' · ' + customer,
+                  }))}
+                  pending={receipts.isFetching || input.trim() !== search}
+                  onSearch={setInput}
+                  onSelect={(saleId) => {
+                    if (saleId === draft.saleId) return;
                     update({
-                      saleId: event.target.value,
+                      saleId,
                       tickets: [],
                       pricing: emptyPricing(),
                       action: 'not_applied',
@@ -508,27 +507,9 @@ function RefundForm({
                       customer: { date: today },
                     });
                   }}
-                >
-                  <option value="">
-                    {receipts.isPending
-                      ? 'Loading receipts…'
-                      : receipts.data?.length
-                        ? 'Select posted receipt'
-                        : 'No posted receipts found'}
-                  </option>
-                  {draft.saleId && !receipts.data?.some((item) => item.id === draft.saleId) && (
-                    <option value={draft.saleId}>
-                      {sale?.number ?? 'Loading selected receipt…'}
-                    </option>
-                  )}
-                  {receipts.data?.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.number} · {item.pnr} · {item.customer}
-                    </option>
-                  ))}
-                </select>
+                />
               )}
-            </label>
+            </div>
           </div>
         </div>
         {receipts.error && <Failure error={receipts.error} />}
@@ -574,9 +555,14 @@ function RefundForm({
           void save();
         }}
       >
-        <Panel title="Ticket Details">
+        <Panel title="Ticket Details" icon={<Ticket size={17} />}>
           <div className="refund-ticket-layout">
-            <div className="table-region">
+            <div
+              className="table-region"
+              tabIndex={0}
+              role="region"
+              aria-label="Tickets on receipt"
+            >
               <table aria-label="Tickets on receipt">
                 <thead>
                   <tr>
@@ -585,7 +571,12 @@ function RefundForm({
                     {pricing && (
                       <>
                         <th scope="col">Eligible customer amount</th>
-                        <th scope="col" title="Enter the airline’s confirmed credit after its penalty.">Net supplier credit</th>
+                        <th
+                          scope="col"
+                          title="Enter the airline’s confirmed credit after its penalty."
+                        >
+                          Net supplier credit
+                        </th>
                       </>
                     )}
                     <th scope="col">Issuer</th>
@@ -665,7 +656,7 @@ function RefundForm({
                   ))}
                   {!sale && (
                     <tr>
-                      <td colSpan={6}>
+                      <td className="grid-empty" colSpan={pricing ? 8 : 6}>
                         {draft.saleId && !source.error
                           ? 'Loading tickets…'
                           : 'Select a posted receipt to view its tickets.'}
@@ -680,7 +671,8 @@ function RefundForm({
                 type="button"
                 variant="outline"
                 disabled={isLocked || !selection.length}
-                onClick={() => { update({
+                onClick={() => {
+                  update({
                     ...(pricing && {
                       pricing: {
                         ...pricing,
@@ -699,8 +691,8 @@ function RefundForm({
                       ...draft.customer,
                       amount: totalMoney(selection.map((ticket) => ticket.sell)),
                     },
-                  }); }
-                }
+                  });
+                }}
               >
                 Use full ticket amounts
               </Button>
@@ -815,7 +807,7 @@ function RefundForm({
                   />
                 </label>
               )}
-              {draft.entryDate < today && (
+              {draft.entryDate && draft.entryDate < today && (
                 <label>
                   Backdate reason
                   <input

@@ -149,11 +149,29 @@ export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryP
     try {
       return await this.db.runInTenantTransaction(this.toScope(ctx), async (tx) => {
         await lockCompanyAccounting(tx, ctx, 'accounting_calendar');
+        let code = input.code;
+        if (!code) {
+          const from = input.startDate.slice(0, 4);
+          const to = input.endDate.slice(0, 4);
+          const baseCode = from === to ? from : from + '-' + to;
+          const existing = await tx.financialYear.findMany({
+            where: {
+              tenantId: ctx.tenantId,
+              companyId: ctx.companyId,
+              code: { startsWith: baseCode },
+            },
+            select: { code: true },
+          });
+          const usedCodes = new Set(existing.map((year) => year.code));
+          code = baseCode;
+          for (let suffix = 2; usedCodes.has(code); suffix++)
+            code = baseCode + '-' + String(suffix);
+        }
         const created = await tx.financialYear.create({
           data: {
             tenantId: ctx.tenantId,
             companyId: ctx.companyId,
-            code: input.code,
+            code,
             name: input.name,
             startDate: new Date(`${input.startDate}T00:00:00Z`),
             endDate: new Date(`${input.endDate}T00:00:00Z`),
@@ -391,6 +409,21 @@ export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryP
           });
         }
 
+        const ordinaryDraft =
+          input.initialStatus === 'draft' &&
+          !input.includeAdjustmentPeriod &&
+          !fy.isInitialTransitionYear;
+        const [assurance] = await tx.$queryRaw<{ allowed: boolean }[]>(
+          Prisma.sql`SELECT platform.workspace_assurance_satisfied(${ctx.mfaLevel}, ${ordinaryDraft}) AS allowed`,
+        );
+        if (!assurance?.allowed)
+          throw new DomainRuleViolationError({
+            code: 'MFA_ASSURANCE_REQUIRED',
+            statusCode: 403,
+            slug: 'mfa-assurance-required',
+            message: 'Verify your authenticator to generate these periods.',
+          });
+
         const existingPeriods = await tx.accountingPeriod.findMany({
           where: { tenantId: ctx.tenantId, companyId: ctx.companyId, financialYearId },
           orderBy: { periodNumber: 'asc' },
@@ -515,6 +548,8 @@ export class PrismaFiscalCalendarRepository implements FiscalCalendarRepositoryP
             approverUserId: input.approverUserId ?? null,
             auditReason: input.reason,
             mfaVerified: ctx.mfaLevel === 'aal2',
+            passwordAssuranceAllowed:
+              ctx.mfaLevel === 'aal1' && ctx.workspaceAuthenticator?.mode === 'off',
           });
           if (!reopenDecision.allowed) {
             throw new DomainRuleViolationError({

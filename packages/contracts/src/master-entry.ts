@@ -91,6 +91,16 @@ export const assetRegisterQuerySchema = z
     to: IsoDateStringSchema.optional(),
     status: z.enum(['draft', 'archived']).optional(),
     search: z.string().trim().max(100).optional(),
+    assetId: z.string().trim().max(36).optional(),
+    name: z.string().trim().max(140).optional(),
+    purchaseDate: IsoDateStringSchema.optional(),
+    cost: NonNegativeMonetaryAmountStringSchema.optional(),
+    depreciationPercent: percentage.optional(),
+    presentValue: NonNegativeMonetaryAmountStringSchema.optional(),
+    sort: z
+      .enum(['id', 'purchaseDate', 'name', 'cost', 'depreciationPercent', 'presentValue', 'status'])
+      .optional(),
+    direction: z.enum(['asc', 'desc']).optional(),
     cursor: z.uuid().optional(),
   })
   .refine(({ from, to }) => !from || !to || from <= to);
@@ -107,6 +117,7 @@ const assetRecordSchema = z.object({
   creditAccountId: z.uuid(),
   debitAccountName: z.string(),
   creditAccountName: z.string(),
+  enteredBy: z.string().nullable(),
   status: z.enum(['draft', 'archived']),
 });
 export const assetRegisterSchema = z.object({

@@ -1,6 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PostingOutcomeUnknownError } from '@erp/accounting-engine';
-import type { ContraAccountQuery, JournalMutation, ReceiveVoucherQuery } from '@erp/contracts';
+import type {
+  ContraAccountQuery,
+  DirectVoucherInput,
+  JournalMutation,
+  ReceiveVoucherQuery,
+} from '@erp/contracts';
 import type { PermissionCode } from '@erp/permissions';
 import { DomainRuleViolationError } from '../../../../common/errors/domain.exception';
 import type { AuthenticatedRequestContext } from '../../../../core/tenancy/authenticated-context';
@@ -54,6 +59,24 @@ export class JournalWorkflowService {
     @Inject(JOURNAL_WORKFLOW_REPOSITORY) private readonly repository: JournalWorkflowRepository,
     private readonly posting: JournalPostingService,
   ) {}
+
+  directOptions(ctx: AuthenticatedRequestContext) {
+    return this.repository.directOptions(requireJournalCompany(ctx, 'accounting.ledger.read'));
+  }
+
+  postConfirmed(ctx: AuthenticatedRequestContext, input: DirectVoucherInput) {
+    requireJournalCompany(ctx, 'accounting.ledger.read');
+    requireJournalCompany(ctx, 'accounting.journal.create');
+    if ('invoice' in input) {
+      requireJournalCompany(ctx, 'travel.ticketing.read');
+      requireJournalCompany(ctx, 'travel.ticketing.cost');
+      requireJournalCompany(ctx, 'travel.ticketing.draft');
+    }
+    return this.repository.postConfirmed(
+      requireJournalCompany(ctx, 'accounting.journal.post', true),
+      input,
+    );
+  }
 
   async mutate(
     ctx: AuthenticatedRequestContext,

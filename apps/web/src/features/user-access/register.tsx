@@ -1,5 +1,7 @@
 'use client';
 
+import { unmatchedSchemaMessage } from '@/shared/form-validation';
+
 import { useState, type SubmitEvent } from 'react';
 import {
   CreateInvitationRequestSchema,
@@ -54,7 +56,7 @@ export function RegisterPage() {
       ...(expiry && { expiresInHours: expiry }),
     });
     if (!parsed.success) {
-      mutation.setNotice(parsed.error.issues[0]?.message ?? 'Check the invitation details.');
+      mutation.setNotice(unmatchedSchemaMessage(event.currentTarget, parsed.error.issues));
       return;
     }
     const saved = await mutation.submit<InvitationDto>('invitations', parsed.data);
@@ -80,7 +82,7 @@ export function RegisterPage() {
 
   return (
     <div className="stack access-page">
-      <PageHeading title="Register" subtitle={company.legalName} />
+      <PageHeading title="Users" subtitle={company.legalName} />
       {mutation.feedback}
       {roles.error && <Failure error={roles.error} />}
       {canInvite && (
@@ -100,6 +102,7 @@ export function RegisterPage() {
                     autoComplete="off"
                     required
                     maxLength={320}
+                    data-validation-field="email"
                     value={email}
                     onChange={(event) => {
                       setEmail(event.target.value);
@@ -109,6 +112,7 @@ export function RegisterPage() {
                 <label>
                   Company role{' '}
                   <select
+                    data-validation-field="roleId"
                     value={roleId}
                     required
                     onChange={(event) => {
@@ -130,6 +134,7 @@ export function RegisterPage() {
                     min={1}
                     max={168}
                     step={1}
+                    data-validation-field="expiresInHours"
                     value={expiry}
                     placeholder="Use company default"
                     onChange={(event) => {

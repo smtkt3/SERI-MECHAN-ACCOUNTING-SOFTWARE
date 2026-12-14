@@ -100,6 +100,7 @@ export interface PeriodReopenIndependenceInput {
   readonly approverUserId: string | null;
   readonly auditReason: string | null;
   readonly mfaVerified: boolean;
+  readonly passwordAssuranceAllowed?: boolean;
 }
 
 /**
@@ -108,7 +109,7 @@ export interface PeriodReopenIndependenceInput {
 export function evaluatePeriodReopenIndependencePolicy(
   input: PeriodReopenIndependenceInput,
 ): PolicyDecision {
-  if (!input.mfaVerified) {
+  if (!input.mfaVerified && !input.passwordAssuranceAllowed) {
     return deny('MFA_REQUIRED', 'Financial period reopening requires verified MFA (AAL2).');
   }
   if (!input.auditReason || input.auditReason.trim().length < 10) {
@@ -148,6 +149,7 @@ export interface FinancialConfigApprovalInput {
   readonly makerUserId: string;
   readonly approverUserId: string;
   readonly mfaVerified: boolean;
+  readonly passwordAssuranceAllowed?: boolean;
   readonly operation: 'financial_configuration_approval' | 'exchange_rate_approval';
 }
 
@@ -157,7 +159,7 @@ export interface FinancialConfigApprovalInput {
 export function evaluateFinancialConfigApprovalPolicy(
   input: FinancialConfigApprovalInput,
 ): PolicyDecision {
-  if (!input.mfaVerified) {
+  if (!input.mfaVerified && !input.passwordAssuranceAllowed) {
     return deny('MFA_REQUIRED', `Verified MFA (AAL2) is required for ${input.operation}.`);
   }
   return evaluateMakerCheckerPolicy({

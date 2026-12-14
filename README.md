@@ -102,6 +102,12 @@ pnpm test:integration
 
 ---
 
+## Calendar email reminders
+
+Calendar reminders use 9:00 AM Asia/Kuala_Lumpur on the calendar day before the due date. Linked supplier bills use the payable record’s due date and outstanding balance. Build the API and worker to capture reminders in `ERP_CALENDAR_CAPTURE_DIRECTORY` on localhost. The desktop synthetic workspace enables capture when started with `ERP_LOCAL_AUTHENTICATOR=1` and `ERP_DEMO_DEV=1`.
+
+For inbox delivery, configure an active worker with a company-scoped relay identity in `ERP_CALENDAR_RELAY`. Use the same random `ERP_CALENDAR_WORKER_TOKEN` on the API and worker. Set the verified `ERP_CALENDAR_EMAIL_FROM`, Resend secret `ERP_CALENDAR_EMAIL_API_KEY` and authenticated `ERP_CALENDAR_WEB_ORIGIN` on the worker. Use HTTPS origins for inbox delivery. Keep credentials in the deployment secret store.
+
 ## Key Documentation Links
 
 - [Permanent AI Governance Rules](./AGENTS.md)

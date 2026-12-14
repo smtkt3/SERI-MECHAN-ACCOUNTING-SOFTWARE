@@ -17,6 +17,8 @@ import {
   Banknote,
   ListChecks,
   TrendingUp,
+  Plus,
+  ReceiptText,
   type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
@@ -30,6 +32,7 @@ import { DebtExport, DebtReconciliation } from './debt-reconciliation';
 import { CashBreakdown } from './cash-breakdown';
 import { DashboardSalesCharts, SalesChartPlaceholder } from './dashboard-sales-insights';
 import { ticketPath } from './ticketing-data';
+import { RecentSales } from './recent-sales';
 
 const DashboardTicketSummary = dynamic(
   () => import('./dashboard-ticket-summary').then((module) => module.DashboardTicketSummary),
@@ -227,26 +230,12 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
               >
                 <ListChecks size={16} aria-hidden="true" /> Due List
               </Button>
-              {caps.permissions.includes('travel.ticketing.read') && (
-                <Button asChild variant="outline">
-                  <WorkspaceLink href={base + '/ticketing/receipt-vouchers'}>
-                    <Banknote size={16} /> Payment vouchers
-                  </WorkspaceLink>
-                </Button>
-              )}
-              {['travel.ticketing.read', 'travel.ticketing.cost'].every((permission) =>
-                caps.permissions.includes(permission),
+              {['travel.ticketing.read', 'travel.ticketing.draft', 'travel.ticketing.cost'].every(
+                (permission) => caps.permissions.includes(permission),
               ) && (
-                <Button asChild variant="outline">
-                  <WorkspaceLink href={base + '/ticketing/refund'}>
-                    <WalletCards size={16} /> Refunds
-                  </WorkspaceLink>
-                </Button>
-              )}
-              {caps.permissions.includes('accounting.journal.approve') && (
-                <Button asChild variant="outline">
-                  <WorkspaceLink href={base + '/approvals'}>
-                    <ListChecks size={16} /> Review approvals
+                <Button asChild>
+                  <WorkspaceLink href={base + '/ticketing/new-sale'}>
+                    <Plus size={16} aria-hidden="true" /> New Receipt
                   </WorkspaceLink>
                 </Button>
               )}
@@ -254,6 +243,40 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
           )
         }
       />
+      {!id && (
+        <nav className="dashboard-shortcuts" aria-label="Quick actions">
+          {caps.permissions.includes('accounting.ledger.read') && (
+            <Button asChild variant="outline">
+              <WorkspaceLink href={base + '/payment-vouchers'}>
+                <Banknote size={16} /> Payment vouchers
+              </WorkspaceLink>
+            </Button>
+          )}
+          {caps.permissions.includes('travel.ticketing.read') && (
+            <Button asChild variant="outline">
+              <WorkspaceLink href={base + '/ticketing'}>
+                <ReceiptText size={16} /> Receipt history
+              </WorkspaceLink>
+            </Button>
+          )}
+          {['travel.ticketing.read', 'travel.ticketing.cost'].every((permission) =>
+            caps.permissions.includes(permission),
+          ) && (
+            <Button asChild variant="outline">
+              <WorkspaceLink href={base + '/ticketing/refund'}>
+                <WalletCards size={16} /> Refunds
+              </WorkspaceLink>
+            </Button>
+          )}
+          {caps.permissions.includes('accounting.journal.approve') && (
+            <Button asChild variant="outline">
+              <WorkspaceLink href={base + '/approvals'}>
+                <ListChecks size={16} /> Review approvals
+              </WorkspaceLink>
+            </Button>
+          )}
+        </nav>
+      )}
       {!id && openReport && (
         <DashboardReportDialog
           title={openReport === 'tickets' ? 'Ticket Summary' : 'Due List'}
@@ -277,7 +300,13 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
         </DashboardReportDialog>
       )}
       <details className="dashboard-details" open={Boolean(id) || detailedReport}>
-        <summary>Reporting dates</summary>
+        <summary>
+          Reporting dates
+          <span className="applied-dashboard-range">
+            {accountingDay(dates.from)} – {accountingDay(dates.to)} · As of{' '}
+            {accountingDay(dates.asOf)}
+          </span>
+        </summary>
         <form
           className="report-filters"
           onSubmit={(event) => {
@@ -328,6 +357,22 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
           </label>
           <Button type="submit">
             <Filter size={15} /> Apply dates
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setFields({ from: today, to: today, asOf: today });
+            }}
+          >
+            Today
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setFields({ from: today.slice(0, 8) + '01', to: today, asOf: today });
+            }}
+          >
+            Month to date
           </Button>
         </form>
       </details>
@@ -407,6 +452,9 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
             <DashboardSalesCharts insights={data.salesInsights} currency={currency} />
           ) : (
             <SalesChartPlaceholder />
+          )}
+          {!detailedReport && caps.permissions.includes('travel.ticketing.read') && (
+            <RecentSales base={base} />
           )}
           <details className="dashboard-details" open={detailedReport}>
             <summary>

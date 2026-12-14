@@ -106,6 +106,7 @@ export function Authenticator({
         )}
         {factor && (
           <form
+            method="post"
             className="stack"
             onSubmit={(event) => {
               event.preventDefault();

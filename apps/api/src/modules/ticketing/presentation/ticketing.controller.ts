@@ -3,6 +3,9 @@ import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@
 import {
   supplierItemQuerySchema,
   cashCustomerQuerySchema,
+  cashCustomerPhoneLookupSchema,
+  cashCustomerSearchSchema,
+  cashCustomerProfileQuerySchema,
   type CashCustomerQuery,
   commercialListSchema,
   commercialPathSchema,
@@ -30,7 +33,12 @@ import {
 } from '@erp/contracts';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
-import { CheckMfaInUseCase, RequireMfa, RequireMinScope, RequirePermission } from '../../../core/authorization/decorators';
+import {
+  CheckMfaInUseCase,
+  RequireMfa,
+  RequireMinScope,
+  RequirePermission,
+} from '../../../core/authorization/decorators';
 import {
   CurrentAuth,
   type AuthenticatedRequestContext,
@@ -94,7 +102,8 @@ export class TicketingController {
   @ApiOperation({
     summary: 'Search company ticket sale receipts and view collection balances',
     description:
-      'Filter by receiptNumber, partyKind, or status. Use pending_accounting for numbered receipts awaiting posting.',
+      'Filter by receiptNumber, partyKind, or status. Use pending_accounting for numbered receipts awaiting posting. ' +
+      'Set includeSnapshot to false only for browsing. Printing requires the default full-result snapshot on every page.',
   })
   @RequirePermission('travel.ticketing.read')
   salesRegister(
@@ -138,16 +147,23 @@ export class TicketingController {
   @Post('masters/routine')
   @RequirePermission('travel.master.read')
   @ApiOperation({ summary: 'Save ordinary directory fields during the approved HQ rehearsal' })
-  routineSave(@CurrentAuth() ctx: AuthenticatedRequestContext,
-    @Body(new ZodValidationPipe(routineEntrySchema)) input: z.output<typeof routineEntrySchema>) {
+  routineSave(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(routineEntrySchema)) input: z.output<typeof routineEntrySchema>,
+  ) {
     return this.service.master(ctx, 'routine-save', input);
   }
 
   @Post('masters/routine/parties')
   @RequirePermission('travel.master.read')
-  @ApiOperation({ summary: 'Save an authorised Master Entry agent or customer and encrypted profile' })
-  routineParty(@CurrentAuth() ctx: AuthenticatedRequestContext,
-    @Body(new ZodValidationPipe(routinePartyFormSchema)) input: z.output<typeof routinePartyFormSchema>) {
+  @ApiOperation({
+    summary: 'Save an authorised Master Entry agent or customer and encrypted profile',
+  })
+  routineParty(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(routinePartyFormSchema))
+    input: z.output<typeof routinePartyFormSchema>,
+  ) {
     const { id, ...party } = input;
     return this.service.saveParty(ctx, id ?? null, party, true);
   }
@@ -155,16 +171,20 @@ export class TicketingController {
   @Get('masters/routine/parties/:id/profile')
   @RequirePermission('travel.master.read')
   @ApiOperation({ summary: 'Read an authorised Master Entry agent or customer profile' })
-  routineProfile(@CurrentAuth() ctx: AuthenticatedRequestContext,
-    @Param(idPipe) { id }: z.output<typeof ticketIdSchema>) {
+  routineProfile(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) { id }: z.output<typeof ticketIdSchema>,
+  ) {
     return this.service.partyProfile(ctx, id, true);
   }
 
   @Get('masters/routine/operations/:id')
   @RequirePermission('travel.master.read')
   @ApiOperation({ summary: 'Reconcile the current staff member’s directory operation' })
-  routineOperation(@CurrentAuth() ctx: AuthenticatedRequestContext,
-    @Param(idPipe) { id }: z.output<typeof ticketIdSchema>) {
+  routineOperation(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) { id }: z.output<typeof ticketIdSchema>,
+  ) {
     return this.service.master(ctx, 'routine-operation', { operationId: id });
   }
 
@@ -224,7 +244,9 @@ export class TicketingController {
   @Post('collection-policy/approval')
   @RequirePermission('accounting.configuration.read')
   @RequireMfa()
-  @ApiOperation({ summary: 'Approve or revoke automatic collections for the active direct-sale policy' })
+  @ApiOperation({
+    summary: 'Approve or revoke automatic collections for the active direct-sale policy',
+  })
   approveCollectionPolicy(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Body(new ZodValidationPipe(ticketCollectionApprovalSchema))
@@ -316,7 +338,9 @@ export class TicketingController {
   }
 
   @Post('documents')
-  @ApiOperation({ summary: 'Record or draft a ticketing document with an optional sale contact phone' })
+  @ApiOperation({
+    summary: 'Record or draft a ticketing document with an optional sale contact phone',
+  })
   @RequirePermission('travel.ticketing.read')
   create(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
@@ -433,6 +457,44 @@ export class TicketingController {
     @Query(reportPipe) input: z.output<typeof ticketReportQuerySchema>,
   ) {
     return this.service.report(ctx, view, null, input);
+  }
+
+  @Post('cash-customers/phone')
+  @HttpCode(200)
+  @RequirePermission('travel.master.read')
+  @ApiOperation({ summary: 'Find active walk-in customers by their full phone number' })
+  findByPhone(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(cashCustomerPhoneLookupSchema))
+    input: z.output<typeof cashCustomerPhoneLookupSchema>,
+  ) {
+    return this.service.findCashCustomers(ctx, input.phone, true);
+  }
+
+  @Post('cash-customers/search')
+  @HttpCode(200)
+  @RequirePermission('travel.reporting.read')
+  @ApiOperation({ summary: 'Find cash customer profiles by name or phone number' })
+  findCashCustomers(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(cashCustomerSearchSchema))
+    input: z.output<typeof cashCustomerSearchSchema>,
+  ) {
+    return this.service.findCashCustomers(ctx, input.search, false);
+  }
+
+  @Get('cash-customers/:id')
+  @RequirePermission('travel.reporting.read')
+  @ApiOperation({
+    summary: 'Read a cash customer profile and paginated ticket and receipt history',
+  })
+  cashCustomerProfile(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) { id }: z.output<typeof ticketIdSchema>,
+    @Query(new ZodValidationPipe(cashCustomerProfileQuerySchema))
+    query: z.output<typeof cashCustomerProfileQuerySchema>,
+  ) {
+    return this.service.cashCustomerProfile(ctx, id, query.cursor);
   }
 
   @Get('cash-customers')

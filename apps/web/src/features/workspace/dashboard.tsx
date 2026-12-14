@@ -1,4 +1,5 @@
 'use client';
+import { allowsSection } from '@erp/contracts';
 import { DateInput } from '@/shared/date-input';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useState } from 'react';
@@ -18,16 +19,24 @@ const checks: Record<string, string> = {
 };
 export function Dashboard({ base, readinessOnly }: { base: string; readinessOnly: boolean }) {
   const { company, caps, timezone } = useCompany();
-  const permitted = caps.permissions.includes('accounting.configuration.read');
-  const journal = caps.permissions.includes('accounting.journal.create');
-  const ledger = caps.permissions.includes('accounting.ledger.read');
+  const permitted =
+    caps.permissions.includes('accounting.configuration.read') &&
+    allowsSection(caps.sectionAccess, '/readiness');
+  const journal =
+    caps.permissions.includes('accounting.journal.create') &&
+    allowsSection(caps.sectionAccess, '/journals', 'create');
+  const ledger =
+    caps.permissions.includes('accounting.ledger.read') &&
+    allowsSection(caps.sectionAccess, '/cash-book');
   const [today, setDay] = useState(() => localDay(timezone));
   const cash = useCompanyQuery<LedgerManagementReport>(
     'accounting/ledger/management',
     { view: 'cash-book', from: today, to: today, limit: '1' },
     ledger && !readinessOnly,
   );
-  const approvals = caps.permissions.includes('accounting.journal.approve');
+  const approvals =
+    caps.permissions.includes('accounting.journal.approve') &&
+    allowsSection(caps.sectionAccess, '/approvals');
   const query = useCompanyQuery<Readiness>('accounting/configuration/readiness', {}, permitted);
   const blockers = query.data?.checks.filter(
     (item) => item.severity === 'blocking' && !item.passed,

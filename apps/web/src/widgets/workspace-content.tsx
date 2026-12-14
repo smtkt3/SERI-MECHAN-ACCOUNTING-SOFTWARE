@@ -9,7 +9,11 @@ import { companyPath } from '@/entities/workspace';
 import { Notice } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
 import { inboxPermissions } from '@/features/workspace/permissions';
+import { accessPath, allowsPage, allowsSection, accessSections } from '@erp/contracts';
+import { useUrlFragment } from '@/shared/use-url-fragment';
+import { SectionBoundary } from '@/entities/company-session';
 import { workspaceNavigationItem } from './workspace-navigation';
+import { useSessionState } from './workspace-session';
 
 function LoadingScreen() {
   return (
@@ -28,6 +32,9 @@ const Dashboard = dynamic(
 const ExceptionInbox = dynamic(
   () => import('@/features/workspace/exception-inbox').then((module) => module.ExceptionInbox),
   {
+    // In dev the server preload manifest references chunks that Turbopack merges
+    // into the client bundles. Use the client loader there, retaining production SSR.
+    ssr: process.env.NODE_ENV !== 'development',
     loading: () => (
       <div className="route-progress" role="status">
         Opening Exception Inbox…
@@ -71,13 +78,16 @@ const ChequeWorkspace = dynamic(
   () => import('@/features/cheques/cheque-workspace').then((module) => module.ChequeWorkspace),
   { loading: LoadingScreen },
 );
+const CurrencySettings = dynamic(() =>
+  import('@/features/settings/currency-settings').then((module) => module.CurrencySettings),
+);
 const WorkspaceSettings = dynamic(
   () => import('@/features/settings/workspace-settings').then((module) => module.WorkspaceSettings),
-  { loading: LoadingScreen },
+  { loading: LoadingScreen, ssr: process.env.NODE_ENV !== 'development' },
 );
 const AirlineReview = dynamic(
   () => import('@/features/finance-review/airline-review').then((module) => module.AirlineReview),
-  { loading: LoadingScreen },
+  { loading: LoadingScreen, ssr: process.env.NODE_ENV !== 'development' },
 );
 const BankReview = dynamic(
   () => import('@/features/finance-review/bank-review').then((module) => module.BankReview),
@@ -100,6 +110,11 @@ const Report = dynamic(() => import('@/features/reports/report').then((module) =
 });
 const ManagementReports = dynamic(
   () => import('@/features/reports/management-reports').then((module) => module.ManagementReports),
+  { loading: LoadingScreen },
+);
+const FinancialStatement = dynamic(
+  () =>
+    import('@/features/reports/financial-statement').then((module) => module.FinancialStatement),
   { loading: LoadingScreen },
 );
 const CashCustomer = dynamic(
@@ -131,14 +146,17 @@ const SaleRegister = dynamic(
     ),
   { loading: LoadingScreen },
 );
+const CompanyCalendar = dynamic(() =>
+  import('@/features/calendar/company-calendar').then((module) => module.CompanyCalendar),
+);
 const TicketingWorkspace = dynamic(
   () =>
     import('@/features/ticketing/ticketing-workspace').then((module) => module.TicketingWorkspace),
-  { loading: LoadingScreen },
+  { loading: LoadingScreen, ssr: process.env.NODE_ENV !== 'development' },
 );
 const TicketReports = dynamic(
   () => import('@/features/ticketing/ticket-reports').then((module) => module.TicketReports),
-  { loading: LoadingScreen },
+  { loading: LoadingScreen, ssr: process.env.NODE_ENV !== 'development' },
 );
 const TicketParties = dynamic(
   () => import('@/features/ticketing/ticket-parties').then((module) => module.TicketParties),
@@ -167,6 +185,10 @@ const EventsPage = dynamic(
 );
 const RegisterPage = dynamic(
   () => import('@/features/user-access/register').then((module) => module.RegisterPage),
+  { loading: LoadingScreen },
+);
+const AccessTools = dynamic(
+  () => import('@/features/user-access/section-editor').then((m) => m.AccessTools),
   { loading: LoadingScreen },
 );
 const AccessibilityPage = dynamic(
@@ -198,6 +220,11 @@ export function WorkspaceContent({
       ? segments[4]
       : undefined;
   const page = workspaceNavigationItem(route, id);
+  const fragment = useUrlFragment();
+  const access = caps.sectionAccess;
+  const [key, action] = accessPath('/' + route + '/' + (id ?? ''), access);
+  const section =
+    key === '/settings' && fragment && fragment !== '#settings-overview' ? key + fragment : key;
 
   const requiredPermissions =
     route === 'payment-vouchers' && id?.startsWith('supplier')
@@ -217,15 +244,61 @@ export function WorkspaceContent({
   const mismatchedRoute =
     segments.length > 0 && (tenant !== company.tenantId || companyId !== company.id);
   if (verifiedGeneration !== generation || mismatchedRoute) return <LoadingScreen />;
+  if (access && !allowsPage(access, section, action)) {
+    const allowed = accessSections.filter(
+      (row) =>
+        row.path !== '/' &&
+        allowsSection(access, row.path) &&
+        row.requires.every((code) => permissions.includes(code)),
+    );
+    return (
+      <div className="stack">
+        <h1>My workspace</h1>
+        {allowed.length ? (
+          <div className="actions">
+            {allowed.map((row) => (
+              <WorkspaceLink
+                key={row.path}
+                className="text-link"
+                href={
+                  base +
+                  (row.path === '/ticketing/new-receipt' &&
+                  !allowsSection(access, row.path, 'create')
+                    ? '/ticketing/receipt-vouchers'
+                    : row.path)
+                }
+              >
+                {row.title}
+              </WorkspaceLink>
+            ))}
+          </div>
+        ) : (
+          <Notice title="No pages available">
+            Contact your company administrator to update your access.
+          </Notice>
+        )}
+      </div>
+    );
+  }
   return (
-    <CompanyScreen
-      key={[base, ...segments.slice(2)].join('/')}
-      base={base}
-      route={supplierDetail ? 'ticketing' : route}
-      id={supplierDetail ?? id}
-      permissions={permissions}
-      requiredPermissions={requiredPermissions}
-    />
+    <SectionBoundary
+      section={section}
+      detail={
+        !!id &&
+        !['refund', 'receipt-vouchers', 'documents'].includes(id) &&
+        !id.includes('new') &&
+        !id.startsWith('sabre-draft')
+      }
+    >
+      <CompanyScreen
+        key={[base, ...segments.slice(2)].join('/')}
+        base={base}
+        route={supplierDetail ? 'ticketing' : route}
+        id={supplierDetail ?? id}
+        permissions={permissions}
+        requiredPermissions={requiredPermissions}
+      />
+    </SectionBoundary>
   );
 }
 function CompanyScreen({
@@ -242,7 +315,8 @@ function CompanyScreen({
   permissions: string[];
 }) {
   const query = useQueryClient();
-  const { generation, profile, scope } = useCompany();
+  const { generation, profile, scope, caps } = useCompany();
+  const { synthetic } = useSessionState();
   if (requiredPermissions?.some((code) => !permissions.includes(code)))
     return (
       <Notice title="Access restricted" tone="error">
@@ -252,6 +326,8 @@ function CompanyScreen({
       </Notice>
     );
   switch (route) {
+    case 'calendar':
+      return <CompanyCalendar base={base} />;
     case 'exceptions':
       return inboxPermissions.some((code) => permissions.includes(code)) ? (
         <ExceptionInbox base={base} />
@@ -261,12 +337,13 @@ function CompanyScreen({
         </Notice>
       );
     case '':
-      return permissions.includes('travel.reporting.read') ? (
+      return permissions.includes('travel.reporting.read') &&
+        allowsSection(caps.sectionAccess, '/ticket-dashboard') ? (
         <TicketReports base={base} />
       ) : (
         <>
           <Dashboard base={base} readinessOnly={false} />
-          <PendingReceipts base={base} />
+          {allowsSection(caps.sectionAccess, '/ticketing') && <PendingReceipts base={base} />}
         </>
       );
     case 'readiness':
@@ -278,6 +355,7 @@ function CompanyScreen({
         <WorkflowDetail
           base={base}
           id={id}
+          synthetic={synthetic}
           refreshPermissions={async () => {
             await query.invalidateQueries({
               queryKey: permissionKey(generation, profile.id, scope),
@@ -312,6 +390,7 @@ function CompanyScreen({
           base={base}
           id={id}
           voucher={voucher}
+          synthetic={synthetic}
           refreshPermissions={async () => {
             await query.invalidateQueries({
               queryKey: permissionKey(generation, profile.id, scope),
@@ -384,21 +463,35 @@ function CompanyScreen({
     case 'general-statement':
       return <Report base={base} kind="account" statement />;
     case 'trial-balance':
-      return <Report base={base} kind="trial-balance" />;
+      return <Report base={base} kind="trial-balance" synthetic={synthetic} />;
     case 'balance-sheet':
+      return <FinancialStatement key={route} base={base} kind="position" synthetic={synthetic} />;
+    case 'cash-flow':
+      return <FinancialStatement key={route} base={base} kind="cash" synthetic={synthetic} />;
     case 'profit-loss':
     case 'cash-book':
     case 'receipts-and-payments':
-      return <ManagementReports key={route} base={base} view={route} />;
+      return <ManagementReports key={route} base={base} view={route} synthetic={synthetic} />;
     case 'agent-statement':
     case 'source-statement':
-      return <PartyStatement key={route} base={base} supplier={route === 'source-statement'} />;
+      return (
+        <PartyStatement
+          key={route}
+          base={base}
+          supplier={route === 'source-statement'}
+          synthetic={synthetic}
+        />
+      );
     case 'cash-customer':
-      return <CashCustomer base={base} />;
+      return <CashCustomer base={base} id={id} />;
     case 'settings':
-      return <WorkspaceSettings base={base} />;
+      return id === 'currencies' ? (
+        <CurrencySettings base={base} />
+      ) : (
+        <WorkspaceSettings base={base} />
+      );
     case 'report-settings':
-      return <ReportSettings />;
+      return <ReportSettings base={base} />;
     case 'ticketing':
       if (!id && permissions.includes('travel.ticketing.read')) return <SaleRegister base={base} />;
       return <TicketingWorkspace base={base} id={id} />;
@@ -410,6 +503,8 @@ function CompanyScreen({
       if (id === 'events') return <EventsPage />;
       if (id === 'register') return <RegisterPage />;
       if (id === 'accessibility') return <AccessibilityPage />;
+      if (id === 'roles') return <AccessTools />;
+      if (id === 'history') return <AccessTools history />;
       return <Notice title="Choose a page from User Accessibility" />;
     case 'master-entry': {
       if (id === 'account') return <MasterAccounts />;

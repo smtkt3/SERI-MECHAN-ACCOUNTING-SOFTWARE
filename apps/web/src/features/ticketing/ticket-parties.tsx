@@ -1,4 +1,11 @@
 'use client';
+import { allowsSection } from '@erp/contracts';
+
+import { useEditorChanges } from '@/shared/use-editor-changes';
+
+import { unmatchedSchemaMessage } from '@/shared/form-validation';
+
+import { workspaceAssuranceSatisfied } from '@/entities/workspace';
 import { DecimalInput } from '@/shared/decimal-input';
 import { permissionKey } from '@/entities/company-queries';
 
@@ -6,6 +13,7 @@ import { useDebouncedValue } from '@/shared/use-debounced-value';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useRef, useState, type SubmitEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'next/navigation';
 import { Save, Users } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import {
@@ -25,7 +33,6 @@ import { PrintRegister } from '@/features/master-entry/controls';
 
 interface PartyFields {
   kind: TicketParty['kind'];
-  code: string;
   name: string;
   terms: string;
   credit: string;
@@ -33,7 +40,6 @@ interface PartyFields {
 }
 const empty = (): PartyFields => ({
   kind: 'agent',
-  code: '',
   name: '',
   terms: '30',
   credit: '',
@@ -48,9 +54,13 @@ export function TicketParties({
   agentsOnly?: boolean;
   customersOnly?: boolean;
 }) {
-  const { generation, caps, company, scope, profile } = useCompany();
+  const { generation, caps, company, scope, profile, dirty } = useCompany();
+  const edits = useEditorChanges(dirty);
   const query = useQueryClient();
-  const [search, setSearch] = useState('');
+  const searchParams = useSearchParams();
+  const [search, setSearch] = useState(() =>
+    customersOnly ? (searchParams.get('search') ?? '').slice(0, 80) : '',
+  );
   const [selected, setSelected] = useState<TicketParty>();
   const [form, setForm] = useState<PartyFields>(empty);
   const [open, setOpen] = useState(false);
@@ -72,6 +82,7 @@ export function TicketParties({
   );
   const command = useTicketCommand(kind ? 'party-' + kind : 'party');
   const manage = caps.permissions.includes('travel.master.manage');
+  const page = customersOnly ? '/master-entry/customer' : '/master-entry/agent';
   function close() {
     openRequest.current?.abort();
     setPrivateProfile({ version: 0, profile: {} });
@@ -94,6 +105,7 @@ export function TicketParties({
     }
   }
   async function edit(party?: TicketParty) {
+    if (master && open && (party?.id === selected?.id || !edits.canReplace())) return;
     openRequest.current?.abort();
     const request = new AbortController();
     openRequest.current = request;
@@ -104,7 +116,6 @@ export function TicketParties({
       party
         ? {
             kind: party.kind,
-            code: party.code,
             name: party.name,
             terms: String(party.termsDays),
             credit: party.creditLimit ?? '',
@@ -121,7 +132,7 @@ export function TicketParties({
   }
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!master && caps.mfaLevel !== 'aal2') {
+    if (!master && !workspaceAssuranceSatisfied(caps)) {
       setMfa(true);
       return;
     }
@@ -131,7 +142,7 @@ export function TicketParties({
     const profile = master ? readProfile(values, privateProfile.profile, agentsOnly) : undefined;
     const parsed = ticketPartySchema.omit({ operationId: true }).safeParse({
       kind: form.kind,
-      code: form.code,
+      ...(selected && { code: selected.code }),
       name: form.name,
       termsDays: /^\d+$/.test(form.terms) ? Number(form.terms) : undefined,
       creditLimit: form.kind === 'supplier' ? null : form.credit || null,
@@ -143,21 +154,21 @@ export function TicketParties({
         }),
     });
     if (!parsed.success) {
-      setIssue(
-        parsed.error.issues.map((item) => item.path.join(' ') + ' ' + item.message).join(' · '),
-      );
+      setIssue(unmatchedSchemaMessage(event.currentTarget, parsed.error.issues));
       return;
     }
     const saved = await command.run(
       master ? 'routine-party' : selected ? 'party-edit' : 'party-create',
-      master ? routineEntryPath + '/parties' : ticketPath + '/parties' + (selected ? '/' + selected.id : ''),
+      master
+        ? routineEntryPath + '/parties'
+        : ticketPath + '/parties' + (selected ? '/' + selected.id : ''),
       { ...parsed.data, ...(master && selected && { id: selected.id }) },
       !master && selected ? 'PATCH' : 'POST',
     );
     if (saved && openRequest.current === editingRequest) close();
   }
   async function deactivate(party: TicketParty) {
-    if (!master && caps.mfaLevel !== 'aal2') {
+    if (!master && !workspaceAssuranceSatisfied(caps)) {
       setMfa(true);
       return;
     }
@@ -173,6 +184,7 @@ export function TicketParties({
   return (
     <div className={master ? 'stack master-entry' : 'stack'}>
       <PageHeading
+        icon={<Users size={21} />}
         title={
           agentsOnly ? 'Agent Info' : customersOnly ? 'Customer Info' : 'Customers and suppliers'
         }
@@ -186,7 +198,7 @@ export function TicketParties({
                 </WorkspaceLink>
               </Button>
             )}
-            {manage && (
+            {manage && allowsSection(caps.sectionAccess, page, 'create') && (
               <Button
                 onClick={() => {
                   void edit();
@@ -225,7 +237,11 @@ export function TicketParties({
                     : 'New counterparty'
             }
           >
-            <form onSubmit={(event) => void save(event)}>
+            <form
+              key={selected?.id ?? 'new'}
+              {...(master && edits.bind())}
+              onSubmit={(event) => void save(event)}
+            >
               <div className="ticket-fields">
                 {!master && (
                   <label>
@@ -245,16 +261,12 @@ export function TicketParties({
                 )}
                 <label>
                   Code
-                  <input
-                    value={form.code}
-                    onChange={(event) => {
-                      setForm({ ...form, code: event.target.value.toUpperCase() });
-                    }}
-                  />
+                  <input value={selected?.code ?? 'Assigned on save'} readOnly />
                 </label>
                 <label>
                   Name
                   <input
+                    data-validation-field="name"
                     value={form.name}
                     onChange={(event) => {
                       setForm({ ...form, name: event.target.value });
@@ -269,6 +281,7 @@ export function TicketParties({
                     min={0}
                     max={365}
                     step={1}
+                    data-validation-field="termsDays"
                     value={form.terms}
                     onChange={(event) => {
                       setForm({ ...form, terms: event.target.value });
@@ -279,6 +292,7 @@ export function TicketParties({
                   <label>
                     Credit limit · {company.baseCurrency}
                     <DecimalInput
+                      data-validation-field="creditLimit"
                       value={form.credit}
                       onChange={(event) => {
                         setForm({ ...form, credit: event.target.value });
@@ -303,7 +317,7 @@ export function TicketParties({
               {Boolean(profileError) && <Failure error={profileError} />}
               {master && (
                 <PartyProfileFields
-                  key={(selected?.id ?? 'new') + ':' + privateProfile.version}
+                  key={(selected?.id ?? 'new') + ':' + String(privateProfile.version)}
                   disabled={profileLoading || Boolean(profileError)}
                   agent={agentsOnly}
                   value={privateProfile.profile}
@@ -320,7 +334,7 @@ export function TicketParties({
                   }
                 >
                   <Save size={15} />
-                  {master || caps.mfaLevel === 'aal2' ? 'Save changes' : 'Verify to save'}
+                  {master || workspaceAssuranceSatisfied(caps) ? 'Save changes' : 'Verify to save'}
                 </Button>
                 <Button
                   type="button"
@@ -407,7 +421,7 @@ export function TicketParties({
                             Statement
                           </WorkspaceLink>
                         )}
-                        {manage && (
+                        {manage && allowsSection(caps.sectionAccess, page, 'edit') && (
                           <Button
                             variant="ghost"
                             onClick={() => {

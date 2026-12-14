@@ -13,7 +13,11 @@ import {
 } from '@erp/contracts';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
-import { RequireMfa, RequireMinScope, RequirePermission } from '../../../core/authorization/decorators';
+import {
+  RequireMfa,
+  RequireMinScope,
+  RequirePermission,
+} from '../../../core/authorization/decorators';
 import {
   CurrentAuth,
   type AuthenticatedRequestContext,
@@ -39,7 +43,9 @@ export class TicketRefundController {
 
   @Get('rule/finance-review')
   @RequirePermission('accounting.configuration.read')
-  @ApiOperation({ summary: 'Read the commercial refund proposal as a company finance preparer or approver' })
+  @ApiOperation({
+    summary: 'Read the commercial refund proposal as a company finance preparer or approver',
+  })
   financeRule(@CurrentAuth() ctx: AuthenticatedRequestContext) {
     return this.service.financeRefundRule(ctx);
   }

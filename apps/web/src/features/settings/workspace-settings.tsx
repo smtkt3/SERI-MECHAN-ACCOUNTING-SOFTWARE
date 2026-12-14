@@ -1,12 +1,18 @@
 'use client';
+import { allowsSection } from '@erp/contracts';
+
+import { workspaceAssuranceSatisfied } from '@/entities/workspace';
 import { permissionKey } from '@/entities/company-queries';
+import { settingsAccess } from '@/features/workspace/permissions';
 import { RefundPostingSettings } from './refund-posting-settings';
+import { WorkspaceAuthenticatorSettings } from './workspace-authenticator-settings';
 import { ClientDemoSetting } from './client-demo-setting';
 import { StaffSettings } from './staff-settings';
 import { RefundRuleSettings } from './refund-rule-settings';
 import WorkspaceLink from '@/shared/workspace-link';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useUrlFragment } from '@/shared/use-url-fragment';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   myInvoisEnvironmentSchema,
@@ -49,20 +55,47 @@ function PortalLink({ href, children }: { href: string; children: string }) {
 
 export function WorkspaceSettings({ base }: { base: string }) {
   const { company, profile, caps, generation, scope } = useCompany();
+  const root = useRef<HTMLDivElement>(null);
+  const fragment = useUrlFragment();
+
+  useEffect(() => {
+    const container = root.current;
+    if (!fragment || !container) return;
+    const panel = Array.from(container.children).find((item) => item.id === fragment.slice(1));
+    if (!panel) return;
+
+    // Staff and policy tables can finish loading above the selected section.
+    // Keep its heading in view until the user starts navigating the page.
+    const align = () => {
+      panel.scrollIntoView({ block: 'start' });
+    };
+    const frame = requestAnimationFrame(align);
+    const observer = new ResizeObserver(() => {
+      const top = panel.getBoundingClientRect().top;
+      if (top < 0 || top >= window.innerHeight - 48) align();
+    });
+    observer.observe(container);
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    function stop() {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      for (const event of events) window.removeEventListener(event, stop, true);
+    }
+    for (const event of events) {
+      window.addEventListener(event, stop, { capture: true, passive: true });
+    }
+    return stop;
+  }, [fragment]);
   const query = useQueryClient();
-  const settings = useCompanyPortalSettings();
+  const show = (section: string) => allowsSection(caps.sectionAccess, '/settings#' + section);
+  const settings = useCompanyPortalSettings(show('myinvois'));
   const has = (permission: string) => caps.permissions.includes(permission);
-  const staffAdmin =
-    has('identity.user.read') &&
-    has('identity.user.invite') &&
-    caps.roles.some((role) =>
-      ['company_admin', 'tenant_admin', 'platform_super_admin'].includes(role),
-    );
+  const { staffAdmin, financeRuleReview, canReadRefundRules } = settingsAccess(
+    caps.permissions,
+    caps.roles,
+  );
   const canEdit = has('platform.company.update');
-  const canReadSabre = has('travel.ticketing.read');
-  const financeRuleReview = has('accounting.configuration.read') &&
-    (has('accounting.refund_policy.approve') || has('accounting.configuration.approve') || has('accounting.posting_config.manage'));
-  const canReadRefundRules = financeRuleReview || (canReadSabre && has('travel.ticketing.cost'));
+  const canReadSabre = has('travel.ticketing.read') && show('sabre');
   const sabre = useCompanyQuery<SabreConfigurationStatus>(
     'travel/ticketing/sabre/configuration',
     {},
@@ -79,7 +112,7 @@ export function WorkspaceSettings({ base }: { base: string }) {
 
   async function save() {
     if (!draft || !canEdit || draft.environment === active || saving) return;
-    if (caps.mfaLevel !== 'aal2') {
+    if (!workspaceAssuranceSatisfied(caps)) {
       setStepUp(true);
       return;
     }
@@ -116,132 +149,148 @@ export function WorkspaceSettings({ base }: { base: string }) {
   }
 
   return (
-    <div className="stack workspace-settings">
-      <PageHeading title="Settings" subtitle={company.legalName} />
-      <nav className="settings-sections" aria-label="Settings sections">
-        {has('accounting.configuration.read') && (
-          <a href="#refund-posting-policy">Refund posting policy</a>
-        )}
-        {staffAdmin && <a href="#staff">Staff</a>}
-        <a href="#sign-in">Account and sign-in</a>
-        <a href="#client-demo">Client walkthrough</a>
-        <a href="#myinvois">MyInvois</a>
-        {canReadRefundRules && <a href="#refund-rules">Refund rules</a>}
-        <a href="#bsplink">BSPlink</a>
-        <a href="#sabre">Sabre</a>
-      </nav>
-      <div id="sign-in">
-        <Panel title="Account and sign-in">
-          <div className="panel-body stack">
-            <div>
-              <strong>{profile.displayName}</strong>
-              <br />
-              {profile.email}
-            </div>
-            <div className="actions">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setStepUp(true);
-                }}
-              >
-                Set up or verify authenticator
-              </Button>
-              {has('identity.role.read') && has('identity.invitation.read') && (
-                <WorkspaceLink href={base + '/user-access/register'}>
-                  Invite and manage users
-                </WorkspaceLink>
-              )}
-            </div>
-          </div>
-        </Panel>
+    <div className="stack workspace-settings" ref={root}>
+      <div id="settings-overview">
+        <PageHeading title="Settings" subtitle={company.legalName} />
       </div>
-      <ClientDemoSetting />
-      {staffAdmin && <StaffSettings key={company.id} />}
-      <div id="myinvois">
-        <Panel title="MyInvois">
-          <div className="panel-body stack">
-            {settings.isPending && <Notice title="Loading portal settings" />}
-            {settings.error && <Failure error={settings.error} />}
-            {portal && (
-              <>
-                <form
-                  className="finance-review-filters"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void save();
+      {show('sign-in') && (
+        <div id="sign-in">
+          <Panel title="Account and sign-in">
+            <div className="panel-body stack">
+              <div>
+                <strong>{profile.displayName}</strong>
+                <br />
+                {profile.email}
+              </div>
+              <div className="actions">
+                {caps.authenticator?.mode !== 'off' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setStepUp(true);
+                    }}
+                  >
+                    Set up or verify authenticator
+                  </Button>
+                )}
+                {has('identity.role.read') && has('identity.invitation.read') && (
+                  <WorkspaceLink href={base + '/user-access/register'}>
+                    Invite and manage users
+                  </WorkspaceLink>
+                )}
+              </div>
+            </div>
+            {caps.authenticator && (
+              <div className="panel-body">
+                <WorkspaceAuthenticatorSettings
+                  key={caps.authenticator.version}
+                  policy={caps.authenticator}
+                  onVerify={() => {
+                    setStepUp(true);
                   }}
-                >
-                  <label>
-                    MyInvois environment
-                    <select
-                      aria-label="MyInvois environment"
-                      value={selected}
-                      disabled={!canEdit || saving}
-                      onChange={(event) => {
-                        if (!settings.data) return;
-                        setDraft({
-                          environment: myInvoisEnvironmentSchema.parse(event.target.value),
-                          version: draft?.version ?? settings.data.version,
-                        });
-                        setSaved(false);
-                        setError(undefined);
-                      }}
-                    >
-                      <option value="sandbox">Sandbox</option>
-                      <option value="production">Production</option>
-                    </select>
-                  </label>
-                  {canEdit && (
-                    <Button type="submit" disabled={saving || selected === active}>
-                      Save environment
-                    </Button>
-                  )}
-                </form>
-                <p role="status">
-                  {saved ? 'Environment saved. ' : ''}Active environment:{' '}
-                  <strong>{portal.name}</strong>
-                </p>
-                <div className="actions">
-                  <PortalLink
-                    href={portal.portal}
-                  >{`Sign in to MyInvois ${portal.name}`}</PortalLink>
-                  <PortalLink href="https://sdk.myinvois.hasil.gov.my/">
-                    API documentation
-                  </PortalLink>
-                </div>
-                <p className="muted">
-                  Tax Invoice uses this environment for portal evidence. Direct API connection is
-                  pending. API host <code>{portal.apiHost}</code>
-                </p>
-              </>
+                />
+              </div>
             )}
-            {Boolean(error) && <Failure error={error} />}
-          </div>
-        </Panel>
-      </div>
-      <div id="bsplink">
-        <BspEvidencePanel settings />
-        <Panel title="BSPlink">
-          <div className="panel-body stack">
-            <p>
-              Agency billing files are downloaded from IATA and imported into the reconciliation
-              workspace.
-            </p>
-            <div className="actions">
-              <PortalLink href="https://portal.iata.org/">Sign in to BSPlink via IATA</PortalLink>
-              {canReadSabre && has('travel.ticketing.cost') && (
-                <WorkspaceLink href={base + '/airline-review'}>Import billing files</WorkspaceLink>
-              )}
-            </div>
-          </div>
-        </Panel>
-      </div>
-      {has('accounting.configuration.read') && (
-        <RefundPostingSettings key={'posting-' + company.id} onStepUp={() => { setStepUp(true); }} />
+          </Panel>
+        </div>
       )}
-      {canReadRefundRules && (
+      {show('client-demo') && <ClientDemoSetting />}
+      {staffAdmin && show('staff') && <StaffSettings key={'staff-' + company.id} />}
+      {show('myinvois') && (
+        <div id="myinvois">
+          <Panel title="MyInvois">
+            <div className="panel-body stack">
+              {settings.isPending && <Notice title="Loading portal settings" />}
+              {settings.error && <Failure error={settings.error} />}
+              {portal && (
+                <>
+                  <form
+                    className="finance-review-filters"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void save();
+                    }}
+                  >
+                    <label>
+                      MyInvois environment
+                      <select
+                        aria-label="MyInvois environment"
+                        value={selected}
+                        disabled={!canEdit || saving}
+                        onChange={(event) => {
+                          if (!settings.data) return;
+                          setDraft({
+                            environment: myInvoisEnvironmentSchema.parse(event.target.value),
+                            version: draft?.version ?? settings.data.version,
+                          });
+                          setSaved(false);
+                          setError(undefined);
+                        }}
+                      >
+                        <option value="sandbox">Sandbox</option>
+                        <option value="production">Production</option>
+                      </select>
+                    </label>
+                    {canEdit && (
+                      <Button type="submit" disabled={saving || selected === active}>
+                        Save environment
+                      </Button>
+                    )}
+                  </form>
+                  <p role="status">
+                    {saved ? 'Environment saved. ' : ''}Active environment:{' '}
+                    <strong>{portal.name}</strong>
+                  </p>
+                  <div className="actions">
+                    <PortalLink
+                      href={portal.portal}
+                    >{`Sign in to MyInvois ${portal.name}`}</PortalLink>
+                    <PortalLink href="https://sdk.myinvois.hasil.gov.my/">
+                      API documentation
+                    </PortalLink>
+                  </div>
+                  <p className="muted">
+                    Tax Invoice uses this environment for portal evidence. Direct API connection is
+                    pending. API host <code>{portal.apiHost}</code>
+                  </p>
+                </>
+              )}
+              {Boolean(error) && <Failure error={error} />}
+            </div>
+          </Panel>
+        </div>
+      )}
+      {show('bsplink') && (
+        <div id="bsplink">
+          <BspEvidencePanel settings />
+          <Panel title="BSPlink">
+            <div className="panel-body stack">
+              <p>
+                Agency billing files are downloaded from IATA and imported into the reconciliation
+                workspace.
+              </p>
+              <div className="actions">
+                <PortalLink href="https://portal.iata.org/">Sign in to BSPlink via IATA</PortalLink>
+                {canReadSabre && has('travel.ticketing.cost') && (
+                  <WorkspaceLink href={base + '/airline-review'}>
+                    Import billing files
+                  </WorkspaceLink>
+                )}
+              </div>
+            </div>
+          </Panel>
+        </div>
+      )}
+      {show('refund-posting-policy') && has('accounting.configuration.read') && (
+        <RefundPostingSettings
+          key={'posting-' + company.id}
+          onStepUp={() => {
+            setStepUp(true);
+          }}
+        />
+      )}
+      {show('refund-rules') && canReadRefundRules && (
         <RefundRuleSettings
           key={company.id}
           financeReview={financeRuleReview}
@@ -250,44 +299,37 @@ export function WorkspaceSettings({ base }: { base: string }) {
           }}
         />
       )}
-      <div id="sabre">
-        <Panel title="Sabre">
-          <div className="panel-body stack">
-            {canReadSabre && sabre.isPending && <Notice title="Loading Sabre configuration" />}
-            {sabre.error && <Failure error={sabre.error} />}
-            {sabre.data && (
-              <p>
-                {sabre.data.environment === 'CERT'
-                  ? 'Configured for Certification (CERT)'
-                  : sabre.data.environment === 'PROD'
-                    ? 'Configured for Production (PROD)'
-                    : 'No connection available for this company and account.'}
-              </p>
-            )}
-            <p className="muted">
-              The application deployment sets the Sabre environment and its credentials.
-            </p>
-            <div className="actions">
-              <PortalLink href="https://central.sabre.com/marketplace">
-                Sign in to Sabre Central
-              </PortalLink>
-              {canReadSabre && (
-                <WorkspaceLink href={base + '/ticketing/sabre'}>Open Sabre Imports</WorkspaceLink>
+      {show('sabre') && (
+        <div id="sabre">
+          <Panel title="Sabre">
+            <div className="panel-body stack">
+              {canReadSabre && sabre.isPending && <Notice title="Loading Sabre configuration" />}
+              {sabre.error && <Failure error={sabre.error} />}
+              {sabre.data && (
+                <p>
+                  {sabre.data.environment === 'CERT'
+                    ? 'Configured for Certification (CERT)'
+                    : sabre.data.environment === 'PROD'
+                      ? 'Configured for Production (PROD)'
+                      : 'No connection available for this company and account.'}
+                </p>
               )}
+              <p className="muted">
+                The application deployment sets the Sabre environment and its credentials.
+              </p>
+              <div className="actions">
+                <PortalLink href="https://central.sabre.com/marketplace">
+                  Sign in to Sabre Central
+                </PortalLink>
+                {canReadSabre && (
+                  <WorkspaceLink href={base + '/ticketing/sabre'}>Open Sabre Imports</WorkspaceLink>
+                )}
+              </div>
             </div>
-          </div>
-        </Panel>
-      </div>
-      {has('accounting.configuration.read') && (
-        <Panel title="Accounting">
-          <div className="panel-body">
-            <WorkspaceLink href={base + '/report-settings'}>
-              Accounts, exchange rates and reporting defaults
-            </WorkspaceLink>
-          </div>
-        </Panel>
+          </Panel>
+        </div>
       )}
-      {stepUp && (
+      {stepUp && caps.authenticator?.mode !== 'off' && (
         <Authenticator
           generation={generation}
           onClose={() => {

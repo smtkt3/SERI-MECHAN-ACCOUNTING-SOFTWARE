@@ -12,14 +12,14 @@ services:
       HQ_RUNTIME: ${HQ_RUNTIME:?}
       HQ_AUTH_DB: ${HQ_AUTH_DB:?}
     ports:
-      - "127.0.0.1:54866:5432"
-      - "127.0.0.1:54871:54871"
+      - '127.0.0.1:54866:5432'
+      - '127.0.0.1:54871:54871'
     volumes:
       - books:/var/lib/postgresql/data
       - ./database-init.sql:/docker-entrypoint-initdb.d/10-headquarters.sql:ro
       - ../../docker/postgres/init-roles.sql:/opt/erp/init-roles.sql:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "erp_migrator", "-d", "seri_hq"]
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'erp_migrator', '-d', 'seri_hq']
       interval: 4s
       timeout: 3s
       retries: 20
@@ -44,10 +44,10 @@ services:
       GOTRUE_JWT_ADMIN_ROLES: service_role
       GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
       GOTRUE_JWT_EXP: 3600
-      GOTRUE_DISABLE_SIGNUP: "true"
-      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
-      GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"
-      GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"
+      GOTRUE_DISABLE_SIGNUP: 'true'
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: 'true'
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: 'true'
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: 'true'
   gateway:
     image: caddy:2.10.2-alpine
     restart: unless-stopped

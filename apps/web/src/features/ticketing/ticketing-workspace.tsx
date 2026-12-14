@@ -1,4 +1,7 @@
 'use client';
+import { allowsSection } from '@erp/contracts';
+
+import { workspaceAssuranceSatisfied } from '@/entities/workspace';
 import { DateInput } from '@/shared/date-input';
 import { permissionKey } from '@/entities/company-queries';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -364,6 +367,14 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
   } = detail.data;
   const labels = detail.data.accountLabels;
   const owns = profile.id === doc.preparedBy;
+  const section =
+    doc.kind === 'sale'
+      ? '/ticketing'
+      : doc.kind === 'receipt'
+        ? '/ticketing/new-receipt'
+        : '/payment-vouchers/supplier';
+  const mayPost = allowsSection(caps.sectionAccess, section, 'post');
+  const mayCancel = allowsSection(caps.sectionAccess, section, 'cancel');
   const draftAccess =
     doc.kind === 'sale'
       ? caps.permissions.includes('travel.ticketing.draft') &&
@@ -375,7 +386,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
           ? caps.permissions.includes('travel.ticketing.pay') &&
             caps.permissions.includes('travel.ticketing.cost')
           : caps.permissions.includes('travel.ticketing.collect');
-  const aal2 = caps.mfaLevel === 'aal2';
+  const aal2 = workspaceAssuranceSatisfied(caps);
   const unresolved = Boolean(command.pending && !command.pending.absent);
   const disabled = (action: string) =>
     command.working ||
@@ -388,7 +399,9 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
     caps.permissions.includes('travel.ticketing.collect'),
   );
   const plan = detail.data.collectionPlan;
-  const postedLinkedVoucher = detail.data.paymentHistory?.some((payment) => payment.id === plan?.voucherId);
+  const postedLinkedVoucher = detail.data.paymentHistory?.find(
+    (payment) => payment.id === plan?.voucherId,
+  );
   const usablePlan = Boolean(
     plan &&
     !plan.hasActiveVoucher &&
@@ -695,28 +708,52 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
           ))}
         </Panel>
       )}
+      {saleReceipt &&
+        doc.status === 'posted' &&
+        !plan &&
+        saleItem &&
+        doc.amount &&
+        !detail.data.paymentHistory?.length &&
+        totalMoney([saleItem.remaining]) === totalMoney([doc.amount]) && (
+          <section className="panel receipt-collection" role="status">
+            <h2>
+              <Coins size={22} aria-hidden="true" /> Sale posted
+            </h2>
+            <div className="receipt-collection-body">
+              <p>
+                No payment recorded · Balance {doc.currency} {exact(saleItem.remaining)}
+              </p>
+            </div>
+          </section>
+        )}
       {plan && (
-        <section className="panel receipt-collection">
+        <section className="panel receipt-collection" role="status">
           <h2>
-            <Coins size={22} aria-hidden="true" /> {postedLinkedVoucher ? 'Collection posted' : 'Intended Collection'}
+            <Coins size={22} aria-hidden="true" />{' '}
+            {postedLinkedVoucher ? 'Collection posted' : 'Intended Collection'}
           </h2>
           <div className="receipt-collection-body">
             <p>
               <strong>
-                {doc.currency} {exact(totalMoney(plan.payments.map((p) => p.amount)))}
+                {doc.currency}{' '}
+                {exact(
+                  postedLinkedVoucher?.amount ?? totalMoney(plan.payments.map((p) => p.amount)),
+                )}
               </strong>{' '}
               ·{' '}
               {plan.voucherId ? (
                 <WorkspaceLink href={ticketingHref(base, plan.voucherId)}>
-                  {postedLinkedVoucher ? 'View posted receipt voucher' : 'Open linked receipt voucher'}
+                  {postedLinkedVoucher
+                    ? 'View posted receipt voucher'
+                    : 'Open linked receipt voucher'}
                 </WorkspaceLink>
               ) : plan.hasActiveVoucher ? (
                 'A linked collection is already in progress.'
               ) : doc.status !== 'posted' ? (
-                'Pending sale posting'
+                'Sale pending accounting. Payment has not posted.'
               ) : usablePlan ? (
                 doc.outstanding === doc.amount ? (
-                  'Ready for voucher review'
+                  'Payment has not posted. Review the receipt voucher.'
                 ) : (
                   'Outstanding balance changed. Review the payment and allocation before saving.'
                 )
@@ -731,11 +768,17 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                 </WorkspaceLink>
               </p>
             ))}
-            {plan.payments.map((p, i) => (
-              <p key={i}>
-                {p.method} · {p.valueDate} · {exact(p.amount)} {p.reference ?? ''}
+            {postedLinkedVoucher && saleItem && (
+              <p>
+                Balance {doc.currency} {exact(saleItem.remaining)}
               </p>
-            ))}
+            )}
+            {!postedLinkedVoucher &&
+              plan.payments.map((p, i) => (
+                <p key={i}>
+                  {p.method} · {p.valueDate} · {exact(p.amount)} {p.reference ?? ''}
+                </p>
+              ))}
           </div>
         </section>
       )}
@@ -1076,7 +1119,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                     : 'Edit draft'}
               </Button>
             )}
-            {canCheck && !awaitingSettlement && (
+            {mayPost && canCheck && !awaitingSettlement && (
               <Button
                 variant="outline"
                 disabled={disabled('check')}
@@ -1085,12 +1128,12 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                 Check
               </Button>
             )}
-            {owns && draftAccess && doc.status === 'draft' && !awaitingSettlement && (
+            {mayPost && owns && draftAccess && doc.status === 'draft' && !awaitingSettlement && (
               <Button disabled={disabled('submit')} onClick={() => void send('submit')}>
                 {recordedReceipt ? 'Send for accounting review' : 'Submit'}
               </Button>
             )}
-            {canApprove && choice && (
+            {mayPost && canApprove && choice && (
               <>
                 <label>
                   Nominated executor
@@ -1118,13 +1161,14 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                 </Button>
               </>
             )}
-            {canPost && (
+            {mayPost && canPost && (
               <Button disabled={disabled('post')} onClick={() => void send('post', {}, true)}>
                 <CircleCheck size={15} />
                 {aal2 ? 'Finalise' : 'Verify to finalise'}
               </Button>
             )}
             {(doc.kind === 'supplier_payment' || doc.kind === 'supplier_correction') &&
+              mayCancel &&
               (owns || profile.id === doc.approvedBy) &&
               ['submitted', 'approved'].includes(doc.status) && (
                 <Button
@@ -1135,7 +1179,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                   Withdraw for revision
                 </Button>
               )}
-            {owns && draftAccess && ['draft', 'submitted', 'approved'].includes(doc.status) && (
+            {mayCancel && owns && ['draft', 'submitted', 'approved'].includes(doc.status) && (
               <Button
                 variant="outline"
                 disabled={disabled('cancel')}

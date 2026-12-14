@@ -4,7 +4,7 @@
   min-width: 0;
   font: inherit;
 }
-.accounting-date-control > input[type='date'] {
+.accounting-date-control > input {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -16,6 +16,8 @@
   transform: translateY(-50%);
   pointer-events: none;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--ink, #172033);
   font: inherit;
   font-weight: 400;
@@ -48,4 +50,226 @@
 /* Keep the visual value out of the enclosing form label's text. */
 .accounting-date-caption::before {
   content: attr(data-caption);
+}
+
+.accounting-date-trigger {
+  display: none;
+}
+
+@supports selector(:popover-open) {
+  .accounting-date-control:has(.accounting-date-trigger) > input {
+    padding-inline-end: 2.2rem;
+  }
+
+  .accounting-date-control > input::-webkit-calendar-picker-indicator {
+    display: none;
+  }
+
+  .accounting-date-trigger {
+    position: absolute;
+    inset-block: 3px;
+    inset-inline-end: 3px;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--primary, #245eab);
+  }
+
+  .accounting-date-trigger:hover,
+  .accounting-date-trigger[aria-expanded='true'] {
+    background: var(--selected, #eff6ff);
+  }
+}
+
+.accounting-date-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(324px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border, #dce3ec);
+  border-radius: 10px;
+  background: var(--paper, #fff);
+  color: var(--ink, #142033);
+  box-shadow:
+    0 12px 30px rgb(20 32 51 / 15%),
+    0 2px 6px rgb(20 32 51 / 8%);
+  font: inherit;
+}
+
+.accounting-date-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--border, #dce3ec);
+}
+
+.accounting-date-toolbar > select,
+.accounting-date-toolbar > input {
+  width: auto;
+  flex: 1;
+  min-height: 34px;
+  padding: 5px 7px;
+  font-weight: 650;
+  font-size: 13px;
+}
+
+.accounting-date-toolbar > input {
+  flex: 0 0 70px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.accounting-date-toolbar:not(:has(select)) > input {
+  flex: 1;
+}
+
+.accounting-date-toolbar > input::-webkit-inner-spin-button,
+.accounting-date-toolbar > input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.accounting-date-picker button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.accounting-date-toolbar > button {
+  display: grid;
+  flex: 0 0 34px;
+  height: 34px;
+  place-items: center;
+}
+
+.accounting-date-picker :is(button, select, input):focus-visible {
+  outline: 2px solid var(--primary, #245eab);
+  outline-offset: -2px;
+}
+
+.accounting-date-grid {
+  --date-columns: 7;
+  padding-block: 5px;
+}
+
+.accounting-date-grid[data-months] {
+  --date-columns: 3;
+}
+
+.accounting-date-grid > [role='row'] {
+  display: grid;
+  grid-template-columns: repeat(var(--date-columns), minmax(0, 1fr));
+  gap: 2px;
+  margin-block: 2px;
+}
+
+.accounting-date-weekdays > span {
+  padding-block: 5px;
+  color: var(--muted, #526278);
+  text-align: center;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.accounting-date-picker .accounting-date-cell {
+  position: relative;
+  width: 100%;
+  min-height: 35px;
+  padding: 2px;
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.accounting-date-grid[data-months] .accounting-date-cell {
+  min-height: 42px;
+}
+
+.accounting-date-picker .accounting-date-cell[data-adjacent] {
+  color: var(--muted, #526278);
+}
+
+.accounting-date-picker button:hover:not(:disabled, [aria-disabled='true']) {
+  background: var(--selected, #eff6ff);
+  color: var(--primary, #245eab);
+}
+
+.accounting-date-picker .accounting-date-cell[aria-current='date'] {
+  box-shadow: inset 0 0 0 1px var(--primary, #245eab);
+  color: var(--primary, #245eab);
+  font-weight: 700;
+}
+
+.accounting-date-picker [aria-selected='true'] > .accounting-date-cell {
+  background: var(--primary, #245eab);
+  color: white;
+  font-weight: 700;
+}
+
+.accounting-date-picker
+  [aria-selected='true']
+  > .accounting-date-cell:hover:not([aria-disabled='true']) {
+  background: var(--primary-dark, #174780);
+  color: white;
+}
+
+.accounting-date-picker [aria-selected='true'] > .accounting-date-cell:focus-visible {
+  outline-color: white;
+  outline-offset: -4px;
+}
+
+.accounting-date-picker .accounting-date-cell[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.accounting-date-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border, #dce3ec);
+}
+
+.accounting-date-footer > button {
+  min-height: 32px;
+  padding-inline: 10px;
+  color: var(--primary, #245eab);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.accounting-date-footer > button:first-child:not(:last-child) {
+  margin-inline-end: auto;
+}
+
+@media (forced-colors: active) {
+  .accounting-date-picker [aria-selected='true'] > .accounting-date-cell {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .accounting-date-picker .accounting-date-cell[aria-current='date']:not([aria-disabled]) {
+    border: 1px solid ButtonText;
+  }
+}
+
+@media print {
+  .accounting-date-picker,
+  .accounting-date-trigger {
+    display: none !important;
+  }
 }
