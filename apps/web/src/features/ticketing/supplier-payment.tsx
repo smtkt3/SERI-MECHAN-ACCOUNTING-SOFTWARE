@@ -1,5 +1,7 @@
 'use client';
 
+import { useDirectVoucher } from '@/entities/direct-voucher';
+
 import { SearchSelect } from '@/shared/search-select';
 
 import { showFormIssues, unmatchedSchemaMessage } from '@/shared/form-validation';
@@ -175,6 +177,7 @@ export function SupplierPaymentEditor({
     { asOf: date, ...(itemQuery && { search: itemQuery }) },
     Boolean(supplier && date),
   );
+  const directVoucher = useDirectVoucher('supplier_payment', !documentId);
   const command = useTicketCommand(
     documentId ?? (replacement ? 'replacement-' + replacement.reference : 'new-supplier-payment'),
   );
@@ -261,10 +264,15 @@ export function SupplierPaymentEditor({
       return;
     }
     setError('');
+    if (directVoucher.busy) return;
     const result = await command.run(
       documentId ? 'revise' : 'create',
       ticketPath + '/documents' + (documentId ? '/' + documentId : ''),
-      { draft: parsed.data, ...(documentId && { expectedVersion: version }) },
+      {
+        draft: parsed.data,
+        ...(directVoucher.active && { postVoucher: true }),
+        ...(documentId && { expectedVersion: version }),
+      },
       documentId ? 'PATCH' : 'POST',
     );
     if (result) go(result.id);
@@ -471,7 +479,13 @@ export function SupplierPaymentEditor({
               Allocated {allocated} · Unallocated {residual(amount, allocated)} {currency}
             </p>
           </Panel>
-          <Button type="submit">{command.working ? 'Saving draft…' : 'Save draft'}</Button>
+          <Button type="submit" disabled={directVoucher.busy}>
+            {command.working
+              ? directVoucher.active
+                ? 'Posting…'
+                : 'Saving draft…'
+              : directVoucher.label}
+          </Button>
         </fieldset>
       </form>
     </div>

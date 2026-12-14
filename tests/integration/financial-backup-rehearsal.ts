@@ -469,8 +469,9 @@ export async function rehearseErpBackupRestore(
       '20261214010400_calendar_reminder_offsets',
       '20261214010500_direct_voucher_posting',
       '20261214010600_company_section_access',
+      '20261214010700_owner_managed_posting',
     ]);
-    expect(directories).toHaveLength(84);
+    expect(directories).toHaveLength(85);
     expect(history.rows).toEqual(
       directories.map((migration_name) => ({
         migration_name,

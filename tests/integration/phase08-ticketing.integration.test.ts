@@ -7680,6 +7680,162 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     }
   });
 
+  it.skipIf(process.env.ERP_TEST_OWNER_POSTING !== '1')(
+    'posts owner-managed sales, split collections and all four vouchers with no second user',
+    async () => {
+      const day = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");
+      const route = 'accounting/journal-workflows/direct';
+      const kinds = ['contra', 'payment', 'receive', 'journal'];
+      expect(ok(await maker(route))).toMatchObject({
+        kinds: [...kinds, 'receipt', 'supplier_payment'],
+      });
+      expect(ok(await checker(route))).toMatchObject({ kinds: [] });
+      const [source] = ok(await maker(prefix + '/masters?kind=source')) as { id: string }[];
+      if (!source) throw Error('Expected owner source');
+      const {
+        supplierId: _supplier,
+        settlementReference: _ref,
+        ...draft
+      } = sale('0090003600001', day, direct);
+      const cmd = {
+        ...op(),
+        recordReceipt: true,
+        draft: { ...draft, sourceId: source.id },
+        collectionPlan: {
+          payments: [
+            { method: 'cash', amount: '20', accountId: cash, currency: 'MYR', valueDate: day },
+            {
+              method: 'bank',
+              amount: '40',
+              accountId: bank,
+              currency: 'MYR',
+              valueDate: day,
+              reference: 'SYNTH-036',
+            },
+          ],
+        },
+      };
+      const submit = () => maker(prefix + '/documents', 'POST', cmd);
+      const posted = ok(await submit(), 201) as Result;
+      expect(ok(await submit(), 201)).toMatchObject({ id: posted.id, journalId: posted.journalId });
+      const saleRecord = ok(await maker(document(posted.id))) as TicketDetail;
+      expect(saleRecord.document).toMatchObject({ status: 'posted', outstanding: '40.0000' });
+      expect(saleRecord.collectionPlan?.voucherId).toBeTruthy();
+      const payable = sql(
+        "SELECT payable_item_id FROM travel.ticket_documents WHERE id='" + posted.id + "'",
+      );
+      const vendor = sql(
+        "SELECT party_id FROM finance.ticket_open_items WHERE id='" + payable + "'",
+      );
+      for (const kind of ['receipt', 'supplier_payment']) {
+        const supplierPayment = kind === 'supplier_payment';
+        const input = {
+          ...op(),
+          postVoucher: true,
+          draft: {
+            kind,
+            ...(supplierPayment ? { supplierId: vendor } : { customerId: direct }),
+            businessDate: day,
+            accountingDate: day,
+            currency: 'MYR',
+            payments: [
+              {
+                method: 'bank',
+                accountId: bank,
+                amount: '20',
+                currency: 'MYR',
+                valueDate: day,
+                reference: 'TEST-' + kind,
+              },
+            ],
+            allocations: [{ itemId: supplierPayment ? payable : posted.id, amount: '20' }],
+          },
+        };
+        const result = ok(await maker(prefix + '/documents', 'POST', input), 201) as Result;
+        expect(result.journalId).toBeTruthy();
+        expect(ok(await maker(prefix + '/documents', 'POST', input), 201)).toMatchObject({
+          id: result.id,
+          journalId: result.journalId,
+        });
+        expect(ok(await maker(document(result.id)))).toMatchObject({
+          document: { status: 'posted', kind },
+        });
+      }
+      expect(ok(await maker(document(posted.id)))).toMatchObject({
+        document: { outstanding: '20.0000' },
+      });
+
+      const expense = sql(
+        "SELECT id FROM accounting.accounts WHERE code='7100' AND company_id='" +
+          fixture.company +
+          "'",
+      );
+      const line = (accountId: string, direction: string) => ({
+        accountId,
+        direction,
+        amount: '8.49',
+        currency: 'MYR',
+        classification: accountId === expense ? 'expense' : 'asset',
+      });
+      const voucher = (kind: string) => ({
+        ...op(),
+        draft: {
+          accountingDate: day,
+          businessDate: day,
+          description: 'Owner test',
+          ...(kind !== 'journal' && { voucherKind: kind }),
+          lines: [
+            {
+              ...line(kind === 'contra' ? cash : expense, kind === 'receive' ? 'credit' : 'debit'),
+              ...(kind === 'receive' && { payer: 'Synthetic buyer' }),
+              ...(kind === 'payment' && { payee: 'Synthetic vendor' }),
+            },
+            line(bank, kind === 'receive' ? 'debit' : 'credit'),
+          ],
+        },
+      });
+      for (const kind of kinds) {
+        const input = voucher(kind);
+        const result = ok(await maker(route, 'POST', input)) as { journalId: string };
+        expect(result.journalId).toBeTruthy();
+        expect(ok(await maker(route, 'POST', input))).toEqual(result);
+      }
+      expect(
+        sql(
+          "SELECT count(*) FROM accounting.posting_authorizations WHERE company_id='" +
+            fixture.company +
+            "' AND approved_by_id IS NULL",
+        ),
+      ).toBe('8');
+      expect(
+        sql(
+          'SELECT count(*) FROM (SELECT journal_id FROM accounting.journal_lines GROUP BY journal_id HAVING sum(base_debit)<>sum(base_credit)) x',
+        ),
+      ).toBe('0');
+      sql(
+        "INSERT INTO config.voucher_posting_rules(id,tenant_id,company_id,policy_version_id,effective_from,roles,kinds,accounts,authority_ref) SELECT accounting.journal_uuid_v7(),tenant_id,company_id,policy_version_id,effective_from,roles,'{}','{}','revoked' FROM config.voucher_posting_rules WHERE company_id='" +
+          fixture.company +
+          "'",
+      );
+      expect(ok(await maker(route))).toMatchObject({ kinds: [] });
+      expectCode(await maker(route, 'POST', voucher('contra')), 422, 'VOUCHER_POLICY_UNAVAILABLE');
+      const before = accountingCounts();
+      expect(
+        (
+          await maker(prefix + '/documents', 'POST', {
+            ...cmd,
+            ...op(),
+            draft: {
+              ...cmd.draft,
+              lines: [{ ...cmd.draft.lines[0], ticketNumber: '0090003600002' }],
+            },
+          })
+        ).status,
+      ).toBeGreaterThanOrEqual(400);
+      expect(accountingCounts()).toBe(before);
+    },
+  );
+
   it('posts all confirmed vouchers directly, with exact replay, rollback and linked invoices', async () => {
     const path = 'accounting/journal-workflows/direct';
     const today = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");

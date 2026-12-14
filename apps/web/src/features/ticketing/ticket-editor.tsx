@@ -1,5 +1,7 @@
 'use client';
 
+import { useDirectVoucher } from '@/entities/direct-voucher';
+
 import { SearchSelect } from '@/shared/search-select';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -256,6 +258,7 @@ export function TicketEditor({
     {},
     kind === 'sale' && caps.permissions.includes('travel.master.read'),
   );
+  const directVoucher = useDirectVoucher('receipt', kind === 'receipt' && !documentId);
   const recordingReceipt = kind === 'sale' && !documentId && !sabreObservationId && !iurFileId;
   const showMasters = kind === 'sale' && caps.permissions.includes('travel.master.read');
   const routineDraft = useRoutineDirectory(
@@ -708,6 +711,7 @@ export function TicketEditor({
         draft: checked,
         ...(createWalkInCustomer && { createWalkInCustomer: true }),
         ...(recordingReceipt && { recordReceipt: true }),
+        ...(checked.kind === 'receipt' && directVoucher.active && { postVoucher: true }),
         ...(kind === 'sale' && plan.payments.length && { collectionPlan: plan }),
         ...(kind === 'receipt' &&
           planRevision &&
@@ -740,6 +744,7 @@ export function TicketEditor({
   };
   function submitReceipt(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (draft.kind === 'receipt' && directVoucher.busy) return;
     if (draft.kind === 'receipt' || recordingReceipt) {
       void saveDraft(draft);
     } else if (validate(draft, true)) {
@@ -795,8 +800,12 @@ export function TicketEditor({
       <Button
         type="submit"
         aria-keyshortcuts="Control+Enter Meta+Enter"
-        title={(recordingReceipt ? 'Submit' : 'Save draft') + ' (Ctrl+Enter or Cmd+Enter)'}
-        disabled={command.working || Boolean(command.pending && !command.pending.absent)}
+        title={(recordingReceipt ? 'Submit' : directVoucher.label) + ' (Ctrl+Enter or Cmd+Enter)'}
+        disabled={
+          directVoucher.busy ||
+          command.working ||
+          Boolean(command.pending && !command.pending.absent)
+        }
       >
         <Save size={16} />{' '}
         {recordingReceipt
@@ -804,8 +813,10 @@ export function TicketEditor({
             ? 'Submitting…'
             : 'Submit'
           : command.working
-            ? 'Saving draft…'
-            : 'Save draft'}
+            ? directVoucher.active
+              ? 'Posting…'
+              : 'Saving draft…'
+            : directVoucher.label}
       </Button>
     </>
   );

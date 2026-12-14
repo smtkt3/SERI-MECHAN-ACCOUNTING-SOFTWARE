@@ -380,7 +380,18 @@ export const recordWalkInSaleSchema = walkInSaleCreateSchema.extend({
 export type WalkInSaleCreate = z.output<
   typeof walkInSaleCreateSchema | typeof recordWalkInSaleSchema
 >;
+export const confirmedTicketVoucherSchema = ticketCreateSchema
+  .omit({ collectionPlan: true })
+  .extend({
+    postVoucher: z.literal(true),
+    draft: z.union([ticketReceiptDraftSchema, supplierPaymentDraftSchema]),
+  })
+  .refine((input) => input.draft.kind === 'receipt' || !input.planSource, {
+    path: ['planSource'],
+    error: 'Only a customer receipt can use a collection plan.',
+  });
 export const ticketDocumentCreateSchema = z.union([
+  confirmedTicketVoucherSchema,
   ticketCreateSchema,
   walkInSaleCreateSchema,
   recordSaleSchema,

@@ -515,14 +515,43 @@ async function configuration() {
       [uid(), tenant, primary.id, fy, today + '-01-11', end],
     );
   }
-  await run(
-    "INSERT INTO config.company_financial_profiles(id,tenant_id,company_id,accounting_framework,reporting_currency_code,financial_year_end_month,financial_year_end_day,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,configuration_status,professional_approval_status,professional_approval_ref,effective_from,approved_by_user_id,approved_at,updated_at) VALUES ($1,$2,$3,'mpers','MYR',12,31,'half_even','spot_daily','hybrid_by_product_line','approved','approved','DISPOSABLE-BROWSER-FIXTURE',$4,$5,now(),now())",
-    [profile, tenant, primary.id, policyStart, checker.id],
-  );
-  await run(
-    "INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,professional_approval_ref,updated_at,policy_payload) VALUES ($1,$2,$3,$4,1,'approved',$5,'mpers','MYR','MYR','half_even','spot_daily','hybrid_by_product_line',$6,$7,now(),'DISPOSABLE-BROWSER-FIXTURE',now(),$8)",
-    [uid(), tenant, primary.id, profile, policyStart, preparer.id, checker.id, ticketingPolicy],
-  );
+  if (process.env.ERP_TEST_OWNER_POSTING === '1') {
+    const postingPolicy = uid();
+    const installer = uid();
+    ticketingPolicy.ownerManagedPostingV1 = { ownerId: preparer.id, role: 'senior_accountant' };
+    ticketingPolicy.ticketDirectSaleV1.postCollection = true;
+    await run(
+      "INSERT INTO config.company_financial_profiles(id,tenant_id,company_id,reporting_currency_code,financial_year_end_month,financial_year_end_day,principal_vs_agent_policy,configuration_status,effective_from,approved_by_user_id,approved_at,updated_at,policy_payload,created_by_user_id) VALUES ($1,$2,$3,'MYR',12,31,'principal_gross','approved',$4,$5,now(),now(),$6,$7)",
+      [profile, tenant, primary.id, policyStart, preparer.id, ticketingPolicy, installer],
+    );
+    await run(
+      "INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,effective_to,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,updated_at,policy_payload) VALUES ($1,$2,$3,$4,1,'approved',$5,$6,'unconfigured','MYR','MYR','half_up','unconfigured','principal_gross',$7,$8,now(),now(),$9)",
+      [
+        postingPolicy,
+        tenant,
+        primary.id,
+        profile,
+        policyStart,
+        end,
+        installer,
+        preparer.id,
+        ticketingPolicy,
+      ],
+    );
+    await run(
+      "INSERT INTO config.voucher_posting_rules(id,tenant_id,company_id,policy_version_id,effective_from,roles,kinds,accounts,authority_ref) VALUES($1,$2,$3,$4,$5,ARRAY['senior_accountant'],ARRAY['contra','payment','receive','journal'],'{}',$6)",
+      [uid(), tenant, primary.id, postingPolicy, policyStart, 'owner-managed-v1:' + preparer.id],
+    );
+  } else {
+    await run(
+      "INSERT INTO config.company_financial_profiles(id,tenant_id,company_id,accounting_framework,reporting_currency_code,financial_year_end_month,financial_year_end_day,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,configuration_status,professional_approval_status,professional_approval_ref,effective_from,approved_by_user_id,approved_at,updated_at) VALUES ($1,$2,$3,'mpers','MYR',12,31,'half_even','spot_daily','hybrid_by_product_line','approved','approved','DISPOSABLE-BROWSER-FIXTURE',$4,$5,now(),now())",
+      [profile, tenant, primary.id, policyStart, checker.id],
+    );
+    await run(
+      "INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,professional_approval_ref,updated_at,policy_payload) VALUES ($1,$2,$3,$4,1,'approved',$5,'mpers','MYR','MYR','half_even','spot_daily','hybrid_by_product_line',$6,$7,now(),'DISPOSABLE-BROWSER-FIXTURE',now(),$8)",
+      [uid(), tenant, primary.id, profile, policyStart, preparer.id, checker.id, ticketingPolicy],
+    );
+  }
   for (const code of ['MYR', 'USD'])
     await run(
       'INSERT INTO config.company_currencies(id,tenant_id,company_id,currency_code,is_base_currency,updated_at) VALUES ($1,$2,$3,$4,$5,now())',

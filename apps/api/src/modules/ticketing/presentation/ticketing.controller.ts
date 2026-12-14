@@ -339,7 +339,8 @@ export class TicketingController {
 
   @Post('documents')
   @ApiOperation({
-    summary: 'Record or draft a ticketing document with an optional sale contact phone',
+    summary:
+      'Record a sale, save a draft or post an eligible receipt or supplier payment with postVoucher',
   })
   @RequirePermission('travel.ticketing.read')
   create(

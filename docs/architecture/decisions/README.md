@@ -32,3 +32,4 @@
 | [ADR-026](./ADR-026-local-hq-finance-onboarding.md)               | First finance staff for the local HQ replacement                      | Accepted         | Company-scoped enrollment and temporary setup access                    |
 | [ADR-032](./ADR-032-direct-posting-for-confirmed-ticket-sales.md) | Direct posting for confirmed ticket sales                             | Accepted         | Independently approved company policy and scoped posting service        |
 | [ADR-035](./ADR-035-direct-voucher-posting.md)                    | Direct entry of confirmed vouchers                                    | Accepted locally | Company policy for new vouchers on the synthetic localhost installation |
+| [ADR-036](./ADR-036-owner-managed-posting.md)                     | Owner-Managed Posting                                                 | Accepted         | Scoped owner mandate for direct sales, collections and vouchers         |

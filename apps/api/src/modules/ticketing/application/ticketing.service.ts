@@ -347,6 +347,12 @@ export class TicketingService {
       action === 'approve' || action === 'post' || action.startsWith('party-'),
     );
     if (action === 'post') requireJournalCompany(ctx, 'accounting.journal.post', true);
+    if (action === 'create' && 'postVoucher' in input && input.postVoucher === true) {
+      requireJournalCompany(ctx, 'travel.ticketing.post', true);
+      requireJournalCompany(ctx, 'accounting.journal.post', true);
+      requireJournalCompany(ctx, 'accounting.journal.create');
+      requireJournalCompany(ctx, 'accounting.ledger.read');
+    }
     if (
       draft?.kind === 'sale' ||
       draft?.kind === 'supplier_payment' ||
