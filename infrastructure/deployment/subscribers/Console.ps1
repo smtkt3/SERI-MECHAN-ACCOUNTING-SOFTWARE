@@ -34,7 +34,8 @@ if($Action -eq 'Local') {
   }
   $profileArgs=@()
   if(Test-Path (Join-Path $env:LOCALAPPDATA 'Seri Mechan Accounting\Subscriptions\password-test.active')){$profileArgs=@('-PasswordTest')}
-  & $local -Action Start @profileArgs
+  pwsh -NoProfile -File $local -Action Start @profileArgs
+  if($LASTEXITCODE){throw 'Unable to restore the local console'}
   return
 }
 $publicKey=(Get-Content -LiteralPath (Join-Path $private subscriber.publishable) -Raw).Trim()
@@ -46,7 +47,9 @@ if($relay.StatusCode -ne 403){throw 'Subscriber console relay is unavailable'}
 if($listener){
   $profileArgs=@()
   if(Test-Path (Join-Path $env:LOCALAPPDATA 'Seri Mechan Accounting\Subscriptions\password-test.active')){$profileArgs=@('-PasswordTest')}
-  & $local -Action StopWeb @profileArgs
+  pwsh -NoProfile -File $local -Action StopWeb @profileArgs
+  if($LASTEXITCODE){throw 'Unable to stop the selected console profile'}
+  Wait-Process -Id $listener.OwningProcess -Timeout 8 -ErrorAction SilentlyContinue
   if(Get-NetTCPConnection -LocalPort 4867 -State Listen -ErrorAction SilentlyContinue){throw 'Another listener already uses port 4867'}
 }
 $env:PLATFORM_TEST_PROFILE='0'
