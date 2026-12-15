@@ -6,7 +6,9 @@ import { session } from '@/shared/api';
 
 export function ResetPassword({ minimumLength }: { minimumLength: number }) {
   const [invited, setInvited] = useState(false);
-  const [proof, setProof] = useState<{ tokenHash: string } | { accessToken: string }>();
+  const [proof, setProof] = useState<
+    { tokenHash: string; invite?: true } | { accessToken: string }
+  >();
   const [busy, setBusy] = useState(false),
     [done, setDone] = useState(false),
     [error, setError] = useState<unknown>(),
@@ -19,7 +21,9 @@ export function ResetPassword({ minimumLength }: { minimumLength: number }) {
       accessToken = params.get('access_token');
     const type = params.get('type');
     if (type === 'invite') setInvited(true);
-    if (type === 'invite' && accessToken) setProof({ accessToken });
+    if (type === 'invite' && hash.get('token_hash'))
+      setProof({ tokenHash: hash.get('token_hash') ?? '', invite: true });
+    else if (type === 'invite' && accessToken) setProof({ accessToken });
     if (type === 'recovery') {
       if (tokenHash) setProof({ tokenHash });
       else if (accessToken) setProof({ accessToken });
@@ -86,7 +90,7 @@ export function ResetPassword({ minimumLength }: { minimumLength: number }) {
             </Button>
           </>
         ) : (
-          <p>Open the recovery link from your registered email to choose a new password.</p>
+          <p>Open the latest link from your email to choose a new password.</p>
         )}
         <a href="/sign-in">Sign in</a>
       </form>

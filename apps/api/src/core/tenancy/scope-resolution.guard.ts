@@ -1,4 +1,6 @@
 import { requestRoute } from '../../common/request-route';
+import { subscriptionsEnabled } from '../../config/subscription-mode';
+import { DomainRuleViolationError } from '../../common/errors/domain.exception';
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { BRANCH_ID_HEADER, COMPANY_ID_HEADER, TENANT_ID_HEADER } from '@erp/contracts';
@@ -71,6 +73,22 @@ export class ScopeResolutionGuard implements CanActivate {
 
     if (authContext) {
       const policies = await this.workspaceAuthenticator.resolve(authContext);
+      if (
+        subscriptionsEnabled &&
+        authContext.scopeLevel &&
+        policies.subscriptionAccess !== 'active' &&
+        !(policies.subscriptionAccess === 'read' && ['GET', 'HEAD'].includes(request.method))
+      ) {
+        throw new DomainRuleViolationError({
+          statusCode: 403,
+          slug: 'subscription-inactive',
+          code: 'SUBSCRIPTION_INACTIVE',
+          message:
+            policies.subscriptionAccess === 'read'
+              ? 'This subscription has expired. Only viewing is available.'
+              : 'Subscription access is inactive.',
+        });
+      }
       const effectivePermissions = new Set(authContext.effectivePermissions);
       if (policies.sectionAccess && !policies.sectionAccess.privateFields.includes('cost'))
         effectivePermissions.delete('travel.ticketing.cost');

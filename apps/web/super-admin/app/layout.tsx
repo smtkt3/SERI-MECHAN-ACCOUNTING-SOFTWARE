@@ -1,0 +1,14 @@
+import '@fontsource-variable/inter';
+import './style.css';
+export const metadata = {
+  title: 'Seri Mechan · Super Admin',
+  description: 'Malaysian business subscriptions',
+  robots: { index: false, follow: false },
+};
+export default function Layout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en-MY">
+      <body>{children}</body>
+    </html>
+  );
+}

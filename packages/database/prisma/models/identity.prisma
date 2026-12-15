@@ -86,6 +86,7 @@ enum PermissionSensitivity {
 }
 
 model User {
+  subscriptionActions SubscriptionEvent[]
   receiptExchangeRates   ReceiptExchangeRate[]
   assignedCalendarEntries CalendarEntry[] @relation("CalendarAssignee")
   createdCalendarEntries CalendarEntry[] @relation("CalendarCreator")

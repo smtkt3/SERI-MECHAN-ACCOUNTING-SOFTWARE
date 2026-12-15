@@ -74,15 +74,26 @@ async function exclusive<T>(entry: Entry, job: () => Promise<T>): Promise<T> {
 }
 
 export async function completeRecovery(
-  input: ({ tokenHash: string } | { accessToken: string }) & { password: string },
+  input: ({ tokenHash: string; invite?: true } | { accessToken: string }) & { password: string },
 ) {
   if (Array.from(input.password).length < passwordMinimumLength()) return 'PASSWORD_TOO_SHORT';
   const settings = webSettings();
-  const token =
-    'tokenHash' in input
-      ? (await authClient().auth.verifyOtp({ token_hash: input.tokenHash, type: 'recovery' })).data
-          .session?.access_token
-      : input.accessToken;
+  let token: string | undefined;
+  if ('tokenHash' in input) {
+    const invited = input.invite === true;
+    if (invited && process.env.ERP_WEB_USERNAME_DOMAIN !== 'subscriber.serimechan.localhost')
+      return 'PASSWORD_LINK_INVALID';
+    const verified = await authClient().auth.verifyOtp({
+      token_hash: input.tokenHash,
+      type: invited ? 'invite' : 'recovery',
+    });
+    if (
+      verified.error ||
+      (invited && !verified.data.user?.email?.endsWith('-admin@subscriber.serimechan.localhost'))
+    )
+      return 'PASSWORD_LINK_INVALID';
+    token = verified.data.session?.access_token;
+  } else token = input.accessToken;
   if (!token) return 'PASSWORD_LINK_INVALID';
   if ('accessToken' in input) {
     const verified = await authClient().auth.getUser(token);

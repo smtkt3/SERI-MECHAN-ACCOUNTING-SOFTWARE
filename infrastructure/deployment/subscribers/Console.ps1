@@ -1,0 +1,66 @@
+param([ValidateSet('Hosted','Local','ShowPassword','Check')][string]$Action='Check')
+$ErrorActionPreference='Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+$private = Join-Path $env:LOCALAPPDATA 'Seri Mechan Accounting\Subscriber CLI'
+$site='https://subscriber-web-production-94ea9032.up.railway.app'
+$auth='https://puwoukgphqxbwalfsseq.supabase.co'
+$address='http://127.0.0.1:4867'
+$pidFile=Join-Path $private 'console.pid'
+$local=Join-Path $PSScriptRoot '../local-platform/Start.ps1'
+function Get-ConsoleProfile {
+  $result=Invoke-RestMethod -Uri "$address/api/control" -Method Post -ContentType 'application/json' -Headers @{Origin=$address;'x-platform-action'='1'} -Body '{"action":"overview"}' -TimeoutSec 10
+  if($result.signedOut -ne $true){throw 'Unexpected console response'}
+  if($result.hosted -eq $true -and $result.signIn -eq "$site/sign-in"){return 'Hosted'}
+  if($result.hosted -eq $false -and $result.signIn -eq 'https://localhost:54877/sign-in'){return 'Local'}
+  throw 'Unknown Super Admin profile'
+}
+if ($Action -eq 'ShowPassword') {
+  if ([Console]::IsOutputRedirected) {throw 'Use a private interactive PowerShell console.'}
+  $secret=(Get-Content -LiteralPath (Join-Path $private operator.dpapi) -Raw).Trim() | ConvertTo-SecureString
+  Write-Host 'Hosted operator username is super-admin. Close this window after saving the password privately.'
+  Write-Host ([Net.NetworkCredential]::new('', $secret).Password)
+  return
+}
+$listener=Get-NetTCPConnection -LocalPort 4867 -State Listen -ErrorAction SilentlyContinue
+$current=if($listener){Get-ConsoleProfile}else{'Stopped'}
+if($Action -eq 'Check' -or $current -eq $Action){Write-Output $current;return}
+if($Action -eq 'Local') {
+  if ($listener) {
+    $oldId=[int](Get-Content -LiteralPath $pidFile)
+    $old=Get-CimInstance Win32_Process -Filter "ProcessId=$oldId"
+    if($listener.OwningProcess -ne $oldId -or $old.CommandLine -notmatch 'next.*start.*4867'){throw 'Unknown listener'}
+    Stop-Process -Id $oldId
+    Wait-Process -Id $oldId -Timeout 8 -ErrorAction SilentlyContinue
+  }
+  $profileArgs=@()
+  if(Test-Path (Join-Path $env:LOCALAPPDATA 'Seri Mechan Accounting\Subscriptions\password-test.active')){$profileArgs=@('-PasswordTest')}
+  & $local -Action Start @profileArgs
+  return
+}
+$publicKey=(Get-Content -LiteralPath (Join-Path $private subscriber.publishable) -Raw).Trim()
+if($publicKey -cnotmatch '^sb_publishable_[A-Za-z0-9_-]+$'){throw 'Missing subscriber public key'}
+$public=Invoke-WebRequest -Uri "$site/sign-in" -MaximumRedirection 0 -TimeoutSec 25
+if($public.StatusCode -ne 200 -or !$public.Content.Contains('Seri Mechan')){throw 'Subscriber site is not ready'}
+$relay=Invoke-WebRequest -Uri "$site/api/v1/subscriptions" -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 15
+if($relay.StatusCode -ne 403){throw 'Subscriber console relay is unavailable'}
+if($listener){
+  $profileArgs=@()
+  if(Test-Path (Join-Path $env:LOCALAPPDATA 'Seri Mechan Accounting\Subscriptions\password-test.active')){$profileArgs=@('-PasswordTest')}
+  & $local -Action StopWeb @profileArgs
+  if(Get-NetTCPConnection -LocalPort 4867 -State Listen -ErrorAction SilentlyContinue){throw 'Another listener already uses port 4867'}
+}
+$env:PLATFORM_TEST_PROFILE='0'
+$env:PLATFORM_TEST_UNTIL=''
+$env:PLATFORM_SUBSCRIBER_SITE=$site
+$env:PLATFORM_SUBSCRIBER_AUTH=$auth
+$env:PLATFORM_PUBLIC_KEY=$publicKey
+$env:NODE_ENV='production'
+$env:NEXT_TELEMETRY_DISABLED='1'
+$service=Start-Process -FilePath (Get-Command node).Source -WorkingDirectory (Join-Path $root 'apps/web/super-admin') -ArgumentList '../node_modules/next/dist/bin/next','start','--hostname','127.0.0.1','--port','4867' -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $private 'console.log') -RedirectStandardError (Join-Path $private 'error.log')
+$service.Id | Set-Content -LiteralPath $pidFile
+for($i=0;$i -lt 20;$i++){
+  Start-Sleep -Seconds 1
+  if($service.HasExited){break}
+  try{if((Get-ConsoleProfile) -eq 'Hosted'){Write-Output 'Hosted subscriber console ready on http://127.0.0.1:4867';return}}catch{continue}
+}
+throw 'Subscriber console startup failed. Check the local console logs.'

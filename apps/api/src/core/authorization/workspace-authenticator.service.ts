@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { subscriptionsEnabled } from '../../config/subscription-mode';
 import {
   workspaceAuthenticatorStateSchema,
   accessPolicySchema,
@@ -22,10 +23,19 @@ export class WorkspaceAuthenticatorService {
 
   async resolve(ctx: AuthenticatedRequestContext) {
     if (!ctx.tenantId || !ctx.scopeLevel)
-      return { workspaceAuthenticator: undefined, sectionAccess: undefined };
+      return {
+        workspaceAuthenticator: undefined,
+        sectionAccess: undefined,
+        subscriptionAccess: undefined,
+      };
     return this.db.runInTenantTransaction(toDatabaseTenantScope(ctx), async (tx) => {
-      const [row] = await tx.$queryRaw<{ state: unknown; policy: unknown; version: number }[]>(
-        Prisma.sql`SELECT platform.workspace_authenticator_state() AS state, profile.policy, profile.version
+      const access = subscriptionsEnabled
+        ? Prisma.sql`platform.subscription_access()`
+        : Prisma.sql`'active'`;
+      const [row] = await tx.$queryRaw<
+        { access: string; state: unknown; policy: unknown; version: number }[]
+      >(
+        Prisma.sql`SELECT ${access} AS access, platform.workspace_authenticator_state() AS state, profile.policy, profile.version
           FROM (SELECT 1) x LEFT JOIN LATERAL (
             SELECT policy,version FROM platform.company_access_revisions
             WHERE tenant_id=${ctx.tenantId}::uuid AND company_id=${ctx.companyId}::uuid AND user_id=${ctx.userId}::uuid
@@ -33,6 +43,7 @@ export class WorkspaceAuthenticatorService {
           ) profile ON true`,
       );
       return {
+        subscriptionAccess: row?.access,
         workspaceAuthenticator: row?.state
           ? workspaceAuthenticatorStateSchema.parse(row.state)
           : undefined,

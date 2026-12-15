@@ -27,6 +27,7 @@ const action = z.union([
   z.strictObject({
     action: z.literal('recover'),
     tokenHash: z.string().min(20).max(512),
+    invite: z.literal(true).optional(),
     password: z.string().min(8).max(128),
   }),
   z.strictObject({
