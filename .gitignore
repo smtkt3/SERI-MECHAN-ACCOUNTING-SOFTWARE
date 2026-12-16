@@ -37,3 +37,4 @@ Thumbs.db
 
 # Local rehearsal evidence and installation records
 /docs/handover/
+/supabase/.temp/

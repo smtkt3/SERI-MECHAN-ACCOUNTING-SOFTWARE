@@ -29,3 +29,5 @@ export * from './refund-rule';
 export * from './refund-posting-policy';
 export * from './staff-recovery';
 export * from './calendar';
+export * from './subscriptions';
+export * from './company-edition';

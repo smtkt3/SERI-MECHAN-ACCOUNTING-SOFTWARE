@@ -5,8 +5,27 @@ import { Failure, Notice } from '@/shared/ui';
 import { session } from '@/shared/api';
 
 export function ResetPassword({ minimumLength }: { minimumLength: number }) {
+  // Hash-only navigation reuses the document. Discard the previous proof and
+  // form values before interpreting a second link in the same browser tab.
+  const [visit, setVisit] = useState(0);
+  useEffect(() => {
+    const changed = () => {
+      setVisit((previous) => previous + 1);
+    };
+    window.addEventListener('hashchange', changed);
+    return () => {
+      window.removeEventListener('hashchange', changed);
+    };
+  }, []);
+  return <PasswordCallback key={visit} minimumLength={minimumLength} />;
+}
+
+function PasswordCallback({ minimumLength }: { minimumLength: number }) {
+  const [emailChange, setEmailChange] = useState(false);
   const [invited, setInvited] = useState(false);
-  const [proof, setProof] = useState<{ tokenHash: string } | { accessToken: string }>();
+  const [proof, setProof] = useState<
+    { tokenHash: string; invite?: true } | { accessToken: string }
+  >();
   const [busy, setBusy] = useState(false),
     [done, setDone] = useState(false),
     [error, setError] = useState<unknown>(),
@@ -18,8 +37,15 @@ export function ResetPassword({ minimumLength }: { minimumLength: number }) {
     const tokenHash = params.get('token_hash'),
       accessToken = params.get('access_token');
     const type = params.get('type');
+    if (
+      type === 'email_change' ||
+      (window.location.origin === 'http://127.0.0.1:54877' && !type && hash.has('message'))
+    )
+      setEmailChange(true);
     if (type === 'invite') setInvited(true);
-    if (type === 'invite' && accessToken) setProof({ accessToken });
+    if (type === 'invite' && hash.get('token_hash'))
+      setProof({ tokenHash: hash.get('token_hash') ?? '', invite: true });
+    else if (type === 'invite' && accessToken) setProof({ accessToken });
     if (type === 'recovery') {
       if (tokenHash) setProof({ tokenHash });
       else if (accessToken) setProof({ accessToken });
@@ -54,6 +80,19 @@ export function ResetPassword({ minimumLength }: { minimumLength: number }) {
       setBusy(false);
     }
   }
+  if (emailChange)
+    return (
+      <main className="sign-in">
+        <section className="signin-form panel">
+          <h1>Confirm your sign-in email</h1>
+          <p>
+            Complete the verification links in both mailboxes. Then sign in with your new address
+            and ask your administrator to sync the change.
+          </p>
+          <a href="/sign-in">Sign in</a>
+        </section>
+      </main>
+    );
   return (
     <main className="sign-in">
       <form method="post" className="signin-form panel" onSubmit={(event) => void change(event)}>
@@ -86,7 +125,7 @@ export function ResetPassword({ minimumLength }: { minimumLength: number }) {
             </Button>
           </>
         ) : (
-          <p>Open the recovery link from your registered email to choose a new password.</p>
+          <p>Open the latest link from your email to choose a new password.</p>
         )}
         <a href="/sign-in">Sign in</a>
       </form>

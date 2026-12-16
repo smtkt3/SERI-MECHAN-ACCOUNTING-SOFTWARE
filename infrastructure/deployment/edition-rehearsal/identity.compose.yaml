@@ -1,0 +1,72 @@
+services:
+  database:
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    restart: 'no'
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: seri_identity_rehearsal
+      POSTGRES_PASSWORD: ${HQ_DB_BOOTSTRAP:?}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      HQ_MIGRATOR: ${HQ_MIGRATOR:?}
+      HQ_RUNTIME: ${HQ_RUNTIME:?}
+      HQ_AUTH_DB: ${HQ_AUTH_DB:?}
+    ports:
+      - '127.0.0.1:54897:54897'
+    volumes:
+      - type: tmpfs
+        target: /var/lib/postgresql/data
+      - ../local-hq/database-init.sql:/docker-entrypoint-initdb.d/10-headquarters.sql:ro
+      - ../../docker/postgres/init-roles.sql:/opt/erp/init-roles.sql:ro
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'pg_isready',
+          '-h',
+          '127.0.0.1',
+          '-U',
+          'erp_migrator',
+          '-d',
+          'seri_identity_rehearsal',
+        ]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+  identity:
+    image: supabase/gotrue:v2.199.0@sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f
+    restart: 'no'
+    network_mode: service:database
+    depends_on:
+      database: { condition: service_healthy }
+    environment:
+      GOTRUE_API_HOST: 127.0.0.1
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: https://127.0.0.1:54897/auth/v1
+      GOTRUE_SITE_URL: https://localhost:54897
+      GOTRUE_URI_ALLOW_LIST: https://localhost:54897/reset-password
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://hq_auth:${HQ_AUTH_DB:?}@127.0.0.1:5432/seri_identity?sslmode=disable
+      GOTRUE_JWT_ISSUER: https://127.0.0.1:54897/auth/v1
+      GOTRUE_JWT_SECRET: ${HQ_JWT_SECRET:?}
+      GOTRUE_JWT_KEYS: ${HQ_JWT_KEYS:?}
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_DISABLE_SIGNUP: 'true'
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: 'true'
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: 'true'
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: 'true'
+  gateway:
+    image: caddy:2.10.2-alpine
+    restart: 'no'
+    network_mode: service:database
+    depends_on: [database]
+    environment:
+      HQ_PUBLISHABLE: ${HQ_PUBLISHABLE:?}
+      HQ_SERVICE_KEY: ${HQ_SERVICE_KEY:?}
+
+    volumes:
+      - type: tmpfs
+        target: /data
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro

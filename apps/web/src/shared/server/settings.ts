@@ -42,8 +42,21 @@ export function webSettings() {
   if (synthetic && ![app, auth, api].every((value) => new URL(value).hostname === '127.0.0.1')) {
     throw new Error('Synthetic workspace requires loopback origins.');
   }
-  if (!synthetic && [app, auth].some((value) => new URL(value).protocol !== 'https:')) {
+  const desktop = process.env.ERP_SUBSCRIBER_LOCAL_SUPABASE === '1';
+  if (
+    desktop &&
+    (synthetic ||
+      process.env.NODE_ENV !== 'production' ||
+      process.env.ERP_SUBSCRIBER_RELAY !== '1' ||
+      process.env.ERP_WEB_USERNAME_DOMAIN !== 'subscriber.serimechan.localhost' ||
+      app !== 'http://127.0.0.1:54877' ||
+      api !== 'http://127.0.0.1:3001' ||
+      auth !== 'https://puwoukgphqxbwalfsseq.supabase.co')
+  ) {
+    throw new Error('Local subscriber settings are invalid.');
+  }
+  if (!synthetic && !desktop && [app, auth].some((value) => new URL(value).protocol !== 'https:')) {
     throw new Error('The workspace and Auth origins must use HTTPS.');
   }
-  return { app, auth, api, key, synthetic, secure: new URL(app).protocol === 'https:' };
+  return { app, auth, api, key, synthetic, desktop, secure: new URL(app).protocol === 'https:' };
 }

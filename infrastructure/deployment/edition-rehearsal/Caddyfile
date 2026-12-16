@@ -1,0 +1,30 @@
+{
+    admin off
+    default_sni 127.0.0.1
+    skip_install_trust
+    auto_https disable_redirects
+}
+https://127.0.0.1:54897, https://localhost:54897 {
+    tls internal
+    @jwks path /auth/v1/.well-known/jwks.json
+    handle @jwks {
+        uri strip_prefix /auth/v1
+        reverse_proxy 127.0.0.1:9999
+    }
+    handle_path /auth/v1/* {
+        @public header apikey {$HQ_PUBLISHABLE}
+        @service header apikey {$HQ_SERVICE_KEY}
+        handle @public {
+            reverse_proxy 127.0.0.1:9999
+        }
+        handle @service {
+            reverse_proxy 127.0.0.1:9999
+        }
+        handle {
+            respond 401
+        }
+    }
+    handle {
+        respond 404
+    }
+}

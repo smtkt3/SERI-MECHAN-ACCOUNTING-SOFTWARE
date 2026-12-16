@@ -1,4 +1,7 @@
 import { Injectable } from '@nestjs/common';
+import { subscriptionsEnabled } from '../../config/subscription-mode';
+import { expectedEdition } from '../../config/company-edition';
+import { verifyCompanyLocale } from '../tenancy/company-edition';
 import {
   workspaceAuthenticatorStateSchema,
   accessPolicySchema,
@@ -22,24 +25,91 @@ export class WorkspaceAuthenticatorService {
 
   async resolve(ctx: AuthenticatedRequestContext) {
     if (!ctx.tenantId || !ctx.scopeLevel)
-      return { workspaceAuthenticator: undefined, sectionAccess: undefined };
-    return this.db.runInTenantTransaction(toDatabaseTenantScope(ctx), async (tx) => {
-      const [row] = await tx.$queryRaw<{ state: unknown; policy: unknown; version: number }[]>(
-        Prisma.sql`SELECT platform.workspace_authenticator_state() AS state, profile.policy, profile.version
+      return {
+        companyLocale: undefined,
+        workspaceAuthenticator: undefined,
+        sectionAccess: undefined,
+        subscriptionAccess: undefined,
+        subscriptionCutoff: undefined,
+      };
+    const checkEdition =
+      expectedEdition && (ctx.scopeLevel === 'company' || ctx.scopeLevel === 'branch')
+        ? expectedEdition
+        : undefined;
+    const policies = await this.db.runInTenantTransaction(
+      toDatabaseTenantScope(ctx),
+      async (tx) => {
+        // Fetch in the existing policy round trip under the verified transaction scope.
+        const locale = checkEdition
+          ? Prisma.sql`(SELECT jsonb_build_object('edition', e.edition, 'baseCurrency', c.base_currency, 'timezone', c.timezone)
+          FROM platform.company_editions e INNER JOIN platform.companies c
+            ON c.tenant_id=e.tenant_id AND c.id=e.company_id AND c.status='active'
+          WHERE e.tenant_id=${ctx.tenantId}::uuid AND e.company_id=${ctx.companyId}::uuid)`
+          : Prisma.sql`NULL::jsonb`;
+        const cutoff = subscriptionsEnabled
+          ? Prisma.sql`platform.subscription_cutoff()::text`
+          : Prisma.sql`NULL::text`;
+        const access = subscriptionsEnabled
+          ? Prisma.sql`platform.subscription_access()`
+          : Prisma.sql`'active'`;
+        const [row] = await tx.$queryRaw<
+          {
+            locale: unknown;
+            cutoff: string | null;
+            access: string;
+            state: unknown;
+            policy: unknown;
+            version: number;
+          }[]
+        >(
+          Prisma.sql`SELECT ${locale} AS locale, ${cutoff} AS cutoff, ${access} AS access, platform.workspace_authenticator_state() AS state, profile.policy, profile.version
           FROM (SELECT 1) x LEFT JOIN LATERAL (
             SELECT policy,version FROM platform.company_access_revisions
             WHERE tenant_id=${ctx.tenantId}::uuid AND company_id=${ctx.companyId}::uuid AND user_id=${ctx.userId}::uuid
             ORDER BY version DESC LIMIT 1
           ) profile ON true`,
-      );
-      return {
-        workspaceAuthenticator: row?.state
-          ? workspaceAuthenticatorStateSchema.parse(row.state)
-          : undefined,
-        sectionAccess: row?.policy
-          ? { ...accessPolicySchema.parse(row.policy), version: row.version }
-          : undefined,
-      };
+        );
+        return {
+          companyLocale: checkEdition
+            ? (verifyCompanyLocale(checkEdition, row?.locale) ?? undefined)
+            : undefined,
+          subscriptionCutoff: row?.cutoff,
+          subscriptionAccess: row?.access,
+          workspaceAuthenticator: row?.state
+            ? workspaceAuthenticatorStateSchema.parse(row.state)
+            : undefined,
+          sectionAccess: row?.policy
+            ? { ...accessPolicySchema.parse(row.policy), version: row.version }
+            : undefined,
+        };
+      },
+    );
+    if (checkEdition && !policies.companyLocale) {
+      await this.denyEditionAccess(ctx);
+    }
+    return policies;
+  }
+
+  async denyEditionAccess(ctx: AuthenticatedRequestContext | null): Promise<never> {
+    if (ctx)
+      await this.audit.recordStandalone({
+        tenantId: ctx.tenantId,
+        companyId: ctx.companyId,
+        branchId: ctx.branchId,
+        actorUserId: ctx.userId,
+        actorSubject: ctx.externalSubject,
+        targetType: 'company',
+        targetId: ctx.companyId,
+        action: 'auth.scope.denied',
+        outcome: 'denied',
+        correlationId: ctx.correlationId,
+        reason: 'EDITION_ACCESS_DENIED',
+      });
+    throw new DomainRuleViolationError({
+      statusCode: 403,
+      slug: 'edition-access-denied',
+      code: 'EDITION_ACCESS_DENIED',
+      message: 'This operation is unavailable for the selected workspace.',
     });
   }
 

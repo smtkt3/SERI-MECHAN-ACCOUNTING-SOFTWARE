@@ -1,0 +1,28 @@
+{
+  "name": "seri-my-private-staging",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "observability": { "enabled": false },
+  "vars": {
+    "ACCESS_ISSUER": "https://<TEAM>.cloudflareaccess.com",
+    "ACCESS_AUDIENCE": "<STAGING_APPLICATION_AUD>",
+    "STAGING_PROJECT": "<ISOLATED_STAGING_PROJECT>",
+    "RELEASE": "<IMAGE_DIGEST>"
+  },
+  "containers": [
+    {
+      "class_name": "MalaysiaStaging",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "image": "registry.cloudflare.com/<ACCOUNT_ID>/seri-my-private-staging@sha256:<IMAGE_DIGEST>"
+        }
+      }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "MALAYSIA", "class_name": "MalaysiaStaging" }] },
+  "exports": { "MalaysiaStaging": { "type": "durable-object", "storage": "sqlite" } }
+}

@@ -1,0 +1,229 @@
+BEGIN;
+-- Only first-time owner provisioning changes. Existing grants and revocations are preserved.
+-- Company Administrator supplies the other 23 company and branch grants. This list is
+-- deliberately fixed so a future permission cannot be assigned without a review.
+CREATE OR REPLACE FUNCTION platform.subscription_console(subject text, assurance text, request_id uuid, fingerprint text, cmd jsonb, new_subject uuid DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,platform AS $$
+DECLARE
+  op uuid:=platform.current_tenant_id(); actor uuid:=platform.current_actor_id();
+  business_info jsonb; auth jsonb; target uuid:=(cmd->>'id')::uuid; co uuid; uid uuid;
+  d date:=(statement_timestamp() AT TIME ZONE 'Asia/Kuala_Lumpur')::date;
+  a text:=cmd->>'action'; s platform.subscriptions; p platform.subscription_plans;
+  prior_event platform.subscription_events; label text; detail text:=''; amt numeric(20,2); reference text;
+  res jsonb; ops_role uuid; affected int;
+  my_permissions CONSTANT text[] := ARRAY[
+    'accounting.account.create',
+    'accounting.account.deactivate',
+    'accounting.account.export',
+    'accounting.account.import',
+    'accounting.account.update',
+    'accounting.coa.manage',
+    'accounting.configuration.approve',
+    'accounting.configuration.manage',
+    'accounting.control_account.manage',
+    'accounting.currency.manage',
+    'accounting.dimension.manage',
+    'accounting.document_numbering.manage',
+    'accounting.exchange_rate.approve',
+    'accounting.exchange_rate.manage',
+    'accounting.financial_year.manage',
+    'accounting.journal.approve',
+    'accounting.journal.backdate',
+    'accounting.journal.create',
+    'accounting.journal.post',
+    'accounting.journal.reverse',
+    'accounting.ledger.read',
+    'accounting.period.lock',
+    'accounting.period.manage',
+    'accounting.period.reopen',
+    'accounting.posting_config.manage',
+    'accounting.refund_policy.approve',
+    'finance.cheque.deposit_company',
+    'operations.exceptions.assign',
+    'operations.exceptions.configure',
+    'operations.exceptions.export',
+    'operations.exceptions.read',
+    'operations.exceptions.scan',
+    'operations.exceptions.verify',
+    'operations.exceptions.work',
+    'travel.master.manage',
+    'travel.master.read',
+    'travel.reporting.read',
+    'travel.ticketing.approve',
+    'travel.ticketing.collect',
+    'travel.ticketing.collect_company_items',
+    'travel.ticketing.correct',
+    'travel.ticketing.cost',
+    'travel.ticketing.draft',
+    'travel.ticketing.link_company_sales',
+    'travel.ticketing.pay',
+    'travel.ticketing.pay_company_items',
+    'travel.ticketing.post',
+    'travel.ticketing.read',
+    'travel.ticketing.refund_company_sources',
+    'travel.ticketing.supervise_sales'
+  ];
+BEGIN
+  IF op IS NULL OR actor IS NULL OR platform.current_scope_level() IS DISTINCT FROM 'tenant'
+     OR assurance IS NULL OR assurance NOT IN ('aal1','aal2') THEN RAISE insufficient_privilege; END IF;
+  auth:=platform.resolve_user_memberships('supabase',subject);
+  IF auth IS NULL OR (auth->'user'->>'id')::uuid IS DISTINCT FROM actor
+    OR NOT (auth->'user' @> '{"isPlatformAdmin":true,"status":"active","identityStatus":"active"}')
+    OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(auth->'roleAssignments') r WHERE r->>'tenantId'=op::text
+      AND r->>'roleCode'='platform_super_admin' AND r->>'scopeLevel'='platform' AND r->>'status'='active' AND r->'permissions' ? 'platform.tenant.manage')
+    OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(auth->'tenantMemberships') m
+      WHERE m->>'tenantId'=op::text AND m->>'membershipStatus'='active' AND m->>'tenantStatus'='active')
+    THEN RAISE insufficient_privilege; END IF;
+  PERFORM set_config('app.internal_privileged_tenant_id',op::text,true);
+  -- ADR-037. Independent of session cookies, launch flags and caller-supplied dates.
+  IF assurance='aal1' OR op='019b4a00-0faa-7000-8000-000000000067' THEN
+    IF current_database()<>'seri_subscriptions_test'
+       OR op<>'019b4a00-0faa-7000-8000-000000000067'
+       OR auth->'user'->>'primaryEmail' IS DISTINCT FROM 'super-admin@test.platform.serimechan.localhost'
+       OR NOT EXISTS (SELECT 1 FROM platform.tenants t WHERE t.id=op
+          AND t.code='platform-test-operator'
+          AND t.created_at <= clock_timestamp()
+          AND clock_timestamp() < t.created_at + interval '168 hours')
+      THEN RAISE insufficient_privilege; END IF;
+  END IF;
+  IF a='list' THEN
+    SELECT jsonb_build_object('today',d,
+      'plans',coalesce((SELECT jsonb_agg(terms||jsonb_build_object('version',version) ORDER BY (terms->>'seats')::int,name)
+        FROM platform.subscription_plans WHERE operator_id=op),'[]'::jsonb),
+      'events',coalesce((SELECT jsonb_agg(e ORDER BY e.at DESC) FROM (
+        SELECT id,tenant_id AS target, action,subscription_events.label,occurred AS at,subscription_events.detail
+        FROM platform.subscription_events WHERE operator_id=op ORDER BY occurred DESC LIMIT 500) e),'[]'::jsonb),
+      'collected',coalesce((SELECT sum(amount) FROM platform.subscription_events WHERE operator_id=op),0)::text,
+      'monthlyRevenue',round(coalesce(sum(CASE WHEN cycle='Yearly' THEN price/12 ELSE price END) FILTER
+        (WHERE NOT suspended AND NOT trial AND d BETWEEN starts AND ends),0),2)::text,
+      'outstanding',coalesce(sum(price-paid) FILTER(WHERE NOT trial AND starts<=d),0)::text,
+      'businesses',coalesce(jsonb_agg(b.profile||jsonb_build_object('id',tenant_id,'companyId',company_id,'code',code,'plan',plan,
+        'cycle',cycle,'price',price::text,'paid',paid::text,'due',CASE WHEN trial THEN '0' ELSE (price-paid)::text END,
+        'seats',seats,'branches',branches,'suspended',suspended,'trial',trial,'start',starts,'end',ends,'created',created,
+        'version',version,'login',login,'linked',owner_subject IS NOT NULL,
+        'status',CASE WHEN suspended THEN 'Suspended' WHEN starts>d THEN 'Scheduled' WHEN ends<d THEN 'Expired'
+        WHEN trial THEN 'Trial' ELSE 'Active' END) ORDER BY created DESC,code),'[]'::jsonb))
+      INTO res FROM platform.subscriptions b WHERE operator_id=op;
+    RETURN res;
+  END IF;
+  IF request_id IS NULL OR fingerprint IS NULL THEN RAISE insufficient_privilege; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(op::text,0));
+  SELECT * INTO prior_event FROM platform.subscription_events WHERE id=request_id AND operator_id=op;
+  IF FOUND THEN
+    IF prior_event.fingerprint<>fingerprint OR prior_event.actor_id<>actor THEN RETURN '{"error":"Request conflict"}'; END IF;
+    RETURN jsonb_build_object('id',prior_event.tenant_id,'replay',true);
+  END IF;
+  IF target IS NOT NULL THEN
+    SELECT * INTO s FROM platform.subscriptions WHERE tenant_id=target AND operator_id=op FOR UPDATE;
+    IF NOT FOUND OR s.version IS DISTINCT FROM (cmd->>'version')::int THEN RETURN '{"error":"The business changed. Refresh and try again."}'; END IF;
+    label:=s.profile->>'name';
+  END IF;
+  business_info:=jsonb_build_object('name',cmd->>'name','registration',cmd->>'registration','owner',cmd->>'owner',
+    'phone',cmd->>'phone','address',cmd->>'address','email',cmd->>'email');
+  IF a='plan' THEN
+    SELECT * INTO p FROM platform.subscription_plans WHERE operator_id=op AND lower(name)=lower(cmd->>'name');
+    IF coalesce(p.version,0)<>(cmd->>'version')::int OR (p.name IS NOT NULL AND p.name<>cmd->>'name') THEN RETURN '{"error":"Plan already exists or has changed."}'; END IF;
+    label:=cmd->>'name'; detail:='Updated plan defaults';
+    INSERT INTO platform.subscription_plans(operator_id,name,terms) VALUES(op,label,cmd-'action'-'version')
+      ON CONFLICT(operator_id,name) DO UPDATE SET terms=EXCLUDED.terms,version=subscription_plans.version+1;
+  ELSIF a='create' THEN
+    IF EXISTS(SELECT 1 FROM platform.subscriptions WHERE code=cmd->>'code') THEN RETURN '{"error":"Business code is in use."}'; END IF;
+    target:=accounting.journal_uuid_v7(); co:=accounting.journal_uuid_v7(); label:=cmd->>'name'; detail:=cmd->>'plan';
+    PERFORM set_config('app.internal_privileged_tenant_id',target::text,true);
+    INSERT INTO platform.tenants(id,code,name,default_timezone,updated_at) VALUES(target,cmd->>'code',label,'Asia/Kuala_Lumpur',now());
+    INSERT INTO platform.companies(id,tenant_id,code,legal_name,registration_number,base_currency,timezone,updated_at)
+      VALUES(co,target,upper(cmd->>'code'),label,nullif(cmd->>'registration',''),'MYR','Asia/Kuala_Lumpur',now());
+    INSERT INTO platform.branches(id,tenant_id,company_id,code,name,updated_at) VALUES(accounting.journal_uuid_v7(),target,co,'HQ','HQ',now());
+    PERFORM set_config('app.internal_privileged_tenant_id',op::text,true);
+    INSERT INTO platform.subscriptions(tenant_id,operator_id,company_id,code,profile,plan,cycle,price,starts,ends,trial,seats,branches,login)
+      VALUES(target,op,co,cmd->>'code',business_info,cmd->>'plan',cmd->>'cycle',(cmd->>'price')::numeric,
+        (cmd->>'start')::date,(cmd->>'end')::date,(cmd->>'trial')::boolean,(cmd->>'seats')::integer,(cmd->>'branches')::integer,
+        (cmd->>'code')||'-admin');
+  ELSIF target IS NULL THEN RAISE insufficient_privilege;
+  ELSIF a='profile' THEN
+    PERFORM set_config('app.internal_privileged_tenant_id',target::text,true);
+    UPDATE platform.companies SET legal_name=cmd->>'name',registration_number=nullif(cmd->>'registration',''),updated_at=now(),version=version+1 WHERE tenant_id=target AND id=s.company_id;
+    UPDATE platform.tenants SET name=cmd->>'name',updated_at=now(),version=version+1 WHERE id=target;
+    PERFORM set_config('app.internal_privileged_tenant_id',op::text,true);
+    UPDATE platform.subscriptions SET profile=business_info,version=version+1 WHERE tenant_id=target;
+    label:=cmd->>'name'; detail:='Updated business information';
+  ELSIF a='terms' THEN
+    IF s.paid>0 AND ((cmd->>'price')::numeric<s.paid OR (cmd->>'trial')::boolean OR s.starts<>(cmd->>'start')::date)
+      THEN RETURN '{"error":"A paid term must retain its start date and cover all recorded payments."}'; END IF;
+    PERFORM set_config('app.internal_privileged_tenant_id',target::text,true);
+    IF (SELECT count(*) FROM platform.branches WHERE tenant_id=target AND status='active')>(cmd->>'branches')::int OR
+       (SELECT count(*) FROM platform.tenant_memberships WHERE tenant_id=target AND status='active')>(cmd->>'seats')::int THEN
+       RETURN '{"error":"The selected limits are below current usage."}'; END IF;
+    PERFORM set_config('app.internal_privileged_tenant_id',op::text,true);
+    UPDATE platform.subscriptions SET plan=cmd->>'plan', cycle=cmd->>'cycle',price=(cmd->>'price')::numeric,
+      starts=(cmd->>'start')::date, ends=(cmd->>'end')::date,trial=(cmd->>'trial')::boolean,
+      seats=(cmd->>'seats')::int,branches=(cmd->>'branches')::int,version=version+1 WHERE tenant_id=target;
+    detail:=(cmd->>'plan')||' · '||(cmd->>'cycle');
+  ELSIF a='payment' THEN
+    amt:=(cmd->>'amount')::numeric; reference:=lower(btrim(cmd->>'reference'));
+    IF s.trial OR amt<=0 OR amt>s.price-s.paid THEN RETURN '{"error":"Enter a positive payment within the outstanding amount."}'; END IF;
+    IF EXISTS(SELECT 1 FROM platform.subscription_events WHERE tenant_id=target AND ref=reference) THEN RETURN '{"error":"Payment reference already recorded."}'; END IF;
+    UPDATE platform.subscriptions SET paid=paid+amt,version=version+1 WHERE tenant_id=target;
+    detail:='RM '||amt::text||' · '||(cmd->>'reference');
+  ELSIF a='renew' THEN
+    IF NOT s.trial AND s.paid<>s.price THEN RETURN '{"error":"Settle the current term before renewal."}'; END IF;
+    IF (cmd->>'end')::date<=s.ends OR (cmd->>'end')::date<d THEN RETURN '{"error":"Choose a later renewal date."}'; END IF;
+    UPDATE platform.subscriptions SET starts=least(d,s.ends+1),ends=(cmd->>'end')::date,trial=false,paid=0,version=version+1 WHERE tenant_id=target;
+    detail:='Through '||(cmd->>'end');
+  ELSIF a IN ('suspend','resume') THEN
+    UPDATE platform.subscriptions SET suspended=(a='suspend'),version=version+1 WHERE tenant_id=target;
+    detail:=coalesce(cmd->>'reason','Restored subscription access');
+  ELSIF a='invite' THEN
+    IF s.suspended THEN RETURN '{"error":"Resume the business before inviting an administrator."}'; END IF;
+    IF new_subject IS NULL THEN RETURN jsonb_build_object('login',s.login,'subject',s.owner_subject); END IF;
+    IF s.owner_subject IS NOT NULL AND s.owner_subject<>new_subject THEN RAISE insufficient_privilege; END IF;
+    IF s.owner_subject IS NULL THEN
+      uid:=accounting.journal_uuid_v7();
+      PERFORM set_config('app.internal_privileged_tenant_id',target::text,true);
+      PERFORM set_config('app.internal_user_provisioning','allowed',true);
+      INSERT INTO platform.users(id,display_name,primary_email,status,is_platform_admin,updated_at)
+        VALUES(uid,s.profile->>'owner',s.login||'@subscriber.serimechan.localhost','active',false,now());
+      INSERT INTO platform.external_identities(id,user_id,provider,subject,email_at_link,status,updated_at)
+        VALUES(accounting.journal_uuid_v7(),uid,'supabase',new_subject::text,s.login||'@subscriber.serimechan.localhost','active',now());
+      INSERT INTO platform.tenant_memberships(id,tenant_id,user_id,status,updated_at)
+        VALUES(accounting.journal_uuid_v7(),target,uid,'active',now());
+      INSERT INTO platform.company_memberships(id,tenant_id,user_id,company_id,tenant_membership_id,status,updated_at)
+        SELECT accounting.journal_uuid_v7(),target,uid,s.company_id,id,'active',now() FROM platform.tenant_memberships WHERE tenant_id=target AND user_id=uid;
+      ops_role:=accounting.journal_uuid_v7();
+      INSERT INTO platform.roles(id,tenant_id,code,name,scope_level,is_system,status,updated_at)
+        VALUES(ops_role,target,'subscriber_operations','Malaysian accounting administrator','company',false,'active',now());
+      INSERT INTO platform.role_permissions(role_id,permission_id)
+        SELECT ops_role,pr.id FROM platform.permissions pr
+        WHERE pr.code=ANY(my_permissions) AND pr.is_implemented AND pr.scope_level='company';
+      GET DIAGNOSTICS affected = ROW_COUNT;
+      IF affected<>cardinality(my_permissions) THEN
+        RAISE EXCEPTION 'Incomplete Malaysian subscriber permission catalogue';
+      END IF;
+      INSERT INTO platform.role_assignments(id,tenant_id,user_id,role_id,scope_level,company_id,status,updated_at)
+        SELECT accounting.journal_uuid_v7(),target,uid,r.id,'company',s.company_id,'active',now() FROM platform.roles r
+        WHERE r.status='active' AND r.scope_level='company'
+          AND ((r.is_system AND r.code='company_admin') OR (r.id=ops_role AND r.tenant_id=target));
+      GET DIAGNOSTICS affected = ROW_COUNT;
+      IF affected<>2 THEN RAISE EXCEPTION 'Incomplete subscriber administrator assignment'; END IF;
+      PERFORM set_config('app.internal_user_provisioning','',true);
+      PERFORM set_config('app.internal_privileged_tenant_id',op::text,true);
+      INSERT INTO audit.security_events(id,tenant_id,actor_user_id,actor_subject,target_type,target_id,action,outcome,correlation_id,metadata)
+        VALUES(accounting.journal_uuid_v7(),op,actor,subject,'subscription',target::text,
+          'subscription.administrator.provisioned','success',request_id::text,
+          jsonb_build_object('companyId',s.company_id,'userId',uid,'roleId',ops_role,'scope','company',
+            'baseRole','company_admin','additionalPermissions',my_permissions,'assurance',assurance));
+      UPDATE platform.subscriptions SET owner_subject=new_subject,version=version+1 WHERE tenant_id=target;
+    END IF;
+    detail:='Issued a local activation link';
+  ELSE RAISE insufficient_privilege;
+  END IF;
+  INSERT INTO platform.subscription_events(id,operator_id,actor_id,tenant_id,action,label,detail,amount,ref,fingerprint)
+    VALUES(request_id,op,actor,target,a,label,detail,amt,reference,fingerprint);
+  INSERT INTO audit.security_events(id,tenant_id,actor_user_id,actor_subject,target_type,target_id,action,outcome,correlation_id,metadata)
+    VALUES(accounting.journal_uuid_v7(),op,actor,subject,'subscription',coalesce(target,op)::text,'subscription.'||a,'success',request_id::text,jsonb_build_object('action',a,'assurance',assurance));
+  RETURN jsonb_build_object('id',target);
+EXCEPTION WHEN unique_violation THEN RETURN '{"error":"This code, reference or login already exists."}';
+END $$;
+REVOKE ALL ON FUNCTION platform.subscription_console(text,text,uuid,text,jsonb,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform.subscription_console(text,text,uuid,text,jsonb,uuid) TO erp_app_runtime;
+COMMIT;

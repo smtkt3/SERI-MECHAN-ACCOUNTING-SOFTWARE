@@ -39,6 +39,7 @@ export interface VerifiedJwtIdentity {
   readonly sessionId: string | undefined;
   readonly issuer: string;
   readonly audience: string | readonly string[];
+  readonly loginAtEpochSec?: number;
   readonly issuedAtEpochSec: number;
   readonly expiresAtEpochSec: number;
   readonly aal: MfaAssuranceLevel;

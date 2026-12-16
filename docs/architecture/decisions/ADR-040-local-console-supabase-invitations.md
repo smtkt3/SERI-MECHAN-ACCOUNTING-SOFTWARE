@@ -1,0 +1,9 @@
+# ADR-040 — Local subscriber application with managed Supabase storage and mail
+
+On 15 December 2026 the owner selected local execution for the console and subscriber site, the dedicated live subscriber database and Supabase email while domain setup is deferred. This is a deployment profile of ADR-039. It uses the existing Supabase Auth and PostgreSQL project. It never enables the local password-test exception against live records.
+
+Only the local computer can reach the subscriber site at http://127.0.0.1:54877 and Super Admin at http://127.0.0.1:4867. The API binds to container loopback. The published port binds only to host loopback. Hosted database and Auth connections retain TLS verification. The local subscriber frontend accepts this precise local origin only with the dedicated project and runtime flag. The local test and Railway configurations remain separate.
+
+Use Supabase Auth's administrator invite endpoint with the verified, stored contact and the application's password setup page. The email address is the administrator's sign-in name in this profile. Authorization continues to depend on the provider subject and scoped database grants. The internal business code alias remains an ERP identifier. Do not transfer access on contact changes, expose activation proofs to the operator, or retry an ambiguous send automatically. Reject reassignment of a linked email through ordinary profile editing. A declined email leaves the business available for correction and an explicit retry.
+
+The default sender is for project team testing only. It cannot deliver to arbitrary customers. A local link works only on the computer running the service. Use a separately approved public deployment and production sender before external onboarding. No DNS changes, customer test entries, trial data migrations or changes to HQ are part of this profile.

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
+import { SubscriberNotices } from '@/features/workspace/subscriber-notices';
 import { erp } from '@/shared/api';
 import { endWorkspaceSession } from '@/shared/end-workspace-session';
 import { Failure, Notice, PageHeading } from '@/shared/ui';
@@ -412,6 +413,14 @@ export function Workspace({ children }: { children: ReactNode }) {
                 </span>
                 <span>{profile.data.displayName}</span>
               </>
+            )}
+            {eligibleScope && (
+              <SubscriberNotices
+                key={generation + company.id}
+                generation={generation}
+                tenantId={company.tenantId}
+                companyId={company.id}
+              />
             )}
             <Button variant="outline" aria-label="Sign out" onClick={() => void logout()}>
               <LogOut size={15} aria-hidden="true" />

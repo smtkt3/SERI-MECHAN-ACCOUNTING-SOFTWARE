@@ -85,6 +85,22 @@ if (Object.keys(process.env).some((k) => k.startsWith('BSP_')))
 const apiOnly = process.env.ERP_TICKETING_TEST_API_ONLY === '1';
 if (apiOnly && !process.env.ERP_BROWSER_CONTROL_KEY)
   throw new Error('An isolated control key is required for API acceptance.');
+// This currency comparison reuses the synthetic MPERS policy only inside a fresh
+// Testcontainer. It does not configure an edition, certify a policy or enable the BD app.
+const settlementCurrency = process.env.ERP_TEST_CURRENCY_REHEARSAL;
+if (
+  settlementCurrency &&
+  (!['BDT', 'MYR'].includes(settlementCurrency) ||
+    !apiOnly ||
+    !process.send ||
+    process.env.ERP_TEST_REFUND_POSTING !== '1' ||
+    process.env.ERP_TEST_REFUND_POLICY_SETTINGS === '1' ||
+    process.env.ERP_TEST_OWNER_POSTING === '1' ||
+    process.env.ERP_COMPANY_EDITION ||
+    process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE)
+)
+  throw new Error('Currency parity requires the isolated, API-only refund fixture.');
+const fixtureCurrency = settlementCurrency || 'MYR';
 const primary = SYNTHETIC_DEV_TENANTS.ALPHA.companies[0];
 const second = SYNTHETIC_DEV_TENANTS.ALPHA.companies[1];
 const tenant = SYNTHETIC_DEV_TENANTS.ALPHA.id;
@@ -431,7 +447,7 @@ async function bindExceptionFixtures() {
 
 async function configuration() {
   const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kuala_Lumpur',
+    timeZone: fixtureCurrency === 'BDT' ? 'Asia/Dhaka' : 'Asia/Kuala_Lumpur',
     year: 'numeric',
   }).format(new Date());
   const start = today + '-01-01',
@@ -544,23 +560,34 @@ async function configuration() {
     );
   } else {
     await run(
-      "INSERT INTO config.company_financial_profiles(id,tenant_id,company_id,accounting_framework,reporting_currency_code,financial_year_end_month,financial_year_end_day,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,configuration_status,professional_approval_status,professional_approval_ref,effective_from,approved_by_user_id,approved_at,updated_at) VALUES ($1,$2,$3,'mpers','MYR',12,31,'half_even','spot_daily','hybrid_by_product_line','approved','approved','DISPOSABLE-BROWSER-FIXTURE',$4,$5,now(),now())",
-      [profile, tenant, primary.id, policyStart, checker.id],
+      "INSERT INTO config.company_financial_profiles(id,tenant_id,company_id,accounting_framework,reporting_currency_code,financial_year_end_month,financial_year_end_day,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,configuration_status,professional_approval_status,professional_approval_ref,effective_from,approved_by_user_id,approved_at,updated_at) VALUES ($1,$2,$3,'mpers',$6,12,31,'half_even','spot_daily','hybrid_by_product_line','approved','approved','DISPOSABLE-BROWSER-FIXTURE',$4,$5,now(),now())",
+      [profile, tenant, primary.id, policyStart, checker.id, fixtureCurrency],
     );
     await run(
-      "INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,professional_approval_ref,updated_at,policy_payload) VALUES ($1,$2,$3,$4,1,'approved',$5,'mpers','MYR','MYR','half_even','spot_daily','hybrid_by_product_line',$6,$7,now(),'DISPOSABLE-BROWSER-FIXTURE',now(),$8)",
-      [uid(), tenant, primary.id, profile, policyStart, preparer.id, checker.id, ticketingPolicy],
+      "INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,professional_approval_ref,updated_at,policy_payload) VALUES ($1,$2,$3,$4,1,'approved',$5,'mpers',$9,$9,'half_even','spot_daily','hybrid_by_product_line',$6,$7,now(),'DISPOSABLE-BROWSER-FIXTURE',now(),$8)",
+      [
+        uid(),
+        tenant,
+        primary.id,
+        profile,
+        policyStart,
+        preparer.id,
+        checker.id,
+        ticketingPolicy,
+        fixtureCurrency,
+      ],
     );
   }
-  for (const code of ['MYR', 'USD'])
+  for (const code of settlementCurrency ? [fixtureCurrency] : ['MYR', 'USD'])
     await run(
       'INSERT INTO config.company_currencies(id,tenant_id,company_id,currency_code,is_base_currency,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
-      [uid(), tenant, primary.id, code, code === 'MYR'],
+      [uid(), tenant, primary.id, code, code === fixtureCurrency],
     );
-  await run(
-    "INSERT INTO config.exchange_rates(id,tenant_id,company_id,source_currency_code,target_currency_code,rate,effective_date,source,status,is_immutable,created_by_user_id,approved_by_user_id,approved_at,updated_at) VALUES($1,$2,$3,'USD','MYR','4.4250000000',$4,'fixture_historical','approved',true,$5,$6,now(),now())",
-    [uid(), tenant, primary.id, start, preparer.id, checker.id],
-  );
+  if (!settlementCurrency)
+    await run(
+      "INSERT INTO config.exchange_rates(id,tenant_id,company_id,source_currency_code,target_currency_code,rate,effective_date,source,status,is_immutable,created_by_user_id,approved_by_user_id,approved_at,updated_at) VALUES($1,$2,$3,'USD','MYR','4.4250000000',$4,'fixture_historical','approved',true,$5,$6,now(),now())",
+      [uid(), tenant, primary.id, start, preparer.id, checker.id],
+    );
   await run(
     "INSERT INTO config.document_numbering_policies(id,tenant_id,company_id,document_type,prefix,effective_from,updated_at) VALUES($1,$2,$3,'journal_entry','DEMO-J',$4,now())",
     [uid(), tenant, primary.id, policyStart],
@@ -828,6 +855,14 @@ try {
   traceStartup(startupStage);
   await seedDevelopmentDatabase(ownerUrl, 'test');
   await bootstrapDevelopmentIam(ownerUrl, 'test');
+  if (fixtureCurrency === 'BDT') {
+    const configured = await admin.query(
+      "UPDATE platform.companies SET base_currency='BDT',timezone='Asia/Dhaka' WHERE tenant_id=$1 AND id=$2",
+      [tenant, primary.id],
+    );
+    if (configured.rowCount !== 1)
+      throw new Error('Missing synthetic company for currency parity.');
+  }
   for (const account of [preparer, developer]) {
     await bind(account, 'senior_accountant', primary);
     await bind(account, 'finance_controller', primary);

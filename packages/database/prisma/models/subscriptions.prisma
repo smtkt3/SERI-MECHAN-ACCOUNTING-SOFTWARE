@@ -1,0 +1,79 @@
+// A company has no implicit edition. The installation owner binds local companies,
+// and the subscription transaction binds hosted companies. Runtime is read-only.
+model CompanyEdition {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  edition   String   @db.VarChar(2)
+  boundAt   DateTime @default(now()) @map("bound_at") @db.Timestamptz(6)
+  company   Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_editions_company")
+
+  @@unique([tenantId, companyId], map: "uq_company_editions_owner")
+  @@map("company_editions")
+  @@schema("platform")
+}
+
+// The API accesses this operator-only data through platform.subscription_console.
+model SubscriptionPlan {
+  operatorId String @map("operator_id") @db.Uuid
+  name String @db.VarChar(48)
+  terms Json @db.JsonB
+  version Int @default(1)
+  operator Tenant @relation(fields: [operatorId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  subscriptions Subscription[]
+
+  @@id([operatorId, name])
+  @@map("subscription_plans")
+  @@schema("platform")
+}
+
+model Subscription {
+  tenantId String @id @map("tenant_id") @db.Uuid
+  operatorId String @map("operator_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  code String @unique @db.VarChar(40)
+  profile Json @db.JsonB
+  plan String @db.VarChar(48)
+  cycle String
+  price Decimal @db.Decimal(20, 2)
+  paid Decimal @default(0) @db.Decimal(20, 2)
+  starts DateTime @db.Date
+  ends DateTime @db.Date
+  trial Boolean
+  suspended Boolean @default(false)
+  seats Int
+  branches Int
+  login String @unique @db.VarChar(64)
+  ownerSubject String? @unique @map("owner_subject") @db.Uuid
+  version Int @default(1)
+  created DateTime @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kuala_Lumpur'::text))::date")) @db.Date
+  subscriber Tenant @relation("Subscriber", fields:[tenantId], references:[id], onDelete:Restrict, onUpdate: NoAction)
+  operator Tenant @relation("SubscriptionOperator", fields:[operatorId],references:[id], onDelete:Restrict, onUpdate: NoAction)
+  company Company @relation(fields:[tenantId,companyId], references:[tenantId,id], onDelete:Restrict, onUpdate: NoAction)
+  agreement SubscriptionPlan @relation(fields:[operatorId,plan], references:[operatorId,name], onDelete:Restrict, onUpdate: NoAction)
+  history SubscriptionEvent[]
+
+  @@map("subscriptions")
+  @@schema("platform")
+}
+
+model SubscriptionEvent {
+  id String @id @db.Uuid
+  operatorId String @map("operator_id") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  tenantId String? @map("tenant_id") @db.Uuid
+  occurred DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  action String
+  label String
+  detail String
+  amount Decimal? @db.Decimal(20,2)
+  ref String?
+  fingerprint String
+  operator Tenant @relation(fields:[operatorId],references:[id], onDelete:Restrict, onUpdate: NoAction)
+  actor User @relation(fields:[actorId],references:[id], onDelete:Restrict, onUpdate: NoAction)
+  subscriber Subscription? @relation(fields:[tenantId],references:[tenantId], onDelete:Restrict, onUpdate: NoAction)
+  @@unique([tenantId,ref])
+  @@index([operatorId,occurred(sort:Desc)])
+  @@map("subscription_events")
+  @@schema("platform")
+}

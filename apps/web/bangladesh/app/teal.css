@@ -1,0 +1,79 @@
+/* Bangladesh palette, on the same layout, components and responsive rules as MY. */
+.bd-view-switch {
+  background: var(--surface-subtle);
+  color: var(--primary-dark);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 32px;
+  padding: 5px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bd-view-switch:hover {
+  background: var(--selected);
+}
+:root {
+  --canvas: #f4f8f8;
+  --paper: white;
+  --ink: #102e37;
+  --muted: #516970;
+  --sidebar: #0c3038;
+  --nav-hover: #17454a;
+  --primary: #087668;
+  --primary-dark: #06675c;
+  --selected: #e0f4ec;
+  --border: #d7e6e5;
+  --info: #087668;
+  --color-primary: #087668;
+  --color-canvas: #f4f8f8;
+  --color-ink: #102e37;
+  --surface-subtle: #f3f9f7;
+  accent-color: var(--primary);
+}
+html .sidebar nav a:is([aria-current='page'], [aria-current='location']),
+html .sidebar nav a.workspace-nav-dashboard[aria-current='page'] {
+  background: #146157;
+  color: white;
+}
+html .brand-icon {
+  background: #166258;
+}
+html .sidebar nav a[aria-current='page']::before {
+  background: #72e1c3;
+}
+html .sign-in form {
+  border-top-color: var(--primary);
+}
+html :is(button, input, a, textarea, select):focus-visible {
+  outline-color: var(--primary);
+}
+html .ticket-sale-editor,
+html .receipt-detail-page {
+  --receipt-ink: var(--ink);
+  --receipt-border: #b7d0cc;
+  --receipt-divider: #dcebe8;
+  --receipt-heading: #e9f5f2;
+  --receipt-field: #fcfefd;
+  --receipt-readonly: #edf4f3;
+  --receipt-blue: var(--primary);
+  --receipt-band: #edf8f5;
+  --receipt-tint: #dcf3ec;
+  --receipt-icon: #166258;
+}
+html .ticket-sale-editor .page-heading-icon {
+  background: #d9eee7;
+}
+html .ticket-sale-editor .ticket-sale-subtotals .receipt-total-emphasis dd {
+  background: #dbf2ea;
+  color: var(--primary-dark);
+}
+html .ticket-sale-editor .page-heading-icon {
+  color: var(--primary-dark);
+}
+html .ticket-sale-editor .ticket-sale-action .button[data-variant='primary']:hover:enabled,
+html .ticket-sale-editor .ticket-rail-actions .ticket-price-apply:hover:enabled {
+  background: var(--primary-dark);
+}

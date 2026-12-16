@@ -1,0 +1,74 @@
+.bd-vat {
+  --teal: var(--primary);
+  min-width: 0;
+}
+.bd-vat nav,
+.bd-vat .bdActions,
+.bd-vat .bdHint,
+.bd-vat .bdTitle,
+.bd-vat .bdActions button,
+.bd-vat .check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bd-vat .bdTitle {
+  padding: 12px 16px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  justify-content: space-between;
+}
+.bd-vat .bdTitle h3 {
+  font-weight: 650;
+}
+.bd-vat > h2 {
+  font-size: 17px;
+  font-weight: 650;
+}
+.bd-vat .bdEditor,
+.bd-vat .bdStack {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.bd-vat .bdGrid,
+.bd-vat .bdTotals,
+.bd-vat .bdRow {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 202px), 1fr));
+}
+.bd-vat .bdControl {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.bd-vat .bdControl span {
+  font-size: 15px;
+  font-weight: 600;
+}
+.bd-vat .bdActions button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: white;
+  color: var(--ink);
+  padding: 10px 16px;
+}
+.bd-vat .bdActions button[type='submit'] {
+  background: var(--teal);
+  color: white;
+}
+.bd-vat .bdTotals small {
+  display: block;
+}
+.bd-vat .issue {
+  color: var(--error);
+}
+.bd-vat .bdHint {
+  color: var(--muted);
+}
+.bd-vat .check input[type='checkbox'] {
+  inline-size: 16px;
+}

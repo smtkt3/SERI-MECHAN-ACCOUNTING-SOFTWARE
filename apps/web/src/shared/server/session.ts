@@ -2,17 +2,17 @@ import 'server-only';
 import { AuthDependencyFailure } from './request-trace';
 import { randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
-import { createClient, type Session } from '@supabase/supabase-js';
+import { createClient } from '@supabase/supabase-js';
 import { passwordMinimumLength, webSettings } from './settings';
+import {
+  sessionLifetimeSeconds as lifetime,
+  sessionLimit,
+  sessionStore,
+  type SessionRecord,
+} from './redis-sessions';
 
-const lifetime = 8 * 60 * 60;
-const sessionLimit = 1000;
-
-interface Entry {
-  auth: Session;
-  generation: string;
-  subject: string;
-  end: number;
+interface Entry extends SessionRecord {
+  sharedHandle?: string;
   queue: Promise<void>;
   verifying?: { queue: Promise<void>; result: Promise<ActiveSession | null> };
 }
@@ -26,7 +26,9 @@ interface ActiveSession {
   handle: string;
   entry: Entry;
 }
-function activeEntry(handle: string, entry: Entry) {
+async function activeEntry(handle: string, entry: Entry) {
+  const store = sessionStore();
+  if (store) return entry.sharedHandle === handle && store.active(handle);
   if (sessions.get(handle) !== entry) return false;
   if (entry.end > Date.now()) return true;
   sessions.delete(handle);
@@ -38,7 +40,14 @@ export function isCurrentSession(session: ActiveSession) {
 }
 
 const random = () => randomBytes(32).toString('base64url');
-const name = () => (webSettings().secure ? '__Host-erp-workspace' : 'erp-loopback-workspace');
+const name = () => {
+  const { desktop, secure } = webSettings();
+  return desktop
+    ? 'erp-local-subscriber'
+    : secure
+      ? '__Host-erp-workspace'
+      : 'erp-loopback-workspace';
+};
 const cookieOptions = () => ({
   httpOnly: true,
   secure: webSettings().secure,
@@ -59,7 +68,36 @@ export function authClient(token?: string) {
   });
 }
 
-async function exclusive<T>(entry: Entry, job: () => Promise<T>): Promise<T> {
+async function exclusive<T>(
+  entry: Entry,
+  job: () => Promise<T>,
+  rotating = true,
+): Promise<T | null> {
+  const store = sessionStore();
+  if (store) {
+    const handle = entry.sharedHandle;
+    if (!handle) return null;
+    if (!rotating) return job();
+    const claim = random();
+    const latest = await store.read(handle, claim);
+    if (latest?.generation !== entry.generation) return null;
+    entry.auth = latest.auth;
+    let published = false;
+    try {
+      const result = await job();
+      published = await store.commit(handle, claim, entry);
+      return published ? result : null;
+    } catch (error) {
+      // An interrupted provider request may already have consumed the refresh
+      // token. Require a fresh sign-in instead of retrying an uncertain rotation.
+      await store.take(handle);
+      throw error;
+    } finally {
+      if (!published && entry.auth !== latest.auth) {
+        await authClient().auth.admin.signOut(entry.auth.access_token, 'local');
+      }
+    }
+  }
   const previous = entry.queue;
   let release: () => void = () => undefined;
   entry.queue = new Promise<void>((resolve) => {
@@ -74,21 +112,36 @@ async function exclusive<T>(entry: Entry, job: () => Promise<T>): Promise<T> {
 }
 
 export async function completeRecovery(
-  input: ({ tokenHash: string } | { accessToken: string }) & { password: string },
+  input: ({ tokenHash: string; invite?: true } | { accessToken: string }) & { password: string },
 ) {
   if (Array.from(input.password).length < passwordMinimumLength()) return 'PASSWORD_TOO_SHORT';
   const settings = webSettings();
-  const token =
-    'tokenHash' in input
-      ? (await authClient().auth.verifyOtp({ token_hash: input.tokenHash, type: 'recovery' })).data
-          .session?.access_token
-      : input.accessToken;
+  const store = sessionStore();
+  let token: string | undefined;
+  let subject: string | undefined;
+  if ('tokenHash' in input) {
+    const invited = input.invite === true;
+    if (invited && process.env.ERP_WEB_USERNAME_DOMAIN !== 'subscriber.serimechan.localhost')
+      return 'PASSWORD_LINK_INVALID';
+    const verified = await authClient().auth.verifyOtp({
+      token_hash: input.tokenHash,
+      type: invited ? 'invite' : 'recovery',
+    });
+    if (
+      verified.error ||
+      (invited && !verified.data.user?.email?.endsWith('-admin@subscriber.serimechan.localhost'))
+    )
+      return 'PASSWORD_LINK_INVALID';
+    token = verified.data.session?.access_token;
+    subject = verified.data.user?.id;
+  } else token = input.accessToken;
   if (!token) return 'PASSWORD_LINK_INVALID';
   if ('accessToken' in input) {
     const verified = await authClient().auth.getUser(token);
     if (verified.error && (!verified.error.status || verified.error.status >= 500))
       throw new AuthDependencyFailure('user', verified.error.status);
     if (verified.error || !verified.data.user.id) return 'PASSWORD_LINK_INVALID';
+    subject = verified.data.user.id;
     const payload = token.split('.')[1];
     if (!payload) return 'PASSWORD_LINK_INVALID';
     const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
@@ -96,6 +149,10 @@ export async function completeRecovery(
     };
     if (!claims.amr?.some((factor) => factor.method === 'otp' || factor.method === 'recovery'))
       return 'PASSWORD_LINK_INVALID';
+  }
+  if (store) {
+    if (!subject) return 'PASSWORD_LINK_INVALID';
+    await store.revokeSubject(subject);
   }
   const result = await fetch(new URL('/auth/v1/user', settings.auth), {
     method: 'PUT',
@@ -122,15 +179,23 @@ export async function completeRecovery(
     return 'PASSWORD_RECOVERY_FAILED';
   }
   const identity = (await result.json()) as { id?: string };
-  if (!identity.id) throw new Error('Invalid password recovery response.');
-  for (const [key, entry] of sessions) {
-    if (entry.subject === identity.id) sessions.delete(key);
+  if (!identity.id || identity.id !== subject)
+    throw new Error('Invalid password recovery response.');
+  try {
+    if (store) await store.revokeSubject(identity.id);
+    else
+      for (const [key, entry] of sessions) {
+        if (entry.subject === identity.id) sessions.delete(key);
+      }
+  } finally {
+    await authClient().auth.admin.signOut(token, 'global');
   }
-  await authClient().auth.admin.signOut(token, 'global');
   return null;
 }
 
 export async function signIn(email: string, password: string) {
+  const store = sessionStore();
+  const started = await store?.startLogin();
   const auth = authClient().auth;
   const { data, error } = await auth.signInWithPassword({ email, password });
   if (error && (!error.status || error.status >= 500))
@@ -140,31 +205,46 @@ export async function signIn(email: string, password: string) {
   if (identity.error && (!identity.error.status || identity.error.status >= 500))
     throw new AuthDependencyFailure('user', identity.error.status);
   if (identity.error) return null;
-  const now = Date.now();
-  for (const [key, entry] of sessions) {
-    if (entry.end <= now) sessions.delete(key);
-  }
+  const now = started ?? Date.now();
   const jar = await cookies();
   const old = jar.get(name())?.value;
-  if (old) sessions.delete(old);
-  if (sessions.size >= sessionLimit) throw new AuthDependencyFailure('capacity');
   const handle = random();
   const generation = random();
-  sessions.set(handle, {
+  const entry: Entry = {
     auth: data.session,
     subject: identity.data.user.id,
     generation,
     end: now + lifetime * 1000,
     queue: Promise.resolve(),
-  });
+  };
+  if (store) {
+    if (!(await store.create(handle, entry, now, old))) {
+      await auth.admin.signOut(data.session.access_token, 'local');
+      return null;
+    }
+  } else {
+    for (const [key, other] of sessions) {
+      if (other.end <= now) sessions.delete(key);
+    }
+    if (old) sessions.delete(old);
+    if (sessions.size >= sessionLimit) throw new AuthDependencyFailure('capacity');
+    sessions.set(handle, entry);
+  }
   jar.set(name(), handle, cookieOptions());
   return { generation };
 }
 
 export async function currentSession(): Promise<ActiveSession | null> {
   const handle = (await cookies()).get(name())?.value;
-  const entry = handle ? sessions.get(handle) : undefined;
-  if (!handle || !entry || !activeEntry(handle, entry)) return null;
+  if (!handle) return null;
+  const store = sessionStore();
+  if (store) {
+    const entry = await store.read(handle);
+    if (!entry) return null;
+    return verifyEntry(handle, { ...entry, sharedHandle: handle, queue: Promise.resolve() });
+  }
+  const entry = sessions.get(handle);
+  if (!entry || !(await activeEntry(handle, entry))) return null;
   // Concurrent reads may share the same in-flight provider check. An intervening MFA
   // or refresh operation changes the queue and requires a new verification.
   let check = entry.verifying;
@@ -175,43 +255,63 @@ export async function currentSession(): Promise<ActiveSession | null> {
   }
   try {
     const verified = await check.result;
-    return verified && isCurrentSession(verified) ? verified : null;
+    return verified && (await isCurrentSession(verified)) ? verified : null;
   } finally {
     if (entry.verifying === check) delete entry.verifying;
   }
 }
 
 function verifyEntry(handle: string, entry: Entry) {
-  return exclusive(entry, async () => {
-    if (!activeEntry(handle, entry)) return null;
-    const auth = authClient().auth;
-    if ((entry.auth.expires_at ?? 0) <= Math.floor(Date.now() / 1000) + 20) {
-      const refreshed = await auth.refreshSession({ refresh_token: entry.auth.refresh_token });
-      if (refreshed.error && (!refreshed.error.status || refreshed.error.status >= 500))
-        throw new AuthDependencyFailure('refresh', refreshed.error.status);
-      if (!refreshed.data.session) {
-        sessions.delete(handle);
+  const shouldRefresh = () => (entry.auth.expires_at ?? 0) <= Math.floor(Date.now() / 1000) + 20;
+  const rotate = shouldRefresh();
+  const store = sessionStore();
+  const discard = async () => {
+    if (store) await store.take(handle);
+    else sessions.delete(handle);
+  };
+  return exclusive(
+    entry,
+    async () => {
+      if (!(await activeEntry(handle, entry))) return null;
+      const auth = authClient().auth;
+      if ((!store || rotate) && shouldRefresh()) {
+        const refreshed = await auth.refreshSession({ refresh_token: entry.auth.refresh_token });
+        if (refreshed.error && (!refreshed.error.status || refreshed.error.status >= 500))
+          throw new AuthDependencyFailure('refresh', refreshed.error.status);
+        if (!refreshed.data.session) {
+          await discard();
+          return null;
+        }
+        // Logout drains this queue and must revoke the latest provider session.
+        entry.auth = refreshed.data.session;
+        if (!(await activeEntry(handle, entry))) return null;
+      }
+      const verified = await auth.getUser(entry.auth.access_token);
+      if (verified.error && (!verified.error.status || verified.error.status >= 500))
+        throw new AuthDependencyFailure('user', verified.error.status);
+      if (verified.data.user?.id !== entry.subject) {
+        await discard();
         return null;
       }
-      // Logout drains this queue and must revoke the latest provider session.
-      entry.auth = refreshed.data.session;
-      if (!activeEntry(handle, entry)) return null;
-    }
-    const verified = await auth.getUser(entry.auth.access_token);
-    if (verified.error && (!verified.error.status || verified.error.status >= 500))
-      throw new AuthDependencyFailure('user', verified.error.status);
-    if (verified.data.user?.id !== entry.subject) {
-      sessions.delete(handle);
-      return null;
-    }
-    if (!activeEntry(handle, entry)) return null;
-    return { token: entry.auth.access_token, generation: entry.generation, handle, entry };
-  });
+      if (!(await activeEntry(handle, entry))) return null;
+      return { token: entry.auth.access_token, generation: entry.generation, handle, entry };
+    },
+    rotate,
+  );
 }
 
 export async function logout(generation: string | null) {
   const jar = await cookies();
   const handle = jar.get(name())?.value;
+  const store = sessionStore();
+  if (store) {
+    if (!handle || !generation) return false;
+    const removed = await store.logout(handle, generation);
+    if (!removed) return false;
+    jar.set(name(), '', { ...cookieOptions(), maxAge: 0 });
+    await authClient().auth.admin.signOut(removed.auth.access_token, 'local');
+    return true;
+  }
   const entry = handle ? sessions.get(handle) : undefined;
   if (!handle || entry?.generation !== generation) return false;
   sessions.delete(handle);
@@ -230,10 +330,10 @@ export async function authenticator(
   return exclusive(session.entry, async () => {
     const entry = session.entry;
     const auth = authClient(entry.auth.access_token).auth;
-    if (!isCurrentSession(session)) return null;
+    if (!(await isCurrentSession(session))) return null;
     if (action === 'factors') {
       const { data, error } = await auth.mfa.listFactors();
-      return error || !isCurrentSession(session)
+      return error || !(await isCurrentSession(session))
         ? null
         : {
             factors: data.totp.map(({ id, friendly_name }) => ({
@@ -247,7 +347,7 @@ export async function authenticator(
         factorType: 'totp',
         friendlyName: 'Seri Mechan Accounting',
       });
-      return error || !isCurrentSession(session)
+      return error || !(await isCurrentSession(session))
         ? null
         : { factorId: data.id, secret: data.totp.secret };
     }
@@ -260,9 +360,8 @@ export async function authenticator(
       ...entry.auth,
       access_token: data.access_token,
       refresh_token: data.refresh_token,
-      expires_in: data.expires_in,
       expires_at: Math.floor(Date.now() / 1000) + data.expires_in,
     };
-    return isCurrentSession(session) ? { verified: true } : null;
+    return (await isCurrentSession(session)) ? { verified: true } : null;
   });
 }

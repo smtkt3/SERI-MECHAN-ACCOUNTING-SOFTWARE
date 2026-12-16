@@ -1,0 +1,31 @@
+# Seri Mechan Super Admin on Windows
+
+**Active desktop profile** — When Windows has a `Subscriber CLI/desktop.active` marker, the shortcuts open the [local applications with live Supabase](../subscribers/README.md). The password-test and local database instructions below apply only to separate rehearsal installations.
+
+This is a local-only installation. Run **Open Super Admin.cmd** to reopen the management app on http://127.0.0.1:4867. Run **Show Super Admin Password.cmd** in the installing Windows account for the generated password. Sign in as `super-admin` and scan the authenticator code at first use. Store that authenticator safely. Passwords and service credentials live under the Windows user profile, encrypted with DPAPI. No HQ credential is used.
+
+## Temporary password testing
+
+Use **Restore Super Admin.cmd** to end the test and return to the regular administrator with authenticator verification. Test businesses and payments are stored in a separate local volume and never merge into the regular installation. The dashboard identifies the test profile and its end date. Use only synthetic records. **Show Super Admin Password.cmd**, **Open Super Admin.cmd** and **Open Subscriber Accounting.cmd** follow the selected profile.
+
+The optional `-PasswordTest` profile reuses port 4867 with its own Supabase service, certificates, credentials and database. Pause the standard profile first. Run `./Start.ps1 -Action Install -PasswordTest` once and enter a fresh password when prompted. Use `./Start.ps1 -Action Start -PasswordTest` to resume the same test. It expires after 168 hours and restarting does not extend it. Only the test operator can manage subscriptions without an authenticator. Subscriber accounting permissions and verification rules are unchanged. Use `-Rehearsal -PasswordTest` for disposable browser and database tests. Always pause the matching profile before switching.
+
+## Subscriptions
+
+Set the default monthly and yearly MYR prices under **Plans & pricing**. All prices start at zero. Each accepted subscription has its own price and capacity, independent of later changes to plan defaults. A new business creates a tenant, one MYR company and an HQ branch with empty books. All Malaysian plans grant the first administrator the same company features, including ticketing, finance, Master Entry, reports, integrations and staff management. See ADR-038. Each business needs its own staff, fiscal calendar, chart of accounts, posting configuration and integration credentials. Accounting verification and independent approvals still apply. No business financial data is visible from the operator dashboard.
+
+1. In **Businesses** choose **Create business** and enter a unique code. For example, `kltravel` gives the first administrator the username `kltravel-admin`.
+2. Use **Copy activation link** and open it privately in a separate browser profile on this computer. The administrator sets their own password. The link is single-use and expires in one hour. To replace an expired or missing link for an unactivated administrator, open the business profile and issue a new invitation. No email is sent.
+3. Use **Copy login details** in the invitation or business profile to get the username and permanent sign-in URL. This does not include the activation link or any password. After activation, choose **Open accounting** and sign in with the business username and new password. Both addresses are local to this computer.
+
+After activation, run **Open Subscriber Accounting.cmd** for https://localhost:54877/sign-in. This optional launcher uses a dedicated Firefox profile under the installing Windows account. On first use, it verifies the local certificate against the subscription gateway and uses Docker and Alpine NSS tools to trust that certificate only in the dedicated profile. It requires Firefox, Docker Desktop and internet access for the first download of the certificate tools. Windows and your regular browser profiles keep their existing trust settings. Only use this profile for this local application. Close that Firefox window before reopening it from the launcher.
+
+Trial dates default to 14 inclusive calendar days and can be edited. End dates use Kuala Lumpur time. Expired subscriptions allow viewing. Future subscriptions and suspended accounts block scoped requests. Renewing a settled term starts a new billable cycle immediately and extends its end date. Trial conversion is available through Edit subscription or Renew. Payments are manual subscription records, with one reference per business and no gateway charges or journal writes. Membership and active branch caps apply on activation. Activity shows the latest 500 actions.
+
+## Installation and checks
+
+Use PowerShell 7, Node 24, the repository's pinned pnpm and installed dependencies, and Docker Desktop with Linux containers. This local setup reuses the installed `seri-qa-api:access-20261214` image dependencies in an independent container with the new API and contract outputs mounted read-only. It requires the local PostgreSQL, GoTrue and Caddy images pinned in compose.yaml. Build the subscriber app from the Malaysian accounting source at the repository root with `docker build --file infrastructure/docker/web.Dockerfile --tag seri-subscriber-web:mail-20261215 .`. Rebuild it after accounting web changes.
+
+From this directory run `./Start.ps1 -Action Build` then `./Start.ps1 -Action Install` for a new installation. Only Install and Provision run the explicit local migration command. The app never migrates at startup. Start, Verify, StopWeb and Pause are independent actions. Pause stops only this project and preserves its volumes. Do not share ports with another installation. No hosted release is included.
+
+Run `./Start.ps1 -Action Pause`, then `./Start.ps1 -Action Install -Rehearsal` and `./Start.ps1 -Action Test -Rehearsal` for an isolated browser rehearsal. The fixture has its own operator, encrypted test factor, database and identity realm. Run `./Start.ps1 -Action Pause -Rehearsal` before returning to `./Start.ps1 -Action Start`. The browser test enrols only the disposable fixture, and ignores its local certificate error within the isolated test context. Do not reuse local secrets or the rehearsal volumes in another environment.

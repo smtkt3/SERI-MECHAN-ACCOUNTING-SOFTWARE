@@ -49,7 +49,7 @@ export async function readWorkspaceStartup(
     const capabilities = defaultCompany
       ? await read<Capabilities>('me/permissions', defaultCompany).catch(() => undefined)
       : undefined;
-    if (!isCurrentSession(session)) return undefined;
+    if (!(await isCurrentSession(session))) return undefined;
     return { profile, companies, capabilities };
   } catch {
     // The workspace's regular cancellable queries handle retry and error presentation.

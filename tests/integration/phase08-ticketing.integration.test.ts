@@ -42,6 +42,8 @@ import type {
   TicketDetail,
   TicketLookups,
   TicketReceiptDraft,
+  TicketRefundDraft,
+  TicketRefundSource,
   TicketSaleDraft,
   TicketSaleRegister,
   SupplierPaymentDraft,
@@ -70,11 +72,13 @@ interface Result {
   replayed?: boolean;
 }
 // The owned fixture includes cold child imports, container readiness and a bounded Prisma replay.
-const fixtureSetupTimeoutMs = process.env.ERP_TEST_FINANCE_RULE === '1' ? 300_000 : 180_000;
+const currencyRehearsal = process.env.ERP_TEST_CURRENCY_REHEARSAL;
+const fixtureSetupTimeoutMs =
+  currencyRehearsal || process.env.ERP_TEST_FINANCE_RULE === '1' ? 300_000 : 180_000;
 const prefix = 'travel/ticketing';
 const year = new Intl.DateTimeFormat('en-MY', {
   year: 'numeric',
-  timeZone: 'Asia/Kuala_Lumpur',
+  timeZone: currencyRehearsal === 'BDT' ? 'Asia/Dhaka' : 'Asia/Kuala_Lumpur',
 }).format(new Date());
 const date = (day: string) => year + '-01-' + day;
 const reason = 'Independent disposable integration evidence';
@@ -147,6 +151,8 @@ function ownedFixture(input: string): Fixture {
 
 function setupLaunch(): { child?: ChildProcess; parsed: Promise<Fixture> } {
   const prepared = process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE;
+  if (currencyRehearsal && (prepared || !['MYR', 'BDT'].includes(currencyRehearsal)))
+    throw Error('Use a new disposable payment rehearsal database for MYR or BDT only.');
   if (prepared) {
     if (process.env.ERP_TEST_EXCEPTIONS !== '1')
       throw new Error('A prepared fixture is available only for opted-in exception acceptance');
@@ -155,6 +161,7 @@ function setupLaunch(): { child?: ChildProcess; parsed: Promise<Fixture> } {
   const env = {
     ...process.env,
     ERP_TICKETING_TEST_API_ONLY: '1',
+    ...(currencyRehearsal && { ERP_TEST_REFUND_POSTING: '1' }),
     ERP_BROWSER_CONTROL_KEY: randomBytes(32).toString('hex'),
     ERP_DEMO_PORT: '3757',
   };
@@ -944,6 +951,263 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       'SELECT jsonb_build_array((SELECT count(*) FROM accounting.journal_entries),(SELECT sum(last_value) FROM accounting.document_number_counters),(SELECT count(*) FROM finance.ticket_open_items),(SELECT count(*) FROM finance.ticket_receipt_allocations),(SELECT count(*) FROM finance.ticket_receipt_payments),(SELECT count(*) FROM audit.ticketing_events),(SELECT count(*) FROM audit.financial_posting_events),(SELECT count(*) FROM integration.outbox_events),(SELECT count(*) FROM travel.issued_ticket_occurrences),(SELECT count(*) FROM finance.ticket_supplier_allocations),(SELECT count(*) FROM finance.ticket_supplier_corrections),(SELECT string_agg(version::text, chr(44) ORDER BY company_id) FROM finance.ticketing_report_versions),(SELECT string_agg(version::text, chr(44) ORDER BY company_id) FROM accounting.company_ledger_versions));',
     );
   }
+  // Run this case alone twice, with ERP_TEST_CURRENCY_REHEARSAL=MYR and =BDT.
+  // These are exact, same-currency engine checks with the existing synthetic MPERS
+  // fixture. No approved BD policy, VAT calculation, FX or live posting is implied.
+  it.runIf(currencyRehearsal)(
+    'reconciles synthetic settlement currency parity through the central engine',
+    async () => {
+      const currency = currencyRehearsal;
+      if (currency !== 'BDT' && currency !== 'MYR')
+        throw Error('Expected an isolated currency fixture');
+      const day = date('20');
+      const path = prefix + '/refunds';
+      const zero = '0.0000';
+      const cases = [
+        {
+          bearer: 'customer',
+          ticket: '0000000998651',
+          gross: '80',
+          penalty: '10',
+          recovery: '45',
+          applied: '50.0000',
+          payout: '15.0000',
+          paid: '50',
+          cashPaid: '40',
+          bankPaid: '10',
+          payable: '25.0000',
+          remaining: '20.0000',
+        },
+        {
+          bearer: 'agency',
+          ticket: '0000000998652',
+          gross: '100',
+          penalty: '15',
+          recovery: '55',
+          applied: zero,
+          payout: '95.0000',
+          paid: '100',
+          cashPaid: '80',
+          bankPaid: '20',
+          payable: '40.0000',
+          remaining: zero,
+        },
+      ] as const;
+      expect(sql('SELECT count(*) FROM accounting.journal_entries')).toBe('0');
+      expect(
+        sql(
+          "SELECT base_currency || '/' || timezone FROM platform.companies WHERE id='" +
+            fixture.company +
+            "'",
+        ),
+      ).toBe(currency === 'BDT' ? 'BDT/Asia/Dhaka' : 'MYR/Asia/Kuala_Lumpur');
+      for (const c of cases) {
+        const sold = await post({
+          ...sale(c.ticket, day, customer, supplier, '100', '70'),
+          currency,
+          issuedByStaff: 'Synthetic Issuer',
+        });
+        expect(sold.journalId).toBeTruthy();
+        const collection = await post({
+          ...receipt([{ itemId: sold.id, amount: c.paid }], c.paid, day),
+          currency,
+          payments: [
+            { method: 'cash', currency, accountId: cash, amount: c.cashPaid, valueDate: day },
+            {
+              method: 'bank',
+              currency,
+              accountId: bank,
+              amount: c.bankPaid,
+              valueDate: day,
+              reference: 'SYN-' + c.ticket,
+            },
+          ],
+        });
+        expect(collection.journalId).toBeTruthy();
+        const beforeRefund = await dashboard(day);
+        expect(beforeRefund.currency).toBe(currency);
+        expect(compareDecimals(beforeRefund.customerReceivables, c.applied)).toBe(0);
+        const sourcePath = path + '/sources/' + sold.id;
+        const source = ok(await maker(sourcePath)) as TicketRefundSource;
+        expect(source.due).toBe(c.applied);
+        const draft: TicketRefundDraft = {
+          saleId: sold.id,
+          entryDate: day,
+          tickets: [1],
+          action: 'applied',
+          raNumber: 'SYN-' + c.ticket,
+          supplier: { date: day, amount: c.recovery, accountId: source.supplierControlAccount },
+          customer: { date: day, amount: c.payout, accountId: cash },
+          pricing: {
+            lines: [{ line: 1, gross: c.gross, supplierCredit: c.recovery }],
+            airlinePenalty: c.penalty,
+            agencyFee: '5',
+            penaltyBearer: c.bearer,
+            payoutReference: 'Synthetic cash voucher ' + c.ticket,
+            backdateReason,
+          },
+        };
+        const { id } = ok(await maker(path, 'POST', { ...op(), draft }), 201) as Result;
+        const detail = path + '/' + id;
+        const transition = (expectedVersion: number) => ({ ...op(), expectedVersion });
+        expect(ok(await maker(detail))).toMatchObject({
+          breakdown: { dueOffset: c.applied, payout: c.payout, dueAfter: zero },
+        });
+        ok(await maker(detail + '/submit', 'POST', transition(1)));
+        expectCode(
+          await maker(detail + '/approve', 'POST', transition(2)),
+          409,
+          'REFUND_REVIEW_REQUIRED',
+        );
+        ok(await checker(detail + '/approve', 'POST', transition(2)));
+        const confirm = transition(3);
+        const posted = ok(await checker(detail + '/post', 'POST', confirm)) as Result;
+        expect(posted.journalId).toBeTruthy();
+        expect(ok(await checker(detail + '/post', 'POST', confirm))).toEqual(posted);
+        expect(ok(await maker(detail))).toMatchObject({
+          status: 'posted',
+          journalId: posted.journalId,
+        });
+        const updated = ok(await maker(sourcePath)) as TicketRefundSource;
+        expect(updated.due).toBe(zero);
+        expect(updated.tickets[0]?.grossRemaining).toBe(c.remaining);
+        const afterRefund = await dashboard(day);
+        expect(afterRefund).toMatchObject({ currency, outstandingPayables: c.payable });
+        expect(compareDecimals(afterRefund.customerReceivables, zero)).toBe(0);
+      }
+      const counts = accountingCounts();
+      expect(ok(await maker(prefix + '/reports/ticket-issuance?date=' + day))).toMatchObject({
+        total: 2,
+        airlines: [{ code: 'MH', count: 2 }],
+        agents: [{ id: customer, total: 2 }],
+        staff: [{ label: 'Synthetic Issuer', total: 2 }],
+      });
+      const summary = await dashboard(day);
+      expect(summary).toMatchObject({
+        currency,
+        sales: { count: 2, amount: '200.0000' },
+        collections: { count: 2, amount: '150.0000' },
+        outstandingPayables: '40.0000',
+        cashBankBalance: '40.0000',
+        netAfterPayables: zero,
+      });
+      const trial = verifyTrialBalance(
+        [
+          ok(
+            await checker('accounting/ledger/trial-balance?from=' + date('01') + '&to=' + day),
+          ) as Trial,
+        ],
+        false,
+      );
+      expect(trial).toMatchObject({
+        baseCurrency: currency,
+        totals: {
+          periodDebit: '770.0000',
+          periodCredit: '770.0000',
+          closingDebit: '80.0000',
+          closingCredit: '80.0000',
+        },
+      });
+      // Reconcile the reporting API against independently grouped posted lines, with
+      // debit and credit turnover kept separate to catch offsetting duplicates.
+      const turnover = [
+        ['1011', '120.0000', '110.0000'],
+        ['1111', '30.0000', zero],
+        ['1211', '200.0000', '200.0000'],
+        ['2111', '100.0000', '140.0000'],
+        ['4111', '180.0000', '220.0000'],
+        ['5111', '140.0000', '100.0000'],
+      ];
+      for (const [code, periodDebit, periodCredit] of turnover)
+        expect(trial.items.find((a) => a.code === code)).toMatchObject({
+          periodDebit,
+          periodCredit,
+        });
+      expect(
+        sql(`SELECT a.code,sum(l.base_debit)::numeric(20,4),sum(l.base_credit)::numeric(20,4)
+      FROM accounting.journal_lines l JOIN accounting.accounts a ON (a.tenant_id,a.company_id,a.id)=(l.tenant_id,l.company_id,l.account_id)
+      GROUP BY a.code ORDER BY a.code`)
+          .split(/\r?\n/)
+          .map((row) => row.split('|')),
+      ).toEqual(turnover);
+      expect(
+        sql(`SELECT count(*),bool_and(j.company_id='${fixture.company}' AND j.base_currency='${currency}' AND coalesce(x.balanced,false))
+        FROM accounting.journal_entries j LEFT JOIN (
+          SELECT journal_id, sum(base_debit)=sum(base_credit) AND
+            bool_and(transaction_currency='${currency}' AND applied_rate=1 AND transaction_amount=base_debit+base_credit) AS balanced
+          FROM accounting.journal_lines GROUP BY journal_id
+        ) x ON x.journal_id=j.id`),
+      ).toBe('6|t');
+      expect(
+        sql(`SELECT r.draft#>>'{pricing,penaltyBearer}',
+          coalesce(sum(l.base_credit) FILTER (WHERE a.code='1211'),0)::numeric(20,4),
+          sum(l.base_credit) FILTER (WHERE a.code='1011'),
+          sum(l.base_debit) FILTER (WHERE a.code='2111'),
+          sum(l.base_credit) FILTER (WHERE a.code='4111')
+        FROM travel.ticket_refund_revisions r
+        JOIN accounting.journal_lines l ON (l.tenant_id,l.company_id,l.journal_id)=(r.tenant_id,r.company_id,r.journal_id)
+        JOIN accounting.accounts a ON (a.tenant_id,a.company_id,a.id)=(l.tenant_id,l.company_id,l.account_id)
+        WHERE r.status='posted' GROUP BY r.id,r.draft ORDER BY 1`).split(/\r?\n/),
+      ).toEqual([
+        'agency|0.0000|95.0000|55.0000|5.0000',
+        'customer|50.0000|15.0000|45.0000|15.0000',
+      ]);
+      expect(accountingCounts()).toBe(counts);
+      expect(summary).toMatchObject({
+        complete: true,
+        debtCoverage: {
+          receivable: { numerical: 'matched', book: zero, difference: zero },
+          payable: { numerical: 'matched', book: '40.0000', difference: zero },
+        },
+      });
+      // A genuine unmatched journal remains visible. A separate accounting
+      // date lets us verify that it never contaminates the earlier snapshot.
+      const unrelated = ok(
+        await checker('accounting/accounts', 'POST', {
+          code: 'REFAR',
+          name: 'Unlinked synthetic receivable',
+          classification: 'asset',
+          reportingSubcategory: 'current_asset',
+          normalBalance: 'debit',
+          accountSubtype: 'corporate_receivables',
+          isPostingAccount: true,
+          isControlAccount: false,
+        }),
+        201,
+      ) as Result;
+      const equity = sql(
+        "SELECT id FROM accounting.accounts WHERE company_id='" +
+          fixture.company +
+          "' AND code='3111'",
+      );
+      await manualJournal(equity)(date('21'), unrelated.id, equity, '1', currency);
+      const mismatch = await dashboard(date('21'));
+      expect(mismatch).toMatchObject({
+        complete: false,
+        debtCoverage: {
+          receivable: { numerical: 'difference', book: '1.0000', difference: '1.0000' },
+          payable: { numerical: 'matched', book: '40.0000', difference: zero },
+        },
+      });
+      const manual = mismatch.debtAccounts?.find((a) => a.id === unrelated.id);
+      expect(manual).toMatchObject({ matched: false, difference: '1.0000' });
+      expect(manual?.unsupported).toHaveLength(1);
+      expect((await dashboard(day)).complete).toBe(true);
+      process.stdout.write(
+        'SYNTHETIC_SETTLEMENT ' +
+          JSON.stringify({
+            currency,
+            fixture: 'MPERS test only, no BD tax or policy approval',
+            matchedJournals: 6,
+            unlinkedJournalDetected: true,
+            turnover,
+            totals: trial.totals,
+          }) +
+          '\n',
+      );
+    },
+    120_000,
+  );
   async function postAfterForcedRollback(
     id: string,
     input: { operationId: string; expectedVersion: number },

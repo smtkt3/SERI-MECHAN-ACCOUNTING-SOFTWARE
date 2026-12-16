@@ -27,6 +27,7 @@ const action = z.union([
   z.strictObject({
     action: z.literal('recover'),
     tokenHash: z.string().min(20).max(512),
+    invite: z.literal(true).optional(),
     password: z.string().min(8).max(128),
   }),
   z.strictObject({
@@ -48,7 +49,7 @@ const action = z.union([
 async function getSession() {
   try {
     const session = await currentSession();
-    return session && isCurrentSession(session)
+    return session && (await isCurrentSession(session))
       ? Response.json({ generation: session.generation })
       : problem(401, 'SESSION_EXPIRED');
   } catch (error) {
@@ -93,7 +94,7 @@ async function sessionAction(request: Request) {
       value.action,
       value.action === 'verify' ? value : undefined,
     );
-    if (!isCurrentSession(session)) return problem(401, 'SESSION_EXPIRED');
+    if (!(await isCurrentSession(session))) return problem(401, 'SESSION_EXPIRED');
     return result ? Response.json(result) : problem(422, 'AUTHENTICATOR_ACTION_FAILED');
   } catch (error) {
     return problem(503, 'AUTH_UNAVAILABLE', error);

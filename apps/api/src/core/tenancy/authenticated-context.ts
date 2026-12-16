@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type {
   ActiveDatabaseScopeTier,
+  CompanyLocale,
   SectionAccess,
   AuthenticatedRequestContextContract,
   VerifiedJwtIdentity,
@@ -77,6 +78,7 @@ export const ResolvedUserMembershipsSchema = z.object({
 export type ResolvedUserMemberships = z.infer<typeof ResolvedUserMembershipsSchema>;
 
 export interface AuthenticatedRequestContext extends AuthenticatedRequestContextContract {
+  readonly companyLocale?: CompanyLocale;
   readonly sectionAccess?: SectionAccess;
   readonly locale: string;
   readonly timezone: string;

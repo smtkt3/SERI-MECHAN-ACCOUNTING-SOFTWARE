@@ -1,5 +1,7 @@
 # Current development status
 
+**15 December 2026 · Multi-country track.** See the [foundation review](multi-country-foundation-review.md) and [local workflow rehearsal](multi-country-workflow-rehearsal.md) for the subscriber API, Dhaka development workspace, isolated ledger tests and hosted release limits. These work stages are separate from the numbered ERP roadmap below.
+
 **As of 30 November 2026 (Asia/Kuala_Lumpur)**
 
 ## Project and architecture

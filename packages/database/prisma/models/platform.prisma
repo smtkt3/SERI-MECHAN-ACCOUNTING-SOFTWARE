@@ -43,6 +43,10 @@ enum DepartmentStatus {
 }
 
 model Tenant {
+  subscriptionPlans SubscriptionPlan[]
+  subscription Subscription? @relation("Subscriber")
+  managedSubscriptions Subscription[] @relation("SubscriptionOperator")
+  subscriptionEvents SubscriptionEvent[]
   workspaceAuthenticator WorkspaceAuthenticatorSetting?
   id              String       @id @default(uuid(7)) @db.Uuid
   code            String       @unique(map: "uq_tenants_code") @db.VarChar(64)
@@ -66,6 +70,7 @@ model Tenant {
 }
 
 model Company {
+  subscriptions Subscription[]
   calendarEntries CalendarEntry[]
   directoryRehearsals HqDirectoryRehearsal[]
   ticketRefundRuleDrafts TicketRefundRuleDraft[]
@@ -137,6 +142,7 @@ model Company {
   sabreEnsEvents            SabreEnsEvent[]
   sabreIurFiles             SabreIurFile[]
   portalSettings           CompanyPortalSettings?
+  editionBinding           CompanyEdition?
 
   @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
   @@unique([tenantId, code], map: "uq_companies_tenant_code")

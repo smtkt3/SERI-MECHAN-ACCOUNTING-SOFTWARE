@@ -1,4 +1,9 @@
 import { requestRoute } from '../../common/request-route';
+import { subscriptionsEnabled } from '../../config/subscription-mode';
+import { expectedEdition } from '../../config/company-edition';
+import { editionRehearsal } from '../../config/edition-rehearsal';
+import { allowsDhakaRead, allowsDhakaRecords } from './company-edition';
+import { DomainRuleViolationError } from '../../common/errors/domain.exception';
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { BRANCH_ID_HEADER, COMPANY_ID_HEADER, TENANT_ID_HEADER } from '@erp/contracts';
@@ -43,6 +48,9 @@ export class ScopeResolutionGuard implements CanActivate {
     if (!request.verifiedJwt) {
       return false;
     }
+    if (editionRehearsal && requestRoute(request) !== '/api/v1/subscriptions') {
+      return this.workspaceAuthenticator.denyEditionAccess(null);
+    }
 
     const allowUnscoped =
       this.reflector.getAllAndOverride<boolean | undefined>(ALLOW_UNSCOPED_AUTH_KEY, [
@@ -69,8 +77,58 @@ export class ScopeResolutionGuard implements CanActivate {
       },
     );
 
+    if (
+      expectedEdition === 'BD' &&
+      !allowsDhakaRead(
+        authContext,
+        request.method,
+        requestRoute(request),
+        (request.params as { view?: unknown } | undefined)?.view,
+      ) &&
+      !(
+        process.env.ERP_BD_RECORDS === '1' &&
+        request.headers['x-bd-mode'] === 'records' &&
+        allowsDhakaRecords(
+          authContext,
+          request.method,
+          requestRoute(request),
+          request.params as { id?: unknown; view?: unknown } | undefined,
+          authContext?.mfaLevel,
+        )
+      )
+    ) {
+      return this.workspaceAuthenticator.denyEditionAccess(authContext);
+    }
     if (authContext) {
       const policies = await this.workspaceAuthenticator.resolve(authContext);
+      if (
+        subscriptionsEnabled &&
+        policies.subscriptionCutoff &&
+        (request.verifiedJwt.loginAtEpochSec ?? 0) <= parseInt(policies.subscriptionCutoff, 10)
+      ) {
+        throw new DomainRuleViolationError({
+          statusCode: 401,
+          slug: 'subscriber-sign-in-required',
+          code: 'SUBSCRIBER_SIGN_IN_REQUIRED',
+          message: 'Your administrator requires a fresh sign-in.',
+        });
+      }
+      if (
+        subscriptionsEnabled &&
+        authContext.scopeLevel &&
+        policies.subscriptionAccess !== 'active' &&
+        !(policies.subscriptionAccess === 'read' && ['GET', 'HEAD'].includes(request.method))
+      ) {
+        throw new DomainRuleViolationError({
+          statusCode: 403,
+          slug: 'subscription-inactive',
+          code: 'SUBSCRIPTION_INACTIVE',
+          message:
+            policies.subscriptionAccess === 'read'
+              ? 'This subscription has expired. Only viewing is available.'
+              : 'Subscription access is inactive.',
+        });
+      }
       const effectivePermissions = new Set(authContext.effectivePermissions);
       if (policies.sectionAccess && !policies.sectionAccess.privateFields.includes('cost'))
         effectivePermissions.delete('travel.ticketing.cost');

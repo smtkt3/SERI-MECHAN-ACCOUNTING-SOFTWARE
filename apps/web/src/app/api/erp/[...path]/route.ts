@@ -361,7 +361,7 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       headers.set('content-type', 'application/json');
       body = JSON.stringify(payload);
     }
-    if (!isCurrentSession(session)) return problem(401, 'SESSION_EXPIRED');
+    if (!(await isCurrentSession(session))) return problem(401, 'SESSION_EXPIRED');
     traceOperation('erp.' + request.method + '.' + path.replaceAll(new RegExp(uuid, 'gi'), ':id'));
     const upstream = await fetch(destination, {
       method: request.method,
@@ -371,7 +371,7 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       redirect: 'manual',
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(23000)]),
     });
-    if (!isCurrentSession(session)) {
+    if (!(await isCurrentSession(session))) {
       await upstream.body?.cancel();
       return problem(401, 'SESSION_EXPIRED');
     }

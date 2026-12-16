@@ -1,0 +1,32 @@
+.subscriber-notices {
+  margin: auto;
+  width: min(94vw, 460px);
+  padding: 24px;
+  border: 1px solid #dbe3ef;
+  border-radius: 14px;
+  box-shadow: 0 20px 60px #0f254630;
+  color: #132749;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.subscriber-notices::backdrop {
+  background: #10244366;
+}
+.subscriber-notices form,
+.subscriber-notices article {
+  border-top: 1px solid #dbe3ef;
+  margin: 14px 0;
+  padding-top: 12px;
+}
+.subscriber-notices input {
+  display: block;
+  margin: 8px 0 12px;
+  width: 100%;
+  border: 1px solid #acbdd6;
+  border-radius: 6px;
+  padding: 8px;
+}
+.subscriber-notices p {
+  margin: 10px 0;
+  line-height: 1.55;
+}

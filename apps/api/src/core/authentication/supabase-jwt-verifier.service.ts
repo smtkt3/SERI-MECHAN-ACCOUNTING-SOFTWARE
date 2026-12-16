@@ -134,7 +134,22 @@ export class SupabaseJwtVerifierService implements JwtVerifierPort {
           ? rawAud
           : this.audience;
 
+      const signIns: number[] = [];
+      if (Array.isArray(payload.amr))
+        for (const entry of payload.amr as unknown[]) {
+          if (
+            entry &&
+            typeof entry === 'object' &&
+            'method' in entry &&
+            entry.method === 'password' &&
+            'timestamp' in entry &&
+            typeof entry.timestamp === 'number' &&
+            Number.isSafeInteger(entry.timestamp)
+          )
+            signIns.push(entry.timestamp);
+        }
       return {
+        loginAtEpochSec: signIns.length ? Math.min(...signIns) : 0,
         provider: 'supabase',
         authUserId: sub,
         email,

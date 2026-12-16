@@ -15,7 +15,7 @@ export function traceOperation(operation: string) {
 }
 export class AuthDependencyFailure extends Error {
   constructor(
-    readonly stage: 'password' | 'user' | 'refresh' | 'capacity',
+    readonly stage: 'password' | 'user' | 'refresh' | 'capacity' | 'sessions',
     readonly providerStatus?: number,
   ) {
     super('Authentication service unavailable');

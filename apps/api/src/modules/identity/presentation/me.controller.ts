@@ -1,5 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { CurrentUserProfileDto } from '@erp/contracts';
 import { AllowUnscopedAuth } from '../../../core/authorization/decorators';
 import {
@@ -45,6 +45,24 @@ export class MeController {
 
   @Get('permissions')
   @ApiOperation({ summary: 'List effective roles and permissions in the active requested scope' })
+  @ApiOkResponse({
+    description:
+      'Workspace grants. Edition-bound companies also include a verified companyLocale. A missing locale confers no edition access.',
+    schema: {
+      type: 'object',
+      properties: {
+        companyLocale: {
+          type: 'object',
+          required: ['edition', 'baseCurrency', 'timezone'],
+          properties: {
+            edition: { type: 'string', enum: ['MY', 'BD'] },
+            baseCurrency: { type: 'string', enum: ['MYR', 'BDT'] },
+            timezone: { type: 'string', enum: ['Asia/Kuala_Lumpur', 'Asia/Dhaka'] },
+          },
+        },
+      },
+    },
+  })
   getMyPermissions(@CurrentAuth() ctx: AuthenticatedRequestContext) {
     return this.workspace.getEffectivePermissions(ctx);
   }

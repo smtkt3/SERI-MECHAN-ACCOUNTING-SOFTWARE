@@ -84,6 +84,7 @@ export class WorkspaceService {
 
   getEffectivePermissions(ctx: AuthenticatedRequestContext) {
     return {
+      ...(ctx.companyLocale && { companyLocale: ctx.companyLocale }),
       activeScope: {
         tenantId: ctx.tenantId,
         companyId: ctx.companyId,

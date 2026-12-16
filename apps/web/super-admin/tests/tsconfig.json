@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "incremental": false, "types": ["node", "react", "react-dom", "next"] },
+  "include": ["*.test.ts", "*.rehearsal.ts", "*.config.mts"]
+}
