@@ -46,6 +46,32 @@ export class SubscriptionController {
   portal(@CurrentAuth() ctx: AuthenticatedRequestContext) {
     return this.service.portal(ctx);
   }
+  @Get('operator-eligibility')
+  @RequirePermission('platform.tenant.read')
+  @RequireMinScope('tenant')
+  @ApiOperation({
+    summary:
+      'Confirm a dedicated local team identity before MFA enrollment. Returns no operator or business data.',
+  })
+  eligibility(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.eligibility(ctx);
+  }
+
+  @Post('delegated')
+  @HttpCode(200)
+  @RequirePermission('platform.tenant.read')
+  @RequireMinScope('tenant')
+  @RequireMfa()
+  @ApiOperation({
+    summary:
+      'AAL2 operator panel or role-limited agency action. Only active dedicated delegates, with assignment and action checked in PostgreSQL.',
+  })
+  delegated(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(subscriptionRequestSchema)) req: SubscriptionRequest,
+  ) {
+    return this.service.delegated(ctx, req);
+  }
   @Post()
   @HttpCode(200)
   @RequirePermission('platform.tenant.manage')
@@ -54,7 +80,9 @@ export class SubscriptionController {
   @ApiOperation({
     summary: 'Provision a business or apply an audited, versioned subscription change',
     description:
-      'Create accepts MY. Only the disposable local edition rehearsal also accepts BD, with synthetic contacts and operator MFA. Plan prices use MYR. Browse returns scoped pages, usage and company counts. Security actions require verified operator MFA and never expose a password. Create provisions the first administrator. Invite issues a replacement. Check invitation.status for provider acceptance, failure or an uncertain outcome. Only loopback installations return a local token. A duplicate request ID does not send again.',
+      'Desktop operatorPanel shows team and monitoring history. TeamInvite and TeamChange are owner-only. BackupEvidence records an external outcome. Planned domains do not control routing. ' +
+      'Settings saves a complete, versioned operator preferences snapshot and reason under MFA. Browse settings for the latest five revisions, delivery for provider activity. CheckDelivery checks the operator binding without sending a message. Payment accepts a configured method. ' +
+      'Create accepts MY. Only the disposable local edition rehearsal also accepts BD, with synthetic contacts and operator MFA. Plan prices use MYR. Browse returns scoped pages, usage and company counts. Use capacityHistory or capacityStaff with an agency target for changes and eligible staff. Capacity changes seats, branches, nullable storageMiB, uploadsPaused and staffPaused without changing billing. StaffAccess sets an individual hold by staffId. Both require verified operator MFA, agency id, version and reason. Security actions never expose a password. Create provisions the first administrator. Invite issues a replacement. Check invitation.status for provider acceptance, failure or an uncertain outcome. Only loopback installations return a local token. A duplicate request ID does not send again.',
   })
   change(
     @CurrentAuth() ctx: AuthenticatedRequestContext,

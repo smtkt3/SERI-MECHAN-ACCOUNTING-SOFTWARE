@@ -71,7 +71,7 @@ export function SabreReceiptInbox({
                       <td>
                         <WorkspaceLink
                           className="text-link"
-                          href={base + '/ticketing/sabre?observation=' + observationId}
+                          href={base + '/ticketing/sabre-draft-' + observationId}
                         >
                           Review Sabre sale
                         </WorkspaceLink>

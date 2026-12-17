@@ -45,10 +45,11 @@ export class GeneralLedgerService {
     return result;
   }
 
-  async accountLedger(ctx: AuthenticatedRequestContext, query: AccountLedgerQuery) {
+  async accountLedger(ctx: AuthenticatedRequestContext, query: AccountLedgerQuery, bankOnly = false) {
     const result = await this.repository.accountLedger(
       requireJournalCompany(ctx, 'accounting.ledger.read'),
       query,
+      bankOnly,
     );
     if (!result) {
       throw new DomainRuleViolationError({

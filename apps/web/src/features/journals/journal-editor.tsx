@@ -35,6 +35,7 @@ import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { workflowPath } from '@/entities/workspace';
 import { useDirectVoucher } from '@/entities/direct-voucher';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import { showFormIssues } from '@/shared/form-validation';
 import { amountHint, useSavedAccountLabels, VoucherIdentity } from './voucher-fields';
 
@@ -124,6 +125,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
   const router = useRouter();
   const { company, caps, generation, scope, dirty, timezone } = useCompany();
   const direct = useDirectVoucher('journal', !workflow);
+  const verification = useCommandVerification();
   const today = localDay(timezone);
   const form = useForm<Fields>({
     defaultValues: {
@@ -259,6 +261,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
         setIssue('Check the journal lines before saving.');
       return;
     }
+    if (!verification.authorize()) return;
     const fingerprint = JSON.stringify([version, result.data]);
     if (operation.current?.body !== fingerprint)
       operation.current = { body: fingerprint, id: crypto.randomUUID() };
@@ -291,7 +294,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
       if (workflow) await onSaved?.();
       else router.push(base + '/journals/' + response.workflow.id + '?saved=1');
     } catch (issue) {
-      setError(issue);
+      if (!verification.promptFor(issue)) setError(issue);
     } finally {
       inFlight.current = false;
     }
@@ -332,6 +335,7 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
           }
         />
       )}
+      {verification.dialog}
       {Boolean(error) && <Failure error={error} />}
       {error instanceof ApiError && error.code === 'WORKFLOW_VERSION_CONFLICT' && (
         <Notice title="A newer revision is available" tone="warning">

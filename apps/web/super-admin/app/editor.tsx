@@ -1,4 +1,7 @@
+import { platformDefaults } from '@erp/contracts';
+import { renderNote } from './settings';
 import { Resource } from './operations';
+import { AccessSwitches, AgencyLog, CapacityReview, type StaffMember } from './capacity';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { X, ArrowRight, Copy, Building2, Check, ExternalLink } from 'lucide-react';
 import {
@@ -13,12 +16,18 @@ import {
 } from '@erp/contracts';
 import {
   accountingSignIn,
+  agencyCustomPlan,
   businessToday,
+  bytesPerMiB,
   country,
+  fileLimitInputGB,
+  isAgencyCustomPlan,
   localEditions,
+  maxFileLimitGB,
   money,
   day,
   nextTerm,
+  parseFileLimitMiB,
   termEnd,
   labels,
 } from './utils';
@@ -35,6 +44,10 @@ const titles = {
   announce: 'Publish announcement',
   create: 'Create business',
   terms: 'Edit subscription',
+  capacity: 'Manage capacity',
+  capacityStaff: 'Individual staff access',
+  capacityHistory: 'Change history',
+  staffAccess: 'Update staff access',
   profile: 'Edit business',
   renew: 'Renew subscription',
   payment: 'Record payment',
@@ -93,6 +106,7 @@ export interface EditorState {
   business?: Subscriber;
   plan?: Plan;
   ticketId?: string;
+  member?: StaffMember;
 }
 export function Editor({
   state,
@@ -111,6 +125,9 @@ export function Editor({
 }) {
   const { mode, business: b, plan: p } = state;
   const creating = mode === 'create';
+  const readOnly = mode === 'detail' || mode === 'capacityHistory' || mode === 'capacityStaff';
+  const [uploadsPaused, setUploadsPaused] = useState(b?.usage?.uploadsPaused ?? false);
+  const [staffPaused, setStaffPaused] = useState(b?.usage?.staffPaused ?? false);
   const [step, move] = useState(0);
   const [edition, selectEdition] = useState<CompanyEdition | undefined>(b?.edition);
   const rehearsal = localEditions(data);
@@ -141,9 +158,13 @@ export function Editor({
     [error, setError] = useState(''),
     [link, setLink] = useState(''),
     [copied, copy] = useState(false);
+  const storedCustomPlan = data.plans.find((x) => isAgencyCustomPlan(x.name))?.name;
+  const customPlanName = storedCustomPlan ?? agencyCustomPlan;
+  const confirmedCustomPlan = useRef<string | undefined>(undefined);
+  const standardPlans = data.plans.filter((x) => !isAgencyCustomPlan(x.name));
   const selected = p ??
     data.plans.find((x) => x.name === b?.plan) ??
-    data.plans[0] ?? {
+    standardPlans[0] ?? {
       name: '',
       monthly: '0.00',
       yearly: '0.00',
@@ -151,21 +172,26 @@ export function Editor({
       branches: 1,
       storageMiB: null,
     };
-  const [plan, setPlan] = useState(selected.name);
-  const [quota, setQuota] = useState(String((b ? b.storageMiB : selected.storageMiB) ?? ''));
-  const [cycle, setCycle] = useState(b?.cycle ?? 'Monthly');
-  const [price, setPrice] = useState(b?.price ?? selected.monthly);
+  const [plan, setPlan] = useState(b?.plan ?? selected.name);
+  const custom = isAgencyCustomPlan(plan);
+  const [quota, setQuota] = useState(fileLimitInputGB(b ? b.storageMiB : selected.storageMiB));
+  const prefs = data.preferences ?? platformDefaults;
+  const defaults = prefs.subscriptions;
+  const [cycle, setCycle] = useState(b?.cycle ?? defaults.cycle);
+  const [price, setPrice] = useState(
+    b?.price ?? (cycle === 'Monthly' ? selected.monthly : selected.yearly),
+  );
   const [seats, setSeats] = useState(String(b?.seats ?? selected.seats)),
     [branches, setBranches] = useState(String(b?.branches ?? selected.branches));
   const [start, setStart] = useState(b?.start ?? data.today),
-    [trial, setTrial] = useState(b?.trial ?? true);
-  const [end, setEnd] = useState(b?.end ?? termEnd(start, cycle, trial));
+    [trial, setTrial] = useState(b?.trial ?? defaults.trial);
+  const [end, setEnd] = useState(b?.end ?? termEnd(start, cycle, trial, defaults.trialDays));
   function chooseEdition(value: CompanyEdition) {
     if (value === 'BD' && !rehearsal) return;
     const today = businessToday(data, value);
     selectEdition(value);
     setStart(today);
-    setEnd(termEnd(today, cycle, trial));
+    setEnd(termEnd(today, cycle, trial, defaults.trialDays));
   }
   const [name, setName] = useState(b?.name ?? ''),
     [code, setCode] = useState<string>();
@@ -197,7 +223,7 @@ export function Editor({
       el.close();
     };
   }, []);
-  async function execute(command: unknown) {
+  function validatedRequest(command: unknown) {
     const schema = rehearsal ? editionRehearsalRequestSchema : subscriptionRequestSchema;
     const valid = schema.safeParse({ requestId: crypto.randomUUID(), command });
     if (!valid.success)
@@ -206,21 +232,69 @@ export function Editor({
           (valid.error.issues[0]?.path.slice(1).join(' ') ?? 'the dates') +
           ' and try again.',
       );
+    return valid.data;
+  }
+  async function sendRequest(request: SubscriptionRequest) {
     if (
       previous.current &&
-      JSON.stringify(previous.current.command) === JSON.stringify(valid.data.command)
+      JSON.stringify(previous.current.command) === JSON.stringify(request.command)
     )
-      valid.data.requestId = previous.current.requestId;
-    previous.current = valid.data;
-    return subscriptionResultSchema.parse(await control({ action: 'commit', request: valid.data }));
+      request.requestId = previous.current.requestId;
+    previous.current = request;
+    return subscriptionResultSchema.parse(await control({ action: 'commit', request }));
+  }
+  async function execute(command: unknown) {
+    const request = validatedRequest(command);
+    const terms = request.command;
+    if ((terms.action === 'create' || terms.action === 'terms') && isAgencyCustomPlan(terms.plan)) {
+      let registered = storedCustomPlan ?? confirmedCustomPlan.current;
+      if (!registered) {
+        try {
+          // The saved subscription references a plan row. Prices and limits come from the agreement.
+          await sendRequest(
+            validatedRequest({
+              action: 'plan',
+              name: agencyCustomPlan,
+              monthly: '0.00',
+              yearly: '0.00',
+              seats: 1,
+              branches: 1,
+              storageMiB: null,
+              version: 0,
+            }),
+          );
+          registered = agencyCustomPlan;
+        } catch (error) {
+          const latest = await refresh().catch(() => undefined);
+          registered = latest?.plans.find((x) => isAgencyCustomPlan(x.name))?.name;
+          if (!registered) throw error;
+        }
+        confirmedCustomPlan.current = registered;
+      }
+      terms.plan = registered;
+    }
+    return sendRequest(request);
   }
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || readOnly || saved) return;
     const form = Object.fromEntries(new FormData(e.currentTarget));
+    if (mode === 'plan' && typeof form.name === 'string' && isAgencyCustomPlan(form.name)) {
+      setError('Choose Agency Custom when creating a business or editing its subscription.');
+      return;
+    }
     if (creating && (!edition || (edition === 'BD' && !rehearsal))) {
       setError('Choose an available accounting edition.');
       return;
+    }
+    let storageMiB: number | null = null;
+    if (creating || mode === 'terms' || mode === 'plan' || mode === 'capacity') {
+      try {
+        storageMiB = parseFileLimitMiB(quota);
+      } catch (ex) {
+        setError(problem(ex));
+        return;
+      }
     }
     if (creating && step < 3) {
       for (const input of e.currentTarget.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
@@ -249,10 +323,32 @@ export function Editor({
       return;
     }
     const counts = {
-      seats: parseInt(seats, 10),
-      branches: parseInt(branches, 10),
-      storageMiB: quota ? parseInt(quota, 10) : null,
+      seats: /^\d+$/.test(seats) ? parseInt(seats, 10) : 0,
+      branches: /^\d+$/.test(branches) ? parseInt(branches, 10) : 0,
+      storageMiB,
     };
+    if ((mode === 'capacity' || mode === 'terms') && b?.usage) {
+      const u = b.usage;
+      if (
+        counts.seats < u.staff ||
+        counts.branches < u.branches ||
+        (storageMiB !== null && storageMiB * bytesPerMiB < u.fileBytes + u.reservedBytes)
+      ) {
+        setError('Choose limits that cover current usage, including pending uploads.');
+        return;
+      }
+      if (
+        mode === 'capacity' &&
+        counts.seats === b.seats &&
+        counts.branches === b.branches &&
+        storageMiB === (b.storageMiB ?? null) &&
+        uploadsPaused === u.uploadsPaused &&
+        staffPaused === u.staffPaused
+      ) {
+        setError('No capacity changes to save.');
+        return;
+      }
+    }
     setError('');
     setBusy(true);
     try {
@@ -260,12 +356,26 @@ export function Editor({
         action: mode,
         ...(b ? { id: b.id, version: b.version } : {}),
         ...form,
+        ...(mode === 'capacity' ? { ...counts, uploadsPaused, staffPaused } : {}),
+        ...(mode === 'staffAccess' && state.member
+          ? { staffId: state.member.id, paused: !state.member.paused }
+          : {}),
         ...(mode === 'resolve' ? { ticketId: state.ticketId } : {}),
         ...(creating ? { edition } : {}),
         ...(mode === 'terms' || mode === 'create' ? { ...counts, trial } : {}),
         ...(mode === 'plan' ? { ...counts, version: p?.version ?? 0 } : {}),
       };
       const result = await execute(command);
+      if (result.manualInvite) {
+        const message = 'Business saved. Use Invite admin from the business profile when ready.';
+        setSaved(message);
+        await refresh();
+        notify(message);
+        close();
+        return;
+      }
+      if (result.deliveryLogFailed)
+        notify('Delivery history could not be recorded. Check the inbox before retrying.');
       const message =
         mode === 'reset'
           ? result.replay
@@ -350,11 +460,12 @@ export function Editor({
         />
       </label>
       <label>
-        File limit (MiB)
+        File limit (GB)
         <input
           type="number"
-          min="1"
-          max="1048576"
+          min="0.001"
+          max={maxFileLimitGB}
+          step="0.001"
           placeholder="No limit"
           value={quota}
           onChange={(e) => {
@@ -399,7 +510,13 @@ export function Editor({
           <X />
         </button>
       </div>
-      <form noValidate={creating} onSubmit={(event) => void submit(event)}>
+      <form
+        noValidate={creating}
+        onSubmit={(event) => void submit(event)}
+        onChange={() => {
+          if (mode === 'capacity' && error) setError('');
+        }}
+      >
         <div className="modalbody">
           {pending && (
             <p role="alert">
@@ -490,6 +607,80 @@ export function Editor({
             </>
           ) : (
             <>
+              {b && (
+                <div className="identity">
+                  <Building2 />
+                  <div>
+                    <b>{b.name}</b>
+                    <small>
+                      {b.code} · {b.plan} · {b.status}
+                    </small>
+                  </div>
+                </div>
+              )}
+              {b && mode === 'capacity' && (
+                <>
+                  <div className="capacity-info">
+                    <Resource business={b} warning={prefs.notifications.warning} />
+                    <span>
+                      {b.usage?.staff} staff · {b.usage?.branches}{' '}
+                      {b.usage?.branches === 1 ? 'branch' : 'branches'} in use
+                    </span>
+                  </div>
+                  <div className="fields capacity-fields">{limits}</div>
+                  <small>Leave the file limit blank for unlimited BSP storage.</small>
+                  <AccessSwitches
+                    uploads={uploadsPaused}
+                    staff={staffPaused}
+                    setUploads={setUploadsPaused}
+                    setStaff={setStaffPaused}
+                  />
+                  <CapacityReview
+                    business={b}
+                    seats={seats}
+                    branches={branches}
+                    quota={quota}
+                    uploadsPaused={uploadsPaused}
+                    staffPaused={staffPaused}
+                  />
+                </>
+              )}
+              {b && (mode === 'capacityStaff' || mode === 'capacityHistory') && (
+                <AgencyLog
+                  business={b}
+                  staff={mode === 'capacityStaff'}
+                  select={(member) => {
+                    open({ mode: 'staffAccess', business: b, member });
+                  }}
+                />
+              )}
+              {mode === 'staffAccess' && state.member && (
+                <>
+                  <strong>
+                    {state.member.name} · ID ending {state.member.id.slice(-8)}
+                  </strong>
+                  <p>
+                    {state.member.paused
+                      ? 'Remove the individual hold for this agency. Other access restrictions stay in effect.'
+                      : 'Pause access to this agency on the next request. This keeps the staff member’s seat, roles and records.'}
+                  </p>
+                  {b?.usage?.staffPaused && (
+                    <p className="hint">The agency-wide staff pause will remain in effect.</p>
+                  )}
+                </>
+              )}
+              {(mode === 'capacity' || mode === 'staffAccess') && (
+                <label>
+                  Reason for change
+                  <input
+                    name="reason"
+                    required
+                    maxLength={200}
+                    pattern=".*\S.*"
+                    placeholder="Agency request or support reference"
+                  />
+                </label>
+              )}
               {creating && (
                 <>
                   <ol className="steps">
@@ -566,7 +757,7 @@ export function Editor({
                           Term: day(start) + ' – ' + day(end),
                           Price: trial ? 'Free trial' : money(price),
                           Capacity: seats + ' staff · ' + branches + ' branches',
-                          Files: quota ? quota + ' MiB' : 'No limit',
+                          Files: quota ? quota + ' GB' : 'No limit',
                         }).map(([k, v]) => (
                           <div key={k}>
                             <dt>{k}</dt>
@@ -575,26 +766,17 @@ export function Editor({
                         ))}
                       </dl>
                       <p className="hint">
-                        {nativeMail
-                          ? 'Creates a live business and requests an invitation. Only Supabase project team recipients can receive default mail. Links open on this computer.'
-                          : emailEnabled
-                            ? 'An invitation will go to the administrator.'
-                            : 'Local activation only.'}
+                        {!prefs.email.autoInvite
+                          ? 'The business will be saved without an invitation. Invite its administrator from the business profile.'
+                          : nativeMail
+                            ? 'Creates a live business and requests an invitation. Only Supabase project team recipients can receive default mail. Links open on this computer.'
+                            : emailEnabled
+                              ? 'An invitation will go to the administrator.'
+                              : 'Local activation only.'}
                       </p>
                     </>
                   )}
                 </>
-              )}
-              {b && (
-                <div className="identity">
-                  <Building2 />
-                  <div>
-                    <b>{b.name}</b>
-                    <small>
-                      {b.code} · {b.plan} · {b.status}
-                    </small>
-                  </div>
-                </div>
               )}
               {mode === 'detail' && b && (
                 <>
@@ -611,6 +793,7 @@ export function Editor({
                       Address: b.address,
                       Subscription: b.cycle + ' · ' + money(b.price),
                       Term: day(b.start) + ' – ' + day(b.end),
+                      'Grace period': b.trial ? 'None' : String(b.graceDays ?? 0) + ' days',
                       Capacity: String(b.seats) + ' staff · ' + String(b.branches) + ' branches',
                       Paid: money(b.paid),
                       Outstanding: money(b.due),
@@ -622,12 +805,17 @@ export function Editor({
                     ))}
                   </dl>
                   <h3>Resource usage</h3>
-                  <Resource business={details?.businesses[0] ?? b} expanded />
+                  <Resource
+                    business={details?.businesses[0] ?? b}
+                    expanded
+                    warning={prefs.notifications.warning}
+                  />
                   {detailError && <p role="alert">Could not refresh usage and history.</p>}
                   <h3>Business management</h3>{' '}
                   <div className="actions">
                     {action('profile', 'Edit business')}
                     {action('terms', 'Edit subscription')}
+                    {b.usage?.staffPaused !== undefined && action('capacity', 'Manage capacity')}
                     {action('renew', 'Renew')}
                     {!b.trial && money(b.due) !== 'RM 0.00' && action('payment', 'Record payment')}
                     {!b.suspended &&
@@ -643,7 +831,11 @@ export function Editor({
                     {nativeMail && action('announce', 'Publish announcement')}
                     {nativeMail && b.linked && !b.suspended && (
                       <>
-                        {action('reset', 'Send password reset')}
+                        {prefs.email.recovery ? (
+                          action('reset', 'Send password reset')
+                        ) : (
+                          <small>Recovery emails paused in Settings</small>
+                        )}
                         {b.pendingEmail ? (
                           <>
                             {action('syncEmail', 'Verify and sync email')}
@@ -660,6 +852,35 @@ export function Editor({
                   </div>
                   {b.pendingEmail && (
                     <p className="hint">Waiting for owner confirmation · {b.pendingEmail}</p>
+                  )}
+                  {nativeMail && (
+                    <details className="pref-notes">
+                      <summary>Follow-up messages</summary>
+                      {(['welcome', 'resetNote'] as const).map((key) => {
+                        const value = renderNote(prefs.email[key], prefs, signIn);
+                        return (
+                          <div key={key}>
+                            <p>{value}</p>
+                            <button
+                              type="button"
+                              className="link"
+                              onClick={() => {
+                                void navigator.clipboard
+                                  .writeText(value)
+                                  .then(() => {
+                                    notify('Message copied');
+                                  })
+                                  .catch(() => {
+                                    setError('Select the message to copy it manually.');
+                                  });
+                              }}
+                            >
+                              Copy {key === 'welcome' ? 'invitation' : 'reset'} message
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </details>
                   )}
                   {(!nativeMail || b.linked) && (
                     <AccountingLogin login={nativeMail ? b.email : b.login} signIn={signIn} />
@@ -753,11 +974,13 @@ export function Editor({
                             : 'generated from code'}
                       </strong>
                       <br />
-                      {nativeMail
-                        ? 'Creating a business saves it to the live database and requests an invitation. Supabase sends only to project team addresses, up to two emails per hour. Open links on this computer.'
-                        : emailEnabled
-                          ? 'An invitation will be emailed to the administrator when you create this business.'
-                          : 'Local testing · Email is off. You can open the activation link on this computer.'}
+                      {!prefs.email.autoInvite
+                        ? 'Automatic invitations are off. Use Invite admin after saving.'
+                        : nativeMail
+                          ? 'Creating a business saves it to the live database and requests an invitation. Supabase sends only to project team addresses, up to two emails per hour. Open links on this computer.'
+                          : emailEnabled
+                            ? 'An invitation will be emailed to the administrator when you create this business.'
+                            : 'Local testing · Email is off. You can open the activation link on this computer.'}
                     </p>
                   )}
                 </div>
@@ -768,6 +991,12 @@ export function Editor({
                   {rehearsal && (
                     <p className="hint">Dates follow {locale.city} time. Billing is in MYR.</p>
                   )}
+                  {custom && (
+                    <p className="hint">
+                      Enter the agreed price and limits for this agency. Leave the file limit empty
+                      only if the agreement includes unlimited storage.
+                    </p>
+                  )}
                   <div className="fields">
                     <label>
                       Plan
@@ -775,18 +1004,28 @@ export function Editor({
                         name="plan"
                         value={plan}
                         onChange={(e) => {
-                          const x = data.plans.find((v) => v.name === e.target.value);
+                          const name = e.target.value;
+                          if (isAgencyCustomPlan(name)) {
+                            setPlan(name);
+                            setPrice('');
+                            setSeats('');
+                            setBranches('');
+                            setQuota('');
+                            return;
+                          }
+                          const x = standardPlans.find((v) => v.name === name);
                           if (!x) return;
                           setPlan(x.name);
                           setPrice(cycle === 'Monthly' ? x.monthly : x.yearly);
                           setSeats(String(x.seats));
                           setBranches(String(x.branches));
-                          setQuota(String(x.storageMiB ?? ''));
+                          setQuota(fileLimitInputGB(x.storageMiB));
                         }}
                       >
-                        {data.plans.map((x) => (
+                        {standardPlans.map((x) => (
                           <option key={x.name}>{x.name}</option>
                         ))}
+                        <option value={customPlanName}>{agencyCustomPlan}</option>
                       </select>
                     </label>
                     <label>
@@ -796,11 +1035,11 @@ export function Editor({
                         value={cycle}
                         onChange={(e) => {
                           const c = e.target.value === 'Monthly' ? 'Monthly' : 'Yearly';
-                          const x = data.plans.find((v) => v.name === plan);
-                          if (!x) return;
                           setCycle(c);
-                          setPrice(c === 'Monthly' ? x.monthly : x.yearly);
-                          setEnd(termEnd(start, c, trial));
+                          const x = standardPlans.find((v) => v.name === plan);
+                          if (custom) setPrice('');
+                          else if (x) setPrice(c === 'Monthly' ? x.monthly : x.yearly);
+                          setEnd(termEnd(start, c, trial, defaults.trialDays));
                         }}
                       >
                         <option>Monthly</option>
@@ -825,7 +1064,7 @@ export function Editor({
                         checked={trial}
                         onChange={(e) => {
                           setTrial(e.target.checked);
-                          setEnd(termEnd(start, cycle, e.target.checked));
+                          setEnd(termEnd(start, cycle, e.target.checked, defaults.trialDays));
                         }}
                       />
                       Free trial
@@ -840,7 +1079,7 @@ export function Editor({
                         value={start}
                         onChange={(e) => {
                           setStart(e.target.value);
-                          setEnd(termEnd(e.target.value, cycle, trial));
+                          setEnd(termEnd(e.target.value, cycle, trial, defaults.trialDays));
                         }}
                       />
                     </label>
@@ -877,7 +1116,8 @@ export function Editor({
                 <>
                   <p>
                     Renew at {money(b.price)} per {b.cycle === 'Monthly' ? 'month' : 'year'}. The
-                    new term becomes billable immediately.
+                    new term becomes billable immediately. Grace period after expiry ·{' '}
+                    {defaults.graceDays} days.
                     {b.suspended ? ' Access stays suspended.' : ''}
                   </p>
                   {field(
@@ -896,6 +1136,14 @@ export function Editor({
                     This does not charge the customer.
                   </p>
                   {field('Amount received (RM)', 'amount', b.due)}
+                  <label>
+                    Payment method
+                    <select name="method" required defaultValue={prefs.billing.methods[0]}>
+                      {prefs.billing.methods.map((m) => (
+                        <option key={m}>{m}</option>
+                      ))}
+                    </select>
+                  </label>
                   {field('Payment reference', 'reference')}
                 </>
               )}
@@ -984,7 +1232,7 @@ export function Editor({
         </div>
         <footer>
           <button type="button" className="btn" disabled={busy} onClick={close}>
-            {link || delivery || mode === 'detail' || saved ? 'Done' : 'Cancel'}
+            {link || delivery || readOnly || saved ? 'Done' : 'Cancel'}
           </button>
           {creating && !link && !delivery && !saved && step > 0 && (
             <button
@@ -999,7 +1247,7 @@ export function Editor({
               Back
             </button>
           )}{' '}
-          {!link && !delivery && mode !== 'detail' && !saved && (
+          {!link && !delivery && !readOnly && !saved && (
             <button
               className={'btn ' + (mode === 'suspend' ? 'danger' : 'primary')}
               disabled={busy || pending || (creating && step === 0 && !edition)}
@@ -1016,9 +1264,15 @@ export function Editor({
                       ? emailEnabled
                         ? 'Email invitation'
                         : 'Create invitation'
-                      : ['profile', 'terms', 'plan'].includes(mode)
-                        ? 'Save changes'
-                        : titles[mode]}{' '}
+                      : mode === 'staffAccess'
+                        ? state.member?.paused
+                          ? 'Resume access'
+                          : 'Pause access'
+                        : mode === 'capacity'
+                          ? 'Save capacity'
+                          : ['profile', 'terms', 'plan'].includes(mode)
+                            ? 'Save changes'
+                            : titles[mode]}{' '}
               <ArrowRight />
             </button>
           )}

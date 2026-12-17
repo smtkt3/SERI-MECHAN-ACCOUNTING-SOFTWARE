@@ -186,7 +186,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
     });
   }
 
-  async accountLedger(scope: ResolvedCompanyAccountingContext, query: AccountLedgerQuery) {
+  async accountLedger(scope: ResolvedCompanyAccountingContext, query: AccountLedgerQuery, bankOnly = false) {
     return this.snapshot(scope, async (tx) => {
       const metadata = await this.reportContext(tx, scope, query);
       const context = this.cursorContext(scope, query, 'account', query.accountId);
@@ -199,7 +199,8 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
       const [account] = await tx.$queryRaw<
         LedgerAccount[]
       >(Prisma.sql`SELECT id,code,name,status::text FROM accounting.accounts
-        WHERE (tenant_id,company_id,id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${query.accountId}::uuid)`);
+        WHERE (tenant_id,company_id,id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,${query.accountId}::uuid)
+        ${bankOnly ? Prisma.sql`AND account_subtype='bank_account' AND is_posting_account AND NOT is_control_account` : Prisma.empty}`);
       if (!account) return null;
       if (!scope.mayReadTicketCost) {
         const [sensitive] = await tx.$queryRaw<{ present: boolean }[]>(Prisma.sql`SELECT EXISTS (

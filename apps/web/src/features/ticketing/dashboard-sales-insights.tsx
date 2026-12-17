@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 
 import { useState } from 'react';
 import { BarChart3 } from 'lucide-react';
@@ -10,14 +11,14 @@ type Period = keyof DashboardSalesInsights;
 type Slice = SalesInsightPeriod['airlines'][number];
 const periods = { weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' } as const;
 const colors = ['#285fc5', '#008575', '#a35abc', '#cd741c', '#326f91', '#7b879c', '#a1a8b5'];
-const dayLabel = new Intl.DateTimeFormat('en-MY', {
+const dayLabel = new Intl.DateTimeFormat(edition.locale, {
   day: 'numeric',
   month: 'short',
   timeZone: 'UTC',
 });
-const monthLabel = new Intl.DateTimeFormat('en-MY', { month: 'short', timeZone: 'UTC' });
-const weekdayLabel = new Intl.DateTimeFormat('en-MY', { weekday: 'short', timeZone: 'UTC' });
-const count = (n: number) => n.toLocaleString('en-MY');
+const monthLabel = new Intl.DateTimeFormat(edition.locale, { month: 'short', timeZone: 'UTC' });
+const weekdayLabel = new Intl.DateTimeFormat(edition.locale, { weekday: 'short', timeZone: 'UTC' });
+const count = (n: number) => n.toLocaleString(edition.locale);
 
 function bucketLabel(date: string, period: Period) {
   return (period === 'yearly' ? monthLabel : dayLabel).format(new Date(date + 'T00:00:00Z'));

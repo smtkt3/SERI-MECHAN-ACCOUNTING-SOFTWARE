@@ -70,6 +70,10 @@ model Tenant {
 }
 
 model Company {
+  serviceTemplates             ServiceTemplate[]
+  serviceCommands              ServiceCommand[]
+  paymentApprovalVersions      PaymentApprovalVersion[]
+  paymentApprovalInvoices      PaymentApprovalInvoice[]
   subscriptions Subscription[]
   calendarEntries CalendarEntry[]
   directoryRehearsals HqDirectoryRehearsal[]
@@ -143,6 +147,9 @@ model Company {
   sabreIurFiles             SabreIurFile[]
   portalSettings           CompanyPortalSettings?
   editionBinding           CompanyEdition?
+  payrollEmployees           PayrollEmployee[]
+  payrollPolicies            PayrollPolicy[]
+  payrollActions             PayrollAction[]
 
   @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
   @@unique([tenantId, code], map: "uq_companies_tenant_code")

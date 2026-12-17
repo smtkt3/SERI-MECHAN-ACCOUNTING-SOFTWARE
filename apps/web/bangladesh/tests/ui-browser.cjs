@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 module.exports = async function test() {
   const base = 'http://localhost:4868';
+  const connected =
+    base + '/workspace/019b4a00-0faa-7000-8000-000000004868/019b4a00-0faa-7000-8001-000000004868';
   const browser = await chromium.launch({ headless: true });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
@@ -37,13 +39,42 @@ module.exports = async function test() {
     await page.getByLabel('Username or email address').fill('bd-admin');
     await page.getByLabel('Password', { exact: true }).fill(process.env.HQ_ADMIN_PASSWORD);
     await button('Sign in').click();
-    await page.waitForURL(/\/workspace\/[^/]+\/[^/]+/);
-    await page.waitForTimeout(800);
+    await page.waitForURL(connected);
+    await page.getByText('BD test company', { exact: true }).waitFor();
+    await button('UI walkthrough').click();
+    await page.waitForURL(/\/workspace\/fefefefe-.*4868$/);
+    await page.getByText('BD UI test · posting off', { exact: true }).waitFor();
+    const workspaceNav = page.getByRole('navigation', { name: 'Accounting navigation' });
+    const shortcut = (name) => workspaceNav.getByRole('button', { name, exact: true });
+    await shortcut('Create').waitFor();
+    await workspaceNav.locator('a[href*="/services/"]').first().waitFor({ state: 'attached' });
     const root = page.url();
     await screenshot('dashboard');
     const routes = await page.locator('aside nav a').evaluateAll((list) => list.map((a) => a.href));
     log('Workspace navigation links: ' + routes.length);
-    if (routes.length < 65) throw Error('Workspace missing');
+    for (const suffix of [
+      '/approvals', '/bank-review', '/close-review', '/readiness',
+      '/payroll', '/payroll/employees', '/payroll/settings',
+      '/voucher-builder', '/service-reports',
+      '/settings', '/settings/sign-in', '/settings/approval-rules',
+      '/settings/client-demo', '/settings/bd-vat', '/settings/bsplink',
+    ]) {
+      assert(routes.some((url) => new URL(url).pathname === new URL(root).pathname + suffix), 'Missing workspace link ' + suffix);
+    }
+    for (const suffix of ['/ticketing/sabre', '/ticketing/developer-hub', '/airline-review', '/settings/myinvois']) {
+      assert(!routes.some((url) => new URL(url).pathname.endsWith(suffix)), 'Retired workspace link ' + suffix);
+    }
+    await shortcut('Create').click();
+    assert.equal(
+      await workspaceNav.getByRole('link', { name: 'Create · New Receipt' }).getAttribute('href'),
+      new URL(root).pathname + '/ticketing/new-sale',
+    );
+    await page.keyboard.press('Escape');
+    await shortcut('Add to favorites · Dashboard').click();
+    await shortcut('Favorites').click();
+    await workspaceNav.getByRole('link', { name: 'Favorites · Dashboard' }).waitFor();
+    await shortcut('Favorites').click();
+    await shortcut('Remove from favorites · Dashboard').click();
     const check = async (
       url,
       navigate = (url) => page.goto(url, { waitUntil: 'domcontentloaded' }),
@@ -51,12 +82,18 @@ module.exports = async function test() {
       label = url.replace(root, '') || '/';
       await navigate(url);
       await page.waitForTimeout(300);
+      await page.locator('main .workspace-loading').waitFor({state:'hidden'});
       const text = await page
         .locator('main')
         .first()
         .innerText({ timeout: 1000 })
         .catch(() => 'Missing page');
-      if (/Opening page|Loading|Loading…/.test(text)) await page.waitForTimeout(600);
+      if (/Opening page|Loading|Loading…/.test(text)) {
+        await page.waitForFunction(() => {
+          const main = document.querySelector('main');
+          return Boolean(main && !/Opening page|^Loading(?:…|\.\.\.)?$/m.test(main.innerText));
+        }, undefined, { timeout: 6000 }).catch(() => undefined);
+      }
       const main = await page
         .locator('main')
         .first()
@@ -83,6 +120,77 @@ module.exports = async function test() {
       );
     await page.getByText('BD UI test · posting off', { exact: true }).waitFor();
     assert(await ctx.cookies().then((c) => c.some((item) => item.name === 'erp-bd-ui-workspace')));
+    const checkPayroll = async () => {
+      const sidebar = page.getByRole('navigation', { name: 'Accounting navigation' });
+      const payroll = sidebar.locator('details').filter({ has: page.getByText('Payroll', { exact: true }) });
+      const selectPayrollPage = (name) => payroll.getByRole('link', { name, exact: true });
+      const requireSelected = async (name) => {
+        await selectPayrollPage(name).and(payroll.locator('[aria-current="page"]')).waitFor();
+        assert.equal(await page.getByRole('navigation', { name: 'Payroll navigation' }).count(), 0);
+      };
+      await check(root + '/payroll', () => payroll.locator('summary').click());
+      await page.waitForURL(root + '/payroll');
+      await page.getByRole('heading', { name: 'Payroll Runs', exact: true }).waitFor();
+      await requireSelected('Payroll Runs');
+      await page.locator('.payroll-metrics').getByText('BDT 39,000.00', { exact: true }).waitFor();
+      await page.getByRole('table').getByText('Awaiting approval', { exact: true }).waitFor();
+      await page.getByRole('table').getByText('Settled', { exact: true }).waitFor();
+      assert.equal(await page.getByRole('link', { name: 'New payroll run', exact: true }).count(), 0);
+      await check(root + '/payroll/01937000-0011-7000-8000-000000000018');
+      await requireSelected('Payroll Runs');
+      await button('View payroll detail for Nusrat Rahman').click();
+      await page.getByText('Commission evidence', { exact: false }).click();
+      await page.getByText('Ticket refund · SAMPLE-DAC-402', { exact: true }).waitFor();
+      await page.getByText('BDT -5,000.00', { exact: true }).waitFor();
+      assert.equal(await button('Approve and post accrual').count(), 0);
+      await check(root + '/payroll/01937000-0011-7000-8000-000000000019');
+      await page.getByRole('heading', { name: 'Sample accrual breakdown', exact: true }).waitFor();
+      await page.getByText('Salary and statutory dues cleared', { exact: true }).waitFor();
+      assert.equal(await button('Record bank settlement').count(), 0);
+      await button('View payroll detail for Nusrat Rahman').click();
+      await button('Print payslip').waitFor();
+      await page.emulateMedia({ media: 'print' });
+      assert.equal(await page.locator('[data-payroll-private]').first().isVisible(), false);
+      await page.emulateMedia({ media: 'screen' });
+      await screenshot('payroll');
+      await check(root + '/payroll/employees', () => selectPayrollPage('Employees').click());
+      await page.waitForURL(root + '/payroll/employees');
+      await requireSelected('Employees');
+      await page.getByRole('table').getByText('Imran Hasan', { exact: true }).waitFor();
+      assert.equal(await button('Add employee').count(), 0);
+      await check(root + '/payroll/settings', () => selectPayrollPage('Payroll Settings').click());
+      await page.waitForURL(root + '/payroll/settings');
+      await requireSelected('Payroll Settings');
+      await page.getByRole('table').getByText('Employment tax withholding', { exact: true }).waitFor();
+      await page.getByRole('table').getByText('Gratuity', { exact: true }).waitFor();
+      assert.equal(await button('Save policy draft').count(), 0);
+      await shortcut('Recent').click();
+      await workspaceNav.getByRole('link', { name: 'Recent · Employees' }).waitFor();
+      await shortcut('Recent').click();
+      await check(root + '/payroll/settings');
+      await requireSelected('Payroll Settings');
+      log('Verified all three Payroll sidebar pages, BDT payroll states, commission refunds, payslip printing and read-only controls.');
+    };
+    await checkPayroll();
+    await check(root + '/voucher-builder');
+    await link('Visa Processing').click();
+    await button('Create voucher type').waitFor();
+    assert(await button('Create voucher type').isDisabled());
+    const visa = page.locator('aside nav a').filter({ hasText: /^Visa Processing$/ });
+    const path = await visa.getAttribute('href');
+    assert(path && path.includes('/services/'));
+    await check(new URL(path, root).href);
+    await link('New invoice').click();
+    await button('Submit for approval').waitFor();
+    assert(await button('Save draft').isDisabled());
+    assert(await button('Submit for approval').isDisabled());
+    await page.getByText('New invoice · BDT', { exact: true }).waitFor();
+    await fits();
+    await check(root + '/service-reports');
+    await page.locator('table').getByText('Visa Processing', { exact: true }).waitFor();
+    log('Verified the service builder, dynamic Visa Processing link, BDT invoice, report and disabled writes.');
+    await page.goto(root);
+    await button('Company records').waitFor();
     page.on('response', async (res) => {
       if (!res.request().headers()['next-action']) return;
       const op = res
@@ -96,11 +204,49 @@ module.exports = async function test() {
       if (code) errors.push(op + ' ' + code[1] + ' ' + code[2]);
     });
     await button('Company records').click();
-    await page.waitForURL(
-      /\/workspace\/019b4a00-0faa-7000-8000-000000004868\/019b4a00-0faa-7000-8001-000000004868$/,
-    );
-    const connected = page.url();
-    await page.getByText('BD records · posting off', { exact: true }).waitFor();
+    await page.waitForURL(connected);
+    await page.getByText('BD test company', { exact: true }).waitFor();
+    if (process.env.ERP_BD_PAYROLL_TEST === '1') {
+      const sidebar = page.getByRole('navigation', { name: 'Accounting navigation' });
+      await sidebar.getByText('Payroll', { exact: true }).click();
+      await page.waitForURL(connected + '/payroll');
+      await page.getByRole('link', { name: 'New payroll run', exact: true }).waitFor();
+      await sidebar.getByRole('link', { name: 'Employees', exact: true }).click();
+      await button('Add employee').waitFor();
+      await sidebar.getByRole('link', { name: 'Payroll Settings', exact: true }).click();
+      await button('Save policy draft').waitFor();
+      const accounts = await page.locator('main select option').allTextContents();
+      assert(accounts.some((option) => option.includes('Test payroll bank')));
+      assert(accounts.some((option) => option.includes('Test salaries payable')));
+      for (const [label, option] of [
+        ['Salary expense', '7101 · Test salary expense'],
+        ['Commission expense', '7102 · Test commission expense'],
+        ['Employer contribution expense', '7103 · Test employer contribution expense'],
+        ['Salary payable', '2198 · Test salaries payable'],
+        ['Settlement bank', '1110 · Test payroll bank'],
+      ]) {
+        await page.locator('main label').filter({ has: page.getByText(label, { exact: true }) })
+          .locator('select').selectOption({ label: option });
+      }
+      await button('Add statutory group').click();
+      await page.getByLabel('Group name', { exact: true }).fill('Browser test group');
+      const rules = page.locator('main fieldset details');
+      assert.equal(await rules.count(), 3);
+      for (const rule of await rules.all()) {
+        await rule.locator('label').filter({ has: page.getByText('Calculation method', { exact: true }) })
+          .locator('select').selectOption('excluded');
+        await rule.getByLabel('Exclusion reason', { exact: true }).fill('Unsubmitted browser verification fixture');
+      }
+      // Never submit a valid policy to the installed company. In password-only
+      // mode a click commits immediately. Disposable API tests exercise saving.
+      assert(await button('Save policy draft').isEnabled());
+      await page.reload();
+      await check(connected + '/payroll/new');
+      await page.getByText('Approve a payroll policy for this month', { exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+      log('Verified the installed Bangladesh payroll forms and BDT test account mappings.');
+      return;
+    }
     await button('Ticket Summary').waitFor();
     await button('Ticket Summary').click();
     await page.getByRole('dialog').getByText('0 tickets issued', { exact: true }).waitFor();
@@ -109,8 +255,24 @@ module.exports = async function test() {
     await button('Due List').click();
     await page.getByRole('group', { name: 'Due List view' }).waitFor();
     await button('Close').click();
+    await check(connected + '/cash-flow');
+    await page.getByText(/Test working paper · Bangladesh reporting policy/).waitFor();
+    await check(connected + '/settings/bd-vat');
+    await page.getByRole('navigation', {name:'Tax worksheets'}).waitFor();
+    await workspaceNav.locator('a[aria-current="page"][href$="/settings/bd-vat"]').waitFor();
+    await workspaceNav.locator('a[href$="/settings/sign-in"]').click();
+    await page.waitForURL(connected + '/settings/sign-in');
+    await page.locator('#sign-in').waitFor();
+    assert.equal(await page.getByRole('navigation', { name: 'Tax worksheets' }).count(), 0);
+    await page.goto(connected + '/settings#myinvois');
+    await page.waitForURL(connected + '/settings/bd-vat');
+    await page.getByRole('navigation', { name: 'Tax worksheets' }).waitFor();
+    await page.goto(connected);
+    await button('UI walkthrough').waitFor();
     const navigateRecords = async (url) => {
-      const target = page.locator('aside nav a[href="' + new URL(url).pathname + '"]');
+      const { pathname, hash } = new URL(url);
+      const selector = 'aside nav a[href="' + pathname + hash + '"]';
+      const target = page.locator(hash ? selector + ', aside nav a[href="' + hash + '"]' : selector);
       const group = target.locator('xpath=ancestor::details[1]');
       if ((await group.count()) && !(await group.evaluate((element) => element.open))) {
         await group.locator('summary').click();
@@ -147,8 +309,12 @@ module.exports = async function test() {
     for (const url of await page
       .locator('aside nav a')
       .evaluateAll((links) => links.map((a) => a.href))) {
-      if (!url.includes('/master-entry/') && url !== connected && url !== connected + '/ticketing')
+      if (!url.includes('/master-entry/') && url !== connected && url !== connected + '/ticketing') {
+        // Each company page loads multiple scoped resources. Pace the full admin
+        // sweep within the installed API request budget, including prefetches.
+        await page.waitForTimeout(1800);
         await check(url, navigateRecords);
+      }
     }
     await button('UI walkthrough').click();
     await page.waitForURL(root);
@@ -156,8 +322,15 @@ module.exports = async function test() {
     assert.deepEqual(errors, []);
     log('Verified separate company records, dashboard, receipt register and directory screens.');
     await check(root + '/settings');
-    await page.getByText('Bangladesh Tax & VAT', { exact: true }).waitFor();
-    await link('Tax & VAT worksheets').click();
+    const overview = page.locator('main #settings-overview');
+    await overview.locator('a[href$="/settings/approval-rules"]').click();
+    await page.waitForURL(root + '/settings/approval-rules');
+    await page.getByRole('heading', { name: 'Approval Rules', exact: true }).first().waitFor();
+    assert.equal(await page.locator('main #sign-in, main #bsplink, main .bd-vat').count(), 0);
+    await check(root + '/approvals');
+    await page.getByRole('heading', { name: 'Notification inbox', exact: true }).first().waitFor();
+    await check(root + '/settings');
+    await overview.locator('a[href$="/settings/bd-vat"]').click();
     await page.getByRole('heading', { name: 'Bangladesh Tax & VAT' }).waitFor();
     const sheets = page.getByRole('navigation', { name: 'Tax worksheets' }).getByRole('button');
     await page.waitForURL(root + '/settings/bd-vat');
@@ -270,7 +443,7 @@ module.exports = async function test() {
     ])
       await check(u);
     log('Checked all navigation targets and additional create and voucher views.');
-    await page.goto(root + '/settings');
+    await page.goto(root + '/settings/client-demo');
     await button('Open demo dashboard').click();
     await page.waitForURL(/client-demo/);
     await page.getByText('Read-only client demo').waitFor();
@@ -290,7 +463,8 @@ module.exports = async function test() {
     await page.getByLabel('Username or email address').fill('bd-admin');
     await page.getByLabel('Password', { exact: true }).fill(process.env.HQ_ADMIN_PASSWORD);
     await button('Sign in').click();
-    await page.waitForURL(root);
+    await page.waitForURL(connected);
+    await button('UI walkthrough').waitFor();
     await button('Sign out').click();
     await page.waitForURL(/sign-in/);
     assert.deepEqual(errors, []);

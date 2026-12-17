@@ -158,6 +158,8 @@ enum DimensionStatus {
 }
 
 model Currency {
+  bankReviewRevisions BankReviewRevision[]
+  agentAdvanceDrafts  AgentAdvanceDraft[]
   code           String         @id @db.Char(3)
   numericCode    String         @unique(map: "uq_currencies_numeric_code") @map("numeric_code") @db.Char(3)
   name           String         @db.VarChar(120)
@@ -450,6 +452,7 @@ model WorkspaceAuthenticatorSetting {
   version Int @default(1)
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "workspace_authenticator_settings_tenant_id_fkey")
   administrator User @relation(fields: [administratorId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "workspace_authenticator_settings_administrator_id_fkey")
+
   @@map("workspace_authenticator_settings")
   @@schema("config")
 }

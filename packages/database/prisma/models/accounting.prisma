@@ -197,6 +197,7 @@ model AccountingPeriod {
 
   financialYear      FinancialYear  @relation(fields: [tenantId, companyId, financialYearId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_accounting_periods_fy")
   journalEntryPeriod JournalEntry[] @relation("JournalEntry_period")
+  closeReviews       PeriodCloseReview[]
 
   @@unique([tenantId, companyId, financialYearId, id], map: "uq_accounting_periods_scope_year_id")
   @@unique([tenantId, companyId, financialYearId, periodNumber], map: "uq_accounting_periods_fy_number")
@@ -259,6 +260,7 @@ model Account {
   controlMappings    ControlAccountMapping[]
   postingMappings    PostingAccountMapping[]
   journalLineAccount JournalLine[]           @relation("JournalLine_account")
+  bankReviewRevisions BankReviewRevision[]
 
   calendarEntries       CalendarEntry[]
   ticketOpenItems       TicketOpenItem[]

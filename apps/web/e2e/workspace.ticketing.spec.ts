@@ -290,6 +290,7 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
   try {
     const { customer, supplier, bank } = await lookups(maker);
     const dashboardBefore = await reports(maker, jan('20'));
+    page.setDefaultTimeout(12_000);
     const source = await createSaleSource(maker, 'WALKIN-TEST', 'Walk-in test source');
     await value(
       await api(trade + '/masters', 'POST', {
@@ -327,7 +328,8 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await page.getByLabel('Payment reference 1').fill('WALKIN-BANK-01');
     await page.getByLabel('Payment amount 1').fill('1300');
     expect((await findCustomers(passenger)).customers).toHaveLength(0);
-    const customerPhone = page.getByLabel('Customer phone', { exact: true });
+    // Validation and lookup messages can also appear inside the phone label.
+    const customerPhone = page.getByRole('textbox', { name: /^Customer phone\b/ });
     await expect(customerPhone).toHaveAttribute('type', 'tel');
     await customerPhone.fill('1234');
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
@@ -354,6 +356,15 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await expect(page.getByRole('heading', { name: 'Issued Tickets' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Customer statement' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add settlement details' })).toBeVisible();
+    const refund = page
+      .locator('.ticket-action-row')
+      .getByRole('button', { name: 'Refund', exact: true });
+    await refund.click();
+    await expect(
+      page.getByText('Add settlement details and post this receipt before issuing a refund.'),
+    ).toBeVisible();
+    await refund.click();
+    await expect(refund).toHaveAttribute('aria-expanded', 'false');
     const workflow = page.getByRole('heading', { name: 'Workflow Actions' });
     const history = page.getByRole('heading', { name: 'Action History' });
     await page.getByRole('button', { name: 'Collapse navigation' }).click();
@@ -489,7 +500,7 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
         '/agent-statement?' +
         new URLSearchParams({ from: entryDate, to: entryDate }).toString(),
     );
-    await chooseOption(page.getByLabel('Agent', { exact: true }), customer.id);
+    await chooseOption(page.getByRole('combobox', { name: 'Agent', exact: true }), customer.id);
     await page.getByRole('button', { name: 'Date View' }).click();
     await expect(activity.getByRole('link', { name: agentNumber })).toBeVisible();
     await expect(activity.getByRole('link', { name: receiptNumber })).toHaveCount(0);
@@ -507,6 +518,7 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
     await expect(receiptHistory.getByRole('row')).toHaveCount(2);
 
     const failedName = 'Synthetic Walk-in Rollback';
+    // Exercise the overpayment check independently of duplicate customer and ticket checks.
     const failed = await api(trade + '/documents', 'POST', {
       ...input,
       operationId: randomUUID(),
@@ -515,7 +527,13 @@ test('saving a walk-in sale creates one direct customer with the receipt', async
       },
       draft: {
         ...input.draft,
-        lines: input.draft.lines.map((line) => ({ ...line, passenger: failedName })),
+        customerPhone: '+60 12-000 7799',
+        pnr: 'WALK02',
+        lines: input.draft.lines.map((line) => ({
+          ...line,
+          passenger: failedName,
+          ticketNumber: '232000012346',
+        })),
       },
     });
     expect(failed.status()).toBe(422);
@@ -679,7 +697,7 @@ test('finance review compares airline billing and split bank receipts, then expo
 
     await expect(page.getByRole('link', { name: 'Open BSPlink settings' })).toHaveAttribute(
       'href',
-      base + '/settings#bsplink',
+      base + '/settings/bsplink',
     );
     const bspUpload = page.getByLabel('BSPlink report file');
     const readReport = page.getByRole('button', { name: 'Read report columns' });
@@ -830,7 +848,7 @@ test('finance review compares airline billing and split bank receipts, then expo
     await page.goto(base + '/tax-invoices/' + invoice.id);
     await expect(page.getByRole('link', { name: 'Open MyInvois settings' })).toHaveAttribute(
       'href',
-      base + '/settings#myinvois',
+      base + '/settings/myinvois',
     );
     const logStatus = async (state: string, document: string, submission: string) => {
       await page.getByLabel('Reported portal status').selectOption(state);
@@ -869,7 +887,7 @@ test('finance review compares airline billing and split bank receipts, then expo
     await Promise.all([maker.context.close(), checker.context.close(), reader.context.close()]);
   }
 });
-test('Settings centralizes provider access and saves the MyInvois environment per legal company', async ({
+test('Settings isolates provider pages and saves the MyInvois environment per legal company', async ({
   browser,
 }) => {
   const [developer, finance] = await Promise.all([
@@ -885,20 +903,28 @@ test('Settings centralizes provider access and saves the MyInvois environment pe
 
     const navigation = page.getByRole('navigation', { name: 'Accounting navigation' });
     await navigation.locator('summary[aria-label="Settings"]').click();
-    const myInvois = navigation.getByRole('link', { name: 'MyInvois', exact: true });
-    await myInvois.click();
-    await expect(page).toHaveURL(base + '/settings#myinvois');
-    await expect(myInvois).toHaveAttribute('aria-current', 'location');
-    await expect(page.getByRole('heading', { name: 'MyInvois', exact: true })).toBeInViewport();
-    await expect(page.getByRole('navigation', { name: 'Settings sections' })).toHaveCount(0);
+    const openSetting = async (name: string, route: string) => {
+      const link = navigation.getByRole('link', { name, exact: true });
+      await link.click();
+      await expect(page).toHaveURL(base + '/settings/' + route);
+      await expect(link).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByRole('heading', { name, level: 1, exact: true })).toBeInViewport();
+      await expect(page.locator('main #bsplink, main #sabre, main #myinvois')).toHaveCount(1);
+      await expect(page.locator('main #' + route)).toBeVisible();
+    };
+    await openSetting('BSPlink', 'bsplink');
     await expect(page.getByRole('link', { name: 'Sign in to BSPlink via IATA' })).toHaveAttribute(
       'href',
       'https://portal.iata.org/',
     );
+    await openSetting('Sabre', 'sabre');
     await expect(page.getByRole('link', { name: 'Sign in to Sabre Central' })).toHaveAttribute(
       'href',
       'https://central.sabre.com/marketplace',
     );
+    await openSetting('MyInvois', 'myinvois');
+    await expect(page.getByRole('link', { name: 'Sign in to BSPlink via IATA' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Sign in to Sabre Central' })).toHaveCount(0);
     const environment = page.getByRole('combobox', { name: 'MyInvois environment' });
     await expect(environment).toHaveValue('sandbox');
     await environment.selectOption('production');
@@ -927,7 +953,7 @@ test('Settings centralizes provider access and saves the MyInvois environment pe
         base,
       );
     if (!second) throw new Error('The other legal company fixture is missing.');
-    await page.goto(second + '/settings');
+    await page.goto(second + '/settings/myinvois');
     await expect(environment).toHaveValue('sandbox');
     await expect(page.getByRole('link', { name: 'Sign in to MyInvois Sandbox' })).toHaveAttribute(
       'href',
@@ -953,7 +979,8 @@ test('Settings centralizes provider access and saves the MyInvois environment pe
     await expect(page.getByText('Portal environment Production')).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'MyInvois environment' })).toHaveCount(0);
 
-    await finance.page.goto(finance.base + '/settings');
+    await finance.page.goto(finance.base + '/settings#myinvois');
+    await expect(finance.page).toHaveURL(finance.base + '/settings/myinvois');
     await expect(
       finance.page.getByRole('combobox', { name: 'MyInvois environment' }),
     ).toBeDisabled();
@@ -1258,7 +1285,7 @@ test('workspace authenticator Off mode removes prompts and preserves the protect
     ).toBe(403);
 
     await owner.stepUp();
-    await owner.page.goto(owner.base + '/settings#sign-in');
+    await owner.page.goto(owner.base + '/settings/sign-in');
     const panel = owner.page.getByRole('region', { name: 'Workspace authenticator' });
     const draftVerification = panel.getByLabel(
       'Verify when generating ordinary draft fiscal periods',
@@ -1371,7 +1398,7 @@ test('finance prepares a draft calendar and the officer reviews the refund rules
     expect(periods.items).toHaveLength(12);
     expect(periods.items.every((period) => period.status === 'draft')).toBe(true);
 
-    await preparer.page.goto(preparer.base + '/settings#refund-rules');
+    await preparer.page.goto(preparer.base + '/settings/refund-rules');
     const editor = preparer.page.locator('#refund-rules');
     await editor.getByLabel('Who bears the airline penalty?').selectOption('per_contract');
     await editor.getByLabel('Agency service fee').selectOption('documented');
@@ -1384,7 +1411,7 @@ test('finance prepares a draft calendar and the officer reviews the refund rules
     const checker = await actor(browser, 'policy-only-officer', true);
     try {
       expect(checker.company).toBe(preparer.company);
-      await checker.page.goto(checker.base + '/settings#refund-rules');
+      await checker.page.goto(checker.base + '/settings/refund-rules');
       const reviewed = checker.page.locator('#refund-rules');
       await expect(reviewed.getByText('Draft revision 1')).toBeVisible();
       await expect(reviewed.getByLabel('Who bears the airline penalty?')).toHaveValue(
@@ -1415,7 +1442,7 @@ test('BSP feed Settings and durable review are scoped and available from the wor
   try {
     await admin.stepUp();
     const { page, base } = admin;
-    await page.goto(base + '/settings#bsplink');
+    await page.goto(base + '/settings/bsplink');
     const panel = page
       .locator('.panel')
       .filter({ has: page.getByRole('heading', { name: 'BSP file receiver' }) });
@@ -1984,7 +2011,7 @@ test('password-only staff can add and edit an agent during the directory rehears
   try {
     maker.page.setDefaultTimeout(12_000);
     const nav = maker.page.locator('#workspace-navigation');
-    await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
+    await nav.locator('summary').getByText('Contacts', { exact: true }).click();
     await nav.getByRole('link', { name: 'Agent Info' }).click();
     await maker.page.getByRole('button', { name: 'Add agent' }).click();
     await expect(maker.page.getByLabel('Code', { exact: true })).not.toBeEditable();
@@ -2105,6 +2132,8 @@ test('password-only staff can add and edit all requested Master Entry records', 
     ];
     for (const { kind, title, code, name, fields } of catalogs) {
       const subject = kind.charAt(0).toUpperCase() + kind.slice(1);
+      if (kind === 'source')
+        await nav.locator('summary').getByText('Contacts', { exact: true }).click();
       await nav.getByRole('link', { name: title, exact: true }).click();
       await page.getByRole('button', { name: 'Add ' + kind, exact: true }).click();
       const save = page.getByRole('button', { name: 'Save ' + kind, exact: true });
@@ -2399,7 +2428,7 @@ async function createSaleSource(maker: Actor, code: string, name: string) {
       name,
     }),
   );
-  return { label: code + ' · ' + name };
+  return { label: name + ' · ' + code };
 }
 
 async function confirmSaleSettlement(
@@ -2703,81 +2732,73 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   const nav = maker.page.getByRole('navigation', { name: 'Accounting navigation' });
   await expect(nav.getByRole('link').first()).toHaveText('Dashboard');
   await expect(nav.getByRole('link', { name: /dashboard/i })).toHaveCount(1);
+  await expect(nav.getByRole('link', { name: 'Approvals', exact: true })).toHaveAttribute(
+    'href',
+    maker.base + '/approvals',
+  );
+  await expect(nav.locator('a[href$="/ticketing/sabre"], a[href$="/airline-review"]')).toHaveCount(0);
+  await expect(nav.locator('a[href*="/user-access/"]')).toHaveCount(0);
   await expect(maker.page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
   const menus = [
+    ['Ticketing', ['Compare', 'Receipt', 'Refund', 'Refund Compare']],
     [
-      'Ticketing',
-      ['Compare', 'Receipt', 'Receipt Voucher', 'Refund', 'Refund Compare', 'Sabre Imports'],
-    ],
-    [
-      'Voucher',
+      'Invoices',
       [
-        'Contra Voucher',
+        'Quotation',
         'Hotel Invoice',
         'Incentive Invoice',
-        'Journal Voucher',
-        'Payment Voucher',
-        'Quotation',
-        'Receive Voucher',
         'Tax Invoice',
+        'Service Invoices',
+        '＋ Create voucher type',
       ],
     ],
-    ['Cheque', ['Cheque Deposit', 'Cheque Payment', 'Cheque Receive']],
+    ['Collections', ['Receipt Voucher', 'Receive Voucher']],
+    ['Expenses', ['Payment Voucher', 'Supplier payments']],
+    ['Banking', ['Contra Voucher', 'Cheque Deposit', 'Cheque Payment', 'Cheque Receive', 'Bank Reconciliation', 'Cash Book']],
+    ['Accounting', ['Journal Voucher', 'Posted journals', 'General Ledger', 'Trial Balance', 'Month-end close']],
+    ['Contacts', ['Agent Info', 'Customer Info', 'Hotel Info', 'Sources Info']],
     [
       'Reports',
       [
+        'Ticket reporting',
+        'Service Sales & Balances',
         'General Statement',
         'Agent Statement',
-        'Balance Sheet',
-        'Cash Book',
-        'Cash Customer',
-        'Profit & Loss Statement',
-        'Receipts and Payments',
         'Source Statement',
-        'Posted journals',
-        'General Ledger',
-        'Trial Balance',
-      ],
-    ],
-    [
-      'Finance review',
-      [
-        'Approvals',
-        'Accounting readiness',
-        'BSP and airline reconciliation',
-        'Bank and gateway matching',
-        'Month-end close',
+        'Balance Sheet',
+        'Cash Flow',
+        'Cash Customer',
+        'Income & Expense',
+        'Receipts and Payments',
       ],
     ],
     [
       'Master Entry',
       [
         'Account',
-        'Agent Info',
         'Asset Info',
         'Carriers Info',
-        'Customer Info',
         'Fiscal Year',
-        'Hotel Info',
         'Route Info',
         'Sectors Info',
-        'Sources Info',
       ],
     ],
-    ['User Accessibility', ['Events', 'Register', 'Accessibility']],
     [
       'Settings',
       [
         'Overview',
-        'Currencies',
         'Account and sign-in',
+        'Client walkthrough',
+        'Accounting Setup',
+        'Currencies',
+        'Accounting settings',
+        'Voucher Management',
+        'Approval Rules',
         'Refund posting policy',
         'Refund rules',
-        'Accounting settings',
         'MyInvois',
         'BSPlink',
         'Sabre',
-        'Client walkthrough',
       ],
     ],
   ] as const;
@@ -2800,6 +2821,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     'href',
     maker.base + '/ticketing/refund-compare',
   );
+  await nav.locator('summary').getByText('Collections', { exact: true }).click();
   await expect(nav.getByRole('link', { name: 'Receipt Voucher', exact: true })).toHaveAttribute(
     'href',
     maker.base + '/ticketing/new-receipt',
@@ -2807,7 +2829,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await maker.page
     .locator('#workspace-navigation')
     .screenshot({ path: testInfo.outputPath('workspace-navigation.png') });
-  await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
+  await nav.locator('summary').getByText('Contacts', { exact: true }).click();
   await nav.getByRole('link', { name: 'Agent Info' }).click();
   await maker.page.getByRole('button', { name: 'Add agent' }).click();
   await expect(maker.page.getByLabel('Code', { exact: true })).not.toBeEditable();
@@ -2821,6 +2843,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await chooseOption(maker.page.getByRole('combobox', { name: 'Account', exact: true }), bank.id);
   await maker.page.getByRole('button', { name: 'Save source' }).click();
   await expect(maker.page.getByText('Synthetic issuing desk', { exact: true })).toBeVisible();
+  await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
   await nav.getByRole('link', { name: 'Sectors Info' }).click();
   await maker.page.getByRole('button', { name: 'Add sector' }).click();
   await expect(maker.page.getByLabel('Sector code')).not.toBeEditable();
@@ -5989,7 +6012,7 @@ test('Receipt Voucher finds a posted receipt, allocates a collection and lists s
     await page.setViewportSize({ width: 1440, height: 900 });
     const navigation = page.getByRole('navigation', { name: 'Accounting navigation' });
     const link = navigation.getByRole('link', { name: 'Receipt Voucher', exact: true });
-    if (!(await link.isVisible())) await navigation.getByText('Ticketing', { exact: true }).click();
+    if (!(await link.isVisible())) await navigation.getByText('Collections', { exact: true }).click();
     await link.click();
     await expect(page.getByRole('heading', { name: 'Receipt Voucher', exact: true })).toBeVisible();
     await chooseOption(
@@ -6367,6 +6390,20 @@ test('Refund drafts use posted receipt tickets and keep supplier and customer am
     const { page } = maker;
     page.setDefaultTimeout(12_000);
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(maker.base + '/ticketing/' + posted.id);
+    const workflowRefund = page
+      .locator('.ticket-action-row')
+      .getByRole('link', { name: 'Refund', exact: true });
+    await expect(workflowRefund).toHaveAttribute(
+      'href',
+      maker.base + '/ticketing/refund-new-' + posted.id,
+    );
+    await workflowRefund.click();
+    await expect(page.getByRole('heading', { name: 'New Refund', exact: true })).toBeVisible();
+    await expect(page.getByLabel('PNR', { exact: true })).toHaveValue('REF001');
+    await expect(
+      page.getByRole('checkbox', { name: 'Refund ticket ' + firstTicket }),
+    ).toBeVisible();
     const nav = page.getByRole('navigation', { name: 'Accounting navigation' });
     const refundLink = nav.getByRole('link', { name: 'Refund', exact: true });
     if (!(await refundLink.isVisible())) await nav.getByText('Ticketing', { exact: true }).click();
@@ -7609,7 +7646,7 @@ test('operational handoff through posted receipt and supplier payment screens', 
       const nav = d.page.getByRole('navigation', { name: 'Accounting navigation' });
       const supplierLink = nav.getByRole('link', { name: 'Supplier payments', exact: true });
       if (!(await supplierLink.isVisible()))
-        await nav.getByText('Voucher', { exact: true }).click();
+        await nav.getByText('Expenses', { exact: true }).click();
       await supplierLink.click();
       await d.page.getByRole('link', { name: 'New supplier payment' }).click();
       await chooseOption(
@@ -7675,7 +7712,7 @@ test('A finance reviewer can revise the company refund proposal without activati
   try {
     const before = await value<RefundRuleDraft>(await reviewer.api(path));
     await reviewer.stepUp();
-    await reviewer.page.goto(reviewer.base + '/settings#refund-rules');
+    await reviewer.page.goto(reviewer.base + '/settings/refund-rules');
     const panel = reviewer.page.locator('#refund-rules');
     const bearer = before.proposal?.penaltyBearer === 'per_contract' ? 'review' : 'per_contract';
     await panel.getByLabel('Who bears the airline penalty?').selectOption(bearer);

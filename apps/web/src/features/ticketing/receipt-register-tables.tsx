@@ -1,4 +1,5 @@
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
+import { Button } from '@erp/ui/button';
 import WorkspaceLink from '@/shared/workspace-link';
 import { Status } from '@/shared/ui';
 import { accountingDay, exact } from '@/shared/format';
@@ -15,145 +16,222 @@ const summarize = (values: (string | null)[]) => {
     : '—';
 };
 
-export const SaleRows = memo(function SaleRows({
-  base,
-  rows,
-  canCost,
-  canReadMaster,
-}: {
-  base: string;
-  rows: Sale[];
+export const registerOrder = {
+  list: [
+    'date',
+    'customer',
+    'contact',
+    'sector',
+    'carrier',
+    'source',
+    'pnr',
+    'flight',
+    'count',
+    'tickets',
+    'cost',
+    'selling',
+    'collected',
+    'balance',
+    'preparer',
+    'status',
+  ],
+  details: [
+    'date',
+    'customer',
+    'number',
+    'type',
+    'pnr',
+    'carrier',
+    'flight',
+    'source',
+    'cost',
+    'selling',
+    'status',
+  ],
+} as const;
+
+export type RegisterMode = keyof typeof registerOrder;
+export type RegisterColumn = (typeof registerOrder)[RegisterMode][number];
+type Ticket = Sale['tickets'][number];
+
+interface Column {
+  label: string;
+  className?: string;
+  render: (row: Sale, ticket?: Ticket) => ReactNode;
+}
+
+const columns: Record<RegisterColumn, Column> = {
+  date: { label: 'Entry date', render: (row) => accountingDay(row.accountingDate) },
+  customer: { label: 'Agent / customer', render: (row) => row.customer },
+  contact: { label: 'Contact', render: (row) => row.contactPhone ?? '—' },
+  sector: { label: 'Sector', render: (row) => row.sector },
+  carrier: {
+    label: 'Carrier',
+    render: (row, ticket) =>
+      ticket ? ticket.carrier : summarize(row.tickets.map((line) => line.carrier)),
+  },
+  source: { label: 'Source', render: (row) => row.source },
+  pnr: { label: 'PNR', className: 'mono', render: (row) => row.pnr },
+  flight: {
+    label: 'Flight',
+    render: (row, ticket) =>
+      ticket ? (ticket.flight ?? '—') : summarize(row.tickets.map((line) => line.flight)),
+  },
+  count: { label: 'Ticket count', render: (row) => row.tickets.length },
+  tickets: {
+    label: 'Tickets',
+    className: 'mono',
+    render: (row) => summarize(row.tickets.map((line) => line.number)),
+  },
+  number: { label: 'Ticket number', className: 'mono', render: (_, ticket) => ticket?.number },
+  type: {
+    label: 'Type',
+    className: 'sale-register-category',
+    render: (_, ticket) => ticket?.category,
+  },
+  cost: {
+    label: 'Costing',
+    className: 'amount',
+    render: (row, ticket) => displayMoney(ticket ? ticket.cost : row.cost, row.currency),
+  },
+  selling: {
+    label: 'Selling',
+    className: 'amount',
+    render: (row, ticket) => displayMoney(ticket ? ticket.sell : row.selling, row.currency),
+  },
+  collected: {
+    label: 'Collected',
+    className: 'amount',
+    render: (row) => displayMoney(row.collected, row.currency),
+  },
+  balance: {
+    label: 'Balance',
+    className: 'amount',
+    render: (row) => displayMoney(row.outstanding, row.currency),
+  },
+  preparer: { label: 'Entered by', render: (row) => row.preparedBy ?? '—' },
+  status: {
+    label: 'Status',
+    render: (row, ticket) => (
+      <Status
+        value={
+          !ticket && row.documentNumber && row.status === 'draft'
+            ? 'Pending accounting'
+            : row.status
+        }
+      />
+    ),
+  },
+};
+
+interface Layout {
+  mode: RegisterMode;
   canCost: boolean;
   canReadMaster: boolean;
-}) {
-  return (
-    <table aria-label="Sale receipts">
-      <thead>
-        <tr>
-          <th scope="col">Receipt no.</th>
-          <th scope="col">Entry date</th>
-          <th scope="col">Agent / customer</th>
-          {canReadMaster && <th scope="col">Contact</th>}
-          <th scope="col">Sector</th>
-          <th scope="col">Carrier</th>
-          <th scope="col">Source</th>
-          <th scope="col">PNR</th>
-          <th scope="col">Flight</th>
-          <th scope="col">Ticket count</th>
-          <th scope="col">Tickets</th>
-          {canCost && (
-            <th scope="col" className="amount">
-              Costing
-            </th>
-          )}
-          <th scope="col" className="amount">
-            Selling
-          </th>
-          <th scope="col" className="amount">
-            Collected
-          </th>
-          <th scope="col" className="amount">
-            Balance
-          </th>
-          <th scope="col">Entered by</th>
-          <th scope="col">Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row) => (
-          <tr key={row.id}>
-            <td>
-              <WorkspaceLink className="text-link mono" href={base + '/ticketing/' + row.id}>
-                {saleNumber(row)}
-              </WorkspaceLink>
-            </td>
-            <td>{accountingDay(row.accountingDate)}</td>
-            <td>{row.customer}</td>
-            {canReadMaster && <td>{row.contactPhone ?? '—'}</td>}
-            <td>{row.sector}</td>
-            <td>{summarize(row.tickets.map((line) => line.carrier))}</td>
-            <td>{row.source}</td>
-            <td className="mono">{row.pnr}</td>
-            <td>{summarize(row.tickets.map((line) => line.flight))}</td>
-            <td>{row.tickets.length}</td>
-            <td className="mono">{summarize(row.tickets.map((line) => line.number))}</td>
-            {canCost && <td className="amount">{displayMoney(row.cost, row.currency)}</td>}
-            <td className="amount">{displayMoney(row.selling, row.currency)}</td>
-            <td className="amount">{displayMoney(row.collected, row.currency)}</td>
-            <td className="amount">{displayMoney(row.outstanding, row.currency)}</td>
-            <td>{row.preparedBy ?? '—'}</td>
-            <td>
-              <Status
-                value={
-                  row.documentNumber && row.status === 'draft' ? 'Pending accounting' : row.status
-                }
-              />
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-});
+  hidden: readonly RegisterColumn[];
+}
 
-export const TicketRows = memo(function TicketRows({
+// Permissions apply before preferences, including during printing.
+function permittedColumns({ mode, canCost, canReadMaster }: Layout) {
+  return registerOrder[mode].filter(
+    (key) => (key !== 'contact' || canReadMaster) && (key !== 'cost' || canCost),
+  );
+}
+
+export function RegisterColumns({
+  onChange,
+  ...layout
+}: Layout & { onChange: (next: RegisterColumn[]) => void }) {
+  const { hidden, mode } = layout;
+  const allowed = permittedColumns(layout);
+  return (
+    <fieldset
+      className="register-columns"
+      onChange={(event) => {
+        event.stopPropagation();
+      }}
+    >
+      <legend>{mode === 'list' ? 'Receipt columns' : 'Ticket detail columns'}</legend>
+      <div>
+        {allowed.map((key) => (
+          <label key={key}>
+            <input
+              type="checkbox"
+              aria-label={'Show ' + columns[key].label + ' column'}
+              checked={!hidden.includes(key)}
+              onChange={(event) => {
+                onChange(
+                  event.target.checked ? hidden.filter((id) => id !== key) : [...hidden, key],
+                );
+              }}
+            />
+            {columns[key].label}
+          </label>
+        ))}
+      </div>
+      <Button
+        variant="ghost"
+        disabled={!allowed.some((key) => hidden.includes(key))}
+        onClick={() => {
+          onChange([]);
+        }}
+      >
+        Show all columns
+      </Button>
+    </fieldset>
+  );
+}
+
+export const ReceiptRegisterTable = memo(function ReceiptRegisterTable({
   base,
   rows,
-  canCost,
-}: {
-  base: string;
-  rows: Sale[];
-  canCost: boolean;
-}) {
+  ...layout
+}: Layout & { base: string; rows: Sale[] }) {
+  const cells = permittedColumns(layout).map((key) => {
+    const column = columns[key];
+    // Only the screen hides columns. The receipt link stays visible in every layout.
+    const omitted = layout.hidden.includes(key) ? 'register-hidden' : '';
+    return {
+      ...column,
+      key,
+      heading: [column.className === 'amount' && 'amount', omitted].filter(Boolean).join(' '),
+      cell: [column.className, omitted].filter(Boolean).join(' '),
+    };
+  });
+
+  function receiptRow(row: Sale, ticket?: Ticket, index?: number) {
+    return (
+      <tr key={index === undefined ? row.id : row.id + '-' + String(index)}>
+        <td>
+          <WorkspaceLink className="text-link mono" href={base + '/ticketing/' + row.id}>
+            {saleNumber(row)}
+          </WorkspaceLink>
+        </td>
+        {cells.map((column) => (
+          <td key={column.key} className={column.cell}>
+            {column.render(row, ticket)}
+          </td>
+        ))}
+      </tr>
+    );
+  }
+
   return (
-    <table aria-label="Receipt ticket details">
+    <table aria-label={layout.mode === 'list' ? 'Sale receipts' : 'Receipt ticket details'}>
       <thead>
         <tr>
           <th scope="col">Receipt no.</th>
-          <th scope="col">Entry date</th>
-          <th scope="col">Agent / customer</th>
-          <th scope="col">Ticket number</th>
-          <th scope="col">Type</th>
-          <th scope="col">PNR</th>
-          <th scope="col">Carrier</th>
-          <th scope="col">Flight</th>
-          <th scope="col">Source</th>
-          {canCost && (
-            <th scope="col" className="amount">
-              Costing
+          {cells.map((column) => (
+            <th key={column.key} scope="col" className={column.heading}>
+              {column.label}
             </th>
-          )}
-          <th scope="col" className="amount">
-            Selling
-          </th>
-          <th scope="col">Status</th>
+          ))}
         </tr>
       </thead>
       <tbody>
-        {rows.flatMap((row) =>
-          row.tickets.map((ticket, index) => (
-            <tr key={row.id + '-' + String(index)}>
-              <td>
-                <WorkspaceLink className="text-link mono" href={base + '/ticketing/' + row.id}>
-                  {saleNumber(row)}
-                </WorkspaceLink>
-              </td>
-              <td>{accountingDay(row.accountingDate)}</td>
-              <td>{row.customer}</td>
-              <td className="mono">{ticket.number}</td>
-              <td className="sale-register-category">{ticket.category}</td>
-              <td className="mono">{row.pnr}</td>
-              <td>{ticket.carrier}</td>
-              <td>{ticket.flight ?? '—'}</td>
-              <td>{row.source}</td>
-              {canCost && <td className="amount">{displayMoney(ticket.cost, row.currency)}</td>}
-              <td className="amount">{displayMoney(ticket.sell, row.currency)}</td>
-              <td>
-                <Status value={row.status} />
-              </td>
-            </tr>
-          )),
-        )}
+        {layout.mode === 'list'
+          ? rows.map((row) => receiptRow(row))
+          : rows.flatMap((row) => row.tickets.map((ticket, i) => receiptRow(row, ticket, i)))}
       </tbody>
     </table>
   );

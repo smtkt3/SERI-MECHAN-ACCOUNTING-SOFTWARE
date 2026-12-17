@@ -6,6 +6,14 @@ import { currentSession, isCurrentSession } from '../../src/shared/server/sessio
 import type { WorkspaceStartup } from '../../src/entities/workspace';
 
 export const viewCookie = 'erp-bd-local-records';
+export async function showCompanyRecords(generation: string) {
+  (await cookies()).set(viewCookie, generation, {
+    httpOnly: true,
+    sameSite: 'strict',
+    path: '/',
+    maxAge: 28800,
+  });
+}
 export async function displayGeneration(generation: string) {
   return (await cookies()).get(viewCookie)?.value === generation
     ? 'records.' + generation

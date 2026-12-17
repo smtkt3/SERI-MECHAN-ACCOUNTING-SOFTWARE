@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 
 import { unmatchedSchemaMessage } from '@/shared/form-validation';
 
@@ -40,7 +41,7 @@ export function RegisterPage() {
   const canInvite = canWrite && caps.permissions.includes('identity.user.invite');
   const canCancel = canWrite && caps.permissions.includes('identity.invitation.cancel');
   const choices = delegableCompanyRoles(roles.data?.items, caps.permissions);
-  const date = new Intl.DateTimeFormat('en-MY', {
+  const date = new Intl.DateTimeFormat(edition.locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
     timeZone: timezone,
@@ -94,6 +95,11 @@ export function RegisterPage() {
         >
           <div className="access-register-columns">
             <Panel title="Account information">
+              {edition.edition === 'BD' && (
+                <p className="ticket-inset muted">
+                  Local test invitations are saved here. No email is sent.
+                </p>
+              )}
               <div className="ticket-fields">
                 <label>
                   Account email{' '}

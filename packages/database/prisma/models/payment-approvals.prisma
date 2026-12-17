@@ -1,0 +1,115 @@
+model PaymentApprovalVersion {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  revision  Int
+  rules     Json
+  savedBy   String   @map("saved_by") @db.Uuid
+  savedAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("saved_at") @db.Timestamptz(6)
+
+  company  Company                  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_company")
+  author   User                     @relation(fields: [savedBy], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_versions_saved_by_fkey")
+  requests PaymentApprovalRequest[]
+
+  @@id([tenantId, companyId, revision])
+  @@map("payment_approval_versions")
+  @@schema("config")
+}
+
+model PaymentApprovalRequest {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  companyId      String   @map("company_id") @db.Uuid
+  // The approval_one_policy check requires exactly one approval authority.
+  policyRevision Int?     @map("policy_revision")
+  serviceVersionId String? @map("service_version_id") @db.Uuid
+  sourceId       String   @map("source_id") @db.Uuid
+  sourceVersion  Int      @map("source_version")
+  kind           String
+  state          String   @default("pending")
+  version        Int      @default(1)
+  digest         String   @db.VarChar(64)
+  snapshot       Json
+  route          Json
+  submittedBy    String   @map("submitted_by") @db.Uuid
+  submittedAt    DateTime @default(dbgenerated("clock_timestamp()")) @map("submitted_at") @db.Timestamptz(6)
+  fallbackAt     DateTime @map("fallback_at") @db.Timestamptz(6)
+  finalBy        String?  @map("final_by") @db.Uuid
+  journalId      String?  @map("journal_id") @db.Uuid
+  failure        String?
+
+  settings       PaymentApprovalVersion? @relation(fields: [tenantId, companyId, policyRevision], references: [tenantId, companyId, revision], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_policy")
+  serviceVersion ServiceVersion? @relation(fields: [tenantId, companyId, serviceVersionId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction, map: "approval_service_version")
+  serviceEvent   ServiceEvent?
+  maker     User                      @relation(fields: [submittedBy], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_requests_submitted_by_fkey")
+  decisions PaymentApprovalDecision[]
+  emails    PaymentApprovalEmail[]
+
+  @@unique([tenantId, companyId, id], map: "payment_approval_scope")
+  @@unique([tenantId, companyId, sourceId, sourceVersion], map: "payment_approval_source")
+  @@index([tenantId, companyId, state, id], map: "payment_approval_inbox")
+  @@map("payment_approval_requests")
+  @@schema("finance")
+}
+
+model PaymentApprovalDecision {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  requestId   String   @map("request_id") @db.Uuid
+  actorId     String   @map("actor_id") @db.Uuid
+  operationId String   @map("operation_id") @db.Uuid
+  action      String
+  reason      String?
+  digest      String   @db.VarChar(64)
+  occurredAt  DateTime @default(dbgenerated("clock_timestamp()")) @map("occurred_at") @db.Timestamptz(6)
+
+  request PaymentApprovalRequest @relation(fields: [tenantId, companyId, requestId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_decision_request")
+  actor   User                   @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_decisions_actor_id_fkey")
+
+  @@unique([tenantId, companyId, actorId, operationId], map: "payment_approval_decision_once")
+  @@map("payment_approval_decisions")
+  @@schema("finance")
+}
+
+model PaymentApprovalEmail {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  requestId   String    @map("request_id") @db.Uuid
+  recipientId String    @map("recipient_id") @db.Uuid
+  stage       String
+  state       String    @default("pending")
+  attempts    Int       @default(0)
+  dueAt       DateTime  @map("due_at") @db.Timestamptz(6)
+  lease       String?   @db.Uuid
+  leaseUntil  DateTime? @map("lease_until") @db.Timestamptz(6)
+  providerId  String?   @map("provider_id")
+
+  request   PaymentApprovalRequest @relation(fields: [tenantId, companyId, requestId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_email_request")
+  recipient User                   @relation(fields: [recipientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_emails_recipient_id_fkey")
+
+  @@unique([tenantId, companyId, requestId, stage], map: "payment_approval_email_once")
+  @@index([tenantId, companyId, state, dueAt, id], map: "payment_approval_email_queue")
+  @@map("payment_approval_emails")
+  @@schema("integration")
+}
+
+model PaymentApprovalInvoice {
+  tenantId        String @map("tenant_id") @db.Uuid
+  companyId       String @map("company_id") @db.Uuid
+  workflowId      String @map("workflow_id") @db.Uuid
+  invoiceId       String @map("invoice_id") @db.Uuid
+  invoiceRevision Int    @map("invoice_revision")
+  preparedBy      String @map("prepared_by") @db.Uuid
+  operationId     String @map("operation_id") @db.Uuid
+  fingerprint     String @db.VarChar(64)
+
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_invoice_company")
+
+  @@id([tenantId, companyId, workflowId])
+  @@unique([tenantId, companyId, invoiceId, invoiceRevision], map: "payment_approval_invoice_revision")
+  @@unique([tenantId, companyId, preparedBy, operationId], map: "payment_approval_invoice_operation")
+  @@index([tenantId, companyId, invoiceId], map: "payment_approval_invoice_link")
+  @@map("payment_approval_invoices")
+  @@schema("finance")
+}

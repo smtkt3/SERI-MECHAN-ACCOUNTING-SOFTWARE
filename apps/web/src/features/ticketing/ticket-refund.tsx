@@ -21,6 +21,7 @@ import {
 import { parseFinancialDecimal } from '@erp/financial-math';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { useApprovalInbox } from '@/features/finance-review/approval-notifications';
 import { accountingDay, exact, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, totalMoney, useTicketCommand } from './ticketing-data';
@@ -244,6 +245,7 @@ function RefundForm({
   canWrite: boolean;
 }) {
   const { timezone, dirty, caps } = useCompany();
+  const approval = useApprovalInbox(Boolean(saved)).data?.items.find((item) => item.sourceId === saved?.id);
   const router = useRouter();
   useEffect(
     () => () => {
@@ -379,10 +381,13 @@ function RefundForm({
                       disabled={edited || command.working}
                       onClick={() => void transition('submit')}
                     >
-                      Submit for review
+                      Submit for approval
                     </Button>
                   )}
-                {saved.status === 'submitted' &&
+                {approval && (saved.status === 'submitted' || saved.status === 'approved') && (
+                  <Button asChild variant="outline"><WorkspaceLink href={base + '/approvals/' + approval.id}>View approval request</WorkspaceLink></Button>
+                )}
+                {!approval && saved.status === 'submitted' &&
                   saved.canReview &&
                   caps.permissions.includes('travel.ticketing.approve') && (
                     <Button
@@ -393,7 +398,7 @@ function RefundForm({
                       Approve refund
                     </Button>
                   )}
-                {saved.canPost && caps.permissions.includes('travel.ticketing.post') && (
+                {!approval && saved.canPost && caps.permissions.includes('travel.ticketing.post') && (
                   <Button
                     type="button"
                     disabled={command.working}

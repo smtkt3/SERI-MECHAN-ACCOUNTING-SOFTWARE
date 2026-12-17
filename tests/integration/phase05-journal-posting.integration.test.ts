@@ -2111,6 +2111,9 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         `SELECT c.relname AS name, c.relrowsecurity AND c.relforcerowsecurity AS forced,
           pg_get_userbyid(c.relowner) AS owner,
           has_table_privilege('erp_app_runtime',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AS runtime_access,
+          has_table_privilege('erp_app_runtime',c.oid,'SELECT') AS runtime_read,
+          has_table_privilege('erp_app_runtime',c.oid,'INSERT') AS runtime_append,
+          has_table_privilege('erp_app_runtime',c.oid,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') AS runtime_modify,
           has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE') AS web_access
           FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
           WHERE c.relkind='r' AND n.nspname IN ('travel','finance','audit','config')
@@ -2118,6 +2121,7 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
       );
       expect(sources.rows.map((row: { name: string }) => row.name).sort()).toEqual([
         'issued_ticket_occurrences',
+        'ticket_change_drafts',
         'ticket_collection_approvals',
         'ticket_documents',
         'ticket_master_changes',
@@ -2135,13 +2139,22 @@ describe('Phase 05 restricted PostgreSQL journal gateway', { concurrent: false }
         'ticketing_events',
         'ticketing_report_versions',
       ]);
-      for (const row of sources.rows)
+      for (const row of sources.rows) {
         expect(row).toMatchObject({
           forced: true,
           owner: 'erp_migrator',
-          runtime_access: false,
           web_access: false,
         });
+        if (row.name === 'ticket_change_drafts') {
+          expect(row).toMatchObject({
+            runtime_read: true,
+            runtime_append: true,
+            runtime_modify: false,
+          });
+        } else {
+          expect(row.runtime_access).toBe(false);
+        }
+      }
     });
 
     it('saves incomplete drafts, keeps revision history and serialises edit against submission', async () => {

@@ -26,8 +26,13 @@ import { companyPath, type Profile, type Company, type Capabilities } from '@/en
 import { useSessionState } from './workspace-session';
 import { allowsPage, allowsSection, accessPath, expiredAccess } from '@erp/contracts';
 import { SectionContext } from '@/shared/section-context';
-import { WorkspaceNavigation, workspaceNavigationItem } from './workspace-navigation';
-import { RecentPages } from './recent-pages';
+import { WorkspaceNavigation } from './workspace-navigation';
+import { navigationDestinations, workspaceNavigationItem } from './workspace-destinations';
+import { RecentPages, useRecentPages } from './recent-pages';
+import { isBangladesh } from '@/shared/edition';
+import { settingsSectionKey } from '@/shared/settings-routes';
+import { WorkspaceAppearance } from './workspace-appearance';
+import { WorkspaceLoading } from '@/shared/workspace-loading';
 import { SaveNotice } from './save-notice';
 import dynamic from 'next/dynamic';
 import { useParams, usePathname, useRouter } from 'next/navigation';
@@ -35,13 +40,20 @@ import WorkspaceLink from '@/shared/workspace-link';
 import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
 import { searchPermissions } from '@/features/workspace/permissions';
 import { ExceptionNotifications } from '@/features/workspace/exception-notifications';
+import { ApprovalNotifications } from '@/features/finance-review/approval-notifications';
 import { exceptionPermission } from '@/features/workspace/exception-shared';
 const RecordSearch = dynamic(() =>
   import('@/features/workspace/record-search').then((module) => module.RecordSearch),
 );
 const remembered = (id: string) => 'erp-company-route-' + id;
 
-export function Workspace({ children }: { children: ReactNode }) {
+export function Workspace({
+  children,
+  editionSwitch,
+}: {
+  children: ReactNode;
+  editionSwitch?: ReactNode;
+}) {
   const params = useParams<{ segments?: string[] }>();
   const segments = params.segments ?? [];
   const router = useRouter();
@@ -159,7 +171,7 @@ export function Workspace({ children }: { children: ReactNode }) {
   });
   const base = company ? companyPath(company) : '/workspace';
   const access = caps.data?.sectionAccess;
-  const [section, action] = accessPath('/' + route + '/' + (id ?? ''), access);
+  const [section, action] = accessPath(settingsSectionKey('/' + route + '/' + (id ?? '')), access);
   const currentPage = workspaceNavigationItem(route, id);
   const page =
     allowsPage(access, section, action) &&
@@ -168,6 +180,20 @@ export function Workspace({ children }: { children: ReactNode }) {
       : undefined;
   const blocked = company && caps.data && !eligibleScope;
   const permissions = eligibleScope ? (caps.data?.permissions ?? []) : [];
+  const navigation = navigationDestinations({
+    permissions,
+    roles: caps.data?.roles ?? [],
+    access,
+    bangladesh: isBangladesh,
+    records: generation.startsWith('records.'),
+  });
+  const recent = useRecentPages(
+    eligibleScope && caps.data && profile.data
+      ? generation + base + profile.data.id + entitlementKey(caps.data)
+      : undefined,
+    page,
+    [...navigation.primary, ...navigation.groups.flatMap((group) => group.items)],
+  );
   const canSearch =
     searchPermissions.some((code) => permissions.includes(code)) &&
     [
@@ -213,7 +239,7 @@ export function Workspace({ children }: { children: ReactNode }) {
       />
     );
   else if (profile.isPending || companies.isPending || (company && caps.isPending))
-    content = <Notice title="Loading company workspace" />;
+    content = <WorkspaceLoading label="Loading company workspace" />;
   else if (!company || !scope || blocked || !caps.data)
     content = (
       <>
@@ -304,8 +330,9 @@ export function Workspace({ children }: { children: ReactNode }) {
           id={id}
           permissions={permissions}
           access={access}
-          roles={caps.data?.roles ?? []}
-          companyScoped={eligibleScope}
+          navigation={navigation}
+          userId={eligibleScope ? profile.data?.id : undefined}
+          recent={recent}
           onSectionNavigate={() => {
             setMobile(false);
           }}
@@ -382,14 +409,26 @@ export function Workspace({ children }: { children: ReactNode }) {
             )}
             {synthetic && (
               <span className="env-pill">
-                <TestTube2 size={12} aria-hidden="true" /> Local synthetic data
+                <TestTube2 size={12} aria-hidden="true" />{' '}
+                {isBangladesh
+                  ? generation.startsWith('records.')
+                    ? 'BD test company'
+                    : 'BD UI test · posting off'
+                  : 'Local synthetic data'}
               </span>
             )}
+            {editionSwitch}
           </div>
           <div className="profile">
             {eligibleScope &&
               allowsSection(access, '/exceptions') &&
               permissions.includes(exceptionPermission) && <ExceptionNotifications base={base} />}
+            {eligibleScope &&
+              allowsSection(access, '/approvals') &&
+              permissions.includes('accounting.ledger.read') &&
+              permissions.includes('accounting.journal.approve') && (
+                <ApprovalNotifications base={base} />
+              )}
             {canSearch && (
               <Button
                 type="button"
@@ -406,6 +445,7 @@ export function Workspace({ children }: { children: ReactNode }) {
                 <kbd aria-hidden="true">Ctrl K</kbd>
               </Button>
             )}
+            <WorkspaceAppearance />
             {profile.data && (
               <>
                 <span className="initial" aria-hidden="true">
@@ -433,16 +473,16 @@ export function Workspace({ children }: { children: ReactNode }) {
             <nav className="breadcrumbs" aria-label="Breadcrumb">
               <WorkspaceLink href={base}>Accounting</WorkspaceLink>
               <ChevronRight size={12} aria-hidden="true" />
+              {route === 'settings' && id && allowsSection(access, '/settings') && (
+                <>
+                  <WorkspaceLink href={base + '/settings'}>Settings</WorkspaceLink>
+                  <ChevronRight size={12} aria-hidden="true" />
+                </>
+              )}
               <span>{page?.title ?? 'Workspace'}</span>
             </nav>
             {eligibleScope && caps.data && profile.data && (
-              <RecentPages
-                key={generation + base + profile.data.id + entitlementKey(caps.data)}
-                base={base}
-                page={
-                  page?.permissions?.some((code) => !permissions.includes(code)) ? undefined : page
-                }
-              />
+              <RecentPages base={base} previous={recent} page={page} />
             )}
           </div>
           {Boolean(signoutError) && <Failure error={signoutError} />}
@@ -461,7 +501,8 @@ export function Workspace({ children }: { children: ReactNode }) {
         company,
         scope,
         caps: caps.data,
-        timezone: details.data?.timezone ?? profile.data.timezone,
+        timezone:
+          caps.data.companyLocale?.timezone ?? details.data?.timezone ?? profile.data.timezone,
       }}
       key={
         profile.data.id +

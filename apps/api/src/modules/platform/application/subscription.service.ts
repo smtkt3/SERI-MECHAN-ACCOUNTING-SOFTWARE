@@ -1,6 +1,7 @@
 import { Injectable, Inject } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
+  operatorPanelSchema,
   subscriberPortalSchema,
   editionRehearsalOverviewSchema,
   editionRehearsalRequestSchema,
@@ -38,12 +39,18 @@ function passwordTestAllowed(ctx: AuthenticatedRequestContext) {
   );
 }
 export interface Result {
+  manualInvite?: boolean;
   error?: string;
   id?: string;
   login?: string;
   subject?: string;
   email?: string;
   replay?: boolean;
+}
+// Internal outcome only. This action is intentionally absent from the HTTP command union.
+export interface DeliveryEvent {
+  requestId: string;
+  command: { action: 'deliveryResult'; id: string; outcome: string };
 }
 export type NativeInvitation =
   | { status: 'accepted'; subject: string }
@@ -62,7 +69,7 @@ export interface SubscriptionPort {
   }): Promise<NonNullable<SubscriptionResult['invitation']>>;
   execute(
     ctx: AuthenticatedRequestContext,
-    req?: SubscriptionRequest,
+    req?: SubscriptionRequest | DeliveryEvent,
     subject?: string,
   ): Promise<Result>;
   invite(login: string, subject?: string): Promise<{ subject: string; token: string }>;
@@ -86,6 +93,76 @@ export class SubscriptionService {
     if (ctx.scopeLevel !== 'company') subscriptionError('Select a company.', 403);
     return subscriberPortalSchema.parse(await this.store.portal(ctx));
   }
+  eligibility(ctx: AuthenticatedRequestContext) {
+    this.auth.assertAuthorized(ctx, {
+      permission: 'platform.tenant.read',
+      minScope: 'tenant',
+      isWrite: false,
+    });
+    if (
+      this.store.delivery.mode !== 'supabase' ||
+      ctx.scopeLevel !== 'tenant' ||
+      ctx.isPlatformAdmin ||
+      !ctx.roleCodes.includes('console_delegate') ||
+      ctx.memberships.companyMemberships.length !== 0
+    )
+      subscriptionError('Operator account required.', 403);
+    return { eligible: true };
+  }
+  async delegated(ctx: AuthenticatedRequestContext, req: SubscriptionRequest) {
+    this.eligibility(ctx);
+    const action = req.command.action;
+    this.auth.assertAuthorized(ctx, {
+      permission: 'platform.tenant.read',
+      minScope: 'tenant',
+      isWrite: action !== 'operatorPanel',
+      requireMfa: true,
+    });
+    if (
+      ctx.mfaLevel !== 'aal2' ||
+      ![
+        'operatorPanel',
+        'suspend',
+        'resume',
+        'support',
+        'resolve',
+        'payment',
+        'renew',
+        'backupEvidence',
+      ].includes(action)
+    )
+      subscriptionError('Verified operator access required.', 403);
+    return this.operation(ctx, req);
+  }
+  private async operation(ctx: AuthenticatedRequestContext, req: SubscriptionRequest) {
+    if (this.store.delivery.mode !== 'supabase' || ctx.mfaLevel !== 'aal2')
+      subscriptionError('Desktop operator verification required.', 403);
+    const start = performance.now();
+    const value = await this.store.execute(ctx, req);
+    if (value.error)
+      subscriptionError(value.error, value.error === 'Operator access denied.' ? 403 : 409);
+    if (req.command.action === 'operatorPanel')
+      return operatorPanelSchema.parse({ ...value, dbMs: Math.round(performance.now() - start) });
+    if (req.command.action === 'teamInvite' && !value.replay) {
+      if (!value.email || value.email !== req.command.email)
+        subscriptionError('Check the team invitation.');
+      const invited = await this.store.inviteByEmail(value.email);
+      if (invited.status !== 'accepted')
+        return subscriptionResultSchema.parse({ invitation: invited });
+      try {
+        const linked = await this.store.execute(ctx, req, invited.subject);
+        if (linked.id && !linked.error && !linked.replay)
+          return subscriptionResultSchema.parse({
+            id: linked.id,
+            invitation: { status: 'accepted', recipient: value.email },
+          });
+      } catch {
+        /* Never retry provider acceptance automatically. */
+      }
+      return subscriptionResultSchema.parse({ invitation: { status: 'unknown' } });
+    }
+    return subscriptionResultSchema.parse(value);
+  }
   async run(ctx: AuthenticatedRequestContext, req?: SubscriptionRequest) {
     const test = passwordTestAllowed(ctx);
     this.auth.assertAuthorized(ctx, {
@@ -106,6 +183,21 @@ export class SubscriptionService {
     )
       subscriptionError('Configure the verified sending domain before inviting a business.');
     const command = req?.command;
+    if (
+      req &&
+      ['operatorPanel', 'teamInvite', 'teamChange', 'backupEvidence'].includes(req.command.action)
+    )
+      return this.operation(ctx, req);
+    if (
+      command &&
+      (command.action === 'settings' ||
+        command.action === 'checkDelivery' ||
+        command.action === 'capacity' ||
+        command.action === 'staffAccess' ||
+        (command.action === 'browse' && command.query.view === 'capacityStaff')) &&
+      ctx.mfaLevel !== 'aal2'
+    )
+      subscriptionError('Verify platform access to manage capacity.', 403);
     if (editionRehearsal) {
       if (
         ctx.tenantId !== rehearsalOperator ||
@@ -157,6 +249,14 @@ export class SubscriptionService {
       }
     }
     const data = await this.store.execute(ctx, req);
+    if (command?.action === 'checkDelivery') {
+      if (this.store.delivery.mode !== 'supabase')
+        subscriptionError('Provider checks require the Supabase subscriber installation.');
+      const email = ctx.memberships.user.primaryEmail;
+      return subscriptionResultSchema.parse({
+        providerReady: !!email && (await this.store.verifyOwner(ctx.externalSubject, email)),
+      });
+    }
     if (!req || req.command.action === 'browse') {
       if (editionRehearsal) {
         return {
@@ -173,18 +273,25 @@ export class SubscriptionService {
         subscriptionError(
           'The identity provider has not confirmed this email for the linked owner. Check the owner account and retry.',
         );
-      if (req.command.action === 'reset')
-        return subscriptionResultSchema.parse({
+      if (req.command.action === 'reset') {
+        const result = subscriptionResultSchema.parse({
           id: data.id,
           invitation: await this.store.recoverOwner(data.email),
         });
+        return this.recordDelivery(ctx, req.command.id, 'reset', result);
+      }
       const verified = await this.store.execute(ctx, req, data.subject);
       if (verified.error) subscriptionError(verified.error);
       return subscriptionResultSchema.parse(verified);
     }
-    if (data.replay || (req.command.action !== 'invite' && req.command.action !== 'create'))
+    if (
+      data.manualInvite ||
+      data.replay ||
+      (req.command.action !== 'invite' && req.command.action !== 'create')
+    )
       return subscriptionResultSchema.parse(data);
-    if (req.command.action === 'invite') return this.issue(ctx, req, data);
+    if (req.command.action === 'invite')
+      return this.recordDelivery(ctx, req.command.id, 'invite', await this.issue(ctx, req, data));
     // The business is committed. Keep a failed invitation separate from a failed create.
     if (!data.id) subscriptionError('Refresh to check whether the business was saved.');
     try {
@@ -192,12 +299,45 @@ export class SubscriptionService {
         requestId: randomUUID(),
         command: { action: 'invite', id: data.id, version: 1 },
       };
-      return await this.issue(ctx, request, await this.store.execute(ctx, request));
+      return await this.recordDelivery(
+        ctx,
+        data.id,
+        'invite',
+        await this.issue(ctx, request, await this.store.execute(ctx, request)),
+      );
     } catch {
-      return subscriptionResultSchema.parse({ id: data.id, invitation: { status: 'unknown' } });
+      return this.recordDelivery(ctx, data.id, 'invite', {
+        id: data.id,
+        invitation: { status: 'unknown' },
+      });
     }
   }
-  private async issue(ctx: AuthenticatedRequestContext, req: SubscriptionRequest, data: Result) {
+  private async recordDelivery(
+    ctx: AuthenticatedRequestContext,
+    id: string,
+    kind: 'invite' | 'reset',
+    result: SubscriptionResult,
+  ) {
+    if (this.store.delivery.mode !== 'supabase' || !result.invitation) return result;
+    const status = result.invitation.status;
+    const outcome =
+      kind + (status === 'accepted' ? 'Accepted' : status === 'failed' ? 'Failed' : 'Unknown');
+    try {
+      const event = await this.store.execute(ctx, {
+        requestId: randomUUID(),
+        command: { action: 'deliveryResult', id, outcome },
+      });
+      if (!event.error) return result;
+    } catch {
+      // An audit failure after provider acceptance must never cause a repeat email.
+    }
+    return { ...result, deliveryLogFailed: true };
+  }
+  private async issue(
+    ctx: AuthenticatedRequestContext,
+    req: SubscriptionRequest,
+    data: Result,
+  ): Promise<SubscriptionResult> {
     const cmd = req.command;
     if (cmd.action !== 'invite' || data.error || data.replay)
       subscriptionError('Refresh before issuing another invitation.');

@@ -20,6 +20,7 @@ async function run() {
   try {
     const page = await browser.newPage({ serviceWorkers: 'block' });
     page.setDefaultTimeout(10000);
+    page.setDefaultNavigationTimeout(25000);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.name));
     await page.goto(consoleSite);
@@ -28,7 +29,7 @@ async function run() {
       await page.getByRole('link', { name: /Business sign-in/ }).getAttribute('href'),
       signIn,
     );
-    await page.goto(signIn);
+    await page.goto(signIn, { waitUntil: 'domcontentloaded' });
     await page
       .getByRole('button', { name: /Sign in/ })
       .first()
@@ -57,7 +58,27 @@ async function run() {
       if (url.pathname === '/api/control') {
         const payload = request.postDataJSON();
         if (payload.action === 'overview') return route.fulfill({ json: overview });
+        if (payload.action === 'sessionStatus')
+          return route.fulfill({ json: { remainingMs: 1800000 } });
+        if (payload.action === 'monitor') {
+          assert.equal(payload.passive, true);
+          return route.fulfill({
+            json: {
+              panel: { role: 'Owner', checkedAt: new Date().toISOString(), records: [] },
+              authMs: 30,
+              snapshot: null,
+            },
+          });
+        }
+        assert.equal(payload.action, 'commit');
         requests.push(payload);
+        if (payload.request.command.action === 'plan') {
+          const { action, version, ...plan } = payload.request.command;
+          assert.equal(action, 'plan');
+          assert.equal(version, 0);
+          overview.plans.push({ ...plan, version: 1 });
+          return route.fulfill({ json: { id: null } });
+        }
         return route.fulfill({ json: { id: randomUUID(), invitation } });
       }
       return request.method() === 'GET' ? route.continue() : route.abort();
@@ -102,9 +123,24 @@ async function run() {
         await dialog.locator('[name=' + k + ']').fill(v);
       }
       await button('Continue', dialog).click();
-      await dialog.getByLabel('File limit (MiB)').fill('128');
+      const custom = result.status !== 'failed';
+      if (custom) {
+        await dialog.locator('select[name=plan]').selectOption({ label: 'Agency Custom' });
+        const price = dialog.getByLabel('Price per cycle (RM)');
+        assert.equal(await price.inputValue(), '');
+        await price.fill('399');
+        await dialog.getByLabel('Billing cycle').selectOption('Yearly');
+        assert.equal(await price.inputValue(), '');
+        await price.fill('3990');
+        await dialog.getByLabel('Staff limit').fill('10');
+        await dialog.getByLabel('Branch limit').fill('2');
+        await dialog.getByLabel('File limit (GB)').fill('15');
+        await dialog.getByLabel('Free trial').uncheck();
+      } else {
+        await dialog.getByLabel('File limit (GB)').fill('5');
+      }
       await button('Review', dialog).click();
-      await dialog.getByText('128 MiB').waitFor();
+      await dialog.getByText(custom ? '15 GB' : '5 GB', { exact: true }).waitFor();
       await button('Create business', dialog).click();
       if (result.status === 'accepted') {
         await dialog.getByText(/Supabase accepted/).waitFor();
@@ -121,14 +157,27 @@ async function run() {
       }
       assert.equal(await dialog.getByLabel('Activation link').count(), 0);
     }
-    assert.equal(requests.length, 3);
-    for (const payload of requests) {
-      assert.equal(payload.action, 'commit');
-      assert.equal(payload.request.command.action, 'create');
-      assert.equal(payload.request.command.email, email);
-      assert.equal(payload.request.command.edition, 'MY');
-      assert.equal(payload.request.command.storageMiB, 128);
+    assert.ok(requests.every((payload) => payload.action === 'commit'));
+    const commands = requests.map((payload) => payload.request.command);
+    assert.deepEqual(
+      commands.map((c) => c.action),
+      ['plan', 'create', 'create', 'create'],
+    );
+    assert.equal(commands[0].name, 'Agency Custom');
+    for (const row of [commands[1], commands[3]]) {
+      assert.equal(row.plan, 'Agency Custom');
+      assert.equal(row.cycle, 'Yearly');
+      assert.equal(row.price, '3990');
+      assert.equal(row.seats, 10);
+      assert.equal(row.branches, 2);
+      assert.equal(row.storageMiB, 14305);
+      assert.equal(row.email, email);
+      assert.equal(row.edition, 'MY');
     }
+    assert.equal(commands[2].plan, 'Starter');
+    assert.equal(commands[2].email, email);
+    assert.equal(commands[2].edition, 'MY');
+    assert.equal(commands[2].storageMiB, 4768);
     assert.deepEqual(errors, []);
     process.stdout.write(
       'Desktop sign-in, invitation callback and mocked creation results passed. No live writes.\n',

@@ -1,5 +1,7 @@
 import {
   ArrowUpRight,
+  TriangleAlert,
+  CirclePause,
   Building2,
   HardDrive,
   ShieldCheck,
@@ -16,11 +18,12 @@ import type {
   Subscriber,
   SubscriberBrowse,
 } from '@erp/contracts';
-import { money } from './utils';
+import { bytesPerMiB, formatStorageGB, money } from './utils';
 import type { EditorState } from './editor';
 
 export const views: Record<string, SubscriberBrowse['view']> = {
   Overview: 'overview',
+  Settings: 'settings',
   Subscriptions: 'subscriptions',
   Payments: 'billing',
   Activity: 'activity',
@@ -30,44 +33,86 @@ export const views: Record<string, SubscriberBrowse['view']> = {
   Reports: 'reports',
 };
 export const subtitles: Record<string, string> = {
-  'Usage & storage': 'File storage, active staff and branches by business.',
+  'Usage & storage': 'Manage each agency’s limits, uploads and staff access.',
   Security: 'Manage business administrator access and verified recovery.',
   Support: 'Track service requests and publish notices to individual businesses.',
   Reports: 'Subscription performance in MYR · Kuala Lumpur time.',
-  Settings: 'Connection, identity and delivery settings for this installation.',
+  Settings: 'Manage agency defaults, your admin team and platform operations.',
   Editions: 'Accounting systems available to new businesses.',
-  Activity: 'Administrative changes in Kuala Lumpur time.',
+  Activity: 'Administrative changes in your selected time zone.',
 };
 export function bytes(value: number) {
-  if (value < 1024) return String(value) + ' B';
-  if (value < 1048576) return (value / 1024).toFixed(1) + ' KiB';
-  if (value < 1073741824) return (value / 1048576).toFixed(2) + ' MiB';
-  return (value / 1073741824).toFixed(2) + ' GiB';
+  if (value < 1_000) return String(value) + ' B';
+  if (value < 1_000_000) return (value / 1_000).toFixed(1) + ' KB';
+  if (value < 1_000_000_000) return (value / 1_000_000).toFixed(2) + ' MB';
+  return formatStorageGB(value);
+}
+export function CapacityStatus({
+  business: b,
+  warning = 80,
+  critical = 95,
+}: {
+  business: Subscriber;
+  warning?: number;
+  critical?: number;
+}) {
+  const u = b.usage;
+  if (!u) return <small>Usage unavailable</small>;
+  const alerts = [
+    ['Staff', u.staff, b.seats],
+    ['Branches', u.branches, b.branches],
+    ['Files', u.fileBytes + u.reservedBytes, (b.storageMiB ?? 0) * bytesPerMiB],
+  ] as const;
+  const warnings = alerts.filter(([, used, limit]) => limit > 0 && used * 100 >= limit * warning);
+  return (
+    <div className="capacity-status">
+      {warnings.map(([name, used, limit]) => (
+        <span
+          className={'badge ' + (used * 100 >= limit * critical ? 'Suspended' : 'Scheduled')}
+          key={name}
+        >
+          {name} {used >= limit ? 'full' : String(Math.floor((used * 100) / limit)) + '%'}
+        </span>
+      ))}
+      {u.uploadsPaused && <span className="badge Trial">Uploads paused</span>}
+      {u.staffPaused && <span className="badge Trial">Staff paused</span>}
+      {!!u.pausedMembers && (
+        <span className="badge Trial">
+          {u.pausedMembers} individual {u.pausedMembers === 1 ? 'hold' : 'holds'}
+        </span>
+      )}
+      {!warnings.length && !u.staffPaused && !u.uploadsPaused && !u.pausedMembers && (
+        <span className="badge Active">Within limits</span>
+      )}
+    </div>
+  );
 }
 export function Resource({
   business: b,
   expanded = false,
+  warning = 80,
 }: {
   business: Subscriber;
   expanded?: boolean;
+  warning?: number;
 }) {
   const u = b.usage;
   if (!u) return <small>Usage unavailable</small>;
   const used = u.fileBytes + u.reservedBytes;
-  const cap = b.storageMiB ? b.storageMiB * 1048576 : undefined;
+  const cap = b.storageMiB ? b.storageMiB * bytesPerMiB : undefined;
   return (
     <div className="usage-cell">
-      <strong>{bytes(u.fileBytes)}</strong> {cap ? ' / ' + bytes(cap) : ' · No limit'}
+      <strong>{bytes(u.fileBytes)}</strong> {cap ? ' / ' + formatStorageGB(cap) : ' · No limit'}
       {cap && (
         <progress
-          className={used >= cap * 0.8 ? 'nearing' : ''}
+          className={used * 100 >= cap * warning ? 'nearing' : ''}
           max={cap}
           value={used}
           aria-label="BSP storage used including reservations"
         />
       )}
       <small>
-        {u.files} files · {bytes(u.reservedBytes)} pending
+        {u.files} {u.files === 1 ? 'file' : 'files'} · {bytes(u.reservedBytes)} pending
       </small>
       {expanded && (
         <>
@@ -112,11 +157,11 @@ export function Attention({ data, go }: Pick<Props, 'data' | 'go'>) {
           filter: 'Unpaid',
         },
         {
-          name: 'File usage ≥ 80%',
+          name: 'Capacity alerts',
           icon: HardDrive,
-          count: s.near,
+          count: s.alerts ?? s.near,
           tab: 'Usage & storage',
-          filter: 'Near capacity',
+          filter: s.alerts === undefined ? 'Near capacity' : 'Capacity alerts',
         },
         {
           name: 'Open tickets',
@@ -179,73 +224,6 @@ export function Extra({ section, data, go }: Props) {
               ? 'Local administrator activation and subscription management only. Billing stays in MYR.'
               : 'Available after the Bangladesh accounting rules and workflows are released.'}
           </small>
-        </article>
-      </div>
-    );
-  if (section === 'Settings')
-    return (
-      <div className="product-grid">
-        <article className="card product">
-          <ShieldCheck />
-          <h2>Access & security</h2>
-          <strong>Super Admin</strong>
-          <p>
-            {data.rehearsal
-              ? 'The rehearsal operator must verify sign-in with an authenticator.'
-              : 'Operator verification protects recovery actions. Passwords remain with the account owner.'}
-          </p>
-          <button
-            className="btn"
-            onClick={() => {
-              go('Security');
-            }}
-          >
-            Manage access <ArrowUpRight />
-          </button>
-          <button
-            className="link"
-            onClick={() => {
-              go('Activity');
-            }}
-          >
-            View audit history
-          </button>
-        </article>
-        <article className="card product">
-          <Mail />
-          <h2>Subscriber delivery</h2>
-          <strong>
-            {data.delivery?.mode === 'supabase'
-              ? 'Local application · Supabase Auth'
-              : (data.delivery?.mode ?? 'Unavailable')}
-          </strong>
-          {data.delivery?.mode === 'supabase' && (
-            <p>
-              Default mail is restricted to project team addresses. Open links on this computer.
-            </p>
-          )}
-          {data.rehearsal && <p>Local activation only. Email and password recovery are off.</p>}
-          {!data.rehearsal && data.delivery && (
-            <a className="link" target="_blank" rel="noreferrer" href={data.delivery.signIn}>
-              Open subscriber sign-in <ArrowUpRight />
-            </a>
-          )}
-        </article>
-        <article className="card product">
-          <Building2 />
-          <h2>Plan defaults</h2>
-          <p>
-            Set price, staff, branch and file limits for new businesses. Existing subscriptions keep
-            their current terms.
-          </p>
-          <button
-            className="btn"
-            onClick={() => {
-              go('Plans & pricing');
-            }}
-          >
-            Edit defaults <ArrowUpRight />
-          </button>
         </article>
       </div>
     );
@@ -319,27 +297,47 @@ export function Extra({ section, data, go }: Props) {
   if (section === 'Usage & storage' && s)
     return (
       <>
-        <div className="metrics">
+        <div className="metrics capacity-metrics">
           <div className="card">
-            Stored BSP files<strong>{bytes(s.bytes)}</strong>
+            <span>
+              <HardDrive /> BSP storage · {s.files} {s.files === 1 ? 'file' : 'files'}
+            </span>
+            <strong>{bytes(s.bytes)}</strong>
           </div>
           <div className="card">
-            Files<strong>{s.files}</strong>
-          </div>
-          <div className="card">
-            Active staff<strong>{s.staff}</strong>
+            <span>
+              <UserRound /> Active staff
+            </span>
+            <strong>{s.staff}</strong>
           </div>
           <button
             className="card"
             onClick={() => {
-              go(section, 'Near capacity');
+              go(section, s.alerts === undefined ? 'Near capacity' : 'Capacity alerts');
             }}
           >
-            At least 80% used<strong>{s.near}</strong>
+            <span>
+              <TriangleAlert /> Capacity alerts <ArrowUpRight />
+            </span>
+            <strong>{s.alerts ?? s.near}</strong>
+          </button>
+          <button
+            className="card"
+            disabled={s.paused === undefined}
+            onClick={() => {
+              go(section, 'Paused controls');
+            }}
+          >
+            <span>
+              <CirclePause /> Agencies with pauses <ArrowUpRight />
+            </span>
+            <strong>{s.paused ?? '—'}</strong>
           </button>
         </div>
         <p className="hint">
-          File limits include pending uploads. Open a business for its separate database estimate.
+          Alerts start at {data.preferences?.notifications.warning ?? 80}% of any limit. Critical
+          alerts start at {data.preferences?.notifications.critical ?? 95}%. File capacity includes
+          pending BSP uploads.
         </p>
       </>
     );

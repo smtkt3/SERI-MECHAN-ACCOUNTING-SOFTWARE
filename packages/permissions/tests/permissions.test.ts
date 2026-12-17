@@ -33,7 +33,7 @@ const USER_THIRD = '01937000-0000-7300-8000-000000000003';
 describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties', () => {
   it('maintains a unique, version-controlled registry distinguishing implemented vs reserved permissions', () => {
     expect(PERMISSION_REGISTRY).toHaveLength(92);
-    expect(getImplementedPermissions()).toHaveLength(80);
+    expect(getImplementedPermissions()).toHaveLength(83);
     expect(getPermissionDefinition('accounting.refund_policy.approve')).toMatchObject({
       scopeLevel: 'company',
       sensitivity: 'critical',
@@ -46,7 +46,7 @@ describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties',
         role.permissions.includes('accounting.refund_policy.approve'),
       ),
     ).toBe(false);
-    expect(getReservedPermissions()).toHaveLength(12);
+    expect(getReservedPermissions()).toHaveLength(9);
     expect(getPermissionDefinition('travel.ticketing.pay')).toMatchObject({
       scopeLevel: 'company',
       status: 'implemented',
@@ -100,6 +100,33 @@ describe('@erp/permissions Registry, Roles, Delegation & Segregation of Duties',
     expect(getSystemRoleTemplate('approving_officer')?.permissions).not.toContain(
       'accounting.configuration.manage',
     );
+  });
+
+  it('keeps payroll preparation, approval and release in separate company roles', () => {
+    const capabilities = [
+      ['payroll.run.approve', 'approving_officer', 'critical', true],
+      ['payroll.run.prepare', 'hr_payroll_officer', 'high', false],
+      ['payroll.run.release', 'treasury_officer', 'critical', true],
+    ] as const;
+    expect(
+      PERMISSION_REGISTRY.filter((permission) => permission.module === 'payroll')
+        .map((permission) => permission.code)
+        .sort(),
+    ).toEqual(capabilities.map(([code]) => code));
+    for (const [code, roleCode, sensitivity, requiresMfa] of capabilities) {
+      expect(getPermissionDefinition(code)).toMatchObject({
+        scopeLevel: 'company',
+        status: 'implemented',
+        sensitivity,
+        requiresMfa,
+        requiresSod: true,
+      });
+      expect(
+        SYSTEM_ROLE_TEMPLATES.filter((role) => role.permissions.includes(code)).map(
+          (role) => role.code,
+        ),
+      ).toEqual([roleCode]);
+    }
   });
 
   it('registers the exact Exception Inbox capabilities without granting them to system roles', () => {

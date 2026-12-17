@@ -6,6 +6,7 @@ import { useState, type SubmitEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   CreateRoleRequestSchema,
+  dhakaCustomRolePrefix,
   UpdateRoleRequestSchema,
   workspaceWorkflows,
   type PermissionDto,
@@ -70,7 +71,11 @@ export function RoleEditor({ roles }: { roles: readonly RoleDto[] }) {
       .map(({ code }) => code),
   );
   const custom = roles.filter(
-    (role) => !role.isSystem && role.tenantId === scope.tenantId && role.scopeLevel === 'company',
+    (role) =>
+      !role.isSystem &&
+      role.tenantId === scope.tenantId &&
+      role.scopeLevel === 'company' &&
+      (caps.companyLocale?.edition !== 'BD' || role.code.startsWith(dhakaCustomRolePrefix)),
   );
   const chosen = custom.find((role) => role.id === roleId);
 

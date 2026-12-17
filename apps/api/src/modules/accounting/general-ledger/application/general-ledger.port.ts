@@ -33,6 +33,7 @@ export interface GeneralLedgerRepository {
   accountLedger(
     scope: ResolvedCompanyAccountingContext,
     query: AccountLedgerQuery,
+    bankOnly?: boolean,
   ): Promise<AccountLedgerReport | null>;
   trialBalance(
     scope: ResolvedCompanyAccountingContext,

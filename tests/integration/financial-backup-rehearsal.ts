@@ -470,8 +470,28 @@ export async function rehearseErpBackupRestore(
       '20261214010500_direct_voucher_posting',
       '20261214010600_company_section_access',
       '20261214010700_owner_managed_posting',
+      '20261215010000_platform_subscriptions',
+      '20261215020000_local_subscription_test_window',
+      '20261215030000_malaysian_subscriber_administrator',
+      '20261215040000_subscription_operations',
+      '20261215050000_company_editions',
+      '20261215070000_refund_dashboard_link',
+      '20261216010000_subscriber_capacity_controls',
+      '20261216020000_subscriber_settings',
+      '20261216030000_subscriber_operator_controls',
+      '20261216040000_period_close_review',
+      '20261216050000_ticket_change_drafts',
+      '20261216060000_agent_advance_drafts',
+      '20261216070000_bank_review_revisions',
+      '20261216080000_payment_approvals',
+      '20261216090000_payroll_workflow',
+      '20261217090000_payroll_period_context',
+      '20261217120000_service_vouchers',
+      '20261217130000_calendar_company_timezone',
+      '20261217140000_local_transaction_assurance',
+      '20261217150000_approval_fallback_retry',
     ]);
-    expect(directories).toHaveLength(85);
+    expect(directories).toHaveLength(105);
     expect(history.rows).toEqual(
       directories.map((migration_name) => ({
         migration_name,

@@ -30,7 +30,7 @@ export class CalendarController {
   @ApiOperation({
     summary: 'List calendar entries, current amounts and email reminder status',
     description:
-      'Delivery status is tracked for each selected reminder. Missed means no delivery was claimed during the scheduled day in Malaysia. Captured means saved as a local test email.',
+      'Delivery status is tracked for each selected reminder. Missed means no delivery was claimed during the scheduled day in the company time zone. Captured means saved as a local test email.',
   })
   list(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
@@ -76,8 +76,10 @@ export class CalendarController {
   @HttpCode(200)
   @RequirePermission('travel.ticketing.draft')
   @ApiOperation({
-    summary: 'Lease a calendar email from 9 AM until midnight Malaysia time on its scheduled day',
-    description: 'Includes its days-before setting, attempt number and lease expiry.',
+    summary:
+      'Lease a calendar email from 9 AM until midnight in the company time zone on its scheduled day',
+    description:
+      'Includes the company time zone, days-before setting, attempt number and lease expiry.',
   })
   claim(
     @CurrentAuth() ctx: AuthenticatedRequestContext,

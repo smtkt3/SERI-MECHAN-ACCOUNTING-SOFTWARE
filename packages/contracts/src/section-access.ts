@@ -38,10 +38,11 @@ function group(group: string, rows: [string, string, string, string?][]): Access
     actions: sectionActions.filter((a) => a === 'view' || actions?.split(' ').includes(a)),
   }));
 }
-export const accessSections: AccessSection[] = [
+const accessCatalogue: AccessSection[] = [
   ...group('Workspace', [
     ['/', 'Dashboard', ''],
     ['/calendar', 'Calendar', company, 'create edit cancel'],
+    ['/payroll', 'Payroll', company, 'create edit post print'],
     ['/exceptions', 'Exception Inbox', 'operations.exceptions.read', 'create edit print'],
   ]),
   ...group('Ticketing', [
@@ -55,6 +56,7 @@ export const accessSections: AccessSection[] = [
   ...group('Voucher', [
     ['/contra-vouchers', 'Contra Voucher', ledger, voucher],
     ['/hotel-invoices', 'Hotel Invoice', cost, voucher],
+    ['/services', 'Service invoices', cost + ' ' + ledger, voucher],
     ['/incentive-invoices', 'Incentive Invoice', cost, voucher],
     ['/journals', 'Journal Voucher', ledger, voucher],
     ['/payment-vouchers', 'Payment Voucher', ledger, voucher],
@@ -69,6 +71,7 @@ export const accessSections: AccessSection[] = [
     ['/cheque-receive', 'Cheque Receive', ledger, 'create print'],
   ]),
   ...group('Reports', [
+    ['/service-reports', 'Service sales and balances', cost + ' ' + ledger, 'print'],
     ['/general-statement', 'General Statement', ledger, 'print'],
     ['/agent-statement', 'Agent Statement', reports, 'print'],
     ['/balance-sheet', 'Balance Sheet', ledger, 'print'],
@@ -85,9 +88,8 @@ export const accessSections: AccessSection[] = [
   ]),
   ...group('Finance review', [
     ['/approvals', 'Approvals', 'accounting.journal.approve', 'post'],
-    ['/readiness', 'Accounting readiness', 'accounting.configuration.read'],
     ['/airline-review', 'BSP and airline reconciliation', cost, manage],
-    ['/bank-review', 'Bank and gateway matching', ledger + ' accounting.account.read', manage],
+    ['/bank-review', 'Bank Reconciliation', ledger + ' accounting.account.read', manage],
     [
       '/close-review',
       'Month-end close',
@@ -135,9 +137,18 @@ export const accessSections: AccessSection[] = [
   ]),
   ...group('Settings', [
     ['/settings', 'Overview', company],
+    ['/readiness', 'Accounting Setup', 'accounting.configuration.read'],
     ['/settings/currencies', 'Currencies', company + ' accounting.currency.read', manage],
     ['/settings#staff', 'Staff', 'identity.user.read identity.user.invite', manage],
     ['/settings#sign-in', 'Account and sign-in', company, 'edit'],
+    ['/settings#approval-rules', 'Approval Rules', 'accounting.configuration.read', 'edit'],
+    [
+      '/voucher-builder',
+      'Voucher management',
+      cost + ' ' + ledger + ' accounting.posting_config.manage',
+      'create edit',
+    ],
+    ['/settings#payroll', 'Payroll settings', company, 'edit post'],
     [
       '/settings#refund-posting-policy',
       'Refund posting policy',
@@ -155,7 +166,16 @@ export const accessSections: AccessSection[] = [
     ['/ticketing/developer-hub', 'Developer Hub', cost + ' travel.ticketing.draft'],
   ]),
 ];
-const index = new Map(accessSections.map((row) => [row.path, row]));
+// Retain internal keys for existing staff policies and linked import records.
+const retiredWorkspaceSections = new Set([
+  '/ticketing/sabre',
+  '/ticketing/developer-hub',
+  '/airline-review',
+]);
+export const accessSections = accessCatalogue.filter(
+  (row) => !retiredWorkspaceSections.has(row.path),
+);
+const index = new Map(accessCatalogue.map((row) => [row.path, row]));
 export const accessPolicySchema = z
   .strictObject({
     sections: z.record(z.string(), z.array(z.enum(sectionActions)).max(6)),
@@ -201,6 +221,8 @@ export function expiredAccess(policy: AccessPolicy, now = Date.now()) {
   return policy.expiresAt !== null && Date.parse(policy.expiresAt) <= now;
 }
 export const sensitiveSections: Partial<Record<string, PrivacyKey[]>> = {
+  '/services': ['margin', 'customerBalance', 'supplierBalance'],
+  '/service-reports': ['margin', 'customerBalance', 'supplierBalance'],
   '/profit-loss': ['profit'],
   '/cash-book': ['bankBalance'],
   '/receipts-and-payments': ['bankBalance'],
@@ -283,6 +305,8 @@ export function accessPath(relative: string, policy?: AccessPolicy): [string, Se
   const root = '/' + main;
   if (main === 'settings')
     return [id === 'currencies' ? '/settings/currencies' : '/settings', 'view'];
+  // Keep existing staff policies valid when Payroll Settings moves to its own page.
+  if (main === 'payroll' && id === 'settings') return ['/settings#payroll', 'view'];
   if (main === 'ticketing') {
     // Ticket detail URLs share an ID space. The API checks the stored document kind.
     if (

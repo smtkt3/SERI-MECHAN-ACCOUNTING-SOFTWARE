@@ -220,7 +220,7 @@ export function AirlineReview({ base }: { base: string }) {
       {channel === 'bsp' && <BspEvidencePanel />}
       {channel === 'bsp' && (
         <BspImport
-          settingsHref={base + '/settings#bsplink'}
+          settingsHref={base + '/settings/bsplink'}
           statement={statement}
           onApply={(value) => {
             setStatement(value);

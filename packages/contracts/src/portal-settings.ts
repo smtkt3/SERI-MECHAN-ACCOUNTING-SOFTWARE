@@ -13,3 +13,16 @@ export const updateCompanyPortalSettingsSchema = companyPortalSettingsSchema.ext
   version: z.number().int().min(0).max(2147483646),
 });
 export type UpdateCompanyPortalSettings = z.output<typeof updateCompanyPortalSettingsSchema>;
+
+const providerUid = z.string().trim().regex(/^[A-Za-z0-9-]{8,100}$/);
+export const MyInvoisSandboxStatusQuerySchema = z.strictObject({
+  submissionUid: providerUid,
+  documentUid: providerUid,
+  revision: z.coerce.number().int().positive().max(2_147_483_647),
+});
+export interface MyInvoisSandboxStatus {
+  submissionUid: string;
+  documentUid: string;
+  status: 'Submitted' | 'Valid' | 'Invalid' | 'Cancelled';
+  checkedAt: string;
+}

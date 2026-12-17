@@ -1,0 +1,5 @@
+# ADR-047 — Bangladesh local payroll test company
+
+Approved for local testing on port 4868. This extends ADR-042, ADR-043 and ADR-046 only for the existing synthetic Dhaka development company. The walkthrough remains read-only. The shared payroll controller handles company records, through the private local relay. The local edition gate permits only the registered payroll endpoints and requires AAL2 for writes. Tenant and company verification, payroll permissions, audit, period validation and the central posting gateway continue to apply.
+
+The installer provides separate company-scoped preparer, reviewer and treasury identities. It initializes a BDT test calendar, numbering and dedicated test payroll accounts only in the known empty synthetic company. The engine's framework enum is used as a technical fixture. The fixture cannot establish Bangladesh statutory treatment or professional approval. Payroll settings require an independently approved policy. No real employee data, opening balances, transactions, rate schedules or external bank services are installed. Bangladesh hosted posting and subscription availability remain outside this decision.

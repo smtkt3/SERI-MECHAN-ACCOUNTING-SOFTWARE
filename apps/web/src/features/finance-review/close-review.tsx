@@ -1,27 +1,39 @@
 'use client';
 import WorkspaceLink from '@/shared/workspace-link';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { z } from 'zod';
-import type { AccountingPeriodDto, FinancialYearDto, TrialBalanceReport } from '@erp/contracts';
+import {
+  transactionAssured,
+  type AccountingPeriodDto,
+  type CloseReviewDraft,
+  type CloseReviewEvidence,
+  type CloseReviewSnapshot,
+  type FinancialYearDto,
+  type TrialBalanceReport,
+} from '@erp/contracts';
 import { decimalsEqual } from '@erp/financial-math';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { workspaceAssuranceSatisfied, ledgerPath } from '@/entities/workspace';
+import { ledgerPath } from '@/entities/workspace';
+import { erp } from '@/shared/api';
 import { accountingDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { EvidenceExport } from './review-controls';
+import { OpeningBalanceReview } from './opening-balance-review';
 import { evidenceScope, readEvidence } from './statement-files';
 
 const attachmentSchema = evidenceScope.extend({
   type: z.enum(['airline-review', 'bank-review']),
   outstanding: z.number().int().nonnegative(),
-  ledgerVersion: z.string().optional(),
+  ledgerVersion: z
+    .string()
+    .regex(/^(0|[1-9]\d{0,18})$/)
+    .optional(),
 });
-type Attachment = z.output<typeof attachmentSchema> & {
-  filename: string;
-  bytes: number;
-  envelope: Awaited<ReturnType<typeof readEvidence>>;
-};
+type LocalEvidence = Map<
+  string,
+  { name: string; bytes: number; envelope: Awaited<ReturnType<typeof readEvidence>> }
+>;
 const checklist = [
   [
     'coverage',
@@ -33,16 +45,7 @@ const checklist = [
     'Outstanding reconciliations',
     'Reference the reviewed timing differences and unresolved items, with an owner and follow-up date.',
   ],
-  [
-    'tax',
-    'MyInvois validation and corrections',
-    'Reference the portal status report and open document corrections for the period.',
-  ],
-  [
-    'reviewer',
-    'Independent finance sign-off',
-    'Reference the dated sign-off from the authorized reviewer.',
-  ],
+  ['tax', 'Tax review', 'Reference the period’s tax review and any open corrections.'],
 ] as const;
 
 export function CloseReview({ base }: { base: string }) {
@@ -64,6 +67,7 @@ export function CloseReview({ base }: { base: string }) {
         title="Month-end close"
         subtitle="Prepare the period checklist and attach reconciliation and approval evidence."
       />
+      <OpeningBalanceReview />
       <Panel title="Accounting period">
         <div className="panel-body finance-review-filters">
           <label>
@@ -133,16 +137,52 @@ function CloseChecklist({
   period: AccountingPeriodDto;
   canAttest: boolean;
 }) {
-  const { company, profile, caps } = useCompany();
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [references, setReferences] = useState<Record<string, string>>({});
-  const [attestation, setAttestation] = useState<{
-    actor: string;
-    at: string;
-    ledgerVersion: string;
-  } | null>(null);
+  const localEvidence = useRef<LocalEvidence>(new Map());
+  const record = useCompanyQuery<{ review: CloseReviewSnapshot | null }>(
+    'accounting/close-reviews/' + period.id,
+  );
+  if (record.error) return <Failure error={record.error} />;
+  if (!record.data) return <Notice title="Loading the saved close review" />;
+  return (
+    <CloseReviewForm
+      key={record.data.review?.revision ?? 0}
+      base={base}
+      period={period}
+      canAttest={canAttest}
+      saved={record.data.review}
+      refresh={record.refetch}
+      localEvidence={localEvidence.current}
+    />
+  );
+}
+
+function CloseReviewForm({
+  base,
+  period,
+  canAttest,
+  saved,
+  refresh,
+  localEvidence,
+}: {
+  base: string;
+  period: AccountingPeriodDto;
+  canAttest: boolean;
+  saved: CloseReviewSnapshot | null;
+  refresh: () => Promise<unknown>;
+  localEvidence: LocalEvidence;
+}) {
+  const { company, profile, caps, generation, scope, dirty } = useCompany();
+  const [attachments, setAttachments] = useState<readonly CloseReviewEvidence[]>(
+    saved?.evidence ?? [],
+  );
+  const [references, setReferences] = useState<CloseReviewDraft['checklist']>(
+    saved?.checklist ?? { coverage: '', timing: '', tax: '' },
+  );
+  const [changed, setChanged] = useState(false);
   const [error, setError] = useState('');
+  const [requestError, setRequestError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
+  const [writing, setWriting] = useState(false);
   const dates = { from: period.startDate, to: period.endDate };
   const trial = useCompanyQuery<TrialBalanceReport>(ledgerPath + '/trial-balance', {
     ...dates,
@@ -155,17 +195,66 @@ function CloseChecklist({
     decimalsEqual(report.totals.periodDebit, report.totals.periodCredit) &&
     decimalsEqual(report.totals.closingDebit, report.totals.closingCredit),
   );
-  const missing = checklist.filter(([key]) => !references[key]?.trim()).length;
-  const stale = (attachment: Attachment) =>
-    attachment.type === 'bank-review' && attachment.ledgerVersion !== report?.ledgerVersion;
-  const ready =
-    balanced &&
-    !trial.isFetching &&
-    !trial.error &&
+  const missing = checklist.filter(([key]) => !references[key].trim()).length;
+  const stale = (attachment: CloseReviewEvidence) =>
+    attachment.kind === 'bank-review' && attachment.ledgerVersion !== report?.ledgerVersion;
+  const canSave =
+    caps.permissions.includes('accounting.period.manage') && caps.mfaLevel !== 'unknown';
+  const readyToSave =
+    balanced && !trial.isFetching && !trial.error && attachments.every((file) => !stale(file));
+  const reviewedLedger =
+    saved?.current &&
+    saved.ledgerVersion === report?.ledgerVersion &&
+    saved.periodVersion === period.version;
+  const currentSignOff = reviewedLedger && saved.reviewedBy ? saved : null;
+  const canSign =
+    canAttest &&
+    transactionAssured(caps.mfaLevel, caps.authenticator) &&
+    !changed &&
+    !!reviewedLedger &&
+    !saved.reviewedBy &&
+    saved.preparedBy !== profile.id &&
     !missing &&
-    attachments.every((file) => !stale(file));
-  const currentAttestation =
-    ready && attestation?.ledgerVersion === report?.ledgerVersion ? attestation : null;
+    readyToSave;
+
+  function markChanged() {
+    setChanged(true);
+    dirty(true);
+  }
+
+  async function writeReview(approve: boolean) {
+    if (writing || !report || (approve ? !canSign : !canSave || !readyToSave)) return;
+    setWriting(true);
+    setRequestError(null);
+    try {
+      const path = 'accounting/close-reviews/' + period.id;
+      const expectedRevision = saved?.revision ?? 0;
+      await erp<CloseReviewSnapshot>(
+        generation,
+        path + (approve ? '/approve' : ''),
+        scope,
+        {},
+        {
+          method: 'POST',
+          body: approve
+            ? { expectedRevision }
+            : {
+                expectedRevision,
+                periodVersion: period.version,
+                ledgerVersion: report.ledgerVersion,
+                checklist: references,
+                evidence: attachments,
+              },
+        },
+      );
+      dirty(false);
+      await refresh();
+    } catch (failure) {
+      setRequestError(failure);
+    } finally {
+      setWriting(false);
+    }
+  }
 
   async function loadAttachment(file: File) {
     setLoading(true);
@@ -185,18 +274,37 @@ function CloseChecklist({
           'The evidence must belong to this company and fall within the selected accounting period.',
         );
       }
-      if (!attachments.some((item) => item.envelope.sha256 === envelope.sha256)) {
+      if (!attachments.some((item) => item.sha256 === envelope.sha256)) {
         if (attachments.length >= 100)
           throw new Error('The close pack supports up to 100 evidence files.');
-        if (attachments.reduce((total, item) => total + item.bytes, file.size) > 25_000_000)
-          throw new Error(
-            'The close pack supports up to 25 MB of combined reconciliation evidence.',
-          );
+        const totalBytes = [...localEvidence.values()].reduce(
+          (total, item) => total + item.bytes,
+          file.size,
+        );
+        if (totalBytes > 25_000_000)
+          throw new Error('The close pack supports up to 25 MB of loaded reconciliation evidence.');
+        localEvidence.set(envelope.sha256, { name: file.name, bytes: file.size, envelope });
         setAttachments([
           ...attachments,
-          { ...data, filename: file.name, bytes: file.size, envelope },
+          {
+            kind: data.type,
+            sha256: envelope.sha256,
+            from: data.period.from,
+            to: data.period.to,
+            outstanding: data.outstanding,
+            ledgerVersion: data.ledgerVersion ?? null,
+          },
         ]);
-        setAttestation(null);
+        markChanged();
+      } else if (!localEvidence.has(envelope.sha256)) {
+        const totalBytes = [...localEvidence.values()].reduce(
+          (total, item) => total + item.bytes,
+          file.size,
+        );
+        if (totalBytes > 25_000_000)
+          throw new Error('The close pack supports up to 25 MB of loaded reconciliation evidence.');
+        localEvidence.set(envelope.sha256, { name: file.name, bytes: file.size, envelope });
+        setAttachments([...attachments]);
       }
     } catch (failure) {
       setError(
@@ -252,7 +360,7 @@ function CloseChecklist({
             <input
               type="file"
               accept=".json,application/json"
-              disabled={loading}
+              disabled={loading || writing}
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = '';
@@ -272,19 +380,21 @@ function CloseChecklist({
             </p>
           )}
           {attachments.map((file) => (
-            <div className="actions" key={file.envelope.sha256}>
+            <div className="actions" key={file.sha256}>
               <span>
-                {file.filename} · {file.outstanding} open items
+                {file.kind === 'bank-review' ? 'Bank' : 'Airline'} · {file.from} – {file.to}
+                {' · '}
+                {file.outstanding} open items · File {file.sha256.slice(0, 12)}
                 {stale(file) && ' · Ledger version changed'}
               </span>
               <button
                 type="button"
                 className="link-button"
+                disabled={writing || loading}
                 onClick={() => {
-                  setAttachments(
-                    attachments.filter((item) => item.envelope.sha256 !== file.envelope.sha256),
-                  );
-                  setAttestation(null);
+                  setAttachments(attachments.filter((item) => item.sha256 !== file.sha256));
+                  localEvidence.delete(file.sha256);
+                  markChanged();
                 }}
               >
                 Remove
@@ -301,37 +411,49 @@ function CloseChecklist({
               <small className="muted">{detail}</small>
               <input
                 maxLength={300}
-                value={references[key] ?? ''}
+                disabled={writing}
+                value={references[key]}
                 onChange={(event) => {
                   setReferences({ ...references, [key]: event.target.value });
-                  setAttestation(null);
+                  markChanged();
                 }}
               />
             </label>
           ))}
           {missing > 0 && <p>{missing} checklist references pending.</p>}
-          {canAttest && (
-            <label className="finance-review-check">
-              <input
-                type="checkbox"
-                disabled={!workspaceAssuranceSatisfied(caps) || !ready || !report}
-                checked={Boolean(currentAttestation)}
-                onChange={(event) => {
-                  setAttestation(
-                    event.target.checked && report
-                      ? {
-                          actor: profile.id,
-                          at: new Date().toISOString(),
-                          ledgerVersion: report.ledgerVersion,
-                        }
-                      : null,
-                  );
-                }}
-              />{' '}
-              Attest to the referenced close review
-            </label>
+          {saved && (
+            <p role="status">
+              Review {saved.revision} ·{' '}
+              {currentSignOff
+                ? 'Signed off'
+                : reviewedLedger
+                  ? 'Ready for finance review'
+                  : 'Period or ledger changed'}
+            </p>
           )}
+          {canAttest && saved && !saved.reviewedBy && saved.preparedBy === profile.id && (
+            <p>An independent finance reviewer signs off the saved checklist.</p>
+          )}
+          {requestError !== null && <Failure error={requestError} />}
           <div className="actions">
+            {canSave && (
+              <button
+                type="button"
+                disabled={writing || loading || !readyToSave || (!changed && !!reviewedLedger)}
+                onClick={() => void writeReview(false)}
+              >
+                Save close review
+              </button>
+            )}
+            {canAttest && (
+              <button
+                type="button"
+                disabled={writing || loading || !canSign}
+                onClick={() => void writeReview(true)}
+              >
+                Finance sign-off
+              </button>
+            )}
             <EvidenceExport
               name="month-end-close"
               label="Export close evidence pack"
@@ -348,8 +470,12 @@ function CloseChecklist({
                     }
                   : null,
                 attachments,
+                evidenceFiles: attachments.flatMap((attachment) => {
+                  const evidence = localEvidence.get(attachment.sha256);
+                  return evidence ? [{ filename: evidence.name, ...evidence.envelope }] : [];
+                }),
                 checklist: references,
-                attestation: currentAttestation,
+                attestation: changed ? null : currentSignOff,
                 unverifiedItems: attachments.reduce((total, file) => total + file.outstanding, 0),
               }}
             />

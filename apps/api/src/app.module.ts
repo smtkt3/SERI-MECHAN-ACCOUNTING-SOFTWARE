@@ -1,5 +1,6 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import { CalendarModule } from './modules/calendar/calendar.module';
+import { PayrollModule } from './modules/payroll-hr/payroll.module';
 import type { AppEnvConfig } from '@erp/config';
 import { createPinoLoggerOptions } from '@erp/observability';
 import { LoggerModule } from 'nestjs-pino';
@@ -52,6 +53,7 @@ export class AppModule {
         IntegrationsModule,
         OperationalExceptionsModule,
         CalendarModule,
+        PayrollModule,
       ],
     };
   }

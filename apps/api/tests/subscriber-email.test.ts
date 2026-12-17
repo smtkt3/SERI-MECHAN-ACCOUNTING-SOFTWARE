@@ -170,6 +170,7 @@ describe('Malaysian subscriber invitation', () => {
       recoverOwner,
       subject,
       ctx,
+      service,
       run: (request = req) => service.run(ctx as AuthenticatedRequestContext, request),
       native,
       mock,
@@ -177,6 +178,70 @@ describe('Malaysian subscriber invitation', () => {
       execute,
     };
   }
+  it('keeps owner commands unavailable to delegates and requires AAL2 after enrollment', async () => {
+    const f = fixture(false, 1, 'supabase');
+    const admin = f.ctx as AuthenticatedRequestContext;
+    const delegate = {
+      ...admin,
+      isPlatformAdmin: false,
+      roleCodes: ['console_delegate'],
+      memberships: {
+        user: {
+          id: randomUUID(),
+          displayName: 'Test delegate',
+          primaryEmail: command.email,
+          locale: 'en',
+          timezone: 'Asia/Kuala_Lumpur',
+          status: 'active',
+          isPlatformAdmin: false,
+          identityStatus: 'active',
+        },
+        tenantMemberships: [],
+        companyMemberships: [],
+        branchMemberships: [],
+        roleAssignments: [],
+      },
+    } satisfies AuthenticatedRequestContext;
+    const panel: SubscriptionRequest = {
+      requestId: randomUUID(),
+      command: { action: 'operatorPanel', page: 1, search: '' },
+    };
+    const basic = { ...delegate, mfaLevel: 'aal1' as const };
+    expect(f.service.eligibility(basic)).toEqual({ eligible: true });
+    await expect(f.service.delegated(basic, panel)).rejects.toThrow();
+    await expect(f.service.delegated(admin, panel)).rejects.toThrow();
+    await expect(f.service.run(delegate, panel)).rejects.toThrow();
+    await expect(f.service.delegated(delegate, req)).rejects.toThrow();
+    await expect(
+      f.service.delegated(delegate, {
+        requestId: randomUUID(),
+        command: { action: 'teamInvite', role: 'Auditor', name: 'User', email: command.email },
+      }),
+    ).rejects.toThrow();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.native).not.toHaveBeenCalled();
+  });
+  it('only links a newly accepted team invitation and never retries a recorded result', async () => {
+    const f = fixture(false, 1, 'supabase');
+    const invitation: SubscriptionRequest = {
+      requestId: randomUUID(),
+      command: { action: 'teamInvite', email: command.email, name: 'User', role: 'Auditor' },
+    };
+    f.execute
+      .mockResolvedValueOnce({ email: command.email })
+      .mockResolvedValueOnce({ id })
+      .mockResolvedValueOnce({ replay: true, id });
+    await expect(f.run(invitation)).resolves.toMatchObject({ invitation: { status: 'accepted' } });
+    expect(f.execute.mock.calls[1]?.[2]).toBe(f.subject);
+    await expect(f.run(invitation)).resolves.toMatchObject({ replay: true });
+    expect(f.native).toHaveBeenCalledTimes(1);
+    expect(
+      subscriptionRequestSchema.safeParse({
+        ...invitation,
+        command: { ...invitation.command, role: 'Owner' },
+      }).success,
+    ).toBe(false);
+  });
   it('rejects BD in the normal service even if the transport validator is skipped', async () => {
     const svc = fixture();
     await expect(
@@ -223,7 +288,12 @@ describe('Malaysian subscriber invitation', () => {
     expect(f.native).toHaveBeenCalledExactlyOnceWith(command.email);
     expect(f.mock).not.toHaveBeenCalled();
     expect(f.invite).not.toHaveBeenCalled();
-    expect(f.execute.mock.calls.at(-1)?.[2]).toBeTruthy();
+    expect(f.execute.mock.calls.at(-2)?.[2]).toBeTruthy();
+    expect(f.execute.mock.calls.at(-1)?.[1]?.command).toEqual({
+      action: 'deliveryResult',
+      id,
+      outcome: 'inviteAccepted',
+    });
     for (const stale of [fixture(true, 1, 'supabase'), fixture(false, 2, 'supabase')]) {
       await stale.run();
       expect(stale.native).not.toHaveBeenCalled();
@@ -235,6 +305,11 @@ describe('Malaysian subscriber invitation', () => {
       invitation: { status: 'failed', reason: 'team-only' },
     });
     expect(failed.execute.mock.calls.some((args) => args[2])).toBe(false);
+    expect(failed.execute.mock.calls.at(-1)?.[1]?.command).toEqual({
+      action: 'deliveryResult',
+      id,
+      outcome: 'inviteFailed',
+    });
     const other = fixture(false, 1, 'supabase');
     await expect(
       other.run({ ...req, command: { ...command, action: 'create', code: 'second' } }),
@@ -273,6 +348,7 @@ describe('Malaysian subscriber invitation', () => {
     f.execute
       .mockResolvedValueOnce(saved)
       .mockResolvedValueOnce(saved)
+      .mockResolvedValueOnce({ id }) // Delivery result recorded before the retry
       .mockResolvedValueOnce({ id, replay: true });
     vi.mocked(f.verifyOwner).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     vi.mocked(f.recoverOwner).mockResolvedValue({
@@ -285,6 +361,11 @@ describe('Malaysian subscriber invitation', () => {
     expect(await f.run(retry)).toEqual({
       id,
       invitation: { status: 'accepted', recipient: command.email },
+    });
+    expect(f.execute.mock.calls.at(-1)?.[1]?.command).toEqual({
+      action: 'deliveryResult',
+      id,
+      outcome: 'resetAccepted',
     });
     expect(await f.run(retry)).toEqual({ id, replay: true });
     expect(f.recoverOwner).toHaveBeenCalledExactlyOnceWith(command.email);

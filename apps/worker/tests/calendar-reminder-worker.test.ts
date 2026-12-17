@@ -10,7 +10,7 @@ const files = vi.hoisted(() => ({
   link: vi.fn(async (_temporary: string, _target: string) => undefined),
   mkdir: vi.fn(async () => undefined),
   unlink: vi.fn(async () => undefined),
-  writeFile: vi.fn(async () => undefined),
+  writeFile: vi.fn(async (_temporary: string, _message: string) => undefined),
 }));
 vi.mock('node:fs/promises', async (original) => ({
   ...(await original<typeof FileSystem>()),
@@ -18,6 +18,8 @@ vi.mock('node:fs/promises', async (original) => ({
 }));
 
 const origin = 'http://127.0.0.1:3417';
+const approvalPath = origin + '/api/v1/accounting/payment-approvals/worker/';
+const calendarPath = origin + '/api/v1/operations/calendar/worker/';
 const relay = {
   apiOrigin: origin,
   authOrigin: origin,
@@ -37,8 +39,20 @@ function claim() {
     lease: randomUUID(),
     leaseUntil: new Date(Date.now() + 60_000).toISOString(),
     attempt: 1,
+    timezone: 'Asia/Kuala_Lumpur',
     dueDate: '2026-12-15',
     daysBefore: 1,
+  };
+}
+
+function approvalClaim() {
+  return {
+    id: randomUUID(),
+    requestId: randomUUID(),
+    recipient: 'checker@example.invalid',
+    lease: randomUUID(),
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+    attempt: 1,
   };
 }
 
@@ -46,15 +60,25 @@ describe('Calendar reminder recovery', () => {
   let worker: CalendarReminderWorker;
   let health: CalendarHealth;
   let claims: ReturnType<typeof claim>[];
+  const approvals: ReturnType<typeof approvalClaim>[] = [];
+  const approvalFinishes: unknown[] = [];
+  let sessionAvailable: boolean;
   let acknowledged: boolean;
   const finishes: unknown[] = [];
   const http = vi.fn(async (url: string, options: RequestInit) => {
     if (!url.startsWith(origin + '/')) throw new Error('Unexpected request');
-    if (url.includes('/auth/v1/token'))
+    if (url.includes('/auth/v1/token')) {
+      if (!sessionAvailable) throw new Error('No session');
       return Response.json({ access_token: randomUUID(), expires_in: 3600 });
-    if (url.endsWith('/claim')) return Response.json(claims.shift() ?? null);
-    if (url.endsWith('/finish')) {
+    }
+    if (url === approvalPath + 'claim') return Response.json(approvals.shift() ?? null);
+    if (url === calendarPath + 'claim') return Response.json(claims.shift() ?? null);
+    if (url === approvalPath + 'finish' || url === calendarPath + 'finish') {
       if (typeof options.body !== 'string') throw new Error('Expected an encoded request body');
+      if (url === approvalPath + 'finish') {
+        approvalFinishes.push(JSON.parse(options.body));
+        return Response.json({ updated: true });
+      }
       finishes.push(JSON.parse(options.body));
       return Response.json({ updated: acknowledged });
     }
@@ -73,6 +97,9 @@ describe('Calendar reminder recovery', () => {
     health = new CalendarHealth();
     worker = new CalendarReminderWorker({ WORKER_MODE: 'active', NODE_ENV: 'test' }, health);
     claims = [];
+    approvals.length = 0;
+    approvalFinishes.length = 0;
+    sessionAvailable = true;
     finishes.length = 0;
     acknowledged = true;
   });
@@ -87,16 +114,45 @@ describe('Calendar reminder recovery', () => {
   });
 
   it('reports missed polls and recovers after a successful empty check', async () => {
-    http.mockRejectedValueOnce(new Error('No session'));
+    sessionAvailable = false;
     worker.onModuleInit();
     await vi.advanceTimersByTimeAsync(0);
     expect(health.summary()).toMatchObject({ status: 'unavailable', consecutiveFailures: 1 });
+    sessionAvailable = true;
     await vi.advanceTimersByTimeAsync(30_000);
     expect(health.summary()).toMatchObject({ status: 'ready', consecutiveFailures: 0 });
     expect(JSON.stringify(health.summary())).not.toContain(relay.email);
     worker.onModuleDestroy();
     await vi.advanceTimersByTimeAsync(91_000);
     expect(health.summary().status).toBe('stale');
+  });
+
+  it('acknowledges payment and calendar leases separately during the same poll', async () => {
+    const payment = approvalClaim();
+    const reminder = claim();
+    approvals.push(payment);
+    claims.push(reminder);
+    worker.onModuleInit();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(approvalFinishes).toEqual([
+      { id: payment.id, lease: payment.lease, outcome: 'captured' },
+    ]);
+    expect(finishes).toEqual([{ id: reminder.id, lease: reminder.lease, outcome: 'captured' }]);
+    expect(files.writeFile).toHaveBeenCalledTimes(2);
+    expect(files.writeFile.mock.calls[0]?.[1]).toContain('/approvals/' + payment.requestId);
+    expect(files.writeFile.mock.calls[1]?.[1]).toContain('/calendar?entry=' + reminder.entryId);
+    expect(health.summary().totals.captured).toBe(1);
+  });
+
+  it('continues calendar delivery when the approval mailbox cannot sign in', async () => {
+    http.mockRejectedValueOnce(new Error('No approval session'));
+    const item = claim();
+    claims.push(item);
+    worker.onModuleInit();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(finishes).toEqual([{ id: item.id, lease: item.lease, outcome: 'captured' }]);
+    expect(approvalFinishes).toHaveLength(0);
+    expect(health.summary().status).toBe('ready');
   });
 
   it('never reports a capture as confirmed when the API rejected its lease', async () => {
@@ -127,16 +183,22 @@ describe('Calendar reminder recovery', () => {
     expect(http.mock.calls.every(([url]) => url.startsWith(origin + '/'))).toBe(true);
   });
 
-  it('wakes at 9 AM MYT instead of waiting for the next regular poll', async () => {
-    vi.setSystemTime(new Date('2026-12-14T00:59:55Z'));
-    worker.onModuleInit();
-    await vi.advanceTimersByTimeAsync(0);
-    claims.push(claim());
-    await vi.advanceTimersByTimeAsync(4_999);
-    expect(finishes).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(finishes).toHaveLength(1);
-  });
+  it.each([
+    ['Asia/Kuala_Lumpur', '2026-12-14T00:59:55Z'],
+    ['Asia/Dhaka', '2026-12-14T02:59:55Z'],
+  ])(
+    'wakes at 9 AM in %s instead of waiting for the next regular poll',
+    async (timezone, before) => {
+      vi.setSystemTime(new Date(before));
+      worker.onModuleInit();
+      await vi.advanceTimersByTimeAsync(0);
+      claims.push({ ...claim(), timezone });
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(finishes).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(finishes).toHaveLength(1);
+    },
+  );
 
   it('distinguishes broken delivery from a responsive polling API', () => {
     health.start('capture', 30);
@@ -152,9 +214,34 @@ describe('Calendar reminder recovery', () => {
     expect(health.summary()).toMatchObject({ status: 'ready', consecutiveDeliveryFailures: 0 });
   });
 
-  it('does not send or acknowledge a claim arriving at midnight on its due date', async () => {
+  it.each([
+    ['Asia/Kuala_Lumpur', '2026-12-14T16:00:00Z'],
+    ['Asia/Dhaka', '2026-12-14T18:00:00Z'],
+  ])('does not deliver a claim at midnight in %s on its due date', async (timezone, midnight) => {
+    vi.setSystemTime(new Date(midnight));
+    claims.push({ ...claim(), timezone });
+    worker.onModuleInit();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(files.writeFile).not.toHaveBeenCalled();
+    expect(finishes).toHaveLength(0);
+    expect(health.summary().status).toBe('unavailable');
+  });
+
+  it('keeps a Dhaka reminder open at Malaysia midnight and labels both message formats', async () => {
     vi.setSystemTime(new Date('2026-12-14T16:00:00Z'));
-    claims.push(claim());
+    const item = { ...claim(), timezone: 'Asia/Dhaka' };
+    claims.push(item);
+    worker.onModuleInit();
+    await vi.advanceTimersByTimeAsync(0);
+    const message = files.writeFile.mock.calls[0]?.[1];
+    expect(message).toContain('Due Tuesday, 15 December 2026 (Bangladesh time).');
+    expect(message).toContain('&middot; Bangladesh time');
+    expect(message).not.toContain('Malaysia time');
+    expect(finishes).toEqual([{ id: item.id, lease: item.lease, outcome: 'captured' }]);
+  });
+
+  it('does not assume a fallback time zone for an invalid company claim', async () => {
+    claims.push({ ...claim(), timezone: 'Invalid/TimeZone' });
     worker.onModuleInit();
     await vi.advanceTimersByTimeAsync(0);
     expect(files.writeFile).not.toHaveBeenCalled();
@@ -189,7 +276,7 @@ describe('Calendar reminder recovery', () => {
     );
     expect(files.writeFile).toHaveBeenCalledWith(
       expect.any(String),
-      expect.stringContaining('Monday, 21 December 2026'),
+      expect.stringContaining('Monday, 21 December 2026 (Malaysia time)'),
       expect.any(Object),
     );
     expect(finishes).toEqual([{ id: item.id, lease: item.lease, outcome: 'captured' }]);

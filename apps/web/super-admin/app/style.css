@@ -803,6 +803,13 @@ hr {
 .plans h3 {
   font-size: 22px;
 }
+.plans .quote-plan {
+  border-color: #9ccbc1;
+  grid-template-rows: auto auto auto 1fr auto;
+}
+.quote-plan p {
+  align-items: flex-start;
+}
 .history {
   border-top: 1px solid var(--line);
   padding: 14px 22px;
@@ -1418,6 +1425,179 @@ aside nav button {
 }
 .usage-cell progress.nearing::-webkit-progress-value {
   background: #db8c20;
+}
+.capacity-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-width: 165px;
+}
+.capacity-status .Scheduled {
+  color: #865211;
+  background: #fff2d9;
+}
+.history-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 0 1px;
+  font-size: 12px;
+  color: #496277;
+}
+.history-link svg {
+  width: 14px;
+  height: 14px;
+}
+.history-link:hover {
+  color: var(--green);
+  text-decoration: underline;
+}
+.capacity-metrics .card > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.capacity-metrics svg {
+  width: 17px;
+  height: 17px;
+  color: var(--green);
+  flex-shrink: 0;
+}
+.capacity-metrics svg:nth-child(2) {
+  margin-left: auto;
+  color: var(--sub);
+}
+.capacity-metrics .card:nth-child(3) svg:first-child {
+  color: #b9680d;
+}
+.capacity-metrics .card:nth-child(4) svg:first-child {
+  color: #4668b1;
+}
+.identity {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .capacity-metrics svg:nth-child(2) {
+    display: none;
+  }
+}
+.capacity-preview,
+.capacity-event {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.capacity-info,
+.staff-entry,
+.capacity-preview div,
+.access-switches label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.capacity-info {
+  font-size: 12px;
+  background: var(--bg);
+  border-radius: 10px;
+  padding-right: 15px;
+}
+.capacity-info .usage-cell {
+  flex: 1;
+}
+.capacity-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.capacity-fields + small {
+  margin-top: -8px;
+}
+.access-switches {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.access-switches label {
+  padding: 12px;
+  cursor: pointer;
+}
+.access-switches label + label,
+.capacity-event,
+.staff-entry {
+  border-top: 1px solid var(--line);
+}
+.access-switches span {
+  flex: 1;
+}
+.access-switches label svg {
+  color: var(--green);
+  width: 19px;
+}
+.access-switches small,
+.staff-entry small {
+  display: block;
+  font-weight: 430;
+}
+.access-switches input[type='checkbox'] {
+  height: 18px;
+  width: 18px;
+}
+.capacity-preview {
+  padding: 12px 14px;
+  font-size: 13px;
+  background: #eff8f5;
+  border-radius: 10px;
+  gap: 6px;
+}
+.capacity-preview div b {
+  text-align: right;
+  font-weight: 580;
+}
+.staff-entry,
+.capacity-event {
+  padding-top: 12px;
+}
+.staff-entry span {
+  overflow-wrap: anywhere;
+}
+.staff-entry button {
+  flex-shrink: 0;
+}
+.capacity-event small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.capacity-event p {
+  color: #364f65;
+  font-size: 13px;
+}
+@media (max-width: 600px) {
+  .capacity-info {
+    display: grid;
+    gap: 0;
+    padding: 0 0 10px;
+  }
+  .capacity-info span {
+    padding: 0 16px;
+  }
+  .capacity-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .capacity-fields label:last-child {
+    grid-column: 1/-1;
+  }
+  .staff-entry {
+    flex-wrap: wrap;
+  }
+  .list td:has(.history-link) {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+  .capacity-status {
+    max-width: 140px;
+    justify-content: flex-end;
+  }
 }
 @media (min-width: 761px) {
   dialog:has([name='code']) .fields:first-of-type > label:nth-child(5) {

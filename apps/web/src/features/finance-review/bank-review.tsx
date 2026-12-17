@@ -1,51 +1,51 @@
 'use client';
 
-import { SearchSelect } from '@/shared/search-select';
-import { useDebouncedValue } from '@/shared/use-debounced-value';
-import WorkspaceLink from '@/shared/workspace-link';
-
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   accountLedgerQuerySchema,
+  SaveBankReviewSchema,
   ticketCompareDatesSchema,
   type AccountDto,
   type AccountLedgerReport,
+  type BankMatch,
+  type BankReviewRevision,
   type LedgerMovement,
   type OffsetPaginatedResult,
 } from '@erp/contracts';
+import { parseFinancialDecimal } from '@erp/financial-math';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { ledgerPath } from '@/entities/workspace';
-import { erp } from '@/shared/api';
-import { accountingDay, localDay } from '@/shared/format';
-import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
+import { workspaceAssuranceSatisfied } from '@/entities/workspace';
+import { Authenticator } from '@/features/auth/authenticator';
 import { DateFields } from '@/features/reports/report-controls';
-import { reconcileBank, reconcileGateway } from './matching';
+import { ApiError, erp } from '@/shared/api';
+import { accountingDay, eventTime, localDay, summaryMoney } from '@/shared/format';
+import { SearchSelect } from '@/shared/search-select';
+import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
+import { useDebouncedValue } from '@/shared/use-debounced-value';
+import WorkspaceLink from '@/shared/workspace-link';
+import { reconcileBank } from './matching';
 import { EvidenceExport, EvidenceList, StatementInput } from './review-controls';
-import {
-  bankRow,
-  gatewayRow,
-  type BankRow,
-  type GatewayRow,
-  type Statement,
-} from './statement-files';
+import { bankRow, sha256, type BankRow, type Statement } from './statement-files';
 
 const bankColumns = Object.keys(bankRow.shape);
-const gatewayColumns = Object.keys(gatewayRow.shape);
+const source = 'accounting/bank-reconciliations';
 
 export function BankReview({ base }: { base: string }) {
-  const { company, timezone, profile, scope, generation } = useCompany();
+  const { company, timezone, caps, scope, generation } = useCompany();
   const today = localDay(timezone);
-  const [dates, setDates] = useState({ from: `${today.slice(0, 7)}-01`, to: today });
+  const [dates, setDates] = useState({ from: today.slice(0, 7) + '-01', to: today });
   const [account, setAccount] = useState<AccountDto>();
   const [search, setSearch] = useState('');
   const term = useDebouncedValue(search.trim());
   const [bank, setBank] = useState<Statement<BankRow> | null>(null);
-  const [gateway, setGateway] = useState<Statement<GatewayRow> | null>(null);
   const [run, setRun] = useState(0);
-  const [review, setReview] = useState<Record<string, string | undefined>>({});
+  const [edits, setEdits] = useState<Record<string, boolean>>({});
   const [onlyOpen, setOnlyOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [verify, setVerify] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const accounts = useCompanyQuery<OffsetPaginatedResult<AccountDto>>('accounting/accounts', {
     limit: '100',
     isPostingAccount: 'true',
@@ -61,35 +61,24 @@ export function BankReview({ base }: { base: string }) {
   const queryValid =
     dateValid && accountLedgerQuerySchema.safeParse({ ...dates, accountId }).success;
   const dateMismatch = bank?.rows.some(({ date }) => date < dates.from || date > dates.to);
-  const currencyMismatch = bank?.rows.some((row) => row.currency !== currency);
+  const currencyMismatch = Boolean(account && bank?.rows.some((row) => row.currency !== currency));
+
+  const enabled = Boolean(run && queryValid && bank && !dateMismatch && !currencyMismatch);
+  const path = source + '/' + accountId;
   const ledger = useQuery({
-    queryKey: [
-      'bank-review',
-      profile.id,
-      generation,
-      scope.tenantId,
-      scope.companyId,
-      accountId,
-      dates,
-      run,
-    ],
-    enabled: Boolean(run) && queryValid && Boolean(bank),
+    queryKey: [source, generation, scope.tenantId, scope.companyId, accountId, dates, run],
+    enabled,
     staleTime: Infinity,
     queryFn: async ({ signal }) => {
+      const items: LedgerMovement[] = [];
       let result: AccountLedgerReport | undefined;
       let cursor: string | null = null;
-      const items: LedgerMovement[] = [];
       do {
         const page: AccountLedgerReport = await erp(
           generation,
-          ledgerPath + '/account',
+          path + '/ledger',
           scope,
-          {
-            ...dates,
-            accountId,
-            limit: '100',
-            ...(cursor && { cursor }),
-          },
+          { ...dates, limit: '100', ...(cursor && { cursor }) },
           { signal },
         );
         if (result && page.ledgerVersion !== result.ledgerVersion)
@@ -103,99 +92,195 @@ export function BankReview({ base }: { base: string }) {
       return { ...result, items };
     },
   });
+  const hashes = useQuery({
+    queryKey: [
+      'bank-statement-row-hashes',
+      generation,
+      scope.tenantId,
+      scope.companyId,
+      bank?.sha256,
+    ],
+    enabled: enabled && Boolean(bank),
+    staleTime: Infinity,
+    queryFn: async () => {
+      const encoder = new TextEncoder();
+      return new Map(
+        await Promise.all(
+          (bank?.rows ?? []).map(
+            async (row) =>
+              [
+                row.reference,
+                await sha256(
+                  encoder.encode(
+                    JSON.stringify([
+                      row.reference,
+                      row.date,
+                      row.currency,
+                      parseFinancialDecimal(row.amount).toFixed(4),
+                    ]),
+                  ),
+                ),
+              ] as const,
+          ),
+        ),
+      );
+    },
+  });
+  const latest = useCompanyQuery<{ review: BankReviewRevision | null }>(
+    path,
+    { statementHash: bank?.sha256 ?? '' },
+    enabled,
+  );
+  const saved = latest.data?.review;
   const movements = ledger.data?.items;
-  const matched = useMemo(
-    () => (bank && movements && run ? reconcileBank(bank.rows, movements) : []),
-    [bank, movements, run],
+  const confirmed = useMemo(
+    () => new Map(saved?.matches.map(({ rowHash, lineIds }) => [rowHash, lineIds])),
+    [saved],
   );
-  const payouts = useMemo(
-    () => (gateway && bank && movements && run ? reconcileGateway(gateway.rows, bank.rows) : []),
-    [gateway, bank, movements, run],
-  );
-  const confirmation = (type: string, reference: string) => review[type + '/' + reference];
-  const outstandingBank = matched.filter(({ row }) => !confirmation('bank', row.reference)).length;
-  const outstandingPayouts = payouts.filter(
-    ({ reference }) => !confirmation('payout', reference),
-  ).length;
+  const matched = useMemo(() => {
+    if (!bank || !movements || !enabled) return [];
+    const rows = bank.rows.map((row) => {
+      const lineIds = confirmed.get(hashes.data?.get(row.reference) ?? '');
+      return lineIds ? { ...row, ledger_references: lineIds.join('|') } : row;
+    });
+    return reconcileBank(rows, movements);
+  }, [bank, movements, enabled, confirmed, hashes.data]);
+  function isConfirmed(match: (typeof matched)[number]) {
+    if (!match.eligible) return false;
+    const reference = match.row.reference;
+    const ids = confirmed.get(hashes.data?.get(reference) ?? '');
+    const sameLines =
+      ids?.length === match.candidates.length &&
+      match.candidates.every(({ id }) => ids.includes(id));
+    return edits[reference] ?? sameLines;
+  }
+  const decisions = matched.filter(isConfirmed);
   const confirmedLines = new Set(
-    matched.flatMap(({ row, candidates }) =>
-      confirmation('bank', row.reference) ? candidates.map(({ id }) => id) : [],
-    ),
+    decisions.flatMap(({ candidates }) => candidates.map(({ id }) => id)),
   );
-  const unmatchedLedger = ledger.data?.items.filter(({ id }) => !confirmedLines.has(id)) ?? [];
-  const outstanding = outstandingBank + outstandingPayouts + unmatchedLedger.length;
+  const unmatchedLedger = movements?.filter(({ id }) => !confirmedLines.has(id)) ?? [];
+  const outstandingBank = matched.length - decisions.length;
+  const dirty = Object.keys(edits).length > 0;
+  const current = Boolean(
+    saved &&
+    saved.ledgerVersion === ledger.data?.ledgerVersion &&
+    saved.from === dates.from &&
+    saved.to === dates.to &&
+    saved.matches.length === decisions.length,
+  );
+  const canSave =
+    caps.permissions.includes('accounting.configuration.manage') && caps.mfaLevel !== 'unknown';
+  const reviewReady = latest.isSuccess && !latest.isFetching;
 
   function reset() {
     setRun(0);
-    setReview({});
+    setEdits({});
+    setError(null);
   }
-  function confirm(type: string, reference: string, checked: boolean) {
-    setReview((previous) => ({
-      ...previous,
-      [type + '/' + reference]: checked ? new Date().toISOString() : undefined,
+
+  async function save(assured = false) {
+    if (!canSave || !bank || !ledger.data || !hashes.data || !reviewReady || saving) return;
+    if (!assured && !workspaceAssuranceSatisfied(caps)) {
+      setVerify(true);
+      return;
+    }
+    const keys = hashes.data;
+    const matches: BankMatch[] = decisions.map(({ row, candidates }) => ({
+      rowHash: keys.get(row.reference) ?? '',
+      date: row.date,
+      amount: parseFinancialDecimal(row.amount).toFixed(4),
+      lineIds: candidates.map(({ id }) => id),
     }));
+    const input = SaveBankReviewSchema.safeParse({
+      statementHash: bank.sha256,
+      ...dates,
+      currency,
+      ledgerVersion: ledger.data.ledgerVersion,
+      expectedRevision: saved?.revision ?? 0,
+      matches,
+    });
+    if (!input.success) {
+      setError(new Error(input.error.issues[0]?.message ?? 'Review the bank match selections.'));
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await erp<BankReviewRevision>(
+        generation,
+        path,
+        scope,
+        {},
+        { method: 'POST', body: input.data },
+      );
+      const refreshed = await latest.refetch();
+      if (!refreshed.error) setEdits({});
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.code === 'MFA_ASSURANCE_REQUIRED') setVerify(true);
+      else setError(failure);
+    } finally {
+      setSaving(false);
+    }
   }
-  const reviewCheck = (type: string, reference: string, eligible: boolean) =>
-    eligible && (
-      <label className="finance-review-check">
-        <input
-          type="checkbox"
-          aria-label={`Confirm ${reference}`}
-          checked={Boolean(confirmation(type, reference))}
-          onChange={(event) => {
-            confirm(type, reference, event.target.checked);
-          }}
-        />{' '}
-        Confirm match
-      </label>
-    );
 
   return (
     <div className="stack">
       <PageHeading
-        title="Bank and gateway matching"
-        subtitle="Compare statement movements with posted bank activity and review payment batches."
+        title="Bank Reconciliation"
+        subtitle="Match statement movements to posted bank entries."
       />
       <Panel title="Bank ledger scope">
         <form
           className="panel-body finance-review-filters"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!bank || !queryValid || dateMismatch || currencyMismatch || ledger.isFetching)
+            if (
+              !bank ||
+              !queryValid ||
+              dateMismatch ||
+              currencyMismatch ||
+              ledger.isFetching ||
+              saving
+            )
               return;
-            setReview({});
+            setEdits({});
+            setError(null);
             setRun(Date.now());
+            if (enabled) void latest.refetch();
           }}
         >
-          <DateFields
-            dates={dates}
-            onChange={(value) => {
-              setDates(value);
-              reset();
-            }}
-          />
-          <SearchSelect
-            label="Bank account"
-            placeholder="Select bank account"
-            searchHint="Account code or name"
-            value={accountId}
-            selectedLabel={account && account.code + ' · ' + account.name}
-            options={banks.map(({ id, code, name }) => ({ id, label: code + ' · ' + name }))}
-            pending={accounts.isFetching || search.trim() !== term}
-            onSearch={setSearch}
-            onSelect={(id) => {
-              setAccount(banks.find((item) => item.id === id));
-              reset();
-            }}
-          />
+          <fieldset disabled={saving} className="finance-review-filters">
+            <DateFields
+              dates={dates}
+              onChange={(value) => {
+                setDates(value);
+                reset();
+              }}
+            />
+            <SearchSelect
+              label="Bank account"
+              placeholder="Select bank account"
+              searchHint="Account code or name"
+              value={accountId}
+              selectedLabel={account && account.code + ' · ' + account.name}
+              options={banks.map(({ id, code, name }) => ({ id, label: code + ' · ' + name }))}
+              pending={accounts.isFetching || search.trim() !== term}
+              onSearch={setSearch}
+              onSelect={(id) => {
+                setAccount(banks.find((item) => item.id === id));
+                reset();
+              }}
+            />
+          </fieldset>
           <Button
             type="submit"
             disabled={
               !bank ||
               !queryValid ||
               Boolean(dateMismatch) ||
-              Boolean(currencyMismatch) ||
-              ledger.isFetching
+              currencyMismatch ||
+              ledger.isFetching ||
+              saving
             }
           >
             Find matches
@@ -209,15 +294,15 @@ export function BankReview({ base }: { base: string }) {
         {dateMismatch && (
           <Notice title="Statement dates are outside the selected period" tone="error" />
         )}
-        {account && currencyMismatch && (
-          <Notice title={`Use a statement in ${currency} for this bank account`} tone="error" />
+        {currencyMismatch && (
+          <Notice
+            title={'Use a statement in ' + currency + ' for this bank account'}
+            tone="error"
+          />
         )}
         {accounts.error && <Failure error={accounts.error} />}
-        {ledger.error && (
-          <Notice title="Bank entries could not be loaded" tone="error">
-            {ledger.error.message}
-          </Notice>
-        )}
+        {ledger.error && <Failure error={ledger.error} retry={() => void ledger.refetch()} />}
+        {hashes.error && <Failure error={hashes.error} retry={() => void hashes.refetch()} />}
         {ledger.isFetching && <Notice title="Loading posted bank entries" />}
       </Panel>
       <StatementInput
@@ -229,61 +314,87 @@ export function BankReview({ base }: { base: string }) {
           setBank(value);
           reset();
         }}
-        help="Use positive deposits and negative withdrawals. The review suggests unique same-day split deposits. To review larger splits or postings on a different date, enter posted journal numbers or ledger line IDs separated by |."
+        disabled={saving}
+        help="Use positive deposits and negative withdrawals. Reopen an existing review with the same statement file. For explicit matches, separate journal numbers or ledger line IDs with |."
       />
-      <details className="panel finance-review-disclosure">
-        <summary className="panel-heading">Gateway payout matching (optional)</summary>
-        <StatementInput
-          title="Gateway payout"
-          schema={gatewayRow}
-          columns={gatewayColumns}
-          statement={gateway}
-          onChange={(value) => {
-            setGateway(value);
-            reset();
-          }}
-          optional
-          help="Use one row per capture, refund, fee and payout. Group rows by payout reference, enter refunds and fees as negative movements, and link each payout to its bank statement reference."
-        />
-      </details>
-      {run > 0 && bank && ledger.data && (
+      {enabled && bank && ledger.data && hashes.data && (
         <>
           <Panel
             title="Bank match review"
             aside={
-              <EvidenceExport
-                name="bank-review"
-                period={dates}
-                payload={{
-                  account: ledger.data.account,
-                  ledgerVersion: ledger.data.ledgerVersion,
-                  currency,
-                  statement: { name: bank.name, sha256: bank.sha256 },
-                  gateway: gateway && { name: gateway.name, sha256: gateway.sha256 },
-                  matched,
-                  payouts,
-                  unmatchedLedger,
-                  confirmations: review,
-                  outstanding,
-                }}
-              />
+              current &&
+              !dirty &&
+              saved && (
+                <EvidenceExport
+                  name="bank-review"
+                  period={dates}
+                  payload={{
+                    reviewId: saved.id,
+                    revision: saved.revision,
+                    account: ledger.data.account,
+                    ledgerVersion: saved.ledgerVersion,
+                    currency,
+                    statement: { name: bank.name, sha256: bank.sha256 },
+                    matched,
+                    confirmations: saved.matches,
+                    unmatchedLedger,
+                    outstanding: outstandingBank + unmatchedLedger.length,
+                  }}
+                />
+              )
             }
           >
             <div className="panel-body stack">
               <p>
-                {matched.length - outstandingBank} of {matched.length} statement rows confirmed ·{' '}
+                {decisions.length} of {matched.length} statement rows confirmed ·{' '}
                 {unmatchedLedger.length} unconfirmed ledger entries
               </p>
-              <label className="finance-review-check">
-                <input
-                  type="checkbox"
-                  checked={onlyOpen}
-                  onChange={(event) => {
-                    setOnlyOpen(event.target.checked);
-                  }}
-                />{' '}
-                Show unconfirmed items only
-              </label>
+              {saved && (
+                <p>
+                  Saved review {saved.revision} · {eventTime(saved.recordedAt, timezone)}
+                </p>
+              )}
+              {saved && !current && !dirty && (
+                <Notice title="Review the current ledger before exporting" tone="warning">
+                  Check the restored matches and save the current revision.
+                </Notice>
+              )}
+              {latest.isPending && <Notice title="Loading saved confirmations" />}
+              {latest.error && <Failure error={latest.error} retry={() => void latest.refetch()} />}
+              {error !== null && (
+                <Failure
+                  error={error}
+                  retry={
+                    error instanceof ApiError && error.status === 409
+                      ? () => {
+                          setError(null);
+                          void Promise.all([latest.refetch(), ledger.refetch()]);
+                        }
+                      : undefined
+                  }
+                />
+              )}
+              <div className="actions">
+                {canSave && (
+                  <Button
+                    type="button"
+                    disabled={saving || !reviewReady || (current && !dirty)}
+                    onClick={() => void save()}
+                  >
+                    {saving ? 'Saving reconciliation' : 'Save reconciliation'}
+                  </Button>
+                )}
+                <label className="finance-review-check">
+                  <input
+                    type="checkbox"
+                    checked={onlyOpen}
+                    onChange={(event) => {
+                      setOnlyOpen(event.target.checked);
+                    }}
+                  />{' '}
+                  Show unconfirmed items only
+                </label>
+              </div>
               <div className="table-region finance-review-table">
                 <table aria-label="Bank match review">
                   <thead>
@@ -297,39 +408,51 @@ export function BankReview({ base }: { base: string }) {
                   <tbody>
                     <EvidenceList
                       columns={4}
-                      rows={matched.filter(
-                        ({ row }) => !onlyOpen || !confirmation('bank', row.reference),
-                      )}
-                      render={({ row, candidates, explanation, eligible }) => (
-                        <tr key={row.reference}>
+                      rows={matched.filter((match) => !onlyOpen || !isConfirmed(match))}
+                      render={(match) => (
+                        <tr key={match.row.reference}>
                           <td>
-                            {row.reference}
+                            {match.row.reference}
                             <br />
-                            {row.date ? accountingDay(row.date) : 'Unavailable'} · {row.evidence}
+                            {accountingDay(match.row.date)} · {match.row.evidence}
+                          </td>
+                          <td className="amount">
+                            {summaryMoney(match.row.amount, currency)} {currency}
                           </td>
                           <td>
-                            {row.amount} {row.currency}
-                          </td>
-                          <td>
-                            {candidates.map((item) => (
+                            {match.candidates.map((item) => (
                               <div key={item.id}>
                                 <WorkspaceLink href={base + '/posted/' + item.journalId}>
                                   {item.journalNumber}
-                                </WorkspaceLink>{' '}
-                                ·{' '}
-                                {item.accountingDate
-                                  ? accountingDay(item.accountingDate)
-                                  : 'Unavailable'}{' '}
-                                · {item.direction} {item.transactionAmount}{' '}
-                                {item.transactionCurrency}
+                                </WorkspaceLink>
+                                {' · '}
+                                {accountingDay(item.accountingDate)} · {item.direction}{' '}
+                                {summaryMoney(item.transactionAmount, currency)} {currency}
                                 <br />
                                 <small>{item.id}</small>
                               </div>
                             ))}
                           </td>
                           <td>
-                            {explanation}
-                            {reviewCheck('bank', row.reference, eligible)}
+                            {match.explanation}
+                            {match.eligible && (
+                              <label className="finance-review-check">
+                                <input
+                                  type="checkbox"
+                                  aria-label={'Confirm ' + match.row.reference}
+                                  checked={isConfirmed(match)}
+                                  disabled={!canSave || saving || !reviewReady}
+                                  onChange={(event) => {
+                                    const checked = event.target.checked;
+                                    setEdits((previous) => ({
+                                      ...previous,
+                                      [match.row.reference]: checked,
+                                    }));
+                                  }}
+                                />{' '}
+                                Confirm match
+                              </label>
+                            )}
                           </td>
                         </tr>
                       )}
@@ -339,57 +462,6 @@ export function BankReview({ base }: { base: string }) {
               </div>
             </div>
           </Panel>
-          {payouts.length > 0 && (
-            <Panel title="Gateway payouts">
-              <div className="panel-body stack">
-                <p>{outstandingPayouts} unconfirmed payouts</p>
-                <div className="table-region finance-review-table">
-                  <table aria-label="Gateway payouts">
-                    <thead>
-                      <tr>
-                        <th scope="col">Payout</th>
-                        <th scope="col">Movement evidence</th>
-                        <th scope="col">Net</th>
-                        <th scope="col">Review</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <EvidenceList
-                        columns={4}
-                        rows={payouts.filter(
-                          ({ reference }) => !onlyOpen || !confirmation('payout', reference),
-                        )}
-                        render={({ reference, rows, statement, net, explanation, eligible }) => (
-                          <tr key={reference}>
-                            <td>
-                              {reference}
-                              <br />
-                              {statement?.reference}
-                            </td>
-                            <td>
-                              <details>
-                                <summary>{rows.length} source rows</summary>
-                                {rows.map((row) => (
-                                  <div key={row.reference}>
-                                    {row.kind} · {row.amount} {row.currency} · {row.evidence}
-                                  </div>
-                                ))}
-                              </details>
-                            </td>
-                            <td>{net ?? '—'}</td>
-                            <td>
-                              {explanation}
-                              {reviewCheck('payout', reference, eligible)}
-                            </td>
-                          </tr>
-                        )}
-                      />
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </Panel>
-          )}
           {unmatchedLedger.length > 0 && (
             <Panel title="Unconfirmed posted bank entries">
               <div className="panel-body stack">
@@ -399,10 +471,10 @@ export function BankReview({ base }: { base: string }) {
                     <p key={item.id}>
                       <WorkspaceLink href={base + '/posted/' + item.journalId}>
                         {item.journalNumber}
-                      </WorkspaceLink>{' '}
-                      · {item.accountingDate ? accountingDay(item.accountingDate) : 'Unavailable'} ·{' '}
-                      {item.direction} {item.transactionAmount} {item.transactionCurrency} ·{' '}
-                      {item.id}
+                      </WorkspaceLink>
+                      {' · '}
+                      {accountingDay(item.accountingDate)} · {item.direction}{' '}
+                      {summaryMoney(item.transactionAmount, currency)} {currency} · {item.id}
                     </p>
                   )}
                 />
@@ -410,6 +482,18 @@ export function BankReview({ base }: { base: string }) {
             </Panel>
           )}
         </>
+      )}
+      {verify && (
+        <Authenticator
+          generation={generation}
+          onClose={() => {
+            setVerify(false);
+          }}
+          onVerified={async () => {
+            setVerify(false);
+            await save(true);
+          }}
+        />
       )}
     </div>
   );

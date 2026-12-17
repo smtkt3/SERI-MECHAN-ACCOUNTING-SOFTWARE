@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 
 import {
   AlertCircle,
@@ -75,7 +76,9 @@ export function ExceptionSummaryCards({
               <Icon size={17} aria-hidden="true" />
             </span>
             <div>
-              <span className="exception-metric-count">{summary[key].toLocaleString('en-MY')}</span>
+              <span className="exception-metric-count">
+                {summary[key].toLocaleString(edition.locale)}
+              </span>
               <span className="muted">{title}</span>
             </div>
           </>

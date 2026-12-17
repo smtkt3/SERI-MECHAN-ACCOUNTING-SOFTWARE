@@ -8,13 +8,16 @@ import { WorkingCopies, useDrafts } from '../preview-store';
 import { taxForms } from '../forms';
 import { menu } from '../menu';
 import { taxGroup } from '../routes';
-import { testCompany } from '../../ui-test/scenario';
+import { useCompany } from '@/entities/company-session';
+import { allowsSection } from '@erp/contracts';
+import { Notice } from '@/shared/ui';
 import './sheets.css';
 
 const pages = menu.filter((item) => item.group === taxGroup);
 function Sheets({ today }: { today: string }) {
   const [id, setId] = useState('tax-profile');
-  const { drafts, change } = useDrafts(testCompany.id);
+  const { company } = useCompany();
+  const { drafts, change } = useDrafts(company.id);
   const page = pages.find((item) => item.id === id);
   const sheet = taxForms[id];
   if (!page || !sheet) return null;
@@ -23,7 +26,7 @@ function Sheets({ today }: { today: string }) {
     <section className="bd-vat stack">
       <PageHeading
         title="Bangladesh Tax & VAT"
-        subtitle={testCompany.legalName + ' · BDT · Worksheets stay in this tab until you leave.'}
+        subtitle={company.legalName + ' · BDT · Worksheets stay in this tab until you leave.'}
       />
       <nav aria-label="Tax worksheets">
         {pages.map((item) => (
@@ -45,7 +48,7 @@ function Sheets({ today }: { today: string }) {
         page={page}
         sheet={sheet}
         today={today}
-        company={testCompany.legalName}
+        company={company.legalName}
         drafts={drafts}
         initial={draft}
         save={(d) => {
@@ -55,7 +58,14 @@ function Sheets({ today }: { today: string }) {
     </section>
   );
 }
-export function VatSheets({ today }: { today: string }) {
+export function VatSheets({ today, generation }: { today: string; generation: string }) {
+  const workspace = useCompany();
+  if (
+    generation !== workspace.generation ||
+    !workspace.caps.permissions.includes('platform.company.read') ||
+    !allowsSection(workspace.caps.sectionAccess, '/settings#myinvois')
+  )
+    return <Notice title="Access restricted" tone="error" />;
   return (
     <WorkingCopies>
       <Catalogue items={pages}>

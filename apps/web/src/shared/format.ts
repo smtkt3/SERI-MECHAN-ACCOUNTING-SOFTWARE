@@ -1,3 +1,4 @@
+import { edition } from './edition';
 import { z } from 'zod';
 
 // Accept correctly grouped pasted values without rounding or reinterpreting decimal commas.
@@ -17,7 +18,7 @@ export function exact(value: string) {
 
 // Compact only redundant storage-scale zeros. Keep every significant decimal digit.
 export function summaryMoney(value: string, currency: string) {
-  if (currency !== 'MYR') return exact(value);
+  if (currency !== edition.baseCurrency) return exact(value);
   const [integer = '', fraction = ''] = value.split('.');
   if (/[^0]/.test(fraction.slice(2))) return exact(value);
   return exact(integer + '.' + fraction.padEnd(2, '0').slice(0, 2));
@@ -45,7 +46,9 @@ export function localDay(timeZone: string, now = new Date()) {
 }
 
 export function eventTime(value: string, timeZone: string) {
-  return Intl.DateTimeFormat('en-MY', { timeZone, dateStyle: 'medium', timeStyle: 'short' }).format(
-    new Date(value),
-  );
+  return Intl.DateTimeFormat(edition.locale, {
+    timeZone,
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(value));
 }

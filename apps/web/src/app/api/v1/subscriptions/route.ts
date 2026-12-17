@@ -22,7 +22,19 @@ async function relay(req: Request) {
   const api = webSettings().api;
   if (api !== 'http://127.0.0.1:3001') return new Response(null, { status: 503 });
   try {
-    const response = await fetch(api + '/api/v1/subscriptions', {
+    // Only two fixed, authenticated operator endpoints in the desktop installation.
+    const channel = new URL(req.url).searchParams.get('channel');
+    const suffix =
+      channel === null
+        ? ''
+        : channel === 'eligibility' && !post
+          ? '/operator-eligibility'
+          : channel === 'delegated' && post
+            ? '/delegated'
+            : null;
+    if (suffix === null || (suffix && process.env.ERP_SUBSCRIBER_LOCAL_SUPABASE !== '1'))
+      return new Response(null, { status: 404 });
+    const response = await fetch(api + '/api/v1/subscriptions' + suffix, {
       method: post ? 'POST' : 'GET',
       headers: { authorization: bearer, ...(post ? { 'Content-Type': 'application/json' } : {}) },
       ...(post ? { body: await req.text() } : {}),

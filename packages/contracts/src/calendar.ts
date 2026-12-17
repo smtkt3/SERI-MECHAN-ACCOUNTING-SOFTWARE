@@ -134,6 +134,18 @@ export const calendarClaimSchema = z
     attempt: z.number().int().min(1).max(5).optional(),
     entryId: id,
     recipient: z.email(),
+    timezone: z
+      .string()
+      .min(1)
+      .max(64)
+      .refine((zone) => {
+        try {
+          new Intl.DateTimeFormat('en', { timeZone: zone });
+          return true;
+        } catch {
+          return false;
+        }
+      }, 'Invalid company time zone.'),
     dueDate: date,
     daysBefore: calendarReminderDaySchema.default(1),
   })

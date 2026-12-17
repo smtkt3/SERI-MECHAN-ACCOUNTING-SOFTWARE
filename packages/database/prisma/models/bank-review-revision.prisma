@@ -1,0 +1,23 @@
+model BankReviewRevision {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  accountId     String   @map("account_id") @db.Uuid
+  statementHash String   @map("statement_hash") @db.VarChar(64)
+  startDate     DateTime @map("start_date") @db.Date
+  endDate       DateTime @map("end_date") @db.Date
+  currency      String   @db.Char(3)
+  ledgerVersion BigInt   @map("ledger_version")
+  revision      Int
+  matches       Json
+  preparedBy    String   @map("prepared_by") @db.Uuid
+  recordedAt    DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  account  Account  @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_review_account")
+  unit     Currency @relation(fields: [currency], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_review_currency")
+  preparer User     @relation(fields: [preparedBy], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "bank_review_revisions_prepared_by_fkey")
+
+  @@unique([tenantId, companyId, accountId, statementHash, revision], map: "uq_bank_review_revision")
+  @@map("bank_review_revisions")
+  @@schema("finance")
+}

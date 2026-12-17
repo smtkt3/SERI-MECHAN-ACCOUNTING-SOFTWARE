@@ -1,12 +1,9 @@
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import type { BspFeed } from '@erp/contracts';
 import { receiveBsp } from '../src/bsp-sftp';
 import { classifyBsp } from '../src/bsp-parser';
-const { ownedSftp } = createRequire(resolve('package.json'))(
-  '../../tests/browser/bsp-fixture.mjs',
-) as {
+const { ownedSftp } = createRequire(__filename)('../../../tests/browser/bsp-fixture.mjs') as {
   ownedSftp: () => Promise<{
     feed: BspFeed;
     credentials: { username: string; password: string };

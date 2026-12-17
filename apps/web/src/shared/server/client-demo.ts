@@ -1,8 +1,9 @@
+import { isBangladesh } from '../edition';
 import 'server-only';
 import { cookies } from 'next/headers';
 import { webSettings } from './settings';
 
-const name = 'erp-client-walkthrough';
+const name = isBangladesh ? 'erp-bd-ui-walkthrough' : 'erp-client-walkthrough';
 export async function clientDemoActive() {
   return (await cookies()).get(name)?.value === 'sample';
 }

@@ -1,0 +1,9 @@
+# ADR-052 — Password-only local transaction testing
+
+17 December 2026. The owner requested the same password-only testing experience on the isolated MY 4866 and BD 4868 systems and a complete disposable transaction rehearsal. This applies ADR-033 to the development company in ADR-047 through ADR-051 and to the synthetic Malaysia browser fixture.
+
+Use the existing installer-bound workspace setting. A dedicated installer action can initialise the missing Dhaka setting to Off once, after checking the local database, identity, company and administrator. Audit that bootstrap. Never overwrite an administrator's later choice. In Settings the installation administrator can restore On through the existing versioned, audited command. Keep identity enrolments and the JWT's actual assurance. No application may set or infer aal2 from a password. The private relay continues to verify every operation, company and role. The walkthrough has no write access.
+
+The local databases are erp_phase07_browser and seri_bd_development. A password session can use the additional payroll, custom service, payment approval, collection configuration and close review paths only under the test scope and an active Off policy. Unbound tenants, unknown assurance, platform actions and hosted environments retain their checks. Independent reviewers, account mappings, period locks, ledger balancing, posting evidence, idempotency and audit obligations remain unchanged. Password-only operation increases the impact of a compromised test password and must stay local.
+
+Use only disposable PostgreSQL for sample transactions. Verify both installed workspaces without posting. Check the existing calendars, administrator permissions, login and security policy, journal and ticket counts. Never change hosted configuration or use actual company data for a test transaction.

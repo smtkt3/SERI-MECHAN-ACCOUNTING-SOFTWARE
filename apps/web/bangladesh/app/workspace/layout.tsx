@@ -5,25 +5,30 @@ import { scenario } from '../../ui-test/scenario';
 import { requireSession } from '../../ui-test/require-session';
 import { recordsStartup } from '../../records/mode';
 import { RecordsSwitch } from '../../records/switch';
+import { ApiFailure } from '../backend';
 export const dynamic = 'force-dynamic';
 export default async function Layout({ children }: { children: ReactNode }) {
   const generation = await requireSession();
   const startup = generation.startsWith('records.')
-    ? await recordsStartup(generation).catch(() => null)
+    ? await recordsStartup(generation).catch((error: unknown) =>
+        error instanceof ApiFailure && error.status === 429 ? ('busy' as const) : null,
+      )
     : scenario;
-  if (!startup)
+  if (!startup || startup === 'busy')
     return (
       <main className="panel panel-body">
         <h1>Company records unavailable</h1>
         <p role="alert">
-          Refresh to check the local accounting service or return to the walkthrough.
+          {startup === 'busy'
+            ? 'Too many requests. Wait a minute, then refresh this page.'
+            : 'Refresh to check the local accounting service or return to the walkthrough.'}
         </p>
         <RecordsSwitch generation={generation} />
       </main>
     );
   return (
     <SessionRoot key={generation} generation={generation} synthetic={true} startup={startup}>
-      <Workspace>{children}</Workspace>
+      <Workspace editionSwitch={<RecordsSwitch generation={generation} />}>{children}</Workspace>
     </SessionRoot>
   );
 }

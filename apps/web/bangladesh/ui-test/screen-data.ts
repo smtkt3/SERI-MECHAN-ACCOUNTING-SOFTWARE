@@ -8,6 +8,8 @@ import {
 } from '@erp/contracts';
 import { localDay } from '../../src/shared/format';
 import { testCompany } from './scenario';
+import { payrollScreenData } from './payroll-data';
+import { voucherExample } from './service-data';
 
 function period(day: string, span: 'week' | 'month' | 'year'): SalesInsightPeriod {
   const end = new Date(day + 'T00:00:00Z');
@@ -96,6 +98,13 @@ export function screenData(
     }
   }
   if (method !== 'GET') return undefined;
+  if (path === 'accounting/service-vouchers') return voucherExample(query.view);
+  if (path === 'business/payroll' || path.startsWith('business/payroll/runs/'))
+    return payrollScreenData(path, query.tab, localDay('Asia/Dhaka'));
+  if (/^travel\/ticketing\/parties\/[\da-f-]+\/advance-drafts$/i.test(path)) return { items: [] };
+  if (/^travel\/ticketing\/documents\/[\da-f-]+\/ticket-changes$/i.test(path)) return { items: [] };
+  if (/^accounting\/close-reviews\/[\da-f-]+$/i.test(path)) return { review: null };
+  if (/^accounting\/bank-reconciliations\/[\da-f-]+$/i.test(path)) return { review: null };
   if (/^travel\/ticketing\/(open-items|supplier-items)\/[\da-f-]+$/i.test(path)) return [];
   const asOf = query.asOf ?? query.date ?? localDay('Asia/Dhaka');
   const meta = {
@@ -243,6 +252,10 @@ export function screenData(
       } satisfies TicketDashboard;
     case 'travel/ticketing/reports/ticket-issuance':
       return { date: asOf, total: 0, branches: [], agents: [], staff: [], airlines: [] };
+    case 'accounting/payment-approvals':
+      return { active: true, items: [] };
+    case 'accounting/payment-approvals/settings':
+      return { revision: 0, currency, rules: [], staff: [] };
     case 'accounting/journal-workflows/direct':
       return {
         kinds: [

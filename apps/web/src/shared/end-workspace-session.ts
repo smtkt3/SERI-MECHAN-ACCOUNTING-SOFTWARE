@@ -8,6 +8,25 @@ export function isEndingWorkspaceSession() {
   return ending;
 }
 
+// A verified view switch rotates the workspace generation. The old screen's
+// in-flight reads may report session loss while the new cookie takes effect.
+// Complete one full navigation and let the server revalidate the new session.
+export async function switchWorkspaceView(change: () => Promise<boolean>) {
+  if (ending) return false;
+  ending = true;
+  try {
+    if (await change()) {
+      window.location.replace('/workspace');
+      return true;
+    }
+    ending = false;
+    return false;
+  } catch (error) {
+    ending = false;
+    throw error;
+  }
+}
+
 export async function endWorkspaceSession(
   generation: string,
   action: 'logout' | 'start-client-demo',

@@ -35,6 +35,7 @@ import { useSavedAccountLabels } from './voucher-fields';
 import { ContraVoucherEditor } from './contra-voucher-editor';
 import { CashVoucherEditor } from './cash-voucher-editor';
 import { PostedVoucherPrint } from './posted-voucher-print';
+import { useApprovalInbox } from '@/features/finance-review/approval-notifications';
 
 interface History {
   id: string;
@@ -118,6 +119,7 @@ export function WorkflowDetail({
 }) {
   const { generation, profile, company, caps, scope, timezone } = useCompany();
   const path = workflowPath + '/' + id;
+  const routed = useApprovalInbox(voucher !== 'receive').data?.items.find((item) => item.sourceId === id);
   const key = receiptKey(profile.id, company.id, id);
   const reconciliationKey = key + ':reconcile';
   const [unresolved, setUnresolved] = useState(false);
@@ -504,7 +506,7 @@ export function WorkflowDetail({
           </Button>
           {canEdit && (
             <Button disabled={!!busy || unsaved} onClick={() => void send('submit')}>
-              <Send size={16} /> Submit journal
+              <Send size={16} /> Submit for approval
             </Button>
           )}
         </div>
@@ -516,6 +518,7 @@ export function WorkflowDetail({
         </Notice>
       )}
       {workflow.status === 'submitted' &&
+        !routed &&
         isChecker &&
         currentSnapshot?.issues.length === 0 &&
         effectSchema.safeParse(currentSnapshot.effect).success && (
@@ -567,7 +570,10 @@ export function WorkflowDetail({
           </Panel>
         )}
       <div className="actions">
-        {workflow.status === 'approved' && isExecutor && !held && !who.expired && (
+        {routed && (workflow.status === 'submitted' || workflow.status === 'approved') && (
+          <Button asChild variant="outline"><WorkspaceLink href={base + '/approvals/' + routed.id}>View approval request</WorkspaceLink></Button>
+        )}
+        {!routed && workflow.status === 'approved' && isExecutor && !held && !who.expired && (
           <Button disabled={!!busy} onClick={() => void send('post', {}, true)}>
             <Check size={16} />
             {isAal2 ? 'Post journal' : 'Verify to post'}
@@ -584,7 +590,7 @@ export function WorkflowDetail({
             Posting is reserved for {who.executor?.name ?? 'the nominated executor'}.
           </span>
         )}
-        {workflow.status === 'submitted' && isChecker && (
+        {!routed && workflow.status === 'submitted' && isChecker && (
           <Button
             variant="outline"
             onClick={() => {

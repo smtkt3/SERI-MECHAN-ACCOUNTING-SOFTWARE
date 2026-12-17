@@ -5,14 +5,11 @@ import { useEditorChanges } from '@/shared/use-editor-changes';
 
 import { unmatchedSchemaMessage } from '@/shared/form-validation';
 
-import { workspaceAssuranceSatisfied } from '@/entities/workspace';
 import { DecimalInput } from '@/shared/decimal-input';
-import { permissionKey } from '@/entities/company-queries';
 
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useRef, useState, type SubmitEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'next/navigation';
 import { Save, Users } from 'lucide-react';
 import { Button } from '@erp/ui/button';
@@ -23,12 +20,12 @@ import {
   type TicketParty,
 } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { Authenticator } from '@/features/auth/authenticator';
 import { exact } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, routineEntryPath, useTicketCommand } from './ticketing-data';
 import { ApiError, erp } from '@/shared/api';
 import { PartyProfileFields, readProfile } from './party-profile-fields';
+import { AgentAdvanceDrafts } from './agent-advance-drafts';
 import { PrintRegister } from '@/features/master-entry/controls';
 
 interface PartyFields {
@@ -54,17 +51,16 @@ export function TicketParties({
   agentsOnly?: boolean;
   customersOnly?: boolean;
 }) {
-  const { generation, caps, company, scope, profile, dirty } = useCompany();
+  const { generation, caps, company, scope, dirty } = useCompany();
   const edits = useEditorChanges(dirty);
-  const query = useQueryClient();
   const searchParams = useSearchParams();
   const [search, setSearch] = useState(() =>
     customersOnly ? (searchParams.get('search') ?? '').slice(0, 80) : '',
   );
   const [selected, setSelected] = useState<TicketParty>();
+  const [advanceAgent, setAdvanceAgent] = useState<TicketParty>();
   const [form, setForm] = useState<PartyFields>(empty);
   const [open, setOpen] = useState(false);
-  const [mfa, setMfa] = useState(false);
   const [issue, setIssue] = useState('');
   const [privateProfile, setPrivateProfile] = useState<PartyProfileRecord>({
     version: 0,
@@ -99,13 +95,17 @@ export function TicketParties({
       );
       if (!request.signal.aborted) setPrivateProfile(record);
     } catch (error) {
-      if (!request.signal.aborted) setProfileError(error);
+      if (!request.signal.aborted) {
+        command.verification.promptFor(error);
+        setProfileError(error);
+      }
     } finally {
       if (!request.signal.aborted) setProfileLoading(false);
     }
   }
   async function edit(party?: TicketParty) {
     if (master && open && (party?.id === selected?.id || !edits.canReplace())) return;
+    if (party && master && !command.verification.authorize()) return;
     openRequest.current?.abort();
     const request = new AbortController();
     openRequest.current = request;
@@ -132,10 +132,7 @@ export function TicketParties({
   }
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!master && !workspaceAssuranceSatisfied(caps)) {
-      setMfa(true);
-      return;
-    }
+    if (!command.verification.authorize(!master)) return;
     if (profileLoading || profileError) return;
     const editingRequest = openRequest.current;
     const values = new FormData(event.currentTarget);
@@ -168,10 +165,7 @@ export function TicketParties({
     if (saved && openRequest.current === editingRequest) close();
   }
   async function deactivate(party: TicketParty) {
-    if (!master && !workspaceAssuranceSatisfied(caps)) {
-      setMfa(true);
-      return;
-    }
+    if (!command.verification.authorize(!master)) return;
     if (window.confirm('Deactivate ' + party.code + ' for new business?')) {
       const result = await command.run(
         'party-disable',
@@ -314,7 +308,25 @@ export function TicketParties({
                 </label>
               </div>
               {profileLoading && <Notice title="Loading private profile" />}
-              {Boolean(profileError) && <Failure error={profileError} />}
+              {Boolean(profileError) && selected && (
+                <>
+                  <Failure error={profileError} />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      const request = openRequest.current;
+                      if (!request || request.signal.aborted || !command.verification.authorize())
+                        return;
+                      setProfileError(undefined);
+                      setProfileLoading(true);
+                      void loadProfile(selected, request);
+                    }}
+                  >
+                    Reload profile
+                  </Button>
+                </>
+              )}
               {master && (
                 <PartyProfileFields
                   key={(selected?.id ?? 'new') + ':' + String(privateProfile.version)}
@@ -334,7 +346,7 @@ export function TicketParties({
                   }
                 >
                   <Save size={15} />
-                  {master || workspaceAssuranceSatisfied(caps) ? 'Save changes' : 'Verify to save'}
+                  {command.verification.assured(!master) ? 'Save changes' : 'Verify to save'}
                 </Button>
                 <Button
                   type="button"
@@ -375,6 +387,15 @@ export function TicketParties({
         </Panel>
       </div>
       {list.error && <Failure error={list.error} />}
+      {advanceAgent && (
+        <AgentAdvanceDrafts
+          key={advanceAgent.id}
+          party={advanceAgent}
+          onClose={() => {
+            setAdvanceAgent(undefined);
+          }}
+        />
+      )}
       {list.data && (
         <Panel
           title={master ? 'Data list' : 'Accounts'}
@@ -431,6 +452,18 @@ export function TicketParties({
                             Edit
                           </Button>
                         )}
+                        {p.kind === 'agent' &&
+                          caps.permissions.includes('travel.ticketing.collect') && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              onClick={() => {
+                                setAdvanceAgent(p);
+                              }}
+                            >
+                              Advance drafts
+                            </Button>
+                          )}
                       </div>
                     </td>
                   </tr>
@@ -439,20 +472,6 @@ export function TicketParties({
             </table>
           </div>
         </Panel>
-      )}
-      {!master && mfa && (
-        <Authenticator
-          generation={generation}
-          onClose={() => {
-            setMfa(false);
-          }}
-          onVerified={async () => {
-            await query.invalidateQueries({
-              queryKey: permissionKey(generation, profile.id, scope),
-            });
-            setMfa(false);
-          }}
-        />
       )}
     </div>
   );

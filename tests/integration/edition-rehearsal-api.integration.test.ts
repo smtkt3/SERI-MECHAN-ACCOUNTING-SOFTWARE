@@ -1,6 +1,7 @@
 import { randomUUID as id } from 'node:crypto';
 import {
   TENANT_ID_HEADER,
+  platformDefaults,
   editionRehearsalOverviewSchema,
   subscriptionResultSchema,
 } from '@erp/contracts';
@@ -119,10 +120,44 @@ it('serves the isolated operator through signed JWT, NestJS, Prisma and PostgreS
       expect(
         (await api.inject({ method: 'GET', url, headers: subscriberHeaders })).statusCode,
       ).toBe(403);
+      const capacity = {
+        action: 'capacity',
+        id: current.id,
+        version: current.version,
+        storageMiB: 14305,
+        seats: 10,
+        branches: 2,
+        uploadsPaused: true,
+        staffPaused: false,
+        reason: 'Synthetic capacity request',
+      };
+      expect((await request({ ...capacity, price: '0.00' })).statusCode).toBe(422);
+      expect((await request(capacity)).statusCode).toBe(200);
+      expect((await request(capacity)).statusCode).toBe(409);
+      const readings = await request({
+        action: 'browse',
+        query: {
+          view: 'usage',
+          target: current.id,
+          search: '',
+          filter: 'Paused controls',
+          page: 1,
+        },
+      });
+      expect(readings.statusCode).toBe(200);
+      const updated = editionRehearsalOverviewSchema.parse(readings.json<unknown>()).businesses[0];
+      expect(updated).toMatchObject({
+        version: 3,
+        price: '10.00',
+        seats: 10,
+        branches: 2,
+        storageMiB: 14305,
+        usage: { uploadsPaused: true, staffPaused: false },
+      });
       const suspended = await request({
         action: 'suspend',
         id: current.id,
-        version: current.version,
+        version: updated?.version,
         reason: 'Synthetic rehearsal',
       });
       expect(suspended.statusCode).toBe(200);
@@ -133,6 +168,37 @@ it('serves the isolated operator through signed JWT, NestJS, Prisma and PostgreS
         (db) => db.query('SELECT platform.subscription_access() AS state'),
       );
       expect(blocked.rows).toEqual([{ state: 'blocked' }]);
+      const preferences = {
+        ...platformDefaults,
+        email: { ...platformDefaults.email, autoInvite: false },
+        subscriptions: { ...platformDefaults.subscriptions, trialDays: 21 },
+      };
+      const change = { action: 'settings', version: 0, preferences, reason: 'Test settings' };
+      expect(
+        (await request({ ...change, preferences: { ...preferences, spoof: true } })).statusCode,
+      ).toBe(422);
+      expect((await request(change)).statusCode).toBe(200);
+      expect((await request(change)).statusCode).toBe(409);
+      const settings = await request({
+        action: 'browse',
+        query: { view: 'settings', filter: 'All', page: 1, search: '' },
+      });
+      expect(settings.statusCode).toBe(200);
+      expect(editionRehearsalOverviewSchema.parse(settings.json<unknown>())).toMatchObject({
+        settingsVersion: 1,
+        preferences,
+        revisions: [{ version: 1, reason: 'Test settings', preferences }],
+        businesses: [{ id: current.id, status: 'Suspended', price: '10.00' }],
+      });
+      const invitationCount = invitations.length;
+      const manual = await request({
+        ...cmd,
+        code: 'manual-agency',
+        email: 'manual@example.invalid',
+      });
+      expect(manual.statusCode).toBe(200);
+      expect(subscriptionResultSchema.parse(manual.json<unknown>()).manualInvite).toBe(true);
+      expect(invitations).toHaveLength(invitationCount);
     } finally {
       await api.close();
     }

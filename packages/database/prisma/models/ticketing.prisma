@@ -158,7 +158,6 @@ model TicketOpenItem {
 
 model TicketSupplierAllocation {
   corrections TicketSupplierCorrection[]
-  @@unique([tenantId,companyId,id])
   id              String         @id @default(uuid(7)) @db.Uuid
   tenantId        String         @map("tenant_id") @db.Uuid
   companyId       String         @map("company_id") @db.Uuid
@@ -170,6 +169,7 @@ model TicketSupplierAllocation {
   company         Company        @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   ticketOpenItems TicketOpenItem @relation(fields: [tenantId, companyId, itemId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
 
+  @@unique([tenantId, companyId, id])
   @@unique([tenantId, companyId, documentId, itemId])
   @@index([tenantId, companyId, itemId, accountingDate], map: "ticket_supplier_allocations_item_idx")
   @@map("ticket_supplier_allocations")
@@ -187,6 +187,7 @@ model TicketSupplierCorrection {
  company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:Restrict)
  document TicketDocument @relation(fields:[tenantId,companyId,documentId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
  allocation TicketSupplierAllocation @relation(fields:[tenantId,companyId,allocationId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
+
  @@unique([tenantId,companyId,documentId,allocationId])
  @@index([tenantId,companyId,allocationId,accountingDate],map:"ticket_correction_allocation_idx")
  @@map("ticket_supplier_corrections")
@@ -297,16 +298,15 @@ model TicketRefundRevision {
 }
 
 model TicketDocument {
+  ticketChangeDrafts        TicketChangeDraft[]
   planSaleId String? @map("plan_sale_id") @db.Uuid
   planRevision Int? @map("plan_revision")
   planSource TicketRevision? @relation("CollectionPlanSource", fields: [tenantId, companyId, planSaleId, planRevision], references: [tenantId, companyId, documentId, revision], onDelete: Restrict, onUpdate: Restrict, map: "ticket_collection_plan_source")
-  @@index([tenantId,companyId,preparedBy,accountingDate(sort: Desc),id(sort: Desc)], map: "ticket_document_maker_date")
   // The SQL partial unique index ticket_collection_plan_live excludes cancelled attempts.
   originalPaymentId String? @map("original_payment_id") @db.Uuid
   originalPayment TicketDocument? @relation("CorrectionSource",fields:[tenantId,companyId,originalPaymentId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
   correctionDocuments TicketDocument[] @relation("CorrectionSource")
   correctionAllocations TicketSupplierCorrection[]
-  @@index([tenantId,companyId,originalPaymentId],map:"ticket_correction_source_idx")
   refunds TicketRefundRevision[]
   sabreIurFiles SabreIurFile[]
   sabreSaleClaims SabreSaleClaim[]
@@ -357,6 +357,8 @@ model TicketDocument {
   @@unique([tenantId, companyId, documentNumber])
   @@unique([tenantId, companyId, id])
   @@unique([tenantId, companyId, journalId])
+  @@index([tenantId, companyId, preparedBy, accountingDate(sort: Desc), id(sort: Desc)], map: "ticket_document_maker_date")
+  @@index([tenantId, companyId, originalPaymentId], map: "ticket_correction_source_idx")
   @@index([tenantId, companyId, status, accountingDate, kind], map: "ticket_documents_activity_idx")
   @@index([tenantId, companyId, kind, id(sort: Desc)], map: "ticket_documents_register_idx")
   @@map("ticket_documents")
@@ -364,6 +366,7 @@ model TicketDocument {
 }
 
 model TicketParty {
+  advanceDrafts    AgentAdvanceDraft[]
   id              String           @id @default(uuid(7)) @db.Uuid
   tenantId        String           @map("tenant_id") @db.Uuid
   companyId       String           @map("company_id") @db.Uuid
@@ -419,6 +422,7 @@ model TicketRefundRuleDraft {
   createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
   company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:NoAction)
   actor User @relation(fields:[actorId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+
   @@unique([tenantId,companyId,revision])
   @@unique([tenantId,companyId,actorId,operationId])
   @@map("ticket_refund_rule_drafts")

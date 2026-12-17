@@ -71,6 +71,9 @@ services:
       NODE_ENV: development
       ERP_COMPANY_EDITION: BD
       ERP_BD_RECORDS: '1'
+      ERP_BD_LOCAL_PAYROLL: '1'
+      ERP_BD_LOCAL_SERVICES: '1'
+      ERP_BD_LOCAL_WORKSPACE: '1'
       HOST: 127.0.0.1
       PORT: 54879
       DATABASE_URL: postgres://erp_app_runtime:${HQ_RUNTIME:?}@127.0.0.1:5432/seri_bd_development
@@ -80,13 +83,14 @@ services:
       SUPABASE_AUTH_JWKS_URL: https://127.0.0.1:54887/auth/v1/.well-known/jwks.json
       SUPABASE_PUBLISHABLE_KEY: ${HQ_PUBLISHABLE:?}
       SUPABASE_SERVICE_ROLE_KEY: ${HQ_SERVICE_KEY:?}
-      INVITATION_DELIVERY_MODE: supabase_admin
+      INVITATION_DELIVERY_MODE: local_capture
       MFA_ENFORCEMENT_MODE: enforced
       MASTER_ENTRY_PROFILE_KEY: ${HQ_PROFILE_KEY:?}
       CORS_ALLOWED_ORIGINS: http://127.0.0.1:4868
     volumes:
       - ../../../apps/api/dist:/app/dist:ro
       - ../../../packages/contracts/dist:/app/node_modules/.pnpm/@erp+contracts@file++++repo+packages+contracts/node_modules/@erp/contracts/dist:ro
+      - ../../../packages/database/dist:/app/node_modules/.pnpm/@erp+database@file++++repo+packages+database/node_modules/@erp/database/dist:ro
       - ${HQ_CA_FILE:?}:/opt/erp/ca.crt:ro
 volumes:
   books:

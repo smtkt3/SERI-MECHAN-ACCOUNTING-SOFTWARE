@@ -250,7 +250,13 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
   async directOptions(scope: ResolvedCompanyAccountingContext) {
     const [row] = await this.scoped(scope, (tx) =>
       tx.$queryRaw<{ value: DirectVoucherOptions }[]>(Prisma.sql`
-        SELECT accounting.direct_voucher_options(${scope.actorSubject}) AS value`),
+        SELECT CASE WHEN finance.payment_approval_active()
+          THEN jsonb_set(value,'{kinds}',(SELECT coalesce(jsonb_agg(kind),'[]'::jsonb)
+            FROM jsonb_array_elements_text(value->'kinds') kind WHERE kind IN ('receive','receipt')))
+            || jsonb_build_object('approvalKinds',(SELECT coalesce(jsonb_agg(kind),'[]'::jsonb)
+            FROM jsonb_array_elements_text(value->'kinds') kind WHERE kind NOT IN ('receive','receipt')))
+          ELSE value END AS value
+        FROM (SELECT accounting.direct_voucher_options(${scope.actorSubject}) AS value) options`),
     );
     return row?.value ?? { kinds: [] };
   }

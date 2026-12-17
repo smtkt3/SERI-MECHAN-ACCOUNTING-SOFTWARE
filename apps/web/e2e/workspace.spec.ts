@@ -130,7 +130,8 @@ test('staff section changes restrict navigation and server access until restored
       const nav = staff.page.getByRole('navigation', { name: 'Accounting navigation' });
       await expect(nav.getByRole('link', { name: 'Calendar', exact: true })).toBeVisible();
       await expect(nav.getByRole('link', { name: 'Dashboard', exact: true })).toHaveCount(0);
-      await expect(nav.getByRole('button', { name: 'Voucher', exact: true })).toHaveCount(0);
+      await expect(nav.locator('.workspace-nav-group')).toHaveCount(0);
+      await expect(nav.getByRole('button', { name: 'Create', exact: true })).toHaveCount(0);
       await expect(staff.page.getByRole('button', { name: 'New entry' })).toHaveCount(0);
       expect((await localApi(staff.page, 'accounting/ledger/trial-balance')).status).toBe(403);
       await staff.page.goto(staff.base + '/trial-balance');
@@ -157,7 +158,7 @@ async function sidebarLink(page: Page, group: string, name: string) {
 }
 
 async function editor(page: Page, title: string, amount = '900719925474099.12', currency = 'MYR') {
-  await sidebarLink(page, 'Voucher', 'Journal Voucher');
+  await sidebarLink(page, 'Accounting', 'Journal Voucher');
   await page.getByRole('link', { name: 'New journal', exact: true }).click();
   await page.getByLabel('Business date').fill(today());
   await page.getByLabel('Accounting date', { exact: true }).fill(today());
@@ -234,9 +235,9 @@ test('prepares, independently approves, reconciles a lost posting response and r
     path: testInfo.outputPath('workspace-desktop.png'),
     fullPage: true,
   });
-  await sidebarLink(maker.page, 'Finance review', 'Accounting readiness');
+  await sidebarLink(maker.page, 'Settings', 'Accounting Setup');
   await expect(
-    maker.page.getByRole('heading', { name: 'Accounting readiness', exact: true }),
+    maker.page.getByRole('heading', { name: 'Accounting Setup', exact: true }),
   ).toBeVisible();
   await maker.page.screenshot({
     path: testInfo.outputPath('accounting-readiness.png'),
@@ -475,14 +476,14 @@ test('prepares, independently approves, reconciles a lost posting response and r
   ).toBeVisible();
   await columnPicker.locator('summary').click();
   await maker.page.screenshot({ path: testInfo.outputPath('posted-journal.png'), fullPage: true });
-  await sidebarLink(maker.page, 'Reports', 'General Ledger');
+  await sidebarLink(maker.page, 'Accounting', 'General Ledger');
   await chooseOption(maker.page.getByLabel('Account', { exact: true }), {
     label: '7100 · Travel office expense',
   });
   await maker.page.getByRole('button', { name: 'Apply filters' }).click();
   await expect(maker.page.getByRole('table', { name: 'General Ledger movements' })).toBeVisible();
   await maker.page.screenshot({ path: testInfo.outputPath('general-ledger.png'), fullPage: true });
-  await sidebarLink(maker.page, 'Reports', 'Trial Balance');
+  await sidebarLink(maker.page, 'Accounting', 'Trial Balance');
   await expect(maker.page.getByRole('table', { name: 'Trial balance movements' })).toBeVisible();
   await expect(
     maker.page.getByLabel('Company totals').getByText('900,719,925,474,099.1200', { exact: true }),
@@ -799,7 +800,7 @@ test('protects private routes, checks origin and clears the former company and s
   await expect(
     maker.page.getByText('Reporting configuration incomplete', { exact: true }),
   ).toBeVisible();
-  await sidebarLink(maker.page, 'Reports', 'Posted journals');
+  await sidebarLink(maker.page, 'Accounting', 'Posted journals');
   await expect(maker.page.getByText('No records for the selected dates.')).toBeVisible();
   await maker.page.route('**/api/erp/accounting/ledger/journals?*', (route) =>
     route.fulfill({ status: 503, json: { status: 503, code: 'ERP_UNAVAILABLE' } }),
@@ -965,7 +966,7 @@ test('records cheque receipts, deposits and payments in the selected company', a
   const endpoint = 'finance/cheques';
   const save = page.getByRole('button', { name: 'Save', exact: true });
   const viewList = page.getByRole('button', { name: 'Data List', exact: true });
-  await sidebarLink(page, 'Cheque', 'Cheque Receive');
+  await sidebarLink(page, 'Banking', 'Cheque Receive');
   await page.getByLabel('Cheque no.', { exact: true }).fill(reference);
   await page.getByLabel('Bank name', { exact: true }).fill('Fixture Cheque Bank');
   await chooseOption(page.getByLabel('Receive from / credit'), {
@@ -993,7 +994,7 @@ test('records cheque receipts, deposits and payments in the selected company', a
     'Awaiting deposit',
   );
 
-  await sidebarLink(page, 'Cheque', 'Cheque Deposit');
+  await sidebarLink(page, 'Banking', 'Cheque Deposit');
   const source = page.getByRole('combobox', { name: 'Cheque no.', exact: true });
   await chooseOption(source, receivedId);
   await expect(page.getByLabel('Bank name')).toHaveValue('Fixture Cheque Bank');
@@ -1024,11 +1025,11 @@ test('records cheque receipts, deposits and payments in the selected company', a
   const undeclared = await openChoices(source);
   await expect(undeclared.getByRole('option', { name: reference })).toHaveCount(0);
   await source.press('Escape');
-  await sidebarLink(page, 'Cheque', 'Cheque Receive');
+  await sidebarLink(page, 'Banking', 'Cheque Receive');
   await viewList.click();
   await expect(page.getByRole('row').filter({ hasText: reference })).toContainText('Deposited');
 
-  await sidebarLink(page, 'Cheque', 'Cheque Payment');
+  await sidebarLink(page, 'Banking', 'Cheque Payment');
   await page.getByLabel('Voucher no.').fill('Voucher ' + reference);
   await page.getByLabel('Cheque no.', { exact: true }).fill(reference + '-OUT');
   await chooseOption(page.getByLabel('Payment from / credit'), {
@@ -1335,7 +1336,7 @@ test('saves hotel and incentive invoices and revises a quotation in their regist
     name: 'Test hotel ' + tag,
   });
   expect(hotel.status).toBe(201);
-  await sidebarLink(page, 'Voucher', 'Hotel Invoice');
+  await sidebarLink(page, 'Invoices', 'Hotel Invoice');
   await page.getByRole('link', { name: 'New invoice' }).click();
   await page.getByLabel('Client name').fill('Hotel client ' + tag);
   await page
@@ -1353,7 +1354,7 @@ test('saves hotel and incentive invoices and revises a quotation in their regist
     '310.3000',
   );
 
-  await sidebarLink(page, 'Voucher', 'Incentive Invoice');
+  await sidebarLink(page, 'Invoices', 'Incentive Invoice');
   await page.getByRole('link', { name: 'New invoice' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Incentive client ' + tag);
   await page.getByLabel('Description', { exact: true }).fill('Agency incentive');
@@ -1369,7 +1370,7 @@ test('saves hotel and incentive invoices and revises a quotation in their regist
     '67.5000',
   );
 
-  await sidebarLink(page, 'Voucher', 'Quotation');
+  await sidebarLink(page, 'Invoices', 'Quotation');
   await page.getByRole('link', { name: 'New quotation' }).click();
   await page.getByLabel('Passenger name').fill('Quote passenger ' + tag);
   await page.getByLabel('Description', { exact: true }).fill('Air travel');
@@ -1464,7 +1465,7 @@ test('payment voucher balances multiple payee lines and posts after approval', a
   const maker = await login(browser, 'preparer');
   const checker = await login(browser, 'checker');
   const title = 'Payment voucher acceptance ' + String(Date.now());
-  await sidebarLink(maker.page, 'Voucher', 'Payment Voucher');
+  await sidebarLink(maker.page, 'Expenses', 'Payment Voucher');
   await maker.page.getByRole('link', { name: 'New voucher' }).click();
   await chooseOption(maker.page.getByRole('combobox', { name: 'Payment from / credit account' }), {
     label: '1111 · Ticket settlement bank',
@@ -1507,7 +1508,7 @@ test('contra voucher validates eligible accounts and posts through independent a
   const maker = await login(browser, 'preparer');
   const checker = await login(browser, 'checker');
   const label = 'Contra acceptance ' + String(Date.now());
-  await sidebarLink(maker.page, 'Voucher', 'Contra Voucher');
+  await sidebarLink(maker.page, 'Banking', 'Contra Voucher');
   await maker.page.getByRole('link', { name: 'New voucher' }).click();
   await expect(maker.page.getByLabel('Voucher no.')).toHaveValue('Assigned on posting');
   await expect(maker.page.getByLabel('Fiscal year')).toHaveValue(/P07/);
@@ -1610,7 +1611,7 @@ test('receive voucher posts incoming funds and filters its own register', async 
   const maker = await login(browser, 'preparer');
   const checker = await login(browser, 'checker');
   const title = 'Receive voucher acceptance ' + String(Date.now());
-  await sidebarLink(maker.page, 'Voucher', 'Receive Voucher');
+  await sidebarLink(maker.page, 'Collections', 'Receive Voucher');
   await maker.page.getByRole('link', { name: 'New voucher' }).click();
   const deposit = maker.page.getByRole('combobox', { name: 'Receive to / debit account' });
   await chooseOption(deposit, { label: '1111 · Ticket settlement bank' });
@@ -1770,7 +1771,7 @@ test('tax invoice draft calculates totals, saves revisions and filters the regis
   });
   expect(sector.status).toBe(201);
   expect(carrier.status).toBe(201);
-  await sidebarLink(page, 'Voucher', 'Tax Invoice');
+  await sidebarLink(page, 'Invoices', 'Tax Invoice');
   await expect(page.getByRole('heading', { name: 'Tax Invoice', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Data List', exact: true })).toBeVisible();
   await page.getByLabel('Passenger name').fill(passenger);
@@ -2017,7 +2018,7 @@ test('Settings opens a read-only client walkthrough and retires the staff sessio
   const staff = await login(browser, 'developer');
   try {
     const { page } = staff;
-    await page.goto(staff.base + '/settings');
+    await page.goto(staff.base + '/settings/client-demo');
     await page.getByRole('button', { name: 'Open demo dashboard' }).click();
     await expect(page).toHaveURL(/\/client-demo$/);
     const records: string[] = [];

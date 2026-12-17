@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 
 import { unmatchedSchemaMessage } from '@/shared/form-validation';
 
@@ -67,7 +68,7 @@ export function EventsPage() {
       .toLowerCase();
     return searchable.includes(filter.trim().toLowerCase()) ? [entry] : [];
   });
-  const timestamp = new Intl.DateTimeFormat('en-MY', {
+  const timestamp = new Intl.DateTimeFormat(edition.locale, {
     timeZone: timezone,
     dateStyle: 'medium',
     timeStyle: 'short',

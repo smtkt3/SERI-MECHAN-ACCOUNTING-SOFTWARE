@@ -1,14 +1,15 @@
+import { edition } from '@/shared/edition';
 import type { CalendarEntry } from '@erp/contracts';
 import { Plus } from 'lucide-react';
 
 const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0') + ':00');
-const columnLabel = new Intl.DateTimeFormat('en-MY', {
+const columnLabel = new Intl.DateTimeFormat(edition.locale, {
   weekday: 'short',
   month: 'short',
   day: 'numeric',
   timeZone: 'UTC',
 });
-const fullDate = new Intl.DateTimeFormat('en-MY', { dateStyle: 'full', timeZone: 'UTC' });
+const fullDate = new Intl.DateTimeFormat(edition.locale, { dateStyle: 'full', timeZone: 'UTC' });
 
 export function CalendarChip({
   entry,
@@ -76,7 +77,7 @@ export function CalendarSchedule({
       >
         <thead>
           <tr>
-            <th scope="col">MYT</th>
+            <th scope="col">{edition.zoneLabel}</th>
             {dates.map((date) => (
               <th key={date} scope="col" data-selected={date === selectedDate || undefined}>
                 <button

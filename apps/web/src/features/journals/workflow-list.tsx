@@ -41,29 +41,30 @@ export function WorkflowList({
     base + (item.voucherKind ? '/' + item.voucherKind + '-vouchers/' : '/journals/') + item.id;
   return (
     <div className="stack">
-      <PageHeading
-        title={title}
-        subtitle={
-          approvals
-            ? 'Submitted journals awaiting independent review'
-            : voucher === 'contra'
+      {approvals ? (
+        <h2>Submitted journals awaiting independent review</h2>
+      ) : (
+        <PageHeading
+          title={title}
+          subtitle={
+            voucher === 'contra'
               ? 'Track internal transfers between cash and bank accounts.'
               : voucher === 'payment'
                 ? 'Track payments through approval and posting.'
                 : 'Prepare, review and track company journal workflows'
-        }
-        actions={
-          !approvals &&
-          caps.permissions.includes('accounting.journal.create') &&
-          (!voucher || caps.permissions.includes('accounting.account.read')) && (
-            <Button asChild>
-              <WorkspaceLink href={base + root + '/new'}>
-                <FilePlus2 size={16} /> {voucher ? 'New voucher' : 'New journal'}
-              </WorkspaceLink>
-            </Button>
-          )
-        }
-      />
+          }
+          actions={
+            caps.permissions.includes('accounting.journal.create') &&
+            (!voucher || caps.permissions.includes('accounting.account.read')) && (
+              <Button asChild>
+                <WorkspaceLink href={base + root + '/new'}>
+                  <FilePlus2 size={16} /> {voucher ? 'New voucher' : 'New journal'}
+                </WorkspaceLink>
+              </Button>
+            )
+          }
+        />
+      )}
       <div className="workflow-tools register-size">
         <label>
           Rows per page

@@ -20,6 +20,18 @@ describe('Bangladesh workspace', () => {
     );
     expect(markup.match(/href=/g)).toHaveLength(menu.length);
   });
+  it('offers only the three finance review workflows and accounting setup in Settings', () => {
+    expect(menu.filter((item) => item.group === 'Finance review').map(({ id }) => id)).toEqual([
+      'approvals',
+      'bank-review',
+      'close-review',
+    ]);
+    expect(menu.find((item) => item.id === 'readiness')).toMatchObject({
+      group: 'Settings',
+      title: 'Accounting Setup',
+    });
+    expect(menu.some(({ id }) => ['sabre-imports', 'developer-hub', 'airline-review'].includes(id))).toBe(false);
+  });
   for (const page of menu.filter((item) => !live(item.id))) {
     it('renders ' + page.title + ' without a country or authentication leak', () => {
       function render(selected: string) {

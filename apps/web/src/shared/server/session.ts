@@ -1,3 +1,4 @@
+import { isBangladesh } from '../edition';
 import 'server-only';
 import { AuthDependencyFailure } from './request-trace';
 import { randomBytes } from 'node:crypto';
@@ -46,7 +47,9 @@ const name = () => {
     ? 'erp-local-subscriber'
     : secure
       ? '__Host-erp-workspace'
-      : 'erp-loopback-workspace';
+      : isBangladesh
+        ? 'erp-bd-ui-workspace'
+        : 'erp-loopback-workspace';
 };
 const cookieOptions = () => ({
   httpOnly: true,

@@ -1,3 +1,4 @@
+import { edition } from '@/shared/edition';
 import type { ReactNode } from 'react';
 import type { LedgerManagementReport, ReportContext, TrialBalanceReport } from '@erp/contracts';
 import { parseFinancialDecimal } from '@erp/financial-math';
@@ -346,7 +347,7 @@ export function TrialBalancePdf({
   const items = [...report.items].sort((a, b) =>
     grouped
       ? a.name.localeCompare(b.name)
-      : a.code.localeCompare(b.code, 'en-MY', { numeric: true }),
+      : a.code.localeCompare(b.code, edition.locale, { numeric: true }),
   );
   return (
     <LedgerPrintPaper

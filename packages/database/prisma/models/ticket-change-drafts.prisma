@@ -1,0 +1,17 @@
+model TicketChangeDraft {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  saleId      String   @map("sale_id") @db.Uuid
+  preparedBy  String   @map("prepared_by") @db.Uuid
+  operationId String   @map("operation_id") @db.Uuid
+  details     Json
+  recordedAt  DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  sale     TicketDocument @relation(fields: [tenantId, companyId, saleId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_ticket_change_sale")
+  preparer User           @relation(fields: [preparedBy], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "ticket_change_drafts_prepared_by_fkey")
+
+  @@unique([tenantId, companyId, saleId, operationId], map: "uq_ticket_change_operation")
+  @@map("ticket_change_drafts")
+  @@schema("travel")
+}

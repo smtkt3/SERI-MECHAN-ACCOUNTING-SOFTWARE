@@ -1,0 +1,117 @@
+// The migration retains the expression index service_template_name on
+// (tenant_id, company_id, lower(name)), which Prisma cannot represent.
+model ServiceTemplate {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  tenantId  String           @map("tenant_id") @db.Uuid
+  companyId String           @map("company_id") @db.Uuid
+  prefix    String           @db.VarChar(12)
+  name      String           @db.VarChar(64)
+  revision  Int
+  company   Company          @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  versions  ServiceVersion[]
+
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, prefix])
+  @@map("service_templates")
+  @@schema("config")
+}
+
+model ServiceVersion {
+  id         String                   @id @default(uuid(7)) @db.Uuid
+  tenantId   String                   @map("tenant_id") @db.Uuid
+  companyId  String                   @map("company_id") @db.Uuid
+  templateId String                   @map("template_id") @db.Uuid
+  revision   Int
+  definition Json
+  authorId   String                   @map("author_id") @db.Uuid
+  createdAt  DateTime                 @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  author     User                     @relation(fields: [authorId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  template   ServiceTemplate          @relation(fields: [tenantId, companyId, templateId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  invoices   ServiceInvoice[]
+  requests   PaymentApprovalRequest[]
+
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, templateId, revision])
+  @@map("service_versions")
+  @@schema("config")
+}
+
+model ServiceInvoice {
+  id               String            @id @default(uuid(7)) @db.Uuid
+  tenantId         String            @map("tenant_id") @db.Uuid
+  companyId        String            @map("company_id") @db.Uuid
+  templateId       String            @map("template_id") @db.Uuid
+  templateRevision Int               @map("template_revision")
+  number           String
+  revision         Int
+  serviceVersion   ServiceVersion    @relation(fields: [tenantId, companyId, templateId, templateRevision], references: [tenantId, companyId, templateId, revision], onDelete: Restrict, onUpdate: NoAction)
+  revisions        ServiceRevision[]
+
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, number])
+  @@index([tenantId, companyId, templateId, id(sort: Desc)], map: "service_register")
+  @@map("service_invoices")
+  @@schema("travel")
+}
+
+model ServiceRevision {
+  id        String         @id @default(uuid(7)) @db.Uuid
+  tenantId  String         @map("tenant_id") @db.Uuid
+  companyId String         @map("company_id") @db.Uuid
+  invoiceId String         @map("invoice_id") @db.Uuid
+  revision  Int
+  draft     Json
+  authorId  String         @map("author_id") @db.Uuid
+  createdAt DateTime       @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  author    User           @relation(fields: [authorId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  invoice   ServiceInvoice @relation(fields: [tenantId, companyId, invoiceId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  events    ServiceEvent[]
+
+  @@unique([tenantId, companyId, invoiceId, revision])
+  @@map("service_revisions")
+  @@schema("travel")
+}
+
+model ServiceEvent {
+  id         String                 @id @default(uuid(7)) @db.Uuid
+  tenantId   String                 @map("tenant_id") @db.Uuid
+  companyId  String                 @map("company_id") @db.Uuid
+  invoiceId  String                 @map("invoice_id") @db.Uuid
+  revision   Int
+  kind       String
+  day        DateTime               @db.Date
+  workflowId String                 @map("workflow_id") @db.Uuid
+  requestId  String                 @map("request_id") @db.Uuid
+  evidence   Json
+  sale       Decimal                @db.Decimal(20, 4)
+  cost       Decimal                @db.Decimal(20, 4)
+  tax        Decimal                @db.Decimal(20, 4)
+  received   Decimal                @db.Decimal(20, 4)
+  paid       Decimal                @db.Decimal(20, 4)
+  request    PaymentApprovalRequest @relation(fields: [tenantId, companyId, requestId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  invoiceRevision ServiceRevision   @relation(fields: [tenantId, companyId, invoiceId, revision], references: [tenantId, companyId, invoiceId, revision], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, companyId, workflowId])
+  @@unique([tenantId, companyId, requestId])
+  @@index([tenantId, companyId, invoiceId, id(sort: Desc)], map: "service_event_history")
+  @@map("service_events")
+  @@schema("finance")
+}
+
+model ServiceCommand {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  actorId     String   @map("actor_id") @db.Uuid
+  operationId String   @map("operation_id") @db.Uuid
+  fingerprint String
+  result      Json
+  action      String
+  createdAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  company     Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  actor       User     @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, companyId, actorId, operationId])
+  @@map("service_commands")
+  @@schema("finance")
+}

@@ -13,6 +13,7 @@ import {
   invalidateResources,
   permissionKey,
   refreshAuthorization,
+  sameEditorAfterVerification,
 } from './company-queries';
 
 const scope = { tenantId: 'tenant-a', companyId: 'company-a' };
@@ -47,6 +48,34 @@ describe('private workspace reads', () => {
   beforeEach(() => {
     client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
   });
+  it('retains only the same editor across verification, never permissions or different records', () => {
+    const prior = { ...workspace, caps: { ...workspace.caps, mfaLevel: 'aal1' as const } };
+    const path = 'travel/ticketing/vouchers/01937000-0000-7000-8001-000000000001';
+    const key = companyReadKey(prior, path, {}, true);
+    expect(sameEditorAfterVerification(key, workspace, path, {}, true)).toBe(true);
+    expect(sameEditorAfterVerification(key, prior, path, {}, true)).toBe(false);
+    expect(sameEditorAfterVerification(key, workspace, path, {}, false)).toBe(false);
+    expect(sameEditorAfterVerification(key, workspace, path, { view: 'other' }, true)).toBe(false);
+    expect(sameEditorAfterVerification(key, workspace, path, {}, true, { page: 1 })).toBe(false);
+    const scopes = [
+      { ...workspace, generation: 'other-session' },
+      { ...workspace, scope: { ...scope, companyId: 'other-company' } },
+      { ...workspace, profile: { ...workspace.profile, id: 'other-user' } },
+      { ...workspace, caps: { ...workspace.caps, permissions: ['a.read'] } },
+    ];
+    for (const other of scopes)
+      expect(sameEditorAfterVerification(key, other, path, {}, true)).toBe(false);
+    const direct = 'accounting/journal-workflows/direct';
+    expect(
+      sameEditorAfterVerification(
+        companyReadKey(prior, direct, {}, true),
+        workspace,
+        direct,
+        {},
+        true,
+      ),
+    ).toBe(false);
+  });
   it('isolates identities, session changes, tenants, companies, branches, grants and disabled observers', () => {
     const lookup = 'travel/ticketing/lookups';
     const key = companyReadKey(workspace, lookup, {}, true);
@@ -73,6 +102,30 @@ describe('private workspace reads', () => {
     expect(entitlementKey({ ...workspace.caps, permissions: ['b.read', 'a.read'] })).toBe(
       entitlementKey(workspace.caps),
     );
+  });
+  it('refreshes service menus, invoices, approvals and balances only in the current company', async () => {
+    const services = 'accounting/service-vouchers';
+    const approvals = 'accounting/payment-approvals';
+    const other = { ...workspace, scope: { ...scope, companyId: 'other' } };
+    const foreign = companyReadKey(other, services, { view: 'menu' }, true);
+    const keys = [
+      ...['setup', 'menu', 'register', 'detail', 'report'].map((view) =>
+        companyReadKey(workspace, services, { view }, true),
+      ),
+      companyReadKey(workspace, approvals, {}, true),
+      companyReadKey(workspace, 'accounting/ledger', {}, true),
+    ];
+    for (const path of [
+      services + '/template',
+      services + '/activity',
+      approvals + '/example/decision',
+    ]) {
+      expect(masterChange(path)).toBe('services');
+      for (const key of [...keys, foreign]) client.setQueryData(key, []);
+      await refreshMasterReads(client, workspace, 'services');
+      for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(foreign)?.isInvalidated).toBe(false);
+    }
   });
   it('refreshes the ledger, registers and calendar after a confirmed voucher', () => {
     const path = 'accounting/journal-workflows/direct';

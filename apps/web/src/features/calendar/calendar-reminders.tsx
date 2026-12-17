@@ -1,3 +1,4 @@
+import { edition } from '@/shared/edition';
 import { ChevronDown, Mail } from 'lucide-react';
 import {
   CALENDAR_REMINDER_DAYS,
@@ -11,23 +12,23 @@ type ReminderDay = Reminder['daysBefore'];
 type ReminderStatus = Reminder['status'];
 type Assignee = CalendarList['assignees'][number];
 
-const malaysiaTime = new Intl.DateTimeFormat('en-MY', {
+const malaysiaTime = new Intl.DateTimeFormat(edition.locale, {
   day: 'numeric',
   month: 'short',
   year: 'numeric',
   hour: 'numeric',
   minute: '2-digit',
   hour12: true,
-  timeZone: 'Asia/Kuala_Lumpur',
+  timeZone: edition.timezone,
 });
 
-const shortMalaysiaTime = new Intl.DateTimeFormat('en-MY', {
+const shortMalaysiaTime = new Intl.DateTimeFormat(edition.locale, {
   day: 'numeric',
   month: 'short',
   hour: 'numeric',
   minute: '2-digit',
   hour12: true,
-  timeZone: 'Asia/Kuala_Lumpur',
+  timeZone: edition.timezone,
 });
 
 const millisecondsPerDay = 86_400_000;
@@ -77,7 +78,7 @@ function daysLabel(days: ReminderDay) {
 }
 
 function dateLabel(timestamp: number) {
-  return malaysiaTime.format(timestamp) + ' MYT';
+  return malaysiaTime.format(timestamp) + ' ' + edition.zoneLabel;
 }
 
 function Status({ status, scheduledAt }: { status: ReminderStatus; scheduledAt: number }) {
@@ -115,7 +116,7 @@ export function CalendarReminderHistory({ entry }: { entry: CalendarEntry }) {
         {next && (
           <time dateTime={next.scheduledAt}>
             {primary !== next && 'Next · '}
-            {shortMalaysiaTime.format(Date.parse(next.scheduledAt))} MYT
+            {shortMalaysiaTime.format(Date.parse(next.scheduledAt))} {edition.zoneLabel}
           </time>
         )}
         <ChevronDown className="calendar-reminder-chevron" size={14} aria-hidden />
@@ -158,7 +159,7 @@ export function CalendarReminderFields({
     (entry.bill?.id ?? null) === draft.billId
       ? savedReminders(entry)
       : [];
-  const dateAtNine = Date.parse(draft.dueDate + 'T09:00:00+08:00');
+  const dateAtNine = Date.parse(draft.dueDate + 'T09:00:00' + edition.offset);
   const settled = entry?.bill?.id === draft.billId && entry.bill.settled;
   const active = draft.state === 'open' && !settled;
 
@@ -173,13 +174,13 @@ export function CalendarReminderFields({
         <input
           name="remind"
           type="checkbox"
-          aria-label="Email at 9:00 AM Malaysia time"
+          aria-label={'Email at 9:00 AM ' + edition.timeLabel}
           checked={draft.remind}
           onChange={(event) => {
             change(event.currentTarget.checked ? [1] : []);
           }}
         />
-        <span>Send at 9:00 AM Malaysia time</span>
+        <span>Send at 9:00 AM {edition.timeLabel}</span>
       </label>
       {draft.remind && (
         <>

@@ -1,6 +1,8 @@
 'use client';
+import { edition } from '@/shared/edition';
 
-import { workspaceAssuranceSatisfied } from '@/entities/workspace';
+import { companyPath, workspaceAssuranceSatisfied } from '@/entities/workspace';
+import WorkspaceLink from '@/shared/workspace-link';
 import { DecimalInput } from '@/shared/decimal-input';
 import { DateInput } from '@/shared/date-input';
 import { useState } from 'react';
@@ -27,7 +29,9 @@ const template: RefundRuleProposal = {
   partialAndFull:
     'Identify the original sale, issuing branch, tickets and coupons. For partial and full claims, reconcile previous refunds and remaining entitlement before authorising another claim.',
   taxAndFx:
-    'Finance to confirm refundable taxes, fee tax treatment, FX source and rate date, rounding and the applicable MyInvois document for each case.',
+    'Finance to confirm refundable taxes, fee tax treatment, FX source and rate date, rounding and the applicable ' +
+    edition.taxReview +
+    ' document for each case.',
   approvals:
     'The preparer attaches the fare rule, customer agreement and calculation. An independent reviewer checks amounts, account mappings and recognition dates. Finance to set approval limits.',
   correction:
@@ -38,7 +42,7 @@ const evidenceFields = [
   ['partialAndFull', 'Partial and full refunds'],
   ['supplierEvidence', 'Airline penalty and supplier recovery'],
   ['customerEvidence', 'Customer credit and payout'],
-  ['taxAndFx', 'Taxes, MyInvois and exchange rates'],
+  ['taxAndFx', 'Taxes, ' + edition.taxReview + ' and exchange rates'],
   ['approvals', 'Approvals and recognition dates'],
   ['correction', 'Corrections and reconciliation'],
 ] as const;
@@ -115,7 +119,7 @@ export function RefundRuleSettings({
   }
   return (
     <section id="refund-rules">
-      <Panel title="Refund rules">
+      <Panel title="Penalties, fees and evidence">
         <div className="panel-body stack">
           {query.isPending && <Notice title="Loading refund rules" />}
           {query.error && <Failure error={query.error} />}
@@ -128,9 +132,12 @@ export function RefundRuleSettings({
                 <strong>
                   {data.version ? 'Draft revision ' + String(data.version) : 'Proposed rule'}
                 </strong>{' '}
-                · For finance review. Saving records the proposal for this company. Review the
-                accounts and tax treatment in{' '}
-                <a href="#refund-posting-policy">Refund posting policy</a>.
+                · For finance review. Saving records the proposal for this company.{' '}
+                {caps.permissions.includes('accounting.configuration.read') && (
+                  <WorkspaceLink href={companyPath(company) + '/settings/refund-posting-policy'}>
+                    Review the refund posting policy
+                  </WorkspaceLink>
+                )}
               </p>
               <fieldset className="ticket-fields" disabled={!canWrite || saving}>
                 <legend>Commercial terms</legend>

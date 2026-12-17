@@ -3,24 +3,48 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, History } from 'lucide-react';
 import WorkspaceLink from '@/shared/workspace-link';
+import { resolveShortcuts, type NavigationItem } from './workspace-destinations';
 
-interface Page {
-  title: string;
-  path: string;
+// Only catalogue routes live in memory, never document IDs, searches or party names.
+export function useRecentPages(
+  scope: string | undefined,
+  page: NavigationItem | undefined,
+  destinations: NavigationItem[],
+) {
+  const [history, setHistory] = useState<{ scope?: string; paths: string[] }>({ paths: [] });
+  const path =
+    page?.path === '/ticketing/new-receipt' &&
+    destinations.some((item) => item.path === '/ticketing/receipt-vouchers')
+      ? '/ticketing/receipt-vouchers'
+      : page?.path;
+  useEffect(() => {
+    setHistory((previous) => {
+      const paths = previous.scope === scope ? previous.paths : [];
+      if (!scope || path === undefined) return { scope, paths };
+      return { scope, paths: [path, ...paths.filter((item) => item !== path)].slice(0, 7) };
+    });
+  }, [scope, path]);
+  if (!scope || history.scope !== scope) return [];
+  return resolveShortcuts(
+    history.paths.filter((item) => item !== path),
+    destinations,
+  );
 }
 
-// Only keep navigation destinations in memory. Never record document IDs, searches or party names.
-export function RecentPages({ base, page }: { base: string; page?: Page }) {
-  const [visits, setVisits] = useState<Page[]>([]);
+export function RecentPages({
+  base,
+  page,
+  previous,
+}: {
+  base: string;
+  page?: NavigationItem;
+  previous: NavigationItem[];
+}) {
   const menu = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (menu.current) menu.current.open = false;
-    if (page)
-      setVisits((previous) =>
-        [page, ...previous.filter((entry) => entry.path !== page.path)].slice(0, 7),
-      );
-  }, [page]);
+  }, [page, base]);
   useEffect(() => {
     if (!open) return;
     function dismiss(event: Event) {
@@ -33,7 +57,6 @@ export function RecentPages({ base, page }: { base: string; page?: Page }) {
       document.removeEventListener('focusin', dismiss);
     };
   }, [open]);
-  const previous = visits.filter((entry) => entry.path !== page?.path);
   if (!previous.length) return null;
   return (
     <details

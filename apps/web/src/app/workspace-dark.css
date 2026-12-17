@@ -1,0 +1,326 @@
+/* Screen only. Printed invoices, statements and payslips always use the original paper palette. */
+@media screen {
+  html[data-workspace-theme='dark'] {
+    color-scheme: dark;
+    --canvas: #0e1827;
+    --paper: #17263a;
+    --ink: #edf3fb;
+    --muted: #b0c1d6;
+    --border: #34465c;
+    --primary: #92c2ff;
+    --primary-dark: #c2ddff;
+    --action: #285fae;
+    --action-hover: #316dc3;
+    --selected: #253f5e;
+    --warning: #ffd287;
+    --error: #ffabb0;
+    --success: #81e1b8;
+    --info: var(--primary);
+    --danger: var(--error);
+    --card: var(--paper);
+    --color-primary: var(--primary);
+    --color-ink: var(--ink);
+    --color-canvas: var(--canvas);
+    --card-shadow: 0 2px 4px #060f1c24;
+    --surface-subtle: color-mix(in srgb, var(--primary) 7%, var(--paper));
+    --field-rule: color-mix(in srgb, var(--muted) 65%, var(--paper));
+
+    &:lang(en-BD) {
+      --canvas: #081e23;
+      --paper: #102d34;
+      --ink: #effbf8;
+      --muted: #aecccb;
+      --border: #305158;
+      --primary: #72e1c3;
+      --primary-dark: #acfae6;
+      --action: #087668;
+      --action-hover: #0b8071;
+      --selected: #164941;
+    }
+
+    /* Portals, lookup overlays and native date controls can live outside .shell. */
+    dialog,
+    .subscriber-notices,
+    .choice-overlay input[role='combobox'],
+    .grid-columns summary,
+    .record-results button,
+    .recent-pages ul,
+    .summary-cell,
+    .skip-link,
+    .ticket-totals,
+    .ticket-switch button,
+    .access-footer,
+    .access-page fieldset label:has(input[type='checkbox']),
+    .services .svc-summary,
+    .ticket-refund-editor .refund-totals div {
+      background: var(--paper);
+      color: var(--ink);
+      border-color: var(--border);
+    }
+    dialog::backdrop {
+      background: #04101eb8;
+    }
+    .button[data-variant='outline'],
+    .content .button[data-variant='outline'],
+    .ticket-sale-editor .ticket-header-actions .button,
+    .ticket-sale-editor .page-heading .button {
+      background: var(--paper);
+      border-color: var(--field-rule);
+      color: var(--ink);
+    }
+    .button[data-variant='primary'],
+    .accounting-date-picker [aria-selected='true'] > .accounting-date-cell {
+      color: white;
+      background: var(--action);
+    }
+    .button[data-variant='primary']:hover,
+    .accounting-date-picker
+      [aria-selected='true']
+      > .accounting-date-cell:hover:not([aria-disabled='true']) {
+      background: var(--action-hover);
+    }
+    .button:is([data-variant='outline'], [data-variant='ghost']):hover,
+    .record-results button:hover,
+    .recent-pages summary:hover,
+    .recent-pages[open] summary,
+    .access-page fieldset label:has(input:checked),
+    .compare-filter:is(:hover, [aria-pressed='true']),
+    .sale-register .sale-register-filters .button[aria-expanded='true'] {
+      background: var(--selected);
+      color: var(--primary-dark);
+      border-color: var(--primary);
+    }
+    :is(input, select, textarea):not([type='checkbox'], [type='radio'], [type='range']) {
+      background: var(--canvas);
+    }
+    :is(input, textarea, select):disabled,
+    :is(input, textarea)[readonly] {
+      background: var(--surface-subtle);
+      color: var(--muted);
+    }
+    .accounting-date-control > input:not(:focus) {
+      color: transparent;
+    }
+    .accounting-date-control > input:disabled + .accounting-date-caption,
+    .ticket-sale-editor .ticket-sale-form input[readonly]::placeholder,
+    :is(input, textarea)::placeholder {
+      color: var(--muted);
+    }
+    .content :is(input, textarea, select)[aria-invalid='true'] {
+      background: #401f30;
+      color: var(--ink);
+    }
+    .content
+      :is(
+        .fields,
+        .ticket-fields,
+        .commercial-header,
+        .commercial-fields,
+        .commercial-line-entry,
+        .settings-form,
+        .cheque-fields,
+        .finance-review-filters,
+        .report-filters,
+        .form-grid
+      )
+      label,
+    .content .financial-overview .ticket-metric,
+    .content .activity-metrics .ticket-metric,
+    .content .access-matrix :is(th, td),
+    :is(.access-matrix, .access-role-list, .access-revision) summary,
+    .services .svc-empty h3 {
+      color: var(--ink);
+    }
+    .recent-pages summary,
+    .content .balance-report .dashboard-totals dt,
+    .access-matrix small,
+    .access-preview small,
+    .services .svc-empty,
+    .commercial-editor .data-grid td:not(.grid-empty)::before,
+    .receipt-detail-heading-copy p,
+    .receipt-customer-chevron,
+    .receipt-customer-options small,
+    .receipt-customer-status,
+    .receipt-info > svg,
+    .receipt-info dt,
+    .receipt-statement-link svg:first-child,
+    .ticket-sale-editor .ticket-bdt-rate,
+    .ticket-sale-editor .ticket-sale-subtotals dt {
+      color: var(--muted);
+    }
+
+    .sales-insights {
+      --empty-chart: var(--field-rule);
+    }
+    .content .table-region {
+      scrollbar-color: var(--field-rule) var(--canvas);
+    }
+    th,
+    .receipt-detail-page th,
+    .pin-receipt-column thead th:first-child,
+    .access-page .access-grid tbody th[scope='row'],
+    .access-page .access-grid thead th,
+    .finance-review-table thead th,
+    .access-matrix details[open] summary,
+    .access-preview > div,
+    .access-fields,
+    .document-summary,
+    .demo-table tbody tr:nth-child(even),
+    .content .master-entry .master-profile,
+    .content :is(.master-entry, .access-page, .workspace-settings) .ticket-action-row,
+    .content .grid-columns[open] fieldset,
+    .content .settings-form + .panel-body[aria-live],
+    .content
+      :is(
+        .pagination,
+        .asset-pagination,
+        .cheque-pagination,
+        .refund-pagination,
+        .compare-pagination
+      ),
+    .content :is(.route-progress, .notice-loading),
+    .ticket-refund-editor .refund-ticket-summary,
+    .ticket-sale-editor .ticket-sale-action,
+    .ticket-sale-editor .ticket-sale-subtotals dd,
+    .ticket-sale-editor .sale-subtotal-bdt {
+      background: var(--surface-subtle);
+      color: var(--ink);
+      border-color: var(--border);
+    }
+    td,
+    .access-matrix tr > *,
+    .access-matrix details,
+    .access-revision {
+      border-color: var(--border);
+    }
+    .pin-receipt-column td:first-child {
+      background: var(--paper);
+    }
+    tbody tr:hover td,
+    .access-matrix tr:hover :is(th, td) {
+      background: var(--selected);
+    }
+    /* Keep the print preview on white paper, including on hover. */
+    .statement-paper {
+      color-scheme: light;
+    }
+    .statement-paper tbody tr:hover td,
+    .statement-paper tbody th {
+      background: white;
+      color: var(--statement-ink);
+    }
+    .statement-paper .statement-group th {
+      background: #edf4fa;
+    }
+
+    :is(.ticket-sale-editor, .receipt-detail-page) {
+      --receipt-ink: var(--ink);
+      --receipt-border: var(--field-rule);
+      --receipt-divider: var(--border);
+      --receipt-heading: var(--soft-accent);
+      --receipt-field: var(--canvas);
+      --receipt-readonly: var(--surface-subtle);
+      --receipt-blue: var(--primary);
+      --receipt-line: var(--border);
+      --receipt-band: var(--surface-subtle);
+      --receipt-tint: var(--soft-accent);
+      --receipt-icon: var(--primary);
+    }
+    .ticket-sale-editor :is(.ticket-sale-main, .ticket-sale-rail) > .panel,
+    .ticket-sale-editor .ticket-sale-form .ticket-sale-grid {
+      background: var(--paper);
+      border-color: var(--border);
+    }
+    .ticket-sale-editor .ticket-sale-action .button[data-variant='primary'],
+    .ticket-sale-editor .ticket-rail-actions .ticket-price-apply {
+      background: var(--action);
+      border-color: var(--action);
+    }
+    .access-preview b,
+    .ticket-sale-editor .page-heading .text-link,
+    .ticket-sale-editor .ticket-bdt-rate a,
+    :is(.calendar-more, .calendar-day-events, .calendar-day-add > svg) {
+      color: var(--primary);
+    }
+
+    .notice,
+    .status,
+    .compare-result,
+    .access-badge,
+    .access-matrix summary span,
+    .services .svc-tag,
+    .demo-header,
+    .demo-detail,
+    .demo-label,
+    .ticket-sale-editor .receipt-currency,
+    .ticket-sale-editor .ticket-sale-subtotals .receipt-total-emphasis dd,
+    .receipt-detail-page .status-neutral,
+    .calendar-day[data-selected],
+    .calendar-day .calendar-day-count,
+    .calendar-day-events:hover,
+    .calendar-schedule [data-selected],
+    .calendar-schedule-date:is(:hover, [aria-current='date']),
+    .calendar-slot-add:is(:hover, :focus-visible) {
+      background: var(--soft-accent);
+      color: var(--primary-dark);
+      border-color: var(--border);
+    }
+    .notice-warning,
+    .status-pending,
+    .payroll-status--pending,
+    .runtime-hub [data-alert='true'],
+    .env-pill,
+    .compare-result:is(
+      [data-status='duplicate'],
+      [data-status='cost-difference'],
+      [data-status='amount-review']
+    ) {
+      color: var(--warning);
+      background: #42331d;
+      border-color: #72572a;
+    }
+    .sale-register .applied-register-filters b,
+    .runtime-hub [data-alert='true'] dd {
+      color: var(--warning);
+    }
+    .notice-error,
+    .status-risk,
+    .payroll-status--rejected {
+      color: var(--error);
+      background: #452533;
+      border-color: #803e4a;
+    }
+    .field-error {
+      color: var(--error);
+    }
+    .notice-success,
+    .status-positive,
+    .payroll-status--posted,
+    .compare-result[data-status='matched'],
+    .calendar-day[data-today],
+    .calendar-day[data-today][data-selected],
+    .save-notice {
+      color: var(--success);
+      background: #133d35;
+      border-color: #346458;
+    }
+    .save-notice button:hover {
+      background: #225849;
+    }
+    .calendar-agenda-date[data-today] > span {
+      color: var(--success);
+    }
+    :is(.calendar-chip, .calendar-agenda-entry) {
+      --calendar-entry-surface: var(--soft-accent);
+      --calendar-entry-ink: var(--primary-dark);
+    }
+    :is(.calendar-chip, .calendar-agenda-entry)[data-kind='task'] {
+      --calendar-entry-surface: #133d35;
+      --calendar-entry-ink: var(--success);
+    }
+    :is(.calendar-chip, .calendar-agenda-entry)[data-kind='bill'] {
+      --calendar-entry-surface: #42331d;
+      --calendar-entry-ink: var(--warning);
+    }
+  }
+}

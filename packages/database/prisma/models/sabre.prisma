@@ -39,11 +39,12 @@ model SabreIurFile {
   pcc String @db.VarChar(4)
   environment String
   digest String @db.VarChar(64)
-  receivedAt DateTime @map("received_at") @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  receivedAt  DateTime        @default(dbgenerated("clock_timestamp()")) @map("received_at") @db.Timestamptz(6)
   record Json
   saleId String? @map("sale_id") @db.Uuid
   company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:Restrict)
   sale TicketDocument? @relation(fields:[tenantId,companyId,saleId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
+
   @@unique([tenantId,companyId,pcc,environment,digest],map:"sabre_iur_files_tenant_id_company_id_pcc_environment_digest_key")
   @@index([tenantId,companyId,pcc,environment,id(sort: Desc)],map:"sabre_iur_company_idx")
   @@index([tenantId,companyId,saleId],map:"sabre_iur_sale_idx")
@@ -64,8 +65,8 @@ model SabreEnsEvent {
   pcc            String           @db.VarChar(4)
   status         String           @default("pending")
   attempts       Int              @default(0)
-  receivedAt     DateTime         @map("received_at") @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  dueAt          DateTime         @map("due_at") @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  receivedAt     DateTime          @default(dbgenerated("clock_timestamp()")) @map("received_at") @db.Timestamptz(6)
+  dueAt          DateTime          @default(dbgenerated("clock_timestamp()")) @map("due_at") @db.Timestamptz(6)
   evidence       String?          @db.VarChar(64)
   observationId  String?          @map("observation_id") @db.Uuid
   company        Company          @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)

@@ -27,6 +27,12 @@ describe('Bangladesh isolated UI', () => {
       'users',
       'roles',
       'accounting/configuration/refund-policy',
+      'business/payroll/employees',
+      'business/payroll/settings',
+      'business/payroll/settings/approve',
+      'business/payroll/runs',
+      'business/payroll/runs/01937000-0011-7000-8000-000000000018/review',
+      'business/payroll/runs/01937000-0011-7000-8000-000000000018/release',
     ]) {
       for (const method of ['POST', 'PATCH', 'PUT', 'DELETE'])
         expect(screenData(path, method, {}, { amount: '1.00' })).toBeUndefined();

@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 import { useEffect, useRef, useState } from 'react';
 import './subscriber-notices.css';
 import { Megaphone } from 'lucide-react';
@@ -115,7 +116,7 @@ export function SubscriberNotices({
         <p role="status">{message}</p>
         {portal?.messages.map((item, i) => (
           <article key={i}>
-            <small>{new Date(item.at).toLocaleString('en-MY')}</small>
+            <small>{new Date(item.at).toLocaleString(edition.locale)}</small>
             <p>{item.detail}</p>
           </article>
         ))}

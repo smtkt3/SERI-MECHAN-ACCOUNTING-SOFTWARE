@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 
 import type { TicketIssuanceSummary } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
@@ -69,7 +70,7 @@ export function DashboardTicketSummary({ today }: { today: string }) {
       {data && (
         <>
           <div className="panel panel-actions actions issuance-total">
-            <strong>{data.total.toLocaleString('en-MY')} tickets issued</strong>
+            <strong>{data.total.toLocaleString(edition.locale)} tickets issued</strong>
             <span className="muted">{accountingDay(data.date)}</span>
           </div>
           <TicketIssuanceTables data={data} />

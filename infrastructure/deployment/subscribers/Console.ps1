@@ -64,8 +64,29 @@ $env:PLATFORM_SUBSCRIBER_AUTH=$auth
 $env:PLATFORM_PUBLIC_KEY=$publicKey
 $env:NODE_ENV='production'
 $env:NEXT_TELEMETRY_DISABLED='1'
+if ($Action -eq 'Desktop') {
+  $monitor=Join-Path $root 'apps/worker/dist/subscriber-monitor-main.js'
+  if (!(Test-Path -LiteralPath $monitor -PathType Leaf)) {throw 'Build @erp/worker before starting the desktop console.'}
+  $env:ERP_MONITOR_RUN=[guid]::NewGuid().ToString()
+}
 $service=Start-Process -FilePath (Get-Command node).Source -WorkingDirectory (Join-Path $root 'apps/web/super-admin') -ArgumentList '../node_modules/next/dist/bin/next','start','--hostname','127.0.0.1','--port','4867' -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $private 'console.log') -RedirectStandardError (Join-Path $private 'error.log')
 $service.Id | Set-Content -LiteralPath $pidFile
+if ($Action -eq 'Desktop') {
+  $env:ERP_MONITOR_RUN | Set-Content -LiteralPath (Join-Path $private 'monitor-run') -Encoding utf8NoBOM
+  # Give the desktop worker only the environment needed for the local CLI profile.
+  $startInfo=[Diagnostics.ProcessStartInfo]::new((Get-Command node).Source)
+  $startInfo.UseShellExecute=$false
+  $startInfo.CreateNoWindow=$true
+  $startInfo.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
+  $startInfo.WorkingDirectory=$private
+  $startInfo.Environment.Clear()
+  foreach($key in @('LOCALAPPDATA','APPDATA','USERPROFILE','SystemRoot','WINDIR','TEMP','TMP','ERP_MONITOR_RUN')) {
+    $startInfo.Environment[$key]=[Environment]::GetEnvironmentVariable($key)
+  }
+  $startInfo.ArgumentList.Add($monitor)
+  $worker=[Diagnostics.Process]::Start($startInfo)
+  $worker.Dispose()
+}
 for($i=0;$i -lt 20;$i++){
   Start-Sleep -Seconds 1
   if($service.HasExited){break}

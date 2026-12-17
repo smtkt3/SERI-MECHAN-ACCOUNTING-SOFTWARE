@@ -47,6 +47,35 @@ export function companyReadKey(
   ] as const;
 }
 
+// Keep an open editor mounted while its verified read refreshes. A change to anything
+// besides assurance (including authenticator policy version) is a different read.
+export function sameEditorAfterVerification(
+  previous: readonly unknown[],
+  workspace: WorkspaceScope,
+  path: string,
+  parameters: Record<string, string>,
+  enabled: boolean,
+  body?: object,
+) {
+  if (!enabled || workspace.caps.mfaLevel !== 'aal2') return false;
+  const detail =
+    /^(?:travel\/ticketing\/(?:documents|refunds|vouchers)|accounting\/journal-workflows|operations\/exceptions)\/[a-f0-9-]{36}$/i;
+  if (
+    !detail.test(path) &&
+    path !== 'operations/exceptions/policy' &&
+    !(
+      path === 'accounting/service-vouchers' &&
+      (parameters.view === 'setup' || parameters.view === 'detail')
+    )
+  )
+    return false;
+  const before = entitlementKey({ ...workspace.caps, mfaLevel: 'aal1' });
+  return (
+    JSON.stringify(previous) ===
+    JSON.stringify(companyReadKey(workspace, path, parameters, true, body, before))
+  );
+}
+
 const ticketingRoot = 'travel/ticketing';
 const ticketing = ticketingRoot + '/';
 const lookups = ticketing + 'lookups';
@@ -76,6 +105,13 @@ const ticketMasters = [ticketing + 'masters', ticketing + 'parties', cashCustome
 const documents = [ticketing + 'documents', ticketing + 'sales-register', cashCustomers];
 const calendarBalances = ['operations/calendar'];
 const masterReads = {
+  services: [
+    'accounting/service-vouchers',
+    'accounting/payment-approvals',
+    'accounting/journal-workflows',
+    'accounting/ledger',
+    'operations/calendar',
+  ],
   accounts,
   chartOfAccounts: [...accounts, 'accounting/ledger'],
   ticketMasters,
@@ -120,6 +156,8 @@ export function isMasterChange(value: unknown): value is MasterChange {
 }
 export function masterChange(path: string): MasterChange | undefined {
   const includes = (family: string) => path === family || path.startsWith(family + '/');
+  if (includes('accounting/service-vouchers') || includes('accounting/payment-approvals'))
+    return 'services';
   if (includes('accounting/accounts')) return 'chartOfAccounts';
   if (includes(ticketing + 'receiving-accounts')) return 'accounts';
   if (includes(ticketing + 'masters') || includes(ticketing + 'parties')) return 'ticketMasters';

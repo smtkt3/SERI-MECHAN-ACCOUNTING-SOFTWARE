@@ -1,5 +1,6 @@
 import { addFinancialDecimals, compareDecimals, parseFinancialDecimal } from '@erp/financial-math';
-import type { JournalDraft, JournalWorkflowSummary } from '@erp/contracts';
+import type { JournalDraft, JournalWorkflowSummary, ServiceSetup } from '@erp/contracts';
+import { paymentApprovalKinds, type PaymentApprovalSettings, type PaymentApprovalTask, type PaymentApprovalDetail } from '@erp/contracts';
 import {
   voucherPrintTotal,
   type VoucherLedger,
@@ -35,6 +36,8 @@ import type {
   FinancialStatementsReport,
   IurPage,
   LedgerManagementReport,
+  PayrollRun,
+  PayrollWorkspace,
   SabreDetail,
   SabreEnsQueue,
   SabreIndex,
@@ -73,6 +76,8 @@ interface Result {
 }
 // The owned fixture includes cold child imports, container readiness and a bounded Prisma replay.
 const currencyRehearsal = process.env.ERP_TEST_CURRENCY_REHEARSAL;
+const passwordTransactions = process.env.ERP_TEST_PASSWORD_TRANSACTIONS === '1';
+const fixtureCurrency = currencyRehearsal === 'BDT' ? 'BDT' : 'MYR';
 const fixtureSetupTimeoutMs =
   currencyRehearsal || process.env.ERP_TEST_FINANCE_RULE === '1' ? 300_000 : 180_000;
 const prefix = 'travel/ticketing';
@@ -151,6 +156,8 @@ function ownedFixture(input: string): Fixture {
 
 function setupLaunch(): { child?: ChildProcess; parsed: Promise<Fixture> } {
   const prepared = process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE;
+  if (passwordTransactions && (!currencyRehearsal || process.env.ERP_LOCAL_AUTHENTICATOR !== '1'))
+    throw Error('Password transactions require the owned MYR or BDT authenticator fixture.');
   if (currencyRehearsal && (prepared || !['MYR', 'BDT'].includes(currencyRehearsal)))
     throw Error('Use a new disposable payment rehearsal database for MYR or BDT only.');
   if (prepared) {
@@ -163,7 +170,8 @@ function setupLaunch(): { child?: ChildProcess; parsed: Promise<Fixture> } {
     ERP_TICKETING_TEST_API_ONLY: '1',
     ...(currencyRehearsal && { ERP_TEST_REFUND_POSTING: '1' }),
     ERP_BROWSER_CONTROL_KEY: randomBytes(32).toString('hex'),
-    ERP_DEMO_PORT: '3757',
+    // Keep the two disposable financial-control listeners separate in paired runs.
+    ERP_DEMO_PORT: currencyRehearsal === 'BDT' ? '3767' : '3757',
   };
   const childStarted = performance.now();
   const child = spawn(process.execPath, [resolve('tests/browser/local-workspace.mjs')], {
@@ -251,7 +259,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
   const reader: Request = async (...args) => (await session('reader', false))(...args);
   let issuingBranch: string | undefined;
   let customer: string, supplier: string, bank: string, cash: string, direct: string;
-  async function session(who: string, aal = true): Promise<Request> {
+  async function session(who: string, aal = !passwordTransactions): Promise<Request> {
     let credentials = ok(
       await json(fixture.auth, '/auth/v1/token?grant_type=password', 'POST', {
         email: who + '@workspace.example.invalid',
@@ -309,6 +317,35 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       }
     };
   }
+  // Only the synthetic installation administrator configures the fixture with
+  // a second factor. All transaction actors keep their signed password sessions.
+  let authenticatorVersion: number;
+  async function setFixtureAuthenticator(mode: 'on' | 'off') {
+    if (!passwordTransactions || child?.exitCode !== null)
+      throw Error('Expected a fresh, owned transaction fixture.');
+    const owner = await session('administrator', true);
+    const result = ok(
+      await owner('workspace-authenticator', 'PATCH', {
+        mode,
+        verifyDraftPeriods: mode === 'on',
+        version: authenticatorVersion,
+        reason: 'Disposable currency transaction rehearsal',
+      }),
+    );
+    authenticatorVersion++;
+    expect(result).toMatchObject({ mode, version: authenticatorVersion });
+  }
+  async function expectProtectedWriteDenied(who: string, path: string, payload: object) {
+    // Even in a password-only rehearsal, prove that switching protection back on
+    // immediately denies the identical write before exercising its happy path.
+    const ordinary = await session(who, false);
+    if (passwordTransactions) await setFixtureAuthenticator('on');
+    try {
+      expect((await ordinary(path, 'POST', payload)).status).toBe(403);
+    } finally {
+      if (passwordTransactions) await setFixtureAuthenticator('off');
+    }
+  }
   async function startFixture() {
     const started = performance.now();
     const stage = (name: string) => {
@@ -328,11 +365,24 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     child = launched.child;
     fixture = await launched.parsed;
     stage('local auth and restricted API available');
+    if (passwordTransactions) {
+      authenticatorVersion = 1;
+      await setFixtureAuthenticator('off');
+    }
     [maker, checker, other] = await Promise.all([
       session('preparer'),
       session('checker'),
       session('executor'),
     ]);
+    if (passwordTransactions) {
+      for (const actor of [maker, checker, other]) {
+        expect(ok(await actor('me/permissions'))).toMatchObject({
+          mfaLevel: 'aal1',
+          authenticator: { mode: 'off', installationAdministrator: false, localTransactionTest: true },
+        });
+      }
+      process.stdout.write('PASSWORD_ONLY_ASSURANCE ' + fixtureCurrency + '\n');
+    }
     stage('verified sessions available');
     const found = ok(await maker(prefix + '/lookups')) as TicketLookups;
     issuingBranch = found.branches?.[0]?.id;
@@ -385,6 +435,449 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     ).trim();
   }
   const op = () => ({ operationId: randomUUID() });
+  function companyToday() {
+    return sql(
+      "SELECT (now() AT TIME ZONE timezone)::date::text FROM platform.companies WHERE id='" +
+        fixture.company +
+        "'",
+    );
+  }
+  it.runIf(process.env.ERP_TEST_SERVICES==='1')('reconciles custom service vouchers and settlements against confirmed journals',async()=>{
+    if(!currencyRehearsal) throw Error('Use the disposable company');
+    sql(readFileSync(resolve('tests/browser/confirmed-voucher-fixture.sql'),'utf8'));
+    const path='accounting/service-vouchers',review='accounting/payment-approvals/';
+    const setup=ok(await maker(path+'?view=setup')) as ServiceSetup;
+    const account=(code:string)=>setup.accounts.find(a=>a.code===code)?.id;
+    const field=randomUUID();
+    const template={...op(),expectedRevision:0,name:'Visa Processing',prefix:'VISA',active:true,position:1,recognition:'gross',
+      fields:[{key:field,label:'Country',type:'choice',required:true,options:['US','UK'],print:true}],
+      accounts:{receivable:account('1261'),income:account('4261'),cost:account('5261'),payable:account('2261'),tax:account('2262')},
+      route:{primaryId:setup.reviewers.find(s=>s.name==='Demo checker')?.id,fallbackId:setup.reviewers.find(s=>s.name==='Demo executor')?.id,emailEnabled:true}};
+    await expectProtectedWriteDenied('preparer', path + '/template', template);
+    const saved=ok(await maker(path+'/template','POST',template)) as Result;
+    expect(ok(await maker(path+'/template','POST',template))).toEqual(saved);
+    expect(ok(await maker(path+'?view=menu'))).toMatchObject([{id:saved.id,name:template.name}]);
+    expect((await maker(path+'/template','POST',{...template,...op()})).status).toBe(409);
+    const invoice={...op(),templateId:saved.id,templateRevision:1,date:date('20'),backdateReason,expectedRevision:0,
+      customer:{id:customer,name:'Synthetic customer'},supplier:{id:supplier,name:'Synthetic supplier'},values:{[field]:'UK'},
+      lines:[{description:'Visa',quantity:'2',price:'250',cost:'175',tax:'10'}],submit:false};
+    expect((await maker(path+'/invoice','POST',{...invoice,values:{[field]:'bad'}})).status).toBe(422);
+    const draft=ok(await maker(path+'/invoice','POST',invoice)) as Result;
+    const detail=path+'?view=detail&documentId='+draft.id;
+    expect(ok(await maker(detail))).toMatchObject({state:'draft'});
+    expect((await maker(detail,'GET',undefined,fixture.second)).status).toBeGreaterThanOrEqual(400);
+    const submit={...invoice,...op(),documentId:draft.id,expectedRevision:1,submit:true};
+    const action=async(data:object)=>{
+      const req={...op(),date:invoice.date,backdateReason,documentId:draft.id,reference:'Synthetic',...data};
+      const url=path+('submit' in data?'/invoice':'/activity');
+      const r=ok(await maker(url,'POST',req)) as {requestId:string};
+      expect(ok(await maker(url,'POST',req))).toEqual(r);
+      const url2=review+r.requestId;
+      const task=ok(await checker(url2)) as PaymentApprovalDetail;
+      expect(task.serviceReference).toMatch(/^VISA-/);
+      const decision={...op(),decision:'approve',expectedVersion:task.version,digest:task.digest};
+      expect((await maker(url2+'/decision','POST',decision)).status).toBe(403);
+      expect(ok(await maker(detail))).toMatchObject({pending:true});
+      const result=ok(await checker(url2+'/decision','POST',decision));
+      expect(result).toMatchObject({state:'posted',journalId:expect.any(String),currency:currencyRehearsal});
+      expect(ok(await checker(url2+'/decision','POST',decision))).toEqual(result);
+    };
+    await action(submit);
+    expect(ok(await maker(detail))).toMatchObject({state:'posted',due:'510.0000',payable:'350.0000'});
+    await action({kind:'collect',payments:[{accountId:cash,amount:'150'},{accountId:bank,amount:'300'}]});
+    expect((await maker(path+'/activity','POST',{...op(),date:invoice.date,documentId:draft.id,kind:'collect',reference:'Too much',payments:[{accountId:bank,amount:'61'}]})).status).toBe(422);
+    await action({kind:'pay',payments:[{accountId:bank,amount:'350'}]});
+    await action({kind:'credit',sale:'100',cost:'50',tax:'0'});
+    await action({kind:'refund',payments:[{accountId:cash,amount:'40'}]});
+    await action({kind:'recover',payments:[{accountId:bank,amount:'50'}]});
+    expect(ok(await maker(path+'?view=report'))).toMatchObject({items:[{sale:'400.0000',received:'410.0000',cost:'300.0000',paid:'300.0000',due:'0.0000',payable:'0.0000',margin:'100.0000'}]});
+    expect(sql('select count(*) from accounting.journal_entries')).toBe('6');
+    expect(sql('select count(*) from (select journal_id from accounting.journal_lines group by journal_id having sum(base_debit)<>sum(base_credit)) bad')).toBe('0');
+    expect(sql("select sum(base_debit-base_credit) from accounting.journal_lines l join accounting.accounts a on a.id=l.account_id where a.code in ('1261','2261')")).toBe('0.0000');
+    const policy=ok(await maker(review+'settings')) as PaymentApprovalSettings;
+    const rules=paymentApprovalKinds.map(kind=>({kind,primaryId:template.route.primaryId,
+      fallbackId:template.route.fallbackId,secondId:null,secondFrom:null,escalateAfterHours:1,emailEnabled:false}));
+    ok(await maker(review+'settings','POST',{expectedRevision:policy.revision,rules}));
+    await action({kind:'credit',sale:'10',cost:'0',tax:'0'});
+    await action({kind:'refund',payments:[{accountId:cash,amount:'10'}]});
+    expect(sql("select count(*) from finance.payment_approval_requests where policy_revision=1")).toBe('2');
+    expect(ok(await maker(detail))).toMatchObject({state:'posted',due:'0.0000',payable:'0.0000'});
+    ok(await maker(path+'/template','POST',{...template,...op(),id:saved.id,expectedRevision:1,active:false}));
+    expect(ok(await maker(path+'?view=menu'))).toEqual([]);
+    expect(ok(await maker(detail))).toMatchObject({template:{revision:1,active:true}});
+    expect((await maker(path+'/invoice','POST',{...invoice,...op()})).status).toBe(409);
+
+    const fee=ok(await maker(path+'/template','POST',{
+      ...template,...op(),name:'Travel insurance',prefix:'INS',recognition:'fee',route:undefined,
+      accounts:{...template.accounts,cost:undefined},
+    })) as Result;
+    const insurance={...invoice,...op(),templateId:fee.id,submit:true};
+    const first=ok(await maker(path+'/invoice','POST',insurance)) as {id:string;requestId:string};
+    const requests=ok(await checker(review.slice(0,-1))) as {items:PaymentApprovalTask[]};
+    expect(requests.items.find(x=>x.id===first.requestId)?.serviceReference).toMatch(/^INS-.*invoice$/);
+    const approveOrReject=async (requestId:string,decision:'approve'|'reject')=>{
+      const task=ok(await checker(review+requestId)) as PaymentApprovalDetail;
+      return ok(await checker(review+requestId+'/decision','POST',{
+        ...op(),decision,expectedVersion:task.version,digest:task.digest,
+        ...(decision==='reject'?{reason:'Check supplier breakdown'}:{}),
+      }));
+    };
+    expect(await approveOrReject(first.requestId,'reject')).toMatchObject({state:'rejected'});
+    expect(sql('select count(*) from accounting.journal_entries')).toBe('8');
+    const corrected=ok(await maker(path+'/invoice','POST',{
+      ...insurance,...op(),expectedRevision:1,documentId:first.id,note:'Supplier verified',
+    })) as {requestId:string};
+    expect(await approveOrReject(corrected.requestId,'approve')).toMatchObject({state:'posted'});
+    const register=ok(await maker(path+'?view=register&templateId='+fee.id+'&search=INS-'));
+    expect(register).toMatchObject({items:[{id:first.id,revision:2,income:'150.0000',due:'510.0000',payable:'350.0000'}]});
+    expect(sql('select count(*) from accounting.journal_entries')).toBe('9');
+    expect(sql('select count(*) from (select journal_id from accounting.journal_lines group by journal_id having sum(base_debit)<>sum(base_credit)) bad')).toBe('0');
+    expect(sql("select sum(base_credit-base_debit) from accounting.journal_lines l join accounting.accounts a on a.id=l.account_id where a.code='4261'")).toBe('540.0000');
+  },150000);
+
+  it.runIf(process.env.ERP_TEST_PAYROLL === '1')(
+    'reconciles approved country payroll and independent settlement to the ledger',
+    async () => {
+      if (currencyRehearsal !== 'MYR' && currencyRehearsal !== 'BDT') throw Error('Use a disposable currency rehearsal.');
+      const country = currencyRehearsal === 'MYR' ? 'MY' : 'BD';
+      const root = 'business/payroll';
+      const settings = ok(await maker(root + '?tab=settings')) as PayrollWorkspace;
+      expect(settings.country).toBe(country);
+      expect(settings.currency).toBe(currencyRehearsal);
+      const base = settings.accounts?.find((entry) => entry.code === '5111')?.id;
+      const salaryPayable = settings.accounts?.find((entry) => entry.code === '2198')?.id;
+      const statutory = settings.accounts?.find((entry) => entry.code === '2199')?.id;
+      const advances = settings.accounts?.find((entry) => entry.code === '1011')?.id;
+      if (!base || !salaryPayable || !statutory) throw Error('Missing synthetic payroll accounts.');
+      expect(advances).toBeDefined();
+      const prepare = ok(await maker(root + '?tab=employees')) as PayrollWorkspace;
+      const issuer = prepare.staff?.find((entry) => entry.name === 'Demo preparer')?.id;
+      if (!issuer) throw Error('Missing synthetic payroll operator.');
+      const board = country === 'MY' ? 'EPF' : 'PF';
+      const tax = country === 'MY' ? 'PCB' : 'TDS';
+      const rules = (country === 'MY' ? ['EPF', 'SOCSO', 'EIS', 'PCB', 'HRD'] : ['TDS', 'PF', 'GRATUITY']).map((code) => ({
+        code, method: code === board ? 'schedule' : code === tax ? 'certified' : 'excluded',
+        payableAccountId: code === board || code === tax ? statutory : null,
+        earnings: ['basic', 'commission'], employeeRate: '0', employerRate: '0', cap: null, rounding: 'cent',
+        bands: code === board ? [{ upTo: null, employee: '10', employer: '20' }] : [],
+        reference: 'Synthetic schedule test reference',
+      }));
+      const policy = { ...op(), expectedVersion: 0, effectiveFrom: date('01'),
+        accounts: { salaryExpense: base, commissionExpense: base, employerExpense: base, salaryPayable, bank, advances: null },
+        profiles: [{ name: 'Rehearsal', rules }] };
+      expect(ok(await maker(root + '/settings', 'POST', policy))).toMatchObject({ state: 'draft', version: 1 });
+      const approval = { ...op(), expectedVersion: 1, professionalReference: 'Synthetic rehearsal only' };
+      expect((await maker(root + '/settings/approve', 'POST', approval)).status).toBe(403);
+      expect(ok(await checker(root + '/settings/approve', 'POST', approval))).toMatchObject({ state: 'approved' });
+      const employee = { ...op(), expectedVersion: 0, code: 'TEST-01', name: 'Synthetic payroll operator',
+        startDate: date('01'), effectiveFrom: date('01'), endDate: null, branchId: issuingBranch ?? null, operatorId: issuer,
+        profile: 'Rehearsal', basic: '3000', allowance: '100', commissionRate: '0.10' };
+      await expectProtectedWriteDenied('preparer', root + '/employees', employee);
+      const savedEmployee = ok(await maker(root + '/employees', 'POST', employee)) as { id: string };
+      ok(await maker(root + '/settings', 'POST', {
+        ...policy, ...op(), expectedVersion: 1, effectiveFrom: year + '-02-01',
+        profiles: [{ name: 'Rehearsal February', rules }],
+      }));
+      ok(await checker(root + '/settings/approve', 'POST', {
+        ...approval, ...op(), expectedVersion: 2,
+      }));
+      ok(await maker(root + '/employees', 'POST', {
+        ...employee, ...op(), id: savedEmployee.id, expectedVersion: 1, effectiveFrom: year + '-02-01',
+        profile: 'Rehearsal February', basic: '4000',
+      }));
+      expect(ok(await maker(root + '?tab=batch&period=' + year + '-01'))).toMatchObject({
+        activePolicy: { version: 1 },
+        employees: [{ id: savedEmployee.id, version: 1, basic: '3000.0000', profile: 'Rehearsal' }],
+        profiles: [{ name: 'Rehearsal' }],
+      });
+      expect(ok(await maker(root + '?tab=batch&period=' + year + '-02'))).toMatchObject({
+        activePolicy: { version: 2 },
+        employees: [{ id: savedEmployee.id, version: 2, basic: '4000.0000', profile: 'Rehearsal February' }],
+      });
+      const saleDraft = { ...sale('0000000998526', date('19'), customer, supplier, '1040', '800'), currency: currencyRehearsal };
+      const sold = await post(saleDraft);
+      const refunds = prefix + '/refunds';
+      const source = ok(await maker(refunds + '/sources/' + sold.id)) as TicketRefundSource;
+      const refund = ok(await maker(refunds, 'POST', { ...op(), draft: {
+        saleId: sold.id, entryDate: date('20'), tickets: [1], action: 'applied', raNumber: 'SYN-PAYROLL-REFUND',
+        supplier: { date: date('20'), amount: '60', accountId: source.supplierControlAccount },
+        customer: { date: date('20'), amount: '0', accountId: cash },
+        pricing: { lines: [{ line: 1, gross: '80', supplierCredit: '60' }], airlinePenalty: '0',
+          agencyFee: '0', penaltyBearer: 'agency', backdateReason },
+      } satisfies TicketRefundDraft }), 201) as Result;
+      ok(await maker(refunds + '/' + refund.id + '/submit', 'POST', { ...op(), expectedVersion: 1 }));
+      ok(await checker(refunds + '/' + refund.id + '/approve', 'POST', { ...op(), expectedVersion: 2 }));
+      ok(await checker(refunds + '/' + refund.id + '/post', 'POST', { ...op(), expectedVersion: 3 }));
+      const input = { ...op(), period: year + '-01', accountingDate: settings.companyDay,
+        adjustments: [{ code: employee.code, overtime: '50', bonus: '100', reference: 'Approved synthetic overtime and bonus',
+          certified: [{ code: tax, employee: '25', employer: '0', reference: 'Certified synthetic withholding' }] }] };
+      expectCode(await maker(root + '/runs', 'POST', {
+        ...input, adjustments: [{ ...input.adjustments[0], certified: [] }],
+      }), 422, 'PAYROLL_CERTIFIED_AMOUNT_REQUIRED');
+      const submitted = ok(await maker(root + '/runs', 'POST', input)) as { id: string };
+      const detail = root + '/runs/' + submitted.id;
+      expect(sql("SELECT count(*) FROM accounting.journal_entries WHERE source_module='payroll'")).toBe('0');
+      const review = ok(await checker(detail)) as PayrollRun;
+      expect(review).toMatchObject({ state: 'pending', canReview: true, totals: {
+        commissionBase: '220.0000', commission: '22.0000', gross: '3272.0000', net: '3237.0000',
+      } });
+      expect(review.slips?.[0]?.commissionSources.map(({ kind, amount }) => [kind, amount])).toEqual([
+        ['refund', '-20.0000'], ['sale', '240.0000'],
+      ]);
+      expect((ok(await other(detail)) as PayrollRun).slips).toBeUndefined();
+      expect((await other(root + '?tab=employees')).status).toBe(403);
+      expect((await checker(detail, 'GET', undefined, fixture.second)).status).toBe(403);
+      expect((await maker(detail + '/review', 'POST', { ...op(), digest: review.digest, decision: 'approve' })).status).toBe(403);
+      const release = { ...op(), code: 'SALARY', amount: '3237', date: settings.companyDay, reference: 'SYNTHETIC-PAYROLL-SALARY' };
+      expect((await other(detail + '/release', 'POST', release)).status).toBe(403);
+      const decision = { ...op(), digest: review.digest, decision: 'approve' };
+      const approved = ok(await checker(detail + '/review', 'POST', decision)) as Result;
+      expect(approved.journalId).toBeTruthy();
+      expectCode(await other(detail + '/release', 'POST', { ...release, amount: '3236.99' }), 422, 'PAYROLL_SETTLEMENT_EVIDENCE');
+      const released = ok(await other(detail + '/release', 'POST', release)) as Result;
+      expect(ok(await other(detail + '/release', 'POST', release))).toMatchObject({ journalId: released.journalId });
+      expect((await other(detail + '/release', 'POST', { ...release, ...op() })).status).toBe(409);
+      for (const [code, amount] of [[board, '30'], [tax, '25']] as const) {
+        ok(await other(detail + '/release', 'POST', { ...op(), code, amount,
+          date: settings.companyDay, reference: 'SYNTHETIC-STAT-' + code }));
+      }
+      expect(ok(await maker(root + '?tab=overview'))).toMatchObject({
+        runs: [{ id: submitted.id, state: 'posted', settled: true }],
+      });
+      const rows = JSON.parse(sql(`SELECT jsonb_agg(jsonb_build_array(kind,n,debit,credit)) FROM (
+        SELECT j.source_document_type kind,count(DISTINCT j.id) n,SUM(l.base_debit)::text debit,SUM(l.base_credit)::text credit
+        FROM accounting.journal_entries j JOIN accounting.journal_lines l ON (l.tenant_id,l.company_id,l.journal_id)=(j.tenant_id,j.company_id,j.id)
+        WHERE j.source_module='payroll' AND j.base_currency='${currencyRehearsal}' GROUP BY 1 ORDER BY 1) q`));
+      expect(rows).toEqual([['payroll_run', 1, '3292.0000','3292.0000'], ['payroll_settlement',3,'3292.0000','3292.0000']]);
+      const liabilities = sql("SELECT SUM(l.base_debit-l.base_credit) FROM accounting.journal_lines l JOIN accounting.journal_entries j ON j.id=l.journal_id JOIN accounting.accounts a ON a.id=l.account_id WHERE j.source_module='payroll' AND a.code IN ('2198','2199')");
+      expect(liabilities).toBe('0.0000');
+    },
+    120_000,
+  );
+
+
+  it.runIf(process.env.ERP_TEST_PAYMENT_APPROVAL === '1')(
+    'routes payment, contra, supplier settlement and refund through final approval',
+    async () => {
+      if (!currencyRehearsal) throw Error('Expected a disposable currency rehearsal');
+      const currency = currencyRehearsal;
+      const day = date('20');
+      const approval = 'accounting/payment-approvals';
+      const workflows = 'accounting/journal-workflows';
+      const refunds = prefix + '/refunds';
+      if (process.env.ERP_TEST_PAYMENT_APPROVAL_SQL_DIAGNOSTIC === '1') {
+        const staff = sql("SELECT u.id FROM platform.users u WHERE u.display_name='Demo preparer'");
+        const subject = sql("SELECT subject FROM platform.external_identities WHERE user_id='" + staff + "'");
+        sql(`BEGIN; SET LOCAL ROLE erp_app_runtime;
+          SELECT set_config('app.current_tenant_id','${fixture.tenant}',true),
+            set_config('app.current_company_id','${fixture.company}',true),set_config('app.current_scope_level','company',true),
+            set_config('app.current_actor_id','${staff}',true),set_config('app.current_branch_id','',true);
+          SELECT finance.approval_settings('${subject}','aal2'); ROLLBACK;`);
+      }
+      const policy = ok(await maker(approval + '/settings')) as PaymentApprovalSettings;
+      const staffId = (name: string) => {
+        const user = policy.staff.find((candidate) => candidate.name === 'Demo ' + name);
+        if (!user?.journal || !user.ticket) throw Error('Expected eligible fixture reviewer ' + name);
+        return user.id;
+      };
+      const rules = paymentApprovalKinds.map((kind) => ({
+        kind, primaryId: staffId('checker'), fallbackId: staffId('executor'),
+        secondId: kind === 'contra' ? staffId('developer') : null,
+        secondFrom: kind === 'contra' ? '1' : null, escalateAfterHours: 1, emailEnabled: true,
+      }));
+      const settings = { expectedRevision: policy.revision, rules };
+      const posted = () => sql('SELECT count(*) FROM accounting.journal_entries');
+      expect(posted()).toBe('0');
+      expect(ok(await maker(approval + '/settings', 'POST', settings))).toMatchObject({ revision: 1, currency });
+      const newRequest = async (sourceId: string, actor = checker) => {
+        const inbox = ok(await actor(approval)) as { items: PaymentApprovalTask[] };
+        const item = inbox.items.find((task) => task.sourceId === sourceId);
+        if (!item) throw Error('Missing submitted payment in review inbox');
+        return ok(await actor(approval + '/' + item.id)) as PaymentApprovalDetail;
+      };
+      const decision = (detail: PaymentApprovalDetail) => ({
+        ...op(), expectedVersion: detail.version, digest: detail.digest, decision: 'approve',
+      });
+      const leg = (accountId: string, direction: 'debit' | 'credit', classification = 'asset') => ({
+        accountId, direction, amount: '23.4300', currency, classification,
+      });
+      const expense = sql("SELECT id FROM accounting.accounts WHERE tenant_id='" + fixture.tenant
+        + "' AND company_id='" + fixture.company + "' AND code='5111'");
+      const journal = async (kind: 'payment' | 'contra') => {
+        const draft = {
+          voucherKind: kind, accountingDate: day, businessDate: day, backdateReason,
+          description: 'Synthetic approval rehearsal',
+          lines: [
+            { ...leg(kind === 'payment' ? expense : cash, 'debit', kind === 'payment' ? 'expense' : 'asset'),
+              ...(kind === 'payment' && { payee: 'Synthetic payee' }) },
+            leg(bank, 'credit'),
+          ],
+        };
+        const created = ok(await maker(workflows, 'POST', { ...op(), draft }), 201) as { workflow: JournalWorkflowSummary };
+        ok(await maker(workflows + '/' + created.workflow.id + '/submit', 'POST', { ...op(), expectedVersion: created.workflow.version }));
+        return newRequest(created.workflow.id);
+      };
+      const payment = await journal('payment');
+      expect(payment).toMatchObject({ amount: '23.4300', state: 'pending', currency, needsDecision: true });
+      expect(posted()).toBe('0');
+      expect((await maker(approval + '/' + payment.id + '/decision', 'POST', decision(payment))).status).toBe(403);
+      expect((await checker(workflows + '/' + payment.sourceId + '/post', 'POST', { ...op(), expectedVersion: 2 })).status).toBe(403);
+      const mailDirectory = process.env.ERP_PAYMENT_APPROVAL_TEST_MAILBOX;
+      if (mailDirectory) {
+        await expect.poll(() => ({
+          captured: readdirSync(mailDirectory).some((name) => name.endsWith('.eml')),
+          queue: sql("SELECT state||'/'||attempts FROM integration.payment_approval_emails WHERE request_id='" + payment.id + "' AND stage='primary'"),
+        }), { timeout: 55_000 }).toEqual({ captured: true, queue: 'captured/1' });
+        const files = readdirSync(mailDirectory).filter((name) => name.endsWith('.eml'));
+        const messages = files.map((file) => readFileSync(resolve(mailDirectory, file), 'utf8'));
+        expect(messages.some((message) => message.includes('/approvals/' + payment.id) && message.includes('Payment approval requested'))).toBe(true);
+      }
+      // The disposable preparer's subject is the same UUID as its staff ID.
+      // Simulate a failed provider and advance only the fixture's queue clock.
+      // Roll back the claim attempts before testing the real inbox decision.
+      const failPrimary = `UPDATE integration.payment_approval_emails
+        SET state='failed', lease=NULL, lease_until=NULL
+        WHERE request_id='${payment.id}' AND stage='primary'`;
+      const claim = "finance.payment_approval_email(current_setting('app.current_actor_id'),'claim')";
+      const retries = sql(`BEGIN;
+        SET LOCAL app.current_scope_level='company';
+        SET LOCAL app.current_tenant_id='${fixture.tenant}';
+        SET LOCAL app.current_company_id='${fixture.company}';
+        SELECT set_config('app.current_actor_id', submitted_by::text, true) IS NOT NULL
+          FROM finance.payment_approval_requests WHERE id='${payment.id}';
+        ${failPrimary};
+        SET LOCAL ROLE erp_app_runtime;
+        SELECT has_function_privilege(current_user,'finance.payment_approval_email(text,text,jsonb)','EXECUTE')
+          AND NOT has_table_privilege(current_user,'integration.payment_approval_emails','UPDATE');
+        SELECT (delivery->>'attempt') || '/' ||
+          (finance.payment_approval_email(current_setting('app.current_actor_id'),'finish',
+            delivery || '{"outcome":"retry"}'::jsonb)->>'updated')
+          FROM (SELECT ${claim} AS delivery) AS first_attempt;
+        SELECT ${claim} IS NULL;
+        RESET ROLE;
+        SELECT attempts=1 AND lease IS NULL AND due_at>=now()+interval '2 minutes'
+          FROM integration.payment_approval_emails WHERE request_id='${payment.id}' AND stage='fallback';
+        UPDATE integration.payment_approval_emails SET due_at=now()-interval '1 second'
+          WHERE request_id='${payment.id}' AND stage='fallback';
+        SET LOCAL ROLE erp_app_runtime;
+        SELECT ${claim}->>'attempt';
+        SELECT ${claim} IS NULL;
+        RESET ROLE;
+        UPDATE integration.payment_approval_emails
+          SET lease_until=now()-interval '1 second', due_at=now()+interval '1 hour'
+          WHERE request_id='${payment.id}' AND stage='fallback';
+        SET LOCAL ROLE erp_app_runtime;
+        SELECT ${claim}->>'attempt';
+        ROLLBACK;`);
+      expect(retries.split(/\r?\n/)).toEqual(['t', 't', '1/true', 't', 't', '2', 't', '3']);
+      sql(failPrimary);
+      const fallback = await newRequest(payment.sourceId, other);
+      expect(fallback).toMatchObject({ needsDecision: true, mailState: 'failed' });
+      const approve = decision(fallback);
+      const result = ok(await other(approval + '/' + payment.id + '/decision', 'POST', approve)) as PaymentApprovalDetail;
+      expect(result).toMatchObject({ state: 'posted', journalId: expect.any(String), currency });
+      expect(posted()).toBe('1');
+      expect(ok(await other(approval + '/' + payment.id + '/decision', 'POST', approve))).toMatchObject({ journalId: result.journalId });
+      expect(posted()).toBe('1');
+      expect((await checker(approval + '/' + payment.id, 'GET', undefined, fixture.second)).status).toBeGreaterThanOrEqual(400);
+
+      const contra = await journal('contra');
+      expect(ok(await checker(approval + '/' + contra.id + '/decision', 'POST', decision(contra)))).toMatchObject({ state: 'awaiting_second' });
+      expect(posted()).toBe('1');
+      const second = await session('developer');
+      const ready = await newRequest(contra.sourceId, second);
+      expect(ok(await second(approval + '/' + contra.id + '/decision', 'POST', decision(ready)))).toMatchObject({ state: 'posted' });
+      expect(posted()).toBe('2');
+
+      const sold = await post({ ...sale('0000000012943', day, customer, supplier, '100', '70'), currency });
+      const source = ok(await maker(refunds + '/sources/' + sold.id)) as TicketRefundSource;
+      const refundDraft: TicketRefundDraft = {
+        saleId: sold.id, entryDate: day, tickets: [1], action: 'applied', raNumber: 'SYN-APPROVAL',
+        supplier: { date: day, amount: '45', accountId: source.supplierControlAccount },
+        customer: { date: day, amount: '0', accountId: cash },
+        pricing: { lines: [{ line: 1, gross: '80', supplierCredit: '45' }], airlinePenalty: '10',
+          agencyFee: '5', penaltyBearer: 'customer', backdateReason },
+      };
+      const refund = ok(await maker(refunds, 'POST', { ...op(), draft: refundDraft }), 201) as Result;
+      ok(await maker(refunds + '/' + refund.id + '/submit', 'POST', { ...op(), expectedVersion: 1 }));
+      const refundTask = await newRequest(refund.id);
+      expect(refundTask.refund).toMatchObject({ amountAgainstDue: '65.0000', cashPayout: '0.0000' });
+      const beforeRefund = posted();
+      expect(ok(await checker(approval + '/' + refundTask.id + '/decision', 'POST', decision(refundTask)))).toMatchObject({ state: 'posted' });
+      expect(posted()).toBe(String(Number(beforeRefund)+1));
+
+      const payable = sql("SELECT id FROM finance.ticket_open_items WHERE document_id='" + sold.id + "' AND kind='payable'");
+      const supplierDraft = supplierPayment([{ itemId: payable, amount: '10' }], '10', day);
+      const toSupplier = await prepare({ ...supplierDraft, currency, payments: supplierDraft.payments.map((payment) => ({ ...payment,currency })) });
+      ok(await maker(document(toSupplier.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }));
+      const supplierTask = await newRequest(toSupplier.id);
+      expect(ok(await checker(approval + '/' + supplierTask.id + '/decision', 'POST', decision(supplierTask)))).toMatchObject({ state: 'posted' });
+
+      if (process.env.ERP_TEST_PAYMENT_APPROVAL_INVOICE === '1') {
+        sql(readFileSync(resolve('tests/browser/confirmed-voucher-fixture.sql'), 'utf8'));
+        const hotel = ok(await maker(prefix + '/masters', 'POST', {
+          ...op(), kind: 'hotel', code: 'APPROVAL-HOTEL', name: 'Synthetic approval hotel',
+        }), 201) as Result;
+        for (const draft of [
+          {
+            kind: 'hotel',
+            clientName: 'Synthetic guest',
+            hotelId: hotel.id,
+            entryDate: day,
+            checkIn: day,
+            checkOut: date('21'),
+            rooms: '1',
+            costAmount: '30',
+            sellingAmount: '50',
+          },
+          {
+            kind: 'incentive',
+            name: 'Synthetic incentive customer',
+            entryDate: day,
+            paymentReported: true,
+            lines: [{ description: 'Example', quantity: '2', unitAmount: '40', taxAmount: '1.50' }],
+          },
+        ]) {
+          const invoice = { ...op(), backdateReason, draft };
+          const beforeInvoice = posted();
+          const submitted = ok(await maker(approval + '/invoices', 'POST', invoice)) as {
+            id: string;
+            workflowId: string;
+          };
+          expect(ok(await maker(approval + '/invoices', 'POST', invoice))).toEqual(submitted);
+          expect(posted()).toBe(beforeInvoice);
+          const source = prefix + '/vouchers/' + submitted.id;
+          expect(ok(await maker(source))).toMatchObject({ approvalState: 'pending' });
+          const request = await newRequest(submitted.workflowId);
+          expect(request).toMatchObject({ kind: 'supplier_bill', currency, state: 'pending' });
+          const route = approval + '/' + request.id + '/decision';
+          const confirm = decision(request);
+          const result = ok(await checker(route, 'POST', confirm)) as Result;
+          expect(result).toMatchObject({ state: 'posted', journalId: expect.any(String) });
+          expect(ok(await checker(route, 'POST', confirm))).toEqual(result);
+          expect(ok(await maker(source))).toMatchObject({
+            workflowId: submitted.workflowId,
+            status: 'posted',
+          });
+          expect(posted()).toBe(String(BigInt(beforeInvoice) + 1n));
+          if (!result.journalId) throw Error('Approved invoice has no posted journal');
+          expect(result.journalId).toMatch(/^[0-9a-f-]{36}$/);
+          const entry = sql(
+            `SELECT j.base_currency, sum(l.base_debit), sum(l.base_credit)
+               FROM accounting.journal_entries j
+               JOIN accounting.journal_lines l ON l.journal_id = j.id
+              WHERE j.id = '${result.journalId}' AND j.company_id = '${fixture.company}'
+              GROUP BY j.base_currency`,
+          );
+          expect(entry).toBe(
+            currency + (draft.kind === 'hotel' ? '|80.0000|80.0000' : '|81.5000|81.5000'),
+          );
+        }
+      }
+      expect(sql("SELECT count(*) FROM (SELECT journal_id FROM accounting.journal_lines GROUP BY journal_id HAVING sum(base_debit)<>sum(base_credit)) unbalanced")).toBe('0');
+    },
+    150_000,
+  );
   it('saves quotations and prepares tax invoices without posting or claiming issuance', async () => {
     const path = prefix + '/vouchers';
     const ledger = () => sql('SELECT count(*) FROM accounting.journal_entries');
@@ -741,7 +1234,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       pnr: 'DEMO-EVIDENCE',
       sector: 'KUL-PEN',
       travelDate: date('28'),
-      currency: 'MYR',
+      currency: fixtureCurrency,
       accountingDate: day,
       businessDate: day,
       backdateReason,
@@ -767,7 +1260,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
   ): TicketReceiptDraft {
     return {
       kind: 'receipt',
-      currency: 'MYR',
+      currency: fixtureCurrency,
       accountingDate: day,
       businessDate: day,
       customerId: billed,
@@ -776,7 +1269,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         {
           method: 'bank',
           accountId: bank,
-          currency: 'MYR',
+          currency: fixtureCurrency,
           amount,
           valueDate: day,
           reference: 'SYNTHETIC-BANK-01',
@@ -3021,6 +3514,55 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     600000,
   );
 
+  it('records cheque receipts, deposits and payments once without implicit journals', async () => {
+    const route = 'finance/cheques';
+    const before = accountingCounts();
+    const entryDate = companyToday();
+    const financialYearId = sql(
+      `SELECT id FROM accounting.financial_years
+        WHERE company_id = '${fixture.company}' AND '${entryDate}' BETWEEN start_date AND end_date`,
+    );
+    const common = { entryDate, financialYearId, note: 'Synthetic cheque register' };
+    const instrument = { ...common, chequeDate: entryDate, cashCheque: false, amount: '9.60' };
+    const save = async (input: object) => {
+      const saved = ok(await maker(route, 'POST', input), 201) as Result;
+      expect(saved).toMatchObject({ currency: fixtureCurrency, amount: '9.6000' });
+      expect(ok(await maker(route, 'POST', input), 201)).toEqual(saved);
+      return saved.id;
+    };
+    const chequeNumber = 'RECEIPT-PARITY';
+    const filter = { kind: 'receive', search: chequeNumber, eligible: true };
+    const eligible = async () => ok(await maker(route + '/search', 'POST', filter));
+    const receivedChequeId = await save({
+      ...instrument,
+      ...op(),
+      kind: 'receive',
+      chequeNumber,
+      bankName: 'Synthetic bank',
+      creditAccountId: cash,
+    });
+    expect(await eligible()).toMatchObject({ items: [{ id: receivedChequeId }] });
+    const deposit = { ...common, ...op(), kind: 'deposit', receivedChequeId, debitAccountId: bank };
+    await save(deposit);
+    expect(await eligible()).toMatchObject({ items: [] });
+    expectCode(await maker(route, 'POST', { ...deposit, ...op() }), 409, 'CHEQUE_ALREADY_DEPOSITED');
+    const payment = {
+      ...instrument,
+      ...op(),
+      kind: 'payment',
+      chequeNumber: 'PAYMENT-PARITY',
+      voucherReference: 'TEST-REF',
+      creditAccountId: bank,
+      debitAccountId: cash,
+    };
+    const id = await save(payment);
+    expectCode(await maker(route, 'POST', { ...payment, ...op() }), 409, 'CHEQUE_DUPLICATE');
+    expect(
+      ok(await maker(route + '/search', 'POST', { kind: 'payment', search: payment.chequeNumber })),
+    ).toMatchObject({ items: [{ id, voucherReference: payment.voucherReference }] });
+    expect(accountingCounts()).toBe(before);
+  });
+
   it.runIf(process.env.ERP_TEST_HANDOFF_SOURCES === '1')(
     'hands off eligible cheque, refund and manual import sources to a scoped second clerk',
     async () => {
@@ -3162,7 +3704,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       const configured = sources[0];
       if (!configured || !issuingBranch)
         throw Error('Missing confirmed-sale fixture configuration');
-      const day = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");
+      const day = companyToday();
       const {
         supplierId: _supplier,
         settlementReference: _reference,
@@ -3422,18 +3964,23 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         enabled: true,
         reason: 'Synthetic independent collection approval',
       };
-      const passwordOnlyChecker = await session('checker', false);
-      expect((await passwordOnlyChecker(approvalRoute, 'POST', approval)).status).toBe(403);
+      await expectProtectedWriteDenied('checker', approvalRoute, approval);
       const approvalResult = ok(await checker(approvalRoute, 'POST', approval), 201);
       expect(ok(await checker(approvalRoute, 'POST', approval), 201)).toEqual(approvalResult);
-      const day = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");
+      expect(
+        sql(
+          `SELECT approved_assurance FROM config.ticket_collection_approvals
+            WHERE operation_id='${approval.operationId}' AND company_id='${fixture.company}'`,
+        ),
+      ).toBe(passwordTransactions ? 'aal1' : 'aal2');
+      const day = companyToday();
       const period = '?from=' + day + '&to=' + day + '&asOf=' + day;
       const path = prefix + '/documents';
       const payment = (method: 'cash' | 'bank', amount: string) => ({
         method,
         amount,
         accountId: method === 'cash' ? cash : bank,
-        currency: 'MYR',
+        currency: fixtureCurrency,
         valueDate: day,
         ...(method === 'bank' && { reference: 'SYNTH-BANK-ADR-034' }),
       });
@@ -3842,11 +4389,17 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       '50',
     );
     first.payments = [
-      { method: 'cash', accountId: cash, currency: 'MYR', amount: '20', valueDate: date('12') },
+      {
+        method: 'cash',
+        accountId: cash,
+        currency: fixtureCurrency,
+        amount: '20',
+        valueDate: date('12'),
+      },
       {
         method: 'bank',
         accountId: bank,
-        currency: 'MYR',
+        currency: fixtureCurrency,
         amount: '30',
         valueDate: date('12'),
         reference: 'SYNTHETIC-SPLIT-01',
@@ -3873,6 +4426,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     expect((ok(await maker(document(b.id))) as TicketDetail).saleItem?.remaining).toBe('70.0000');
     const historical = await dashboard(date('11'));
     expect(historical).toMatchObject({
+      currency: fixtureCurrency,
       customerReceivables: '300.0000',
       outstandingPayables: '240.0000',
       complete: true,
@@ -3908,7 +4462,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
             {
               method: 'bank',
               accountId: bank,
-              currency: 'MYR',
+              currency: fixtureCurrency,
               amount: '10',
               valueDate: date('12'),
             },
@@ -3940,6 +4494,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     ).toBe(422);
     const current = await dashboard();
     expect(current).toMatchObject({
+      currency: fixtureCurrency,
       cashBankBalance: '120.0000',
       customerReceivables: '180.0000',
       outstandingPayables: '240.0000',
@@ -4287,6 +4842,115 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       await stopFixture();
       await startFixture();
     }, fixtureSetupTimeoutMs);
+    // These desk workflows post their own sales. Keep them out of the earlier
+    // zero-opening ledger used for allocation races and ranked balance checks.
+    it('records ticket change and agent advance drafts without changing the ledger', async () => {
+      const currency = currencyRehearsal === 'BDT' ? 'BDT' : 'MYR';
+      const original = '0000000009413';
+      const posted = await post({ ...sale(original), currency });
+      const path = document(posted.id) + '/ticket-changes';
+      const ledger = () => sql('SELECT count(*) FROM accounting.journal_entries');
+      const before = ledger();
+      const change = {
+        kind: 'reissue',
+        originalTicket: original,
+        linkedTicket: '0000000009414',
+        reference: 'Synthetic airline reissue',
+        changeDate: date('15'),
+        fareDifference: '20.0001',
+        taxDifference: '-1.0040',
+        airlinePenalty: '8',
+        penaltyBearer: 'agency',
+        agencyFee: '5',
+      };
+      const input = { ...op(), change };
+      const saved = ok(await maker(path, 'POST', input), 201);
+      expect(saved).toMatchObject({ details: change, customerChange: '23.9961', currency });
+      expect(ok(await maker(path, 'POST', input), 201)).toEqual(saved);
+      expect(ok(await maker(path))).toEqual({ items: [saved] });
+      expectCode(
+        await maker(path, 'POST', { ...op(), change: { ...change, originalTicket: '0000000000009' } }),
+        422,
+        'TICKET_CHANGE_SOURCE_MISMATCH',
+      );
+      const lookups = ok(await maker(prefix + '/lookups')) as {
+        customers: { id: string; code: string }[];
+      };
+      const agent = lookups.customers.find(({ id }) => id === customer);
+      if (!agent) throw Error('Expected the synthetic agent');
+      const advances = prefix + '/parties/' + agent.id + '/advance-drafts';
+      const deposit = {
+        ...op(), code: agent.code,
+        advance: { date: date('15'), reference: 'Synthetic advance', cash: '12.0002', bank: '38.0021' },
+      };
+      const advance = ok(await maker(advances, 'POST', deposit), 201);
+      expect(advance).toMatchObject({ amount: '50.0023', currency });
+      expect(ok(await maker(advances, 'POST', deposit), 201)).toEqual(advance);
+      expect(ok(await maker(advances + '?code=' + encodeURIComponent(agent.code)))).toEqual({ items: [advance] });
+      expect(ledger()).toBe(before);
+    });
+
+    it('saves and reloads exact split bank confirmations without posting adjustments', async () => {
+      const currency = currencyRehearsal === 'BDT' ? 'BDT' : 'MYR';
+      const day = date('20');
+      const owner = maker;
+      const saleResult = await post({ ...sale('0000000009415', day), currency });
+      const collectionJournals = new Set<string>();
+      for (const amount of ['25', '35']) {
+        const paid = await post({
+          ...receipt([{ itemId: saleResult.id, amount }], amount, day),
+          currency,
+          payments: [{
+            method: 'bank', accountId: bank, amount, currency, valueDate: day, reference: 'Synthetic bank ' + amount,
+          }],
+        });
+        if (!paid.journalId) throw Error('Receipt journal was not posted');
+        collectionJournals.add(paid.journalId);
+      }
+      const path = 'accounting/bank-reconciliations/' + bank;
+      const ledger = ok(await owner(path + '/ledger?from=' + day + '&to=' + day)) as {
+        ledgerVersion: string;
+        items: { id: string; journalId: string }[];
+      };
+      const lineIds = ledger.items.filter(({ journalId }) => collectionJournals.has(journalId)).map(({ id }) => id);
+      expect(lineIds).toHaveLength(2);
+      const before = accountingCounts();
+      const input = {
+        statementHash: 'a'.repeat(64), expectedRevision: 0, from: day, to: day,
+        currency, ledgerVersion: ledger.ledgerVersion,
+        matches: [{ rowHash: 'b'.repeat(64), date: day, amount: '60', lineIds }],
+      };
+      expectCode(
+        await owner(path, 'POST', {
+          ...input,
+          matches: [{ ...input.matches[0], lineIds: [...lineIds, randomUUID()] }],
+        }),
+        422,
+        'BANK_REVIEW_ENTRY_UNAVAILABLE',
+      );
+      expectCode(
+        await owner(path, 'POST', { ...input, matches: [{ ...input.matches[0], amount: '60.01' }] }),
+        422,
+        'BANK_REVIEW_AMOUNT_MISMATCH',
+      );
+      const review = ok(await owner(path, 'POST', input), 201);
+      expect(review).toMatchObject({ revision: 1, currency, matches: input.matches });
+      expect(ok(await owner(path + '?statementHash=' + input.statementHash))).toEqual({ review });
+      expectCode(await owner(path, 'POST', input), 409, 'BANK_REVIEW_CHANGED');
+      expectCode(
+        await owner(path, 'POST', { ...input, statementHash: 'c'.repeat(64) }),
+        409,
+        'BANK_REVIEW_DUPLICATE_MATCH',
+      );
+      expectCode(
+        await owner(path, 'POST', { ...input, expectedRevision: 1, ledgerVersion: '0' }),
+        409,
+        'BANK_REVIEW_LEDGER_CHANGED',
+      );
+      expect(ok(await owner(path + '?statementHash=' + input.statementHash, 'GET', undefined, fixture.second))).toEqual({ review: null });
+      expect(accountingCounts()).toEqual(before);
+    });
+
     it('uses the direct receivable control and preserves inactive customer history', async () => {
       const posted = await post(sale('0000098123101', date('17'), direct, supplier, '35', '30'));
       const before = await dashboard(date('17'));
@@ -4766,7 +5430,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     return {
       kind: 'supplier_payment',
       supplierId: vendor,
-      currency: 'MYR',
+      currency: fixtureCurrency,
       accountingDate: day,
       businessDate: day,
       backdateReason,
@@ -4775,7 +5439,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           accountId: bank,
           method: 'bank',
           amount,
-          currency: 'MYR',
+          currency: fixtureCurrency,
           valueDate: day,
           reference: 'SYNTHETIC-SHARED-REFERENCE',
         },
@@ -5586,7 +6250,13 @@ describe('Phase 08 ticket sources and open-item controls', () => {
   }
 
   function manualJournal(equity: string, liabilities: string[] = []) {
-    return async (day: string, debit: string, credit: string, amount: string, currency = 'MYR') => {
+    return async (
+      day: string,
+      debit: string,
+      credit: string,
+      amount: string,
+      currency: string = fixtureCurrency,
+    ) => {
       const kind = (id: string) =>
         id === equity ? 'equity' : liabilities.includes(id) ? 'liability' : 'asset';
       return postReviewedJournal({
@@ -7720,7 +8390,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         "' AND code='7100'",
     );
     const day = date('18');
-    const money = { amount: '72.15', currency: 'MYR' };
+    const money = { amount: '72.15', currency: fixtureCurrency };
     for (const kind of ['contra', 'payment', 'receive', 'journal'] as const) {
       const receive = kind === 'receive';
       const transfer = kind === 'contra' || kind === 'journal';
@@ -7947,7 +8617,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
   it.skipIf(process.env.ERP_TEST_OWNER_POSTING !== '1')(
     'posts owner-managed sales, split collections and all four vouchers with no second user',
     async () => {
-      const day = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");
+      const day = companyToday();
       const route = 'accounting/journal-workflows/direct';
       const kinds = ['contra', 'payment', 'receive', 'journal'];
       expect(ok(await maker(route))).toMatchObject({
@@ -7967,12 +8637,12 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         draft: { ...draft, sourceId: source.id },
         collectionPlan: {
           payments: [
-            { method: 'cash', amount: '20', accountId: cash, currency: 'MYR', valueDate: day },
+            { method: 'cash', amount: '20', accountId: cash, currency: fixtureCurrency, valueDate: day },
             {
               method: 'bank',
               amount: '40',
               accountId: bank,
-              currency: 'MYR',
+              currency: fixtureCurrency,
               valueDate: day,
               reference: 'SYNTH-036',
             },
@@ -8001,13 +8671,13 @@ describe('Phase 08 ticket sources and open-item controls', () => {
             ...(supplierPayment ? { supplierId: vendor } : { customerId: direct }),
             businessDate: day,
             accountingDate: day,
-            currency: 'MYR',
+            currency: fixtureCurrency,
             payments: [
               {
                 method: 'bank',
                 accountId: bank,
                 amount: '20',
-                currency: 'MYR',
+                currency: fixtureCurrency,
                 valueDate: day,
                 reference: 'TEST-' + kind,
               },
@@ -8038,7 +8708,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         accountId,
         direction,
         amount: '8.49',
-        currency: 'MYR',
+        currency: fixtureCurrency,
         classification: accountId === expense ? 'expense' : 'asset',
       });
       const voucher = (kind: string) => ({
@@ -8073,6 +8743,12 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       ).toBe('8');
       expect(
         sql(
+          `SELECT count(*) FROM accounting.journal_entries
+            WHERE company_id='${fixture.company}' AND base_currency='${fixtureCurrency}'`,
+        ),
+      ).toBe('8');
+      expect(
+        sql(
           'SELECT count(*) FROM (SELECT journal_id FROM accounting.journal_lines GROUP BY journal_id HAVING sum(base_debit)<>sum(base_credit)) x',
         ),
       ).toBe('0');
@@ -8102,7 +8778,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
 
   it('posts all confirmed vouchers directly, with exact replay, rollback and linked invoices', async () => {
     const path = 'accounting/journal-workflows/direct';
-    const today = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");
+    const today = companyToday();
     const amount = '83.21';
     const expense = sql(
       "SELECT id FROM accounting.accounts WHERE code='7100' AND company_id='" +
@@ -8113,7 +8789,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       accountId,
       direction,
       classification: accountId === expense ? 'expense' : 'asset',
-      currency: 'MYR',
+      currency: fixtureCurrency,
       amount,
     });
     const common = {
@@ -8287,6 +8963,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     }
     expect(new Set(results.map((r) => r.journalNumber)).size).toBe(6);
     for (const result of results) {
+      expect(result.journalId).toMatch(/^[0-9a-f-]{36}$/);
       expect(ok(await maker('accounting/journal-workflows/' + result.workflowId))).toMatchObject({
         workflow: {
           status: 'posted',
@@ -8296,9 +8973,14 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       });
       expect(
         sql(
-          "SELECT count(*) FROM accounting.journal_entries j JOIN accounting.posting_authorizations a ON a.id=j.authorization_id JOIN integration.outbox_events e ON e.journal_id=j.id WHERE j.id='" +
-            result.journalId +
-            "' AND a.approved_by_id IS NULL AND a.voucher_rule_id IS NOT NULL",
+          `SELECT count(*) FROM accounting.journal_entries j
+           JOIN accounting.posting_authorizations a ON a.id = j.authorization_id
+           JOIN integration.outbox_events e ON e.journal_id = j.id
+           WHERE j.id = '${result.journalId}' AND j.company_id = '${fixture.company}'
+             AND a.approved_by_id IS NULL AND a.voucher_rule_id IS NOT NULL
+             AND j.base_currency = '${fixtureCurrency}'
+             AND (SELECT sum(base_debit) = sum(base_credit)
+                  FROM accounting.journal_lines l WHERE l.journal_id = j.id)`,
         ),
       ).toBe('1');
     }

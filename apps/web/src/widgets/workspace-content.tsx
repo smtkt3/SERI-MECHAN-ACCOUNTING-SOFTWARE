@@ -1,6 +1,7 @@
 'use client';
 import { permissionKey } from '@/entities/company-queries';
 import dynamic from 'next/dynamic';
+import { redirect } from 'next/navigation';
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ticketMasterKindSchema } from '@erp/contracts';
@@ -8,20 +9,26 @@ import { useCompany } from '@/entities/company-session';
 import { companyPath } from '@/entities/workspace';
 import { Notice } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
-import { inboxPermissions } from '@/features/workspace/permissions';
+import { inboxPermissions, payrollAccess } from '@/features/workspace/permissions';
 import { accessPath, allowsPage, allowsSection, accessSections } from '@erp/contracts';
 import { useUrlFragment } from '@/shared/use-url-fragment';
+import { isBangladesh } from '@/shared/edition';
+import { legacySettingsPage, settingsHref, settingsSectionKey } from '@/shared/settings-routes';
+import { navigationDestinations } from './workspace-destinations';
 import { SectionBoundary } from '@/entities/company-session';
+import { WorkspaceLoading } from '@/shared/workspace-loading';
 import { workspaceNavigationItem } from './workspace-navigation';
 import { useSessionState } from './workspace-session';
 
 function LoadingScreen() {
-  return (
-    <div className="route-progress" role="status">
-      Opening page…
-    </div>
-  );
+  return <WorkspaceLoading />;
 }
+
+const ServicePage = dynamic(
+  () => import('@/features/services/service-page').then((m) => m.ServicePage),
+  { loading: LoadingScreen },
+);
+
 const PendingReceipts = dynamic(() =>
   import('@/entities/pending-receipts').then((module) => module.PendingReceipts),
 );
@@ -34,7 +41,7 @@ const ExceptionInbox = dynamic(
   {
     // In dev the server preload manifest references chunks that Turbopack merges
     // into the client bundles. Use the client loader there, retaining production SSR.
-    ssr: process.env.NODE_ENV !== 'development',
+    ssr: !isBangladesh && process.env.NODE_ENV !== 'development',
     loading: () => (
       <div className="route-progress" role="status">
         Opening Exception Inbox…
@@ -45,6 +52,11 @@ const ExceptionInbox = dynamic(
 const WorkflowList = dynamic(
   () => import('@/features/journals/workflow-list').then((module) => module.WorkflowList),
   { loading: LoadingScreen },
+);
+const PaymentApprovals = dynamic(
+  () =>
+    import('@/features/finance-review/payment-approvals').then((module) => module.PaymentApprovals),
+  { ssr: false, loading: LoadingScreen },
 );
 const JournalEditor = dynamic(
   () => import('@/features/journals/journal-editor').then((module) => module.JournalEditor),
@@ -83,10 +95,6 @@ const CurrencySettings = dynamic(() =>
 );
 const WorkspaceSettings = dynamic(
   () => import('@/features/settings/workspace-settings').then((module) => module.WorkspaceSettings),
-  { loading: LoadingScreen, ssr: process.env.NODE_ENV !== 'development' },
-);
-const AirlineReview = dynamic(
-  () => import('@/features/finance-review/airline-review').then((module) => module.AirlineReview),
   { loading: LoadingScreen, ssr: process.env.NODE_ENV !== 'development' },
 );
 const BankReview = dynamic(
@@ -148,6 +156,10 @@ const SaleRegister = dynamic(
 );
 const CompanyCalendar = dynamic(() =>
   import('@/features/calendar/company-calendar').then((module) => module.CompanyCalendar),
+);
+const PayrollPage = dynamic(
+  () => import('@/features/payroll/payroll-page').then((module) => module.PayrollPage),
+  { loading: LoadingScreen },
 );
 const TicketingWorkspace = dynamic(
   () =>
@@ -222,9 +234,7 @@ export function WorkspaceContent({
   const page = workspaceNavigationItem(route, id);
   const fragment = useUrlFragment();
   const access = caps.sectionAccess;
-  const [key, action] = accessPath('/' + route + '/' + (id ?? ''), access);
-  const section =
-    key === '/settings' && fragment && fragment !== '#settings-overview' ? key + fragment : key;
+  const [section, action] = accessPath(settingsSectionKey('/' + route + '/' + (id ?? '')), access);
 
   const requiredPermissions =
     route === 'payment-vouchers' && id?.startsWith('supplier')
@@ -244,6 +254,16 @@ export function WorkspaceContent({
   const mismatchedRoute =
     segments.length > 0 && (tenant !== company.tenantId || companyId !== company.id);
   if (verifiedGeneration !== generation || mismatchedRoute) return <LoadingScreen />;
+  if (route === 'ticketing' && (id === 'sabre' || id === 'developer-hub'))
+    redirect(base + '/ticketing');
+  if (route === 'airline-review') redirect(base + '/settings/bsplink');
+  if (route === 'settings') {
+    const legacy = !id && legacySettingsPage(fragment, isBangladesh);
+    if (legacy) redirect(base + legacy);
+    if (isBangladesh && id === 'myinvois') redirect(base + '/settings/bd-vat');
+    if (segments.length > 4 || !page || id === 'bd-vat')
+      return <Notice title="Settings page unavailable" />;
+  }
   if (access && !allowsPage(access, section, action)) {
     const allowed = accessSections.filter(
       (row) =>
@@ -265,10 +285,10 @@ export function WorkspaceContent({
                   (row.path === '/ticketing/new-receipt' &&
                   !allowsSection(access, row.path, 'create')
                     ? '/ticketing/receipt-vouchers'
-                    : row.path)
+                    : settingsHref(row.path, isBangladesh))
                 }
               >
-                {row.title}
+                {isBangladesh && row.path === '/settings#myinvois' ? 'Tax & VAT' : row.title}
               </WorkspaceLink>
             ))}
           </div>
@@ -280,12 +300,36 @@ export function WorkspaceContent({
       </div>
     );
   }
+  if (route === 'settings') {
+    // Filter before the boundary applies the selected page's action permissions.
+    // Otherwise overview-only rights can hide links to editable sections.
+    const items =
+      navigationDestinations({
+        permissions,
+        roles: caps.roles,
+        access,
+        bangladesh: isBangladesh,
+        records: generation.startsWith('records.'),
+      }).groups.find((group) => group.title === 'Settings')?.items ?? [];
+    const selected = items.find((item) => item.path === (id ? '/settings/' + id : '/settings'));
+    if (!selected) return <Notice title="Access restricted" tone="error" />;
+    return (
+      <SectionBoundary section={section} detail={id === 'currencies'}>
+        {id === 'currencies' ? (
+          <CurrencySettings base={base} />
+        ) : (
+          <WorkspaceSettings key={base + selected.path} base={base} page={selected} items={items} />
+        )}
+      </SectionBoundary>
+    );
+  }
   return (
     <SectionBoundary
       section={section}
       detail={
         !!id &&
         !['refund', 'receipt-vouchers', 'documents'].includes(id) &&
+        !(route === 'payroll' && (id === 'employees' || id === 'settings')) &&
         !id.includes('new') &&
         !id.startsWith('sabre-draft')
       }
@@ -294,7 +338,7 @@ export function WorkspaceContent({
         key={[base, ...segments.slice(2)].join('/')}
         base={base}
         route={supplierDetail ? 'ticketing' : route}
-        id={supplierDetail ?? id}
+        id={route === 'services' ? segments.slice(3).join('/') : (supplierDetail ?? id)}
         permissions={permissions}
         requiredPermissions={requiredPermissions}
       />
@@ -326,8 +370,22 @@ function CompanyScreen({
       </Notice>
     );
   switch (route) {
+    case 'voucher-builder':
+    case 'service-reports':
+    case 'services':
+      return <ServicePage base={base} route={route} id={id} />;
     case 'calendar':
       return <CompanyCalendar base={base} />;
+    case 'payroll': {
+      const { canOpenPayroll, canConfigurePayroll } = payrollAccess(permissions);
+      const allowed =
+        id === 'employees' || id === 'settings' ? canConfigurePayroll : canOpenPayroll;
+      return allowed ? (
+        <PayrollPage base={base} id={id} />
+      ) : (
+        <Notice title="Payroll access required" />
+      );
+    }
     case 'exceptions':
       return inboxPermissions.some((code) => permissions.includes(code)) ? (
         <ExceptionInbox base={base} />
@@ -448,14 +506,12 @@ function CompanyScreen({
           }
         />
       );
-    case 'airline-review':
-      return <AirlineReview base={base} />;
     case 'bank-review':
       return <BankReview base={base} />;
     case 'close-review':
       return <CloseReview base={base} />;
     case 'approvals':
-      return <WorkflowList base={base} approvals />;
+      return <PaymentApprovals base={base} id={id} />;
     case 'posted':
       return id ? <PostedDetail base={base} id={id} /> : <Report base={base} kind="journals" />;
     case 'ledger':
@@ -484,17 +540,21 @@ function CompanyScreen({
       );
     case 'cash-customer':
       return <CashCustomer base={base} id={id} />;
-    case 'settings':
-      return id === 'currencies' ? (
-        <CurrencySettings base={base} />
-      ) : (
-        <WorkspaceSettings base={base} />
-      );
     case 'report-settings':
       return <ReportSettings base={base} />;
     case 'ticketing':
       if (!id && permissions.includes('travel.ticketing.read')) return <SaleRegister base={base} />;
-      return <TicketingWorkspace base={base} id={id} />;
+      return (
+        <TicketingWorkspace
+          base={base}
+          id={id}
+          canCreateRefund={
+            permissions.includes('travel.ticketing.draft') &&
+            permissions.includes('travel.ticketing.cost') &&
+            allowsSection(caps.sectionAccess, '/ticketing/refund', 'create')
+          }
+        />
+      );
     case 'ticket-dashboard':
       return <TicketReports base={base} id={id} />;
     case 'ticket-parties':

@@ -81,12 +81,14 @@ const displayActions = [
     'platform.branch.read',
     'platform.company.read',
     'platform.company.update',
+    'payroll.run.approve',
   ]),
 ];
 export const scenario = {
   profile,
   companies: { items: [testCompany] },
   capabilities: {
+    companyLocale: { edition: 'BD', timezone: 'Asia/Dhaka', baseCurrency: 'BDT' },
     activeScope,
     roles: ['company_admin'],
     mfaLevel: 'unknown',

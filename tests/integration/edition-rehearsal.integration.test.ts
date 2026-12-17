@@ -163,7 +163,16 @@ describe('Disposable MY and BD subscription lifecycle through the restricted con
         const rows = await app.query<{ code: string }>(
           "SELECT code FROM platform.permissions WHERE is_implemented AND scope_level IN ('company','branch')",
         );
-        expect(permissions).toEqual(
+        // ADR-038 fixes the initial grants at 23 company/branch permissions plus
+        // tenant.read on company_admin and 50 reviewed additions. Under ADR-046
+        // payroll preparation, approval and settlement need independent grants.
+        const payroll = ['payroll.run.prepare', 'payroll.run.approve', 'payroll.run.release'];
+        const sizes = auth.roleAssignments.map((role) => role.permissions.length);
+        expect(sizes.sort((a, b) => a - b)).toEqual([24, 50]);
+        expect(permissions).toHaveLength(74);
+        expect(permissions.filter((code) => code.startsWith('payroll.'))).toEqual([]);
+        // Keep exact catalogue equality so any new permission still requires review.
+        expect([...permissions, ...payroll].sort()).toEqual(
           [...rows.rows.map((r) => r.code), 'platform.tenant.read'].sort(),
         );
       }
@@ -230,4 +239,83 @@ describe('Disposable MY and BD subscription lifecycle through the restricted con
       });
     },
   );
+
+  it('keeps negotiated Agency Custom terms independent for each business', async () => {
+    const plan = 'Agency Custom';
+    expect(
+      await call({
+        action: 'plan',
+        name: plan,
+        monthly: '0.00',
+        yearly: '0.00',
+        seats: 1,
+        branches: 1,
+        storageMiB: null,
+        version: 0,
+      }),
+    ).toMatchObject({ id: null });
+    expect((await browse()).plans).toContainEqual(expect.objectContaining({ name: plan }));
+
+    const first = {
+      ...business('MY'),
+      code: 'custom-first',
+      email: 'custom-first@example.invalid',
+      plan,
+      price: '349.00',
+      seats: 10,
+      branches: 2,
+      storageMiB: 14305,
+    };
+    const second = {
+      ...first,
+      code: 'custom-second',
+      email: 'custom-second@example.invalid',
+      price: '4990.00',
+      cycle: 'Yearly',
+      seats: 25,
+      branches: 4,
+      storageMiB: 47684,
+    };
+    for (const command of [first, second]) {
+      expect(await call(command)).toMatchObject({ id: expect.any(String) });
+    }
+    const agreement = async (code: string) => {
+      const row = (await browse()).businesses.find((item) => item.code === code);
+      if (!row) throw Error('Missing custom subscription');
+      return row;
+    };
+    const saved = await agreement(first.code);
+    expect(saved).toMatchObject({
+      plan,
+      price: first.price,
+      seats: first.seats,
+      branches: first.branches,
+      storageMiB: first.storageMiB,
+    });
+    expect(
+      await call({
+        action: 'terms',
+        id: saved.id,
+        version: saved.version,
+        plan,
+        cycle: 'Monthly',
+        price: '379.00',
+        start: saved.start,
+        end: saved.end,
+        trial: false,
+        seats: 12,
+        branches: 2,
+        storageMiB: 14305,
+      }),
+    ).toMatchObject({ id: saved.id });
+    expect(await agreement(first.code)).toMatchObject({ price: '379.00', seats: 12 });
+    expect(await agreement(second.code)).toMatchObject({
+      plan,
+      cycle: 'Yearly',
+      price: second.price,
+      seats: second.seats,
+      branches: second.branches,
+      storageMiB: second.storageMiB,
+    });
+  });
 });

@@ -69,9 +69,14 @@ model SubscriptionEvent {
   amount Decimal? @db.Decimal(20,2)
   ref String?
   fingerprint String
+  settingsRevision Int?          @map("settings_revision")
+  preferences      Json?         @db.JsonB
+  operation        Json?         @db.JsonB
   operator Tenant @relation(fields:[operatorId],references:[id], onDelete:Restrict, onUpdate: NoAction)
   actor User @relation(fields:[actorId],references:[id], onDelete:Restrict, onUpdate: NoAction)
   subscriber Subscription? @relation(fields:[tenantId],references:[tenantId], onDelete:Restrict, onUpdate: NoAction)
+
+  @@unique([operatorId, settingsRevision], map: "subscription_settings_versions")
   @@unique([tenantId,ref])
   @@index([operatorId,occurred(sort:Desc)])
   @@map("subscription_events")

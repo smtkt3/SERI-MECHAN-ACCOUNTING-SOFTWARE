@@ -1,40 +1,9 @@
 // Runs only in an isolated test realm. Never enroll a development or customer account.
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const fs = require('node:fs');
-const {
-  createHmac,
-  randomBytes,
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-} = require('node:crypto');
-const dir = process.env.BD_TEST_DIR;
 assert.equal(process.env.BD_TEST_PROFILE, 'rehearsal');
-assert.equal(path.basename(dir), 'Bangladesh-Development-Rehearsal');
-const factor = path.join(dir, 'fixture.bin');
-const key = createHash('sha256').update(process.env.HQ_ADMIN_PASSWORD).digest();
-function fixtureCode(setup) {
-  if (setup) {
-    const iv = randomBytes(12);
-    const enc = createCipheriv('aes-256-gcm', key, iv);
-    const msg = Buffer.concat([enc.update(setup), enc.final()]);
-    fs.writeFileSync(factor, Buffer.concat([iv, enc.getAuthTag(), msg]));
-  }
-  const blob = fs.readFileSync(factor);
-  const dec = createDecipheriv('aes-256-gcm', key, blob.subarray(0, 12));
-  dec.setAuthTag(blob.subarray(12, 28));
-  const seed = Buffer.concat([dec.update(blob.subarray(28)), dec.final()]).toString();
-  const bits = [...seed.replace(/=+$/, '')]
-    .map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0'))
-    .join('');
-  const buf = Buffer.alloc(8);
-  buf.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
-  const mac = createHmac('sha1', Buffer.from(bits.match(/.{8}/g).map((s) => parseInt(s, 2))))
-    .update(buf)
-    .digest();
-  return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1000000).padStart(6, '0');
-}
+assert.equal(path.basename(process.env.BD_TEST_DIR), 'Bangladesh-Development-Rehearsal');
+const fixtureCode = require('./rehearsal-factor.cjs')('bd-admin', process.env.HQ_ADMIN_PASSWORD);
 
 module.exports = async function testDirectory(page) {
   const id = Date.now().toString(36);

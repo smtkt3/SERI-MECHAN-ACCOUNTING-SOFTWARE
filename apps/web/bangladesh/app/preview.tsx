@@ -29,6 +29,7 @@ import { formatted } from './amounts';
 
 const statement = ['Date', 'Reference', 'Account', 'Narration', 'Debit', 'Credit', 'Balance'];
 export const columns: Record<string, string[]> = {
+  'service-reports': ['Service', 'Invoices', 'Sales', 'Cost', 'Income', 'Due', 'Payable'],
   'general-statement': statement,
   'agent-statement': ['Date', 'Agent', 'Ticket', 'Charge', 'Payment', 'Due'],
   'balance-sheet': ['Account group', 'Account', 'Opening', 'Movement', 'Closing'],
@@ -367,7 +368,7 @@ function Overview({ id, company, today }: { id: string; company: string; today: 
         {(settings
           ? menu.filter((i) => (i.group === 'Settings' && i.id !== id) || i.id === 'tax-profile')
           : menu.filter((i) =>
-              ['receipt', 'sabre-imports', 'permissions', 'readiness'].includes(i.id),
+              ['receipt', 'permissions', 'readiness'].includes(i.id),
             )
         ).map((i) => (
           <Link key={i.id} className="panel" prefetch={false} href={href(i.id)}>
@@ -408,7 +409,7 @@ export function Preview({ page, company, today, scope, selected, choices }: Prop
   const [success, saved] = useState(false);
   const sheet = forms[view],
     initial = items.find((d) => d.id === edit);
-  if (view === 'settings' || view === 'developer-hub')
+  if (view === 'settings')
     return <Overview id={view} company={company} today={today} />;
   if (view === 'compare' || view === 'refund-compare')
     return (
@@ -511,9 +512,6 @@ export function Preview({ page, company, today, scope, selected, choices }: Prop
                 )}
                 <Link prefetch={false} href={href('refund') + '&draft=' + (initial?.id ?? 'new')}>
                   Refund <ArrowRight size={14} />
-                </Link>
-                <Link prefetch={false} href={href('sabre-imports')}>
-                  Import from Sabre
                 </Link>
               </>
             )}

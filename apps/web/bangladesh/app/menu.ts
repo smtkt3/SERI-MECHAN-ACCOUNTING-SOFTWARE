@@ -6,10 +6,10 @@ const aliases: Record<string, string> = {
   '/ticketing': 'receipt',
   '/ticketing/new-receipt': 'receipt-voucher',
   '/master-entry/customer': 'direct',
-  '/ticketing/sabre': 'sabre-imports',
   '/payment-vouchers/supplier': 'supplier-payments',
   '/user-access/accessibility': 'permissions',
   '/settings#myinvois': 'tax-profile',
+  '/settings#payroll': 'payroll-settings',
 };
 export const taxPages = {
   'tax-profile': 'Tax profile',

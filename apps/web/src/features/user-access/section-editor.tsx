@@ -1,4 +1,5 @@
 'use client';
+import { edition, localMinute } from '@/shared/edition';
 
 import { useEffect, useState } from 'react';
 import { Copy, Eye, Save, Search, X } from 'lucide-react';
@@ -21,6 +22,10 @@ import {
   type RoleDto,
 } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { useQueryClient } from '@tanstack/react-query';
+import { refreshAuthorization } from '@/entities/company-queries';
+import { workspaceAssuranceSatisfied } from '@/entities/workspace';
+import { Authenticator } from '@/features/auth/authenticator';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { useAccessAction } from './controls';
 import { RoleEditor } from './role-editor';
@@ -53,8 +58,8 @@ interface History {
   items: AccessRevision[];
 }
 function displayDate(date: string) {
-  return new Date(date).toLocaleString('en-MY', {
-    timeZone: 'Asia/Kuala_Lumpur',
+  return new Date(date).toLocaleString(edition.locale, {
+    timeZone: edition.timezone,
     dateStyle: 'medium',
     timeStyle: 'short',
   });
@@ -115,25 +120,57 @@ function template(name: string): AccessPolicy {
   return policy;
 }
 
+function VerifyStaffAccess({ label }: { label: string }) {
+  const workspace = useCompany();
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="ticket-inset">
+      <Button
+        type="button"
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        {label}
+      </Button>
+      {open && (
+        <Authenticator
+          generation={workspace.generation}
+          onClose={() => {
+            setOpen(false);
+          }}
+          onVerified={async () => {
+            await refreshAuthorization(client, workspace, { tenantId: workspace.scope.tenantId });
+            setOpen(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 export function AccessTools({ history = false }: { history?: boolean }) {
-  const { company } = useCompany();
-  const data = useCompanyQuery<History>('users/section-history', {}, history);
+  const { company, caps } = useCompany();
+  const needsVerification = caps.mfaLevel === 'aal1' && !workspaceAssuranceSatisfied(caps);
+  const data = useCompanyQuery<History>('users/section-history', {}, history && !needsVerification);
   const roles = useCompanyQuery<{ items: RoleDto[] }>('roles', {}, !history);
   return (
     <div className="stack access-page">
       <PageHeading title={history ? 'Activity log' : 'Roles'} subtitle={company.legalName} />
       {history ? (
         <Panel title="Latest 100 permission changes">
+          {needsVerification && <VerifyStaffAccess label="Verify to view activity log" />}
           {data.error && <Failure error={data.error} />}
-          {data.isPending && <p className="ticket-inset">Loading changes…</p>}
+          {!needsVerification && data.isPending && <p className="ticket-inset">Loading changes…</p>}
           {data.data?.items.length === 0 && (
             <p className="ticket-inset muted">No permission changes recorded yet.</p>
           )}
           {data.data?.items.map((row) => (
             <details className="access-revision" key={row.userId + String(row.version)}>
               <summary>
-                <strong>{row.name}</strong> · {row.changedBy} · {displayDate(row.changedAt)} MYT ·
-                Version {row.version}
+                <strong>{row.name}</strong> · {row.changedBy} · {displayDate(row.changedAt)}{' '}
+                {edition.zoneLabel} · Version {row.version}
               </summary>
               {row.policy ? <Preview policy={row.policy} /> : <p>Restored role permissions</p>}
             </details>
@@ -242,7 +279,11 @@ function Preview({ policy, grants }: { policy: AccessPolicy; grants?: Set<string
       <strong>
         {scopes[policy.scope]} · {rows.length} {rows.length === 1 ? 'section' : 'sections'}
       </strong>
-      {policy.expiresAt && <p>Expires {displayDate(policy.expiresAt)} MYT</p>}
+      {policy.expiresAt && (
+        <p>
+          Expires {displayDate(policy.expiresAt)} {edition.zoneLabel}
+        </p>
+      )}
       {groups.map((group) => {
         const items = rows.filter((row) => row.group === group);
         return items.length ? (
@@ -272,17 +313,21 @@ export function SectionEditor({
   grants: Set<string>;
   canManage: boolean;
 }) {
-  const { profile } = useCompany();
+  const { profile, caps } = useCompany();
   const url = 'users/' + user.id + '/sections';
-  const data = useCompanyQuery<History>(url);
-  if (data.isPending) return <Notice title="Loading permissions" />;
-  if (data.error) return <Failure error={data.error} />;
-  if (!canManage || profile.id === user.id || grants.has('identity.role.assign'))
+  const protectedAccount =
+    !canManage || profile.id === user.id || grants.has('identity.role.assign');
+  const needsVerification = caps.mfaLevel === 'aal1' && !workspaceAssuranceSatisfied(caps);
+  const data = useCompanyQuery<History>(url, {}, !protectedAccount && !needsVerification);
+  if (protectedAccount)
     return (
       <Notice title="Protected account">
         Choose another active employee without administrator access.
       </Notice>
     );
+  if (needsVerification) return <VerifyStaffAccess label="Verify to view staff permissions" />;
+  if (data.isPending) return <Notice title="Loading permissions" />;
+  if (data.error) return <Failure error={data.error} />;
   return (
     <Editor
       key={user.id}
@@ -450,19 +495,15 @@ function Editor({
               </select>
             </label>
             <label>
-              Expires at · Malaysia time
+              Expires at · {edition.timeLabel}
               <input
                 type="datetime-local"
-                value={
-                  policy.expiresAt
-                    ? new Date(Date.parse(policy.expiresAt) + 28800000).toISOString().slice(0, 16)
-                    : ''
-                }
+                value={policy.expiresAt ? localMinute(policy.expiresAt) : ''}
                 onChange={(e) => {
                   change({
                     ...policy,
                     expiresAt: e.target.value
-                      ? new Date(e.target.value + ':00+08:00').toISOString()
+                      ? new Date(e.target.value + ':00' + edition.offset).toISOString()
                       : null,
                   });
                 }}

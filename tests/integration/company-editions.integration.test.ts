@@ -255,6 +255,27 @@ describe('Company accounting edition database boundary', () => {
     });
   });
 
+  it('keeps the MY reminder time in a standalone company alongside a bound Dhaka company', async () => {
+    const actorId = id();
+    const actorSubject = id();
+    await migrate.query(
+      "SELECT platform.bootstrap_upsert_user_access($1,'Calendar Test','calendar@example.invalid',false,'supabase',$2,$3,$4,null,'company_admin','company',$5,$6,$7,$8,$9,$10)",
+      [actorId, actorSubject, local.tenantId, otherCompany, id(), id(), id(), id(), id(), id()],
+    );
+    await withTenantTransaction(app, { tenantId: local.tenantId, companyId: otherCompany, actorId }, async (db) => {
+      const input = {
+        operationId: id(), kind: 'task', title: 'Synthetic reminder', notes: '', dueDate: '2027-05-10',
+        assigneeId: actorId, state: 'open', remind: true, reminderDays: [1],
+      };
+      await db.query("SELECT business.calendar_access($1,'save',$2)", [actorSubject, input]);
+      const row = await db.query<{ scheduled: Date }>(
+        `SELECT (business.calendar_access($1, 'list', $2) #>> '{items,0,reminders,0,scheduledAt}')::timestamptz AS scheduled`,
+        [actorSubject, { from: '2027-05-01', to: '2027-05-20' }],
+      );
+      expect(row.rows[0]?.scheduled.toISOString()).toBe('2027-05-09T01:00:00.000Z');
+    });
+  });
+
   it('locks the company during binding and rolls back the binding if onboarding fails', async () => {
     await expect(
       asOwner(local.tenantId, async (db) => {

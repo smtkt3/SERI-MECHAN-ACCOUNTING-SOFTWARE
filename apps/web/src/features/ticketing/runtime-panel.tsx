@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 
 import type { CalendarList, RuntimeDiagnostics } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
@@ -12,7 +13,7 @@ import './runtime-panel.css';
 const fmt = (ms: number | null) => (ms === null ? 'No sample' : String(ms) + ' ms');
 const refresh = () => 60_000;
 const reminderDay = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Kuala_Lumpur',
+  timeZone: edition.timezone,
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
@@ -32,7 +33,7 @@ export function RuntimePanel({ base, sabre }: { base: string; sabre: string }) {
     permitted,
     refresh,
   );
-  const day = localDay('Asia/Kuala_Lumpur');
+  const day = localDay(edition.timezone);
   const since = new Date(day + 'T00:00:00Z');
   since.setUTCDate(since.getUTCDate() - 7);
   const through = new Date(day + 'T00:00:00Z');

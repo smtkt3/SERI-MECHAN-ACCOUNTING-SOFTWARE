@@ -780,8 +780,8 @@ export const PERMISSION_REGISTRY: readonly PermissionDefinition[] = [
     sensitivity: 'high',
     requiresMfa: false,
     requiresSod: true,
-    status: 'reserved',
-    description: 'Reserved (Phase 11): Prepare Malaysian statutory payroll runs',
+    status: 'implemented',
+    description: 'Prepare company payroll runs and compensation profiles',
   },
   {
     id: '01937000-0000-7100-8000-000000000041',
@@ -791,8 +791,8 @@ export const PERMISSION_REGISTRY: readonly PermissionDefinition[] = [
     sensitivity: 'critical',
     requiresMfa: true,
     requiresSod: true,
-    status: 'reserved',
-    description: 'Reserved (Phase 11): Independently approve payroll runs (SoD)',
+    status: 'implemented',
+    description: 'Independently approve and accrue company payroll runs (SoD)',
   },
   {
     id: '01937000-0000-7100-8000-000000000042',
@@ -802,8 +802,8 @@ export const PERMISSION_REGISTRY: readonly PermissionDefinition[] = [
     sensitivity: 'critical',
     requiresMfa: true,
     requiresSod: true,
-    status: 'reserved',
-    description: 'Reserved (Phase 11): Release approved payroll bank disbursement (SoD)',
+    status: 'implemented',
+    description: 'Record independently released payroll bank settlements (SoD)',
   },
   {
     id: '01937000-0000-7100-8000-000000000043',

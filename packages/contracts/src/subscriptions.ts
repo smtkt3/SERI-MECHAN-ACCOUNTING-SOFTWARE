@@ -7,6 +7,205 @@ const id = z.uuid();
 const version = z.int().positive();
 const date = z.iso.date();
 const cycle = z.enum(['Monthly', 'Yearly']);
+const method = z.enum(['Bank transfer', 'Cash', 'Card', 'Cheque', 'Other']);
+const opt = (max: number) => z.string().trim().max(max);
+const plannedHost = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(253)
+  .regex(
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/,
+    'Enter a hostname without a protocol, port or path.',
+  );
+export const operatorRoles = [
+  'Administrator',
+  'Billing manager',
+  'Support executive',
+  'Technical administrator',
+  'Auditor',
+] as const;
+const teamRole = z.enum(operatorRoles);
+const evidence = z.strictObject({
+  kind: z.enum(['Database', 'Files', 'Restore drill']),
+  outcome: z.enum(['Succeeded', 'Failed']),
+  completed: z.iso.datetime(),
+  reference: text(96).regex(
+    /^[a-zA-Z0-9][a-zA-Z0-9 ._/-]*$/,
+    'Use a job or ticket reference only.',
+  ),
+  retainedUntil: date.optional(),
+});
+export const operatorDefaults = {
+  domains: {
+    admin: 'admin.smaccounting.com',
+    my: 'my.smaccounting.com',
+    bd: 'bd.smaccounting.com',
+  },
+  security: { idleMinutes: 30 },
+  backups: { intervalHours: 24, retentionDays: 7, drillDays: 90 },
+};
+export const operatorPanelSchema = z.object({
+  role: z.enum(['Owner', ...operatorRoles]),
+  name: text(180),
+  idleMinutes: z.int().min(5).max(120),
+  checkedAt: z.iso.datetime({ offset: true }),
+  dbMs: z.int().nonnegative().optional(),
+  team: z.array(
+    z.object({
+      userId: id,
+      name: text(),
+      email: z.email(),
+      role: teamRole,
+      paused: z.boolean(),
+      version,
+    }),
+  ),
+  records: z.array(evidence.extend({ actor: text(180), at: z.iso.datetime({ offset: true }) })),
+  history: z.array(
+    z.object({
+      at: z.iso.datetime({ offset: true }),
+      actor: text(180),
+      action: text(),
+      label: text(250),
+      detail: z.string(),
+    }),
+  ),
+  clients: z.array(
+    z.object({
+      id,
+      version,
+      name: text(200),
+      end: date,
+      suspended: z.boolean(),
+      due: price.optional(),
+      trial: z.boolean(),
+    }),
+  ),
+  tickets: z.array(z.object({ id, target: id, subject: z.string() })),
+  methods: z.array(method),
+  more: z.boolean(),
+});
+export type OperatorPanel = z.infer<typeof operatorPanelSchema>;
+export const platformPreferencesSchema = z.strictObject({
+  domains: z
+    .strictObject({ admin: plannedHost, my: plannedHost, bd: plannedHost })
+    .refine((x) => new Set(Object.values(x)).size === 3, 'Use a different hostname for each app.')
+    .optional(),
+  security: z.strictObject({ idleMinutes: z.int().min(5).max(120) }).optional(),
+  backups: z
+    .strictObject({
+      intervalHours: z.int().min(1).max(168),
+      retentionDays: z.int().min(1).max(3650),
+      drillDays: z.int().min(1).max(365),
+    })
+    .optional(),
+  general: z.strictObject({
+    name: text(48),
+    legalName: text(120),
+    registration: opt(48),
+    address: opt(250),
+    supportEmail: z.union([z.email().max(160), z.literal('')]),
+    phone: opt(40),
+    zone: z.enum(['Asia/Kuala_Lumpur', 'Asia/Dhaka', 'UTC']),
+    logo: z.union([
+      z.literal(''),
+      z
+        .string()
+        .max(8000)
+        .regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/),
+    ]),
+  }),
+  subscriptions: z.strictObject({
+    cycle,
+    trial: z.boolean(),
+    trialDays: z.int().min(1).max(90),
+    graceDays: z.int().min(0).max(30),
+    reminderDays: z.int().min(1).max(90),
+  }),
+  notifications: z
+    .strictObject({
+      renewals: z.boolean(),
+      capacity: z.boolean(),
+      unpaid: z.boolean(),
+      newBusinesses: z.boolean(),
+      mailIssues: z.boolean(),
+      support: z.boolean(),
+      warning: z.int().min(1).max(99),
+      critical: z.int().min(2).max(100),
+    })
+    .refine((v) => v.critical > v.warning, {
+      error: 'Critical capacity must exceed the warning threshold.',
+      path: ['critical'],
+    }),
+  email: z.strictObject({
+    autoInvite: z.boolean(),
+    recovery: z.boolean(),
+    welcome: text(420),
+    resetNote: text(420),
+  }),
+  billing: z
+    .strictObject({
+      methods: z
+        .array(method)
+        .min(1)
+        .max(5)
+        .refine((v) => new Set(v).size === v.length),
+      prefix: z
+        .string()
+        .trim()
+        .regex(/^[A-Z0-9-]{1,12}$/),
+      bank: opt(80),
+      holder: opt(100),
+      account: opt(40),
+      instructions: opt(350),
+    })
+    .refine((v) => !(v.bank || v.holder || v.account) || !!(v.bank && v.holder && v.account), {
+      error: 'Complete the bank, account holder and account number together.',
+      path: ['bank'],
+    }),
+});
+export type PlatformPreferences = z.output<typeof platformPreferencesSchema>;
+export const platformDefaults: PlatformPreferences = {
+  general: {
+    name: 'Seri Mechan',
+    legalName: 'Seri Mechan',
+    registration: '',
+    address: '',
+    supportEmail: '',
+    phone: '',
+    zone: 'Asia/Kuala_Lumpur',
+    logo: '',
+  },
+  subscriptions: { cycle: 'Monthly', trial: true, trialDays: 14, graceDays: 0, reminderDays: 30 },
+  notifications: {
+    renewals: true,
+    capacity: true,
+    unpaid: true,
+    newBusinesses: true,
+    mailIssues: true,
+    support: true,
+    warning: 80,
+    critical: 95,
+  },
+  email: {
+    autoInvite: true,
+    recovery: true,
+    welcome:
+      'Welcome to {platform}. Open your invitation on the computer running the subscriber app to set your password. Your sign-in page is {signIn}.',
+    resetNote:
+      'Use the latest password reset email from {platform}. Open it on the computer running the subscriber app. Never share your reset link.',
+  },
+  billing: {
+    methods: ['Bank transfer', 'Cash', 'Card', 'Cheque', 'Other'],
+    prefix: 'SUB',
+    bank: '',
+    holder: '',
+    account: '',
+    instructions: '',
+  },
+};
+
 const optionalEmail = z.union([z.email().max(254), z.literal('')]).optional();
 const storageMiB = z.int().min(1).max(1048576).nullable().optional();
 const count = z.int().nonnegative();
@@ -19,16 +218,22 @@ export const subscriberBrowseSchema = z.strictObject({
     'Trial',
     'Scheduled',
     'Expiring',
+    'New today',
+    'Mail issues',
     'Expired',
     'Suspended',
     'Unpaid',
     'Unlinked',
     'Pending email',
     'Near capacity',
+    'Capacity alerts',
+    'Paused controls',
   ]),
   view: z.enum([
     'directory',
     'usage',
+    'capacityHistory',
+    'capacityStaff',
     'security',
     'billing',
     'activity',
@@ -36,6 +241,8 @@ export const subscriberBrowseSchema = z.strictObject({
     'subscriptions',
     'reports',
     'overview',
+    'settings',
+    'delivery',
   ]),
   target: z.uuid().optional(),
 });
@@ -85,9 +292,13 @@ const business = z.strictObject({
       fileBytes: count,
       reservedBytes: count,
       rowBytes: count.nullable(),
+      uploadsPaused: z.boolean().optional(),
+      staffPaused: z.boolean().optional(),
+      pausedMembers: count.optional(),
     })
     .optional(),
   companyId: id,
+  graceDays: count.optional(),
   suspended: z.boolean(),
   created: date,
   login: text(64),
@@ -119,6 +330,45 @@ const createBusiness = z.strictObject({
 export const subscriptionCommandSchema = z
   .discriminatedUnion('action', [
     createBusiness,
+    z.strictObject({
+      action: z.literal('operatorPanel'),
+      page: version.max(100000),
+      search: opt(80),
+    }),
+    z.strictObject({
+      action: z.literal('teamInvite'),
+      name: text(),
+      email: z
+        .email()
+        .max(254)
+        .toLowerCase()
+        .refine((e) => !/(?:@|\.)localhost$/i.test(e)),
+      role: teamRole,
+    }),
+    z.strictObject({
+      action: z.literal('teamChange'),
+      userId: id,
+      version,
+      role: teamRole,
+      paused: z.boolean(),
+      reason: text(180),
+    }),
+    z
+      .strictObject({ action: z.literal('backupEvidence'), ...evidence.shape })
+      .refine(
+        (e) =>
+          e.kind === 'Restore drill' || e.outcome === 'Failed'
+            ? !e.retainedUntil
+            : !!e.retainedUntil && e.retainedUntil >= e.completed.slice(0, 10),
+        'Enter the retention end date for a successful backup only.',
+      ),
+    z.strictObject({
+      action: z.literal('settings'),
+      version: count,
+      preferences: platformPreferencesSchema,
+      reason: text(200),
+    }),
+    z.strictObject({ action: z.literal('checkDelivery') }),
     z.strictObject({ action: z.literal('browse'), query: subscriberBrowseSchema }),
     z.strictObject({ action: z.literal('reset'), ...target, reason: text(200) }),
     z.strictObject({
@@ -145,8 +395,31 @@ export const subscriptionCommandSchema = z
     z.strictObject({ action: z.literal('announce'), ...target, message: text(400) }),
     z.strictObject({ action: z.literal('profile'), ...target, ...contact }),
     z.strictObject({ action: z.literal('terms'), ...target, ...term }),
+    z.strictObject({
+      action: z.literal('capacity'),
+      ...target,
+      seats: term.seats,
+      branches: term.branches,
+      storageMiB: storageMiB.unwrap(),
+      uploadsPaused: z.boolean(),
+      staffPaused: z.boolean(),
+      reason: text(200),
+    }),
+    z.strictObject({
+      action: z.literal('staffAccess'),
+      ...target,
+      staffId: id,
+      paused: z.boolean(),
+      reason: text(200),
+    }),
     z.strictObject({ action: z.literal('renew'), ...target, end: date }),
-    z.strictObject({ action: z.literal('payment'), ...target, amount: price, reference: text(80) }),
+    z.strictObject({
+      action: z.literal('payment'),
+      ...target,
+      amount: price,
+      method: method.optional(),
+      reference: text(80),
+    }),
     z.strictObject({ action: z.literal('suspend'), ...target, reason: text(200) }),
     z.strictObject({ action: z.literal('resume'), ...target }),
     z.strictObject({ action: z.literal('invite'), ...target }),
@@ -194,6 +467,9 @@ export const subscriberDeliverySchema = z.union([
 export const subscriptionResultSchema = z.object({
   id: id.nullish(),
   replay: z.boolean().optional(),
+  providerReady: z.boolean().optional(),
+  manualInvite: z.boolean().optional(),
+  deliveryLogFailed: z.boolean().optional(),
   invitation: z
     .discriminatedUnion('status', [
       z.object({ status: z.literal('local'), token: z.string().min(20).max(512) }),
@@ -209,6 +485,26 @@ export const subscriptionResultSchema = z.object({
 export type SubscriptionResult = z.output<typeof subscriptionResultSchema>;
 export type SubscriberDelivery = z.output<typeof subscriberDeliverySchema>;
 export const subscriptionOverviewSchema = z.object({
+  preferences: platformPreferencesSchema.optional(),
+  settingsVersion: count.optional(),
+  revisions: z
+    .array(
+      z.object({
+        version,
+        at: z.string(),
+        actor: z.string().nullable(),
+        reason: z.string(),
+        preferences: platformPreferencesSchema,
+      }),
+    )
+    .max(5)
+    .optional(),
+  staffPage: z
+    .object({
+      total: count,
+      members: z.array(z.object({ id, name: z.string(), paused: z.boolean() })).max(20),
+    })
+    .optional(),
   delivery: subscriberDeliverySchema.optional(),
   today: date,
   summary: z
@@ -227,6 +523,10 @@ export const subscriptionOverviewSchema = z.object({
       files: count,
       bytes: count,
       near: count,
+      todayCount: count.optional(),
+      mailIssues: count.optional(),
+      alerts: count.optional(),
+      paused: count.optional(),
       counts: z.array(z.object({ name: text(48), count })),
       months: z.array(
         z.object({

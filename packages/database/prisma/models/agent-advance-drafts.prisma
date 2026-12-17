@@ -1,0 +1,22 @@
+model AgentAdvanceDraft {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  agentId     String   @map("agent_id") @db.Uuid
+  preparedBy  String   @map("prepared_by") @db.Uuid
+  operationId String   @map("operation_id") @db.Uuid
+  paymentDate DateTime @map("payment_date") @db.Date
+  currency    String   @db.Char(3)
+  cash        Decimal  @db.Decimal(20, 4)
+  bank        Decimal  @db.Decimal(20, 4)
+  reference   String   @db.VarChar(120)
+  recordedAt  DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  party    TicketParty @relation(fields: [tenantId, companyId, agentId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_agent_advance_party")
+  preparer User        @relation(fields: [preparedBy], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "agent_advance_drafts_prepared_by_fkey")
+  unit     Currency    @relation(fields: [currency], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "agent_advance_drafts_currency_fkey")
+
+  @@unique([tenantId, companyId, agentId, operationId], map: "uq_agent_advance_operation")
+  @@map("agent_advance_drafts")
+  @@schema("finance")
+}

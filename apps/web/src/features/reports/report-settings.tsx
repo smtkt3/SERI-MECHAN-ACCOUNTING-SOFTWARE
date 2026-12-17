@@ -162,7 +162,7 @@ export function ReportSettings({ base }: { base: string }) {
   return (
     <div className="stack">
       <PageHeading
-        title="Setting"
+        title="Accounting settings"
         subtitle={company.legalName + ' · Accounting defaults'}
         actions={
           may('accounting.currency.read') && (

@@ -165,6 +165,7 @@ export const rawEnvSchema = z
   .object({
     ...sabreEnvShape,
     SABRE_IUR_FEED: z.preprocess(emptyToUndefined, z.string().max(1024).optional()),
+    MYINVOIS_SANDBOX_PROFILE: z.preprocess(emptyToUndefined, z.string().max(2048).optional()),
     MASTER_ENTRY_PROFILE_KEY: z.preprocess(
       emptyToUndefined,
       z

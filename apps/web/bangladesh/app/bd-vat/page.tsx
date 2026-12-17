@@ -2,7 +2,11 @@ import { redirect } from 'next/navigation';
 import { companyPath } from '@/entities/workspace';
 import { testCompany } from '../../ui-test/scenario';
 import { requireSession } from '../../ui-test/require-session';
+import { company, tenant } from '../backend';
 export default async function Tax() {
-  await requireSession();
-  redirect(companyPath(testCompany) + '/settings/bd-vat');
+  const generation = await requireSession();
+  const base = generation.startsWith('records.')
+    ? '/workspace/' + tenant + '/' + company
+    : companyPath(testCompany);
+  redirect(base + '/settings/bd-vat');
 }

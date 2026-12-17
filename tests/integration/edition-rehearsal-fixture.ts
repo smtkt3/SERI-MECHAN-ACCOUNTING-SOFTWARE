@@ -1,4 +1,4 @@
-import { randomUUID as id } from 'node:crypto';
+import { randomBytes, randomUUID as id } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { createApiApplication as apiFactory } from '@erp/api';
@@ -12,9 +12,23 @@ const root = resolve(__dirname, '../..');
 const sql = (name: string) => readFileSync(resolve(root, name), 'utf8');
 const installer = sql('infrastructure/deployment/edition-rehearsal/install.sql');
 
+// The December 16 subscriber release has 89 base migrations plus capacity and settings.
+// Rehearse ADR-044 on that release, without later accounting or edition dependencies.
+function subscriberBaseline(migrations: string[]) {
+  const base = migrations.slice(0, migrations.indexOf('20261215040000_subscription_operations') + 1);
+  expect(base).toHaveLength(89);
+  return [
+    ...base,
+    '20261216010000_subscriber_capacity_controls',
+    '20261216020000_subscriber_settings',
+    '20261216030000_subscriber_operator_controls',
+  ];
+}
+
 // One isolated cluster per caller. Supplier APIs, mail and installed workspaces
 // cannot be selected here. The synthetic operator has no company assignments.
-type EditionDatabase = 'seri_edition_rehearsal' | 'seri_bd_development';
+type EditionDatabase =
+  'seri_edition_rehearsal' | 'seri_bd_development' | 'seri_subscriber_capacity';
 export async function startEditionDatabase(database: EditionDatabase) {
   const db = await startDisposablePostgres(database);
   const resources: { app?: Pool; migrate?: Pool } = {};
@@ -59,7 +73,11 @@ export async function startEditionDatabase(database: EditionDatabase) {
         .filter((row) => row.isDirectory())
         .map((row) => row.name)
         .sort();
-      for (const name of migrations) await client.query(sql(dir + '/' + name + '/migration.sql'));
+      const selected =
+        database === 'seri_subscriber_capacity' ? subscriberBaseline(migrations) : migrations;
+      for (const name of selected) {
+        await client.query(sql(dir + '/' + name + '/migration.sql'));
+      }
     } finally {
       client.release();
     }
@@ -163,6 +181,7 @@ export async function startEditionApi(
       ...moduleProfile,
       DATABASE_URL: fixture.runtimeUrl,
       SUPABASE_SERVICE_ROLE_KEY: id(),
+      MASTER_ENTRY_PROFILE_KEY: randomBytes(32).toString('hex'),
       LOG_LEVEL: 'silent',
       LOG_PRETTY: 'false',
       SWAGGER_ENABLED: 'false',

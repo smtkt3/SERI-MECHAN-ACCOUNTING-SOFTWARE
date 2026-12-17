@@ -1,16 +1,17 @@
 'use client';
+import { edition } from './edition';
 
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 
 const months = Array.from({ length: 12 }, (_, month) =>
-  new Intl.DateTimeFormat('en-MY', { month: 'long', timeZone: 'UTC' }).format(
+  new Intl.DateTimeFormat(edition.locale, { month: 'long', timeZone: 'UTC' }).format(
     new Date(Date.UTC(2020, month, 1)),
   ),
 );
 const weekdayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const fullDate = new Intl.DateTimeFormat('en-MY', { dateStyle: 'full', timeZone: 'UTC' });
+const fullDate = new Intl.DateTimeFormat(edition.locale, { dateStyle: 'full', timeZone: 'UTC' });
 
 function utcDate(year: number, month: number, day = 1) {
   const date = new Date(0);

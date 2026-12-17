@@ -1,0 +1,123 @@
+model PayrollEmployee {
+  id        String                   @id @default(uuid(7)) @db.Uuid
+  tenantId  String                   @map("tenant_id") @db.Uuid
+  companyId String                   @map("company_id") @db.Uuid
+  code      String                   @db.VarChar(31)
+  company   Company                  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "payroll_employee_company")
+  versions  PayrollEmployeeVersion[]
+
+  @@unique([tenantId, companyId, id], map: "payroll_employee_key")
+  @@unique([tenantId, companyId, code], map: "payroll_employee_code")
+  @@map("payroll_employees")
+  @@schema("business")
+}
+
+model PayrollEmployeeVersion {
+  tenantId       String          @map("tenant_id") @db.Uuid
+  companyId      String          @map("company_id") @db.Uuid
+  employeeId     String          @map("employee_id") @db.Uuid
+  version        Int
+  effectiveFrom  DateTime        @map("effective_from") @db.Date
+  startDate      DateTime        @map("start_date") @db.Date
+  endDate        DateTime?       @map("end_date") @db.Date
+  name           String          @db.VarChar(160)
+  branchId       String?         @map("branch_id") @db.Uuid
+  operatorId     String?         @map("operator_id") @db.Uuid
+  profile        String          @db.VarChar(40)
+  basic          Decimal         @db.Decimal(20, 4)
+  allowance      Decimal         @db.Decimal(20, 4)
+  commissionRate Decimal         @map("commission_rate") @db.Decimal(10, 6)
+  preparedBy     String          @map("prepared_by") @db.Uuid
+  recordedAt     DateTime        @default(dbgenerated("clock_timestamp()")) @map("recorded_at") @db.Timestamptz(6)
+  employee       PayrollEmployee @relation(fields: [tenantId, companyId, employeeId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "payroll_employee_revision")
+
+  @@id([tenantId, companyId, employeeId, version])
+  @@map("payroll_employee_versions")
+  @@schema("business")
+}
+
+model PayrollPolicy {
+  tenantId              String       @map("tenant_id") @db.Uuid
+  companyId             String       @map("company_id") @db.Uuid
+  version               Int
+  effectiveFrom         DateTime     @map("effective_from") @db.Date
+  country               String       @db.Char(2)
+  status                String       @default("draft")
+  accounts              Json
+  profiles              Json
+  preparedBy            String       @map("prepared_by") @db.Uuid
+  approvedBy            String?      @map("approved_by") @db.Uuid
+  professionalReference String?      @map("professional_reference") @db.VarChar(300)
+  savedAt               DateTime     @default(dbgenerated("clock_timestamp()")) @map("saved_at") @db.Timestamptz(6)
+  approvedAt            DateTime?    @map("approved_at") @db.Timestamptz(6)
+  company               Company      @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "payroll_policy_company")
+  runs                  PayrollRun[]
+
+  @@id([tenantId, companyId, version])
+  @@map("payroll_policies")
+  @@schema("business")
+}
+
+model PayrollRun {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  tenantId        String              @map("tenant_id") @db.Uuid
+  companyId       String              @map("company_id") @db.Uuid
+  periodStart     DateTime            @map("period_start") @db.Date
+  accountingDate  DateTime            @map("accounting_date") @db.Date
+  policyVersion   Int                 @map("policy_version")
+  state           String              @default("pending")
+  preparedBy      String              @map("prepared_by") @db.Uuid
+  preparedSubject String              @map("prepared_subject") @db.VarChar(255)
+  approvedBy      String?             @map("approved_by") @db.Uuid
+  approvedSubject String?             @map("approved_subject") @db.VarChar(255)
+  snapshot        Json
+  adjustments     Json
+  digest          String              @db.VarChar(64)
+  journalId       String?             @map("journal_id") @db.Uuid
+  reason          String?             @db.VarChar(500)
+  submittedAt     DateTime            @default(dbgenerated("clock_timestamp()")) @map("submitted_at") @db.Timestamptz(6)
+  policy          PayrollPolicy       @relation(fields: [tenantId, companyId, policyVersion], references: [tenantId, companyId, version], onDelete: Restrict, onUpdate: Restrict, map: "payroll_run_policy")
+  settlements     PayrollSettlement[]
+
+  @@unique([tenantId, companyId, id], map: "payroll_run_key")
+  @@index([tenantId, companyId, periodStart(sort: Desc), id(sort: Desc)], map: "payroll_run_register")
+  @@map("payroll_runs")
+  @@schema("business")
+}
+
+model PayrollSettlement {
+  id         String     @id @default(uuid(7)) @db.Uuid
+  tenantId   String     @map("tenant_id") @db.Uuid
+  companyId  String     @map("company_id") @db.Uuid
+  runId      String     @map("run_id") @db.Uuid
+  code       String
+  amount     Decimal    @db.Decimal(20, 4)
+  paidOn     DateTime   @map("paid_on") @db.Date
+  reference  String     @db.VarChar(150)
+  releasedBy String     @map("released_by") @db.Uuid
+  journalId  String?    @map("journal_id") @db.Uuid
+  recordedAt DateTime   @default(dbgenerated("clock_timestamp()")) @map("recorded_at") @db.Timestamptz(6)
+  run        PayrollRun @relation(fields: [tenantId, companyId, runId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "payroll_settlement_run")
+
+  @@unique([tenantId, companyId, runId, code], map: "payroll_settlement_once")
+  @@unique([tenantId, companyId, reference], map: "payroll_settlement_reference")
+  @@map("payroll_settlements")
+  @@schema("business")
+}
+
+model PayrollAction {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  actorId       String   @map("actor_id") @db.Uuid
+  operationId   String   @map("operation_id") @db.Uuid
+  action        String
+  digest        String   @db.VarChar(64)
+  result        Json
+  correlationId String   @map("correlation_id") @db.VarChar(128)
+  occurredAt    DateTime @default(dbgenerated("clock_timestamp()")) @map("occurred_at") @db.Timestamptz(6)
+  company       Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "payroll_audit_company")
+
+  @@id([tenantId, companyId, actorId, operationId])
+  @@map("payroll_actions")
+  @@schema("business")
+}

@@ -12,6 +12,7 @@ import {
   calendarClaimSchema,
   exceptionScanRelaySchema,
   exceptionScanRelaySessionSchema,
+  paymentApprovalMailClaimSchema,
   type CalendarClaim,
   type CalendarFinish,
 } from '@erp/contracts';
@@ -33,17 +34,19 @@ interface LocalMailbox extends ResendSender {
 type Sender = { mode: 'capture'; folder: string; mailbox?: LocalMailbox } | ResendSender;
 type Delivery = Pick<CalendarFinish, 'outcome' | 'providerId'>;
 const batchSize = 20;
-const malaysiaDay = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Kuala_Lumpur',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
+// Empty polls have no claim or time zone. Wake at both 09:00 openings
+// (01:00 UTC in Malaysia, 03:00 UTC in Bangladesh). PostgreSQL grants the lease.
+function nextOpening(started: number) {
+  return [1, 3]
+    .map((hour) => new Date(started).setUTCHours(hour, 0, 0, 0))
+    .find((time) => time > started);
+}
 
 // PostgreSQL owns the start of the window. Recheck its end after network delays or sleep.
 function expired(claim: CalendarClaim) {
   const now = Date.now();
-  const day = Date.parse(malaysiaDay.format(now) + 'T00:00:00Z');
+  const localDay = new Intl.DateTimeFormat('sv-SE', { timeZone: claim.timezone }).format(now);
+  const day = Date.parse(localDay + 'T00:00:00Z');
   const dueDay = Date.parse(claim.dueDate + 'T00:00:00Z');
   const dayAfterReminder = dueDay - (claim.daysBefore - 1) * 86_400_000;
   return (
@@ -171,9 +174,15 @@ export class CalendarReminderWorker implements OnModuleInit, OnModuleDestroy {
     secret: string,
     action: 'claim' | 'finish',
     body: object = {},
+    approvalCapture = false,
   ) {
     const auth = await this.token(relay);
-    const response = await fetch(relay.apiOrigin + '/api/v1/operations/calendar/worker/' + action, {
+    if (approvalCapture && !isLoopback(relay.apiOrigin))
+      throw new Error('Local approval mailbox requires a loopback API');
+    const path = approvalCapture
+      ? '/api/v1/accounting/payment-approvals/worker/'
+      : '/api/v1/operations/calendar/worker/';
+    const response = await fetch(relay.apiOrigin + path + action, {
       method: 'POST',
       redirect: 'error',
       signal: this.signal(),
@@ -263,12 +272,73 @@ export class CalendarReminderWorker implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async captureApprovals(relay: Relay, web: string, secret: string, folder: string) {
+    if (!isLoopback(relay.apiOrigin) || !isLoopback(web)) return;
+    for (let count = 0; count < batchSize && !this.stopped(); count++) {
+      const claim = paymentApprovalMailClaimSchema.parse(
+        await this.request(relay, secret, 'claim', {}, true),
+      );
+      if (!claim || this.stopped()) return;
+      const linkUrl =
+        web +
+        '/workspace/' +
+        relay.tenantId +
+        '/' +
+        relay.companyId +
+        '/approvals/' +
+        claim.requestId;
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      const target = join(folder, claim.id + '.eml');
+      const temporary = join(folder, randomUUID() + '.tmp');
+      const message =
+        'To: ' +
+        claim.recipient +
+        '\r\nSubject: Payment approval requested\r\n' +
+        'Content-Type: text/plain; charset=utf-8\r\n\r\nSign in to review the payment approval request.\r\n\r\n' +
+        linkUrl;
+      let outcome: 'captured' | 'failed' = 'captured';
+      if (!claim.recipient.endsWith('.invalid') && !claim.recipient.endsWith('.test'))
+        outcome = 'failed';
+      else {
+        try {
+          await writeFile(temporary, message, { flag: 'wx', mode: 0o600 });
+          if (this.stopped() || Date.parse(claim.leaseExpiresAt) <= Date.now()) return;
+          await link(temporary, target);
+        } catch (error) {
+          if (!fileExists(error)) outcome = 'failed';
+        } finally {
+          await unlink(temporary).catch(() => undefined);
+        }
+      }
+      const result: unknown = await this.request(
+        relay,
+        secret,
+        'finish',
+        { id: claim.id, lease: claim.lease, outcome },
+        true,
+      );
+      if (
+        !result ||
+        typeof result !== 'object' ||
+        !('updated' in result) ||
+        result.updated !== true
+      ) {
+        throw new Error('Payment approval mailbox did not acknowledge the lease');
+      }
+    }
+  }
+
   private async tick(relay: Relay, web: string, secret: string, sender: Sender) {
     if (this.stopped()) return;
     const started = Date.now();
-    const opening = Date.parse(malaysiaDay.format(started) + 'T09:00:00+08:00');
+    const opening = nextOpening(started);
     let delay = relay.intervalSeconds * 1000;
     try {
+      if (sender.mode === 'capture') {
+        await this.captureApprovals(relay, web, secret, sender.folder).catch(() => {
+          if (!this.stopped()) this.logger.warn('Local payment approval mailbox did not complete');
+        });
+      }
       for (let count = 0; count < batchSize && !this.stopped(); count++) {
         const claim = calendarClaimSchema.parse(await this.request(relay, secret, 'claim'));
         if (this.stopped()) return;
@@ -307,8 +377,7 @@ export class CalendarReminderWorker implements OnModuleInit, OnModuleDestroy {
       }
     } finally {
       if (!this.stopped()) {
-        // Align with 09:00 MYT even for relays with a long polling interval.
-        if (started < opening) delay = Math.min(delay, Math.max(1, opening - Date.now()));
+        if (opening !== undefined) delay = Math.min(delay, Math.max(1, opening - Date.now()));
         this.timer = setTimeout(() => {
           void this.tick(relay, web, secret, sender);
         }, delay).unref();

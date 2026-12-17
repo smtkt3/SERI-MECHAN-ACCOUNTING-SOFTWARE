@@ -3,18 +3,42 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import {
+  operatorPanelSchema,
   editionRehearsalOverviewSchema,
   editionRehearsalRequestSchema,
   subscriptionRequestSchema,
   subscriberBrowseSchema,
 } from '@erp/contracts';
 import { connection } from './connection';
+import { readMonitor } from './read-monitor';
 
+const code = z.string().regex(/^\d{6}$/);
+const securityRequest = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('securityStatus') }),
+  z.strictObject({ action: z.literal('closeSession'), id: z.uuid() }),
+  z.strictObject({
+    action: z.literal('changePassword'),
+    current: z.string().min(1).max(128),
+    password: z.string().min(12).max(128),
+    code,
+  }),
+  z.strictObject({ action: z.literal('replaceFactor'), code }),
+  z.strictObject({ action: z.literal('confirmFactor'), code }),
+  z.strictObject({ action: z.literal('cancelFactor') }),
+]);
 const input = (rehearsal: boolean) =>
   z.discriminatedUnion('action', [
+    ...securityRequest.options,
+    z.strictObject({
+      action: z.literal('monitor'),
+      page: z.int().min(1).max(100000).default(1),
+      search: z.string().max(80).default(''),
+      health: z.boolean().optional(),
+      passive: z.boolean().optional(),
+    }),
     z.strictObject({
       action: z.literal('login'),
-      username: z.literal('super-admin'),
+      username: z.union([z.literal('super-admin'), z.email().max(254).toLowerCase()]),
       password: z.string().min(1).max(128),
     }),
     z.strictObject({ action: z.literal('verify'), code: z.string().regex(/^\d{6}$/) }),
@@ -25,6 +49,7 @@ const input = (rehearsal: boolean) =>
     }),
     z.strictObject({ action: z.literal('overview'), query: subscriberBrowseSchema.optional() }),
     z.strictObject({ action: z.literal('logout') }),
+    z.strictObject({ action: z.literal('sessionStatus') }),
     z.strictObject({
       action: z.literal('commit'),
       request: rehearsal ? editionRehearsalRequestSchema : subscriptionRequestSchema,
@@ -40,6 +65,12 @@ const operator = testProfile
   ? 'super-admin@test.platform.serimechan.localhost'
   : 'super-admin@platform.serimechan.localhost';
 interface Session {
+  subject: string;
+  delegate: boolean;
+  handle: string;
+  started: number;
+  last: number;
+  pending?: string;
   client: SupabaseClient;
   expires: number;
   factor?: string;
@@ -69,6 +100,145 @@ function respond(data: unknown, status = 200, key?: string) {
 }
 const fail = (error: string, status = 400) => respond({ error }, status);
 const invalid = () => respond({ error: 'Sign in to continue.' }, 401, '');
+const logins: { time: number; event: string; subject?: string }[] = [];
+let idle = 30;
+let outages = 0;
+const record = (event: string, subject?: string) => {
+  logins.unshift({ time: Date.now(), event, subject });
+  if (logins.length > 100) logins.pop();
+};
+function newSession(subject: string, delegate: boolean) {
+  return { subject, delegate, started: Date.now(), last: Date.now(), handle: randomUUID() };
+}
+function closeSession(key: string, s: Session, event: string) {
+  sessions.delete(key);
+  if (s.verified) record(event, s.subject);
+  void s.client.auth.signOut({ scope: 'local' }).catch(() => undefined);
+}
+function expireOthers(subject: string) {
+  for (const [key, s] of sessions)
+    if (s.subject === subject) closeSession(key, s, 'Security sign-out');
+}
+const activity = (current: Session) => ({
+  active: [...sessions.values()]
+    .filter((s) => s.verified && s.subject === current.subject)
+    .map((s) => ({ id: s.handle, started: s.started, last: s.last, current: s === current })),
+  log: logins
+    .filter((row) => row.subject === current.subject || (!current.delegate && !row.subject))
+    .slice(0, 20)
+    .map(({ time, event }) => ({ time, event })),
+  idle,
+});
+async function secure(current: Session, body: z.infer<typeof securityRequest>, key: string) {
+  const auth = current.client.auth;
+  if (current.busy) return fail('A security check is in progress.');
+  current.busy = true;
+  try {
+    if (body.action === 'securityStatus') {
+      const all = await auth.mfa.listFactors();
+      if (all.error) return fail('Could not check your authenticator.');
+      return respond({
+        ...activity(current),
+        factors: all.data.totp.length,
+        pending: !!current.pending,
+      });
+    }
+    if (body.action === 'closeSession') {
+      const other = [...sessions.entries()].find(
+        ([, s]) =>
+          s !== current && s.verified && s.subject === current.subject && s.handle === body.id,
+      );
+      if (!other) return fail('This console session has already ended.');
+      closeSession(other[0], other[1], 'Session revoked');
+      return respond({ ok: true });
+    }
+    if (body.action === 'cancelFactor') {
+      if (current.pending) {
+        const result = await auth.mfa.unenroll({ factorId: current.pending });
+        if (result.error) return fail('Could not cancel setup. Try again.');
+        delete current.pending;
+      }
+      return respond({ ok: true });
+    }
+    if (!current.factor || failures.length >= 15)
+      return fail('Please wait a minute before retrying.', 429);
+    failures.push(Date.now());
+    if (body.action === 'confirmFactor') {
+      if (!current.pending) return fail('Start authenticator replacement again.');
+      const next = current.pending;
+      const check = await auth.mfa.challengeAndVerify({ factorId: next, code: body.code });
+      if (check.error) return fail('Use the six digits from the new authenticator.');
+      if (sessions.get(key) !== current) return invalid();
+      const previous = current.factor;
+      current.factor = next;
+      delete current.pending;
+      const removal = await auth.mfa.unenroll({ factorId: previous });
+      record(
+        removal.error ? 'Second factor added · old factor still active' : 'Authenticator replaced',
+        current.subject,
+      );
+      await auth.signOut({ scope: 'global' }).catch(() => undefined);
+      expireOthers(current.subject);
+      return respond(
+        {
+          signedOut: true,
+          warning: removal.error
+            ? 'New factor verified. Old factor removal failed. Keep both devices.'
+            : undefined,
+        },
+        200,
+        '',
+      );
+    }
+    const verified = await auth.mfa.challengeAndVerify({
+      factorId: current.factor,
+      code: body.code,
+    });
+    if (verified.error) return fail('Use a fresh code from your current authenticator.');
+    if (sessions.get(key) !== current) return invalid();
+    if (body.action === 'changePassword') {
+      const fresh = client();
+      const email = verified.data.user.email;
+      if (!email) return invalid();
+      const check = await fresh.auth.signInWithPassword({ email, password: body.current });
+      if (check.error || check.data.user.id !== current.subject)
+        return fail('Check the current password.');
+      await fresh.auth.signOut({ scope: 'local' });
+      if (sessions.get(key) !== current) return invalid();
+      const changed = await auth.updateUser({
+        password: body.password,
+        current_password: body.current,
+      });
+      if (changed.error)
+        return fail('Password was declined. Check the password and use a fresh code.');
+      record('Password changed', current.subject);
+      const global = await auth.signOut({ scope: 'global' }).catch(() => null);
+      expireOthers(current.subject);
+      return respond(
+        {
+          signedOut: true,
+          warning:
+            !global || global.error
+              ? 'Password updated. Remote session revocation is unconfirmed.'
+              : undefined,
+        },
+        200,
+        '',
+      );
+    }
+    if (current.pending) return fail('Finish or cancel the pending replacement first.');
+    const setup = await auth.mfa.enroll({
+      factorType: 'totp',
+      issuer: 'Seri Mechan Platform',
+      friendlyName: 'Console ' + new Date().toISOString(),
+    });
+    if (setup.error) return fail('Could not start replacement. Your current factor stays active.');
+    current.pending = setup.data.id;
+    return respond({ qr: setup.data.totp.qr_code });
+  } finally {
+    current.busy = false;
+  }
+}
 async function handle(req: NextRequest) {
   const host = req.headers.get('host');
   if (
@@ -79,9 +249,10 @@ async function handle(req: NextRequest) {
     !req.headers.get('content-type')?.startsWith('application/json')
   )
     return fail('Invalid origin.', 403);
-  if (Number(req.headers.get('content-length') ?? 0) > 16384)
+  if (Number(req.headers.get('content-length') ?? 0) > 24576)
     return fail('Request too large.', 413);
   const profile = connection();
+  const desktop = profile.site === 'http://127.0.0.1:54877';
   const parsed = (profile.rehearsal ? rehearsalInput : standardInput).safeParse(
     await req.json().catch(() => null),
   );
@@ -89,11 +260,14 @@ async function handle(req: NextRequest) {
   const body = parsed.data;
   const now = Date.now();
   while ((failures[0] ?? now) < now - 60000) failures.shift();
-  for (const [k, v] of sessions) if (v.expires < now) sessions.delete(k);
+  for (const [k, v] of sessions)
+    if (v.expires <= now || (desktop && v.verified && v.last + idle * 60000 <= now))
+      closeSession(k, v, 'Session expired');
   const id = req.cookies.get(cookie)?.value ?? '';
   const current = sessions.get(id);
   if (body.action === 'logout') {
     sessions.delete(id);
+    if (current?.verified) record('Signed out', current.subject);
     await current?.client.auth.signOut({ scope: 'local' });
     return respond({}, 200, '');
   }
@@ -127,13 +301,40 @@ async function handle(req: NextRequest) {
   if (body.action === 'login') {
     if (sessions.size >= 1000) return fail('Too many sessions. Try again later.', 429);
     const supa = client();
-    const email = profile.rehearsal ? 'operator@edition.example.invalid' : operator;
+    const delegate = body.username !== 'super-admin';
+    if (delegate && (!desktop || /(?:@|\.)localhost$/.test(body.username)))
+      return fail('Check your username and password.');
+    const email = delegate
+      ? body.username
+      : profile.rehearsal
+        ? 'operator@edition.example.invalid'
+        : operator;
     const { data, error } = await supa.auth.signInWithPassword({ email, password: body.password });
-    if (error || data.user.email !== email) return fail('Check your username and password.');
+    if (error || data.user.email !== email) {
+      record('Failed sign-in');
+      return fail('Check your username and password.');
+    }
+    if (delegate) {
+      const entitled = await fetch(profile.site + '/api/v1/subscriptions?channel=eligibility', {
+        headers: { Authorization: 'Bearer ' + data.session.access_token },
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(12000),
+      });
+      if (
+        !entitled.ok ||
+        !z.strictObject({ eligible: z.literal(true) }).safeParse(await entitled.json()).success
+      ) {
+        await supa.auth.signOut({ scope: 'local' });
+        record('Team access denied');
+        return fail('Active operator access required.');
+      }
+    }
     if (testProfile) {
       const key = randomBytes(32).toString('base64url');
       sessions.delete(id);
       sessions.set(key, {
+        ...newSession(data.user.id, delegate),
         client: supa,
         expires: Math.min(testUntil, now + 28800000),
         verified: true,
@@ -147,7 +348,8 @@ async function handle(req: NextRequest) {
     let qr: string | undefined, secret: string | undefined;
     if (!factor) {
       for (const f of factors.data.all)
-        if (f.status === 'unverified') await supa.auth.mfa.unenroll({ factorId: f.id });
+        if (f.status === 'unverified' && (!delegate || f.friendly_name === 'Local Super Admin'))
+          await supa.auth.mfa.unenroll({ factorId: f.id });
       const setup = await supa.auth.mfa.enroll({
         factorType: 'totp',
         issuer: 'Seri Mechan Platform',
@@ -161,6 +363,7 @@ async function handle(req: NextRequest) {
     const key = randomBytes(32).toString('base64url');
     sessions.delete(id);
     sessions.set(key, {
+      ...newSession(data.user.id, delegate),
       client: supa,
       expires: now + 300000,
       verified: false,
@@ -186,18 +389,102 @@ async function handle(req: NextRequest) {
         factorId: current.factor,
         code: body.code,
       });
-      if (checked.error) return fail('Use the latest six-digit code.');
+      if (checked.error) {
+        record('Failed MFA verification', current.subject);
+        return fail('Use the latest six-digit code.');
+      }
       if (!sessions.delete(id)) return invalid();
       const key = randomBytes(32).toString('base64url');
-      sessions.set(key, { ...current, verified: true, expires: now + 28800000, busy: false });
+      record('Signed in with MFA', current.subject);
+      sessions.set(key, {
+        ...current,
+        last: now,
+        started: now,
+        verified: true,
+        expires: now + 28800000,
+        busy: false,
+      });
       return respond({ verified: true }, 200, key);
     } finally {
       current.busy = false;
     }
   }
   if (!current.verified) return invalid();
+  // A visible tab can discard stale data without extending a session or contacting Supabase.
+  if (body.action === 'sessionStatus')
+    return respond({ remainingMs: Math.min(current.expires, current.last + idle * 60000) - now });
   const { data } = await current.client.auth.getSession();
   if (!data.session || sessions.get(id) !== current) return invalid();
+  const priorActivity = current.last;
+  if (body.action !== 'monitor' || !body.passive) current.last = now;
+  const security = securityRequest.safeParse(body);
+  if (
+    security.success ||
+    body.action === 'monitor' ||
+    (body.action === 'overview' && current.delegate)
+  ) {
+    if (!desktop) return fail('Requires the local subscriber console.', 403);
+    const began = performance.now();
+    const monitor = body.action === 'monitor' ? body : undefined;
+    const check = await fetch(
+      profile.site + '/api/v1/subscriptions' + (current.delegate ? '?channel=delegated' : ''),
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + data.session.access_token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          requestId: randomUUID(),
+          command: {
+            action: 'operatorPanel',
+            page: monitor?.page ?? 1,
+            search: monitor?.search ?? '',
+          },
+        }),
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      },
+    );
+    if (sessions.get(id) !== current) return invalid();
+    if (check.status === 401 || check.status === 403) {
+      closeSession(id, current, 'Access ended');
+      return invalid();
+    }
+    if (!check.ok) {
+      outages++;
+      return fail('Operator service unavailable. Retry the check.', 503);
+    }
+    const panel = operatorPanelSchema.parse(await check.json());
+    if ((panel.role === 'Owner') === current.delegate) return fail('Operator mismatch.', 403);
+    idle = panel.idleMinutes;
+    if (priorActivity + idle * 60000 <= now) {
+      closeSession(id, current, 'Session expired');
+      return invalid();
+    }
+    if (security.success) return secure(current, security.data, id);
+    const latency = Math.round(performance.now() - began);
+    let authMs: number | null = null;
+    const authorized = panel.role === 'Owner' || panel.role === 'Technical administrator';
+    if (monitor?.health && authorized) {
+      const authStart = performance.now();
+      const who = await current.client.auth.getUser().catch(() => null);
+      if (who?.data.user?.id === current.subject)
+        authMs = Math.round(performance.now() - authStart);
+      if (sessions.get(id) !== current) return invalid();
+    }
+    const snapshot = authorized || panel.role === 'Auditor' ? await readMonitor() : undefined;
+    if (sessions.get(id) !== current) return invalid();
+    return respond({
+      panel,
+      latency,
+      authMs,
+      outages,
+      uptime: Math.floor(process.uptime()),
+      snapshot,
+    });
+  }
   const write = body.action === 'commit';
   if (write && body.request.command.action === 'browse') return fail('Use the overview action.');
   if (
@@ -216,20 +503,28 @@ async function handle(req: NextRequest) {
       : write
         ? body.request
         : undefined;
-  const r = await fetch(profile.site + '/api/v1/subscriptions', {
-    method: payload ? 'POST' : 'GET',
-    headers: {
-      Authorization: 'Bearer ' + data.session.access_token,
-      ...(connection().rehearsal && { 'x-tenant-id': '019b4a00-0faa-7000-8000-000000000068' }),
-      ...(payload ? { 'Content-Type': 'application/json' } : {}),
+  const r = await fetch(
+    profile.site + '/api/v1/subscriptions' + (current.delegate ? '?channel=delegated' : ''),
+    {
+      method: payload ? 'POST' : 'GET',
+      headers: {
+        Authorization: 'Bearer ' + data.session.access_token,
+        ...(connection().rehearsal && { 'x-tenant-id': '019b4a00-0faa-7000-8000-000000000068' }),
+        ...(payload ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: payload ? JSON.stringify(payload) : undefined,
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(35000),
     },
-    body: payload ? JSON.stringify(payload) : undefined,
-    cache: 'no-store',
-    redirect: 'error',
-    signal: AbortSignal.timeout(35000),
-  });
+  );
   if (sessions.get(id) !== current || r.status === 401) return invalid();
   const result: unknown = await r.json();
+  if (r.status >= 500) outages++;
+  if (current.delegate && r.status === 403) {
+    closeSession(id, current, 'Access ended');
+    return invalid();
+  }
   if (!r.ok)
     return fail(
       r.status === 409
@@ -262,6 +557,25 @@ async function handle(req: NextRequest) {
       .safeParse(result);
     if (!standard.success) return mismatch();
   }
+  if (desktop && !write) {
+    const preferences = z
+      .object({
+        preferences: z
+          .object({ security: z.object({ idleMinutes: z.int().min(5).max(120) }).optional() })
+          .optional(),
+      })
+      .parse(result);
+    idle = preferences.preferences?.security?.idleMinutes ?? 30;
+    if (priorActivity + idle * 60000 <= now) {
+      closeSession(id, current, 'Session expired');
+      return invalid();
+    }
+  }
+  if (desktop && write && body.request.command.action === 'settings')
+    idle = body.request.command.preferences.security?.idleMinutes ?? 30;
+  if (desktop && write && body.request.command.action === 'teamChange') {
+    for (const [key, s] of sessions) if (s.delegate) closeSession(key, s, 'Team access updated');
+  }
   if (profile.hosted && !write) {
     const hosted = z
       .object({
@@ -285,6 +599,7 @@ export async function POST(req: NextRequest) {
   try {
     return await handle(req);
   } catch {
+    outages++;
     return fail('Service unavailable. Refresh to check the result before retrying.', 503);
   }
 }

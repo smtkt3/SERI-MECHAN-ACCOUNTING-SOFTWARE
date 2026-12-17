@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 
 import { useDirectVoucher } from '@/entities/direct-voucher';
 
@@ -7,7 +8,6 @@ import { useDebouncedValue } from '@/shared/use-debounced-value';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import {
-  ArrowDownToLine,
   Building2,
   CalendarDays,
   CircleCheck,
@@ -869,13 +869,6 @@ export function TicketEditor({
             </Button>
           ) : (
             <>
-              {draft.kind === 'sale' && !documentId && !sabreObservationId && !iurFileId && (
-                <Button asChild variant="outline">
-                  <WorkspaceLink href={base + '/ticketing/sabre'}>
-                    <ArrowDownToLine size={16} /> Import from Sabre
-                  </WorkspaceLink>
-                </Button>
-              )}
               {draft.kind === 'receipt' && documentId && (
                 <Button asChild>
                   <WorkspaceLink href={base + '/ticketing/new-receipt'}>
@@ -1044,7 +1037,7 @@ export function TicketEditor({
                             data-validation-field="customerPhone"
                             autoComplete="off"
                             maxLength={35}
-                            placeholder="+60 12-345 6789"
+                            placeholder={edition.phoneExample}
                             value={
                               draft.customerPhone === undefined
                                 ? (customerRecordPhone ?? '')
@@ -1409,9 +1402,14 @@ export function TicketEditor({
                               : mayReadBdtRate
                                 ? 'No BDT rate for the entry date'
                                 : 'BDT rate access required'}
-                      {currency !== 'BDT' && mayReadBdtRate && (
+                      {mayReadBdtRate && (
                         <WorkspaceLink
-                          href={currencySettingsHref(base, currency, 'BDT', draft.accountingDate)}
+                          href={currencySettingsHref(
+                            base,
+                            currency,
+                            currency === 'BDT' ? 'MYR' : 'BDT',
+                            draft.accountingDate,
+                          )}
                         >
                           Manage currencies
                         </WorkspaceLink>

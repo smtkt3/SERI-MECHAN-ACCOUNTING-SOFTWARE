@@ -3,6 +3,7 @@ import '@fontsource/ibm-plex-mono/400.css';
 import './workspace.css';
 import './enterprise.css';
 import './workspace-polish.css';
+import './workspace-appearance.css';
 import type { ReactNode } from 'react';
 import { FormValidation } from '@/shared/form-validation-mount';
 

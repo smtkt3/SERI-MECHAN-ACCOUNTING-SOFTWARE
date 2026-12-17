@@ -1,10 +1,5 @@
 import { ApiError, problem } from './api-error';
-import {
-  beginSubmissionRequest,
-  currentFormSubmission,
-  showSubmissionIssues,
-} from './form-validation';
-import { notifySaved } from './save-feedback';
+import { withReadRecovery, workspaceRequest } from './workspace-request';
 
 export { ApiError };
 
@@ -21,7 +16,6 @@ async function request<T>(
   generation: string,
   options: { method?: string; body?: object; signal?: AbortSignal } = {},
 ) {
-  const form = options.body ? currentFormSubmission() : undefined;
   const correlationId = crypto.randomUUID();
   let response: Response;
   try {
@@ -65,41 +59,9 @@ async function request<T>(
       issue?.errors,
       issue?.detail,
     );
-    if (form && issue?.errors?.length) {
-      const unmatched = showSubmissionIssues(
-        form,
-        issue.errors.map((entry) => ({
-          field: entry.field ?? entry.path,
-          message: entry.message,
-        })),
-      );
-      error.fieldIssuesShown = unmatched.length === 0;
-    }
     throw error;
   }
   return data as T;
-}
-
-async function send<T>(
-  url: string,
-  generation: string,
-  options: { method?: string; body?: object; signal?: AbortSignal } = {},
-) {
-  const started = performance.now();
-  try {
-    return await request<T>(url, generation, options);
-  } catch (error) {
-    if (
-      (options.method ?? 'GET') !== 'GET' ||
-      options.signal?.aborted ||
-      performance.now() - started > 4000 ||
-      !(error instanceof ApiError) ||
-      ![502, 503, 504].includes(error.status)
-    )
-      throw error;
-    // Retry a transient read once. A write with an uncertain result needs explicit reconciliation.
-    return request<T>(url, generation, options);
-  }
 }
 
 export async function erp<T>(
@@ -114,18 +76,12 @@ export async function erp<T>(
     query.set('tenant', scope.tenantId);
     if (scope.companyId) query.set('company', scope.companyId);
   }
-  const method = options?.method ?? 'GET';
-  const finish = method !== 'GET' && !options?.signal ? beginSubmissionRequest() : undefined;
-  try {
-    const result = await send<T>('/api/erp/' + path + '?' + query.toString(), generation, options);
-    if (method !== 'GET' && scope?.companyId) {
-      notifySaved(path, method, result, generation, scope.companyId);
-    }
-    return result;
-  } finally {
-    finish?.();
-  }
+  return workspaceRequest(generation, path, scope?.companyId, options, () =>
+    request<T>('/api/erp/' + path + '?' + query.toString(), generation, options),
+  );
 }
 
 export const session = <T>(generation: string, body?: object, signal?: AbortSignal) =>
-  send<T>('/api/session', generation, { ...(body && { method: 'POST', body }), signal });
+  withReadRecovery(body ? 'POST' : 'GET', signal, () =>
+    request<T>('/api/session', generation, { ...(body && { method: 'POST', body }), signal }),
+  );

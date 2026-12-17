@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 import { allowsSection } from '@erp/contracts';
 
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
@@ -13,6 +14,7 @@ import {
 } from '@erp/contracts';
 import { useSearchParams } from 'next/navigation';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import { erp } from '@/shared/api';
 import { DateInput } from '@/shared/date-input';
 import { showFormIssues } from '@/shared/form-validation';
@@ -35,10 +37,10 @@ import { CalendarChip, CalendarSchedule } from './calendar-schedule';
 import './calendar.css';
 
 const path = 'operations/calendar';
-const zone = 'Asia/Kuala_Lumpur';
-const dayLabel = new Intl.DateTimeFormat('en-MY', { dateStyle: 'medium', timeZone: 'UTC' });
-const weekdayLabel = new Intl.DateTimeFormat('en-MY', { weekday: 'long', timeZone: 'UTC' });
-const monthLabel = new Intl.DateTimeFormat('en-MY', {
+const zone = edition.timezone;
+const dayLabel = new Intl.DateTimeFormat(edition.locale, { dateStyle: 'medium', timeZone: 'UTC' });
+const weekdayLabel = new Intl.DateTimeFormat(edition.locale, { weekday: 'long', timeZone: 'UTC' });
+const monthLabel = new Intl.DateTimeFormat(edition.locale, {
   month: 'long',
   year: 'numeric',
   timeZone: 'UTC',
@@ -75,6 +77,7 @@ function calendarDays(view: View, date: string) {
 }
 export function CompanyCalendar({ base }: { base: string }) {
   const workspace = useCompany();
+  const verification = useCommandVerification();
   const periodHeading = useId();
   const assigneeWarning = useId();
   const search = useSearchParams();
@@ -268,6 +271,7 @@ export function CompanyCalendar({ base }: { base: string }) {
       setFeedback(unmatched[0]?.message ?? '');
       return;
     }
+    if (!verification.authorize()) return;
     inFlight.current = true;
     setSubmitting(true);
     setFeedback('');
@@ -287,7 +291,7 @@ export function CompanyCalendar({ base }: { base: string }) {
       if (filter !== 'all' && filter !== parsed.data.kind) setFilter('all');
       await workspace.refreshAfterChange(path);
     } catch (error) {
-      setFailure(error);
+      if (!verification.promptFor(error)) setFailure(error);
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -296,6 +300,7 @@ export function CompanyCalendar({ base }: { base: string }) {
 
   return (
     <div className="stack calendar-workspace">
+      {verification.dialog}
       <PageHeading title="Calendar" />
       {list.error && <Failure error={list.error} />}
       {list.data?.hasMore && (
@@ -594,7 +599,7 @@ export function CompanyCalendar({ base }: { base: string }) {
                   />
                 </label>
                 <label>
-                  Time (MYT, optional)
+                  Time ({edition.zoneLabel}, optional)
                   <input
                     name="dueTime"
                     disabled={submitting}
@@ -798,8 +803,8 @@ function AgendaEntry({
       <div className="calendar-agenda-meta">
         <span className="calendar-agenda-kind">{kindLabel[entry.kind]}</span>
         {entry.dueTime && (
-          <time dateTime={entry.dueDate + 'T' + entry.dueTime + ':00+08:00'}>
-            {entry.dueTime} MYT
+          <time dateTime={entry.dueDate + 'T' + entry.dueTime + ':00' + edition.offset}>
+            {entry.dueTime} {edition.zoneLabel}
           </time>
         )}
         <span>{entry.assignee}</span>

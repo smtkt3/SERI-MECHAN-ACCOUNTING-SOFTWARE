@@ -23,6 +23,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Ticket,
+  Undo2,
   Zap,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
@@ -34,6 +35,7 @@ import {
 } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { Authenticator } from '@/features/auth/authenticator';
+import { useApprovalInbox } from '@/features/finance-review/approval-notifications';
 import { accountingDay, eventTime, exact } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { SupplierCorrectionEditor } from './supplier-correction';
@@ -41,11 +43,12 @@ import { SupplierPaymentEditor } from './supplier-payment';
 import { TicketEditor } from './ticket-editor';
 import { useSaleTicketPrint } from './sale-ticket-print';
 import { SaleReceiptPostingDetails } from './sale-receipt-details';
+import { TicketChangeDrafts } from './ticket-change-drafts';
 import './sale-receipt-details.css';
 import { TicketCompare } from './ticket-compare';
 import { TicketRefund } from './ticket-refund';
 import { TicketSaleRegisterPage } from './ticket-sale-register';
-import { SabreImports, SabreSaleEditor } from './sabre-imports';
+import { SabreSaleEditor } from './sabre-imports';
 import { IurReview } from './sabre-iur';
 import { TicketFeedback, ticketPath, totalMoney, useTicketCommand } from './ticketing-data';
 
@@ -57,7 +60,15 @@ function print() {
   window.print();
 }
 const ticketingHref = (base: string, id: string) => base + '/ticketing/' + id;
-export function TicketingWorkspace({ base, id }: { base: string; id?: string }) {
+export function TicketingWorkspace({
+  base,
+  id,
+  canCreateRefund,
+}: {
+  base: string;
+  id?: string;
+  canCreateRefund: boolean;
+}) {
   const { caps } = useCompany();
   if (!caps.permissions.includes('travel.ticketing.read'))
     return (
@@ -81,15 +92,14 @@ export function TicketingWorkspace({ base, id }: { base: string; id?: string }) 
     ) : (
       <TicketRefund key={id} base={base} refundId={refund[2]} />
     );
-  if (id === 'sabre' || id === 'developer-hub')
-    return <SabreImports base={base} developer={id === 'developer-hub'} />;
   const imported = /^sabre-draft-([a-f0-9-]{36})$/.exec(id ?? '')?.[1];
   const iur = /^iur-([a-f0-9-]{36})$/.exec(id ?? '')?.[1];
   if (iur) return <IurReview key={iur} base={base} id={iur} />;
   if (imported) return <SabreSaleEditor key={imported} base={base} observationId={imported} />;
   if (id === 'documents') return <TicketRegister base={base} />;
   if (id === 'receipt-vouchers') return <TicketRegister base={base} vouchers />;
-  if (id) return <TicketDocumentPage key={id} base={base} id={id} />;
+  if (id)
+    return <TicketDocumentPage key={id} base={base} id={id} canCreateRefund={canCreateRefund} />;
   return <TicketSaleRegisterPage base={base} />;
 }
 
@@ -339,14 +349,26 @@ function ReplacementPayment({ base, id }: { base: string; id: string }) {
     />
   );
 }
-function TicketDocumentPage({ base, id }: { base: string; id: string }) {
+function TicketDocumentPage({
+  base,
+  id,
+  canCreateRefund,
+}: {
+  base: string;
+  id: string;
+  canCreateRefund: boolean;
+}) {
   const { caps, generation, profile, timezone, scope, company } = useCompany();
   const queryClient = useQueryClient();
   const detail = useCompanyQuery<TicketDetail>(ticketPath + '/documents/' + id);
+  const routedSource = detail.data?.document.kind;
+  const approval = useApprovalInbox(routedSource === 'supplier_payment' || routedSource === 'supplier_correction')
+    .data?.items.find((item) => item.sourceId === id);
   const command = useTicketCommand(id);
   const { printTicket, ticketPrintCopy } = useSaleTicketPrint();
   const [editing, setEditing] = useState(false);
   const [voucher, setVoucher] = useState(false);
+  const [showRefundSteps, setShowRefundSteps] = useState(false);
   const [staffCopy, setStaffCopy] = useState(false);
   const [showMfa, setShowMfa] = useState(false);
   const [executor, setExecutor] = useState<'preparer' | 'approver'>('preparer');
@@ -482,6 +504,14 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
   }
   const choice = executorChoices.find((item) => item.value === executor) ?? executorChoices[0];
   const saleReceipt = draft.kind === 'sale';
+  const canRefund =
+    saleReceipt &&
+    canCreateRefund &&
+    (owns || caps.permissions.includes('travel.ticketing.refund_company_sources'));
+  const pendingRefund =
+    canRefund &&
+    Boolean(doc.documentNumber) &&
+    ['draft', 'submitted', 'approved'].includes(doc.status);
   const documentStatus = recordedReceipt ? 'Pending accounting' : doc.status;
   const saleTotal =
     draft.kind === 'sale'
@@ -791,6 +821,9 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
             </p>
           ))}
         </Panel>
+      )}
+      {doc.status === 'posted' && draft.kind === 'sale' && (
+        <TicketChangeDrafts key={doc.id} saleId={doc.id} sale={draft} />
       )}
       {saleReceipt ? (
         <SaleReceiptPostingDetails base={base} detail={detail.data} selling={saleTotal} />
@@ -1130,10 +1163,13 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
             )}
             {mayPost && owns && draftAccess && doc.status === 'draft' && !awaitingSettlement && (
               <Button disabled={disabled('submit')} onClick={() => void send('submit')}>
-                {recordedReceipt ? 'Send for accounting review' : 'Submit'}
+                {recordedReceipt ? 'Send for accounting review' : 'Submit for approval'}
               </Button>
             )}
-            {mayPost && canApprove && choice && (
+            {approval && (doc.status === 'submitted' || doc.status === 'approved') && (
+              <Button asChild variant="outline"><WorkspaceLink href={base + '/approvals/' + approval.id}>View approval request</WorkspaceLink></Button>
+            )}
+            {!approval && mayPost && canApprove && choice && (
               <>
                 <label>
                   Nominated executor
@@ -1161,7 +1197,7 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                 </Button>
               </>
             )}
-            {mayPost && canPost && (
+            {!approval && mayPost && canPost && (
               <Button disabled={disabled('post')} onClick={() => void send('post', {}, true)}>
                 <CircleCheck size={15} />
                 {aal2 ? 'Finalise' : 'Verify to finalise'}
@@ -1179,6 +1215,24 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                   Withdraw for revision
                 </Button>
               )}
+            {canRefund && doc.status === 'posted' && (
+              <Button asChild variant="outline">
+                <WorkspaceLink href={ticketingHref(base, 'refund-new-' + id)}>
+                  <Undo2 size={16} aria-hidden="true" /> Refund
+                </WorkspaceLink>
+              </Button>
+            )}
+            {pendingRefund && (
+              <Button
+                variant="outline"
+                aria-expanded={showRefundSteps}
+                onClick={() => {
+                  setShowRefundSteps((shown) => !shown);
+                }}
+              >
+                <Undo2 size={16} aria-hidden="true" /> Refund
+              </Button>
+            )}
             {mayCancel && owns && ['draft', 'submitted', 'approved'].includes(doc.status) && (
               <Button
                 variant="outline"
@@ -1220,22 +1274,20 @@ function TicketDocumentPage({ base, id }: { base: string; id: string }) {
                 {x.amount && ' · ' + exact(x.amount) + ' ' + doc.currency}
               </WorkspaceLink>
             ))}
-            {doc.status === 'posted' &&
-              (doc.kind === 'sale' &&
-              caps.permissions.includes('travel.ticketing.draft') &&
-              caps.permissions.includes('travel.ticketing.cost') ? (
-                <Button asChild variant="outline">
-                  <WorkspaceLink href={ticketingHref(base, 'refund-new-' + id)}>
-                    New Refund
-                  </WorkspaceLink>
-                </Button>
-              ) : (
-                <span className="muted">
-                  {doc.kind === 'supplier_payment'
-                    ? 'Posted supplier payment.'
-                    : 'Posted source document.'}
-                </span>
-              ))}
+            {doc.status === 'posted' && !canRefund && (
+              <span className="muted">
+                {doc.kind === 'supplier_payment'
+                  ? 'Posted supplier payment.'
+                  : 'Posted source document.'}
+              </span>
+            )}
+            {pendingRefund && showRefundSteps && (
+              <p className="receipt-refund-steps" role="status">
+                {awaitingSettlement
+                  ? 'Add settlement details and post this receipt before issuing a refund.'
+                  : 'Once this receipt is posted, select Refund to choose the tickets.'}
+              </p>
+            )}
             {doc.status === 'submitted' && owns && (
               <span className="muted">A separate checker must review this revision.</span>
             )}

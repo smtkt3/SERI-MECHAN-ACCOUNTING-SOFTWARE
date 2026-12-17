@@ -70,7 +70,15 @@ export function Authenticator({
     }
   }
   return (
-    <dialog ref={modal} className="native-dialog" aria-labelledby="mfa-title" onCancel={onClose}>
+    <dialog
+      ref={modal}
+      className="native-dialog"
+      aria-labelledby="mfa-title"
+      onCancel={onClose}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+      }}
+    >
       <section className="panel-body stack">
         <h2 id="mfa-title">Verify your authenticator</h2>
         <Notice title="Financial actions require a new confirmation">
@@ -110,6 +118,8 @@ export function Authenticator({
             className="stack"
             onSubmit={(event) => {
               event.preventDefault();
+              // React also bubbles portal events to the editor that requested verification.
+              event.stopPropagation();
               void verify(event.currentTarget);
             }}
           >

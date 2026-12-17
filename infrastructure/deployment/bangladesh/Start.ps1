@@ -1,8 +1,17 @@
-param([ValidateSet('Install','Start','Build','Verify','Measure','Test','TestUI','Infrastructure','Password','StopWeb','Pause')][string]$Action='Start',[switch]$Rehearsal)
+param(
+  [ValidateSet('Install','Start','Build','Verify','Measure','Test','TestUI','Infrastructure','Password','StopWeb','Pause','VoucherSetup','TestVouchers','CheckVouchers','AdminSetup','PostingSetup','PasswordTestSetup')][string]$Action='Start',
+  [switch]$Rehearsal,
+  [switch]$VoucherRehearsal,
+  [ValidateSet('bd-admin','bd-payroll-reviewer','bd-payroll-treasury','bd-voucher-reviewer-1','bd-voucher-reviewer-2')][string]$StaffUsername='bd-admin'
+)
 $ErrorActionPreference='Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $localDir = Join-Path $env:LOCALAPPDATA 'Seri Mechan Accounting\Bangladesh-Development'
 $project='seri-bd-development'
+if ($VoucherRehearsal -and $Rehearsal) { throw 'Select one rehearsal environment.' }
+if ($Action -in 'AdminSetup','PostingSetup','PasswordTestSetup' -and ($VoucherRehearsal -or $Rehearsal)) {throw 'Use only the installed local Bangladesh development company.'}
+if ($Action -eq 'TestVouchers' -and !$VoucherRehearsal) { throw 'Only the isolated voucher rehearsal can submit test transactions.' }
+if ($VoucherRehearsal) { $project += '-voucher-rehearsal'; $localDir += '-Voucher-Rehearsal' }
 if ($Rehearsal) { $project += '-rehearsal'; $localDir += '-Rehearsal' }
 $keys = Join-Path $localDir 'local.dpapi'
 $cert = Join-Path $localDir 'root.crt'
@@ -33,10 +42,36 @@ try {
     ConvertTo-SecureString -String $initial -AsPlainText -Force | ConvertFrom-SecureString | Set-Content $keys -NoNewline
   }
   $config=([pscredential]::new('local',(Get-Content $keys -Raw | ConvertTo-SecureString))).GetNetworkCredential().Password | ConvertFrom-Json
+  $newKeys=$false
+  if ($Action -in 'Install','VoucherSetup') {
+    if ($Action -eq 'VoucherSetup' -and !$config.BD_PAYROLL_TREASURY_PASSWORD) {throw 'Missing existing payroll installation'}
+    foreach ($property in 'BD_PAYROLL_TREASURY_PASSWORD','BD_VOUCHER_REVIEWER_1_PASSWORD','BD_VOUCHER_REVIEWER_2_PASSWORD') {
+      if ($config.$property) {continue}
+      $newKeys=$true
+      $random = New-Object byte[] 32
+      $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+      try { $rng.GetBytes($random) } finally { $rng.Dispose() }
+      $config | Add-Member -NotePropertyName $property -NotePropertyValue ([Convert]::ToBase64String($random))
+    }
+  }
+  if ($newKeys) {
+    $pendingKeys = Join-Path $localDir ('local-' + [Guid]::NewGuid() + '.dpapi')
+    ConvertTo-SecureString -String ($config | ConvertTo-Json -Compress) -AsPlainText -Force |
+      ConvertFrom-SecureString | Set-Content -LiteralPath $pendingKeys -NoNewline
+    [IO.File]::Replace($pendingKeys, $keys, ($pendingKeys + '.previous'))
+  }
   if ($Action -eq 'Password') {
+    $password = switch ($StaffUsername) {
+      'bd-admin' { $config.HQ_ADMIN_PASSWORD }
+      'bd-payroll-reviewer' { $config.HQ_CHECKER_PASSWORD }
+      'bd-payroll-treasury' { $config.BD_PAYROLL_TREASURY_PASSWORD }
+      'bd-voucher-reviewer-1' { $config.BD_VOUCHER_REVIEWER_1_PASSWORD }
+      'bd-voucher-reviewer-2' { $config.BD_VOUCHER_REVIEWER_2_PASSWORD }
+    }
+    if (!$password) { throw 'Install the Bangladesh test accounts first.' }
     Add-Type -AssemblyName PresentationFramework
-    [System.Windows.Clipboard]::SetText($config.HQ_ADMIN_PASSWORD)
-    [void][System.Windows.MessageBox]::Show('Password copied. Paste it into the Bangladesh sign-in page for bd-admin.', 'Bangladesh · Local development')
+    [System.Windows.Clipboard]::SetText($password)
+    [void][System.Windows.MessageBox]::Show("Password copied for $StaffUsername. Paste it into the Bangladesh sign-in page.", 'Bangladesh · Local development')
     return
   }
   $env:BD_RELAY=$config.HQ_PREPARER_PASSWORD
@@ -55,16 +90,40 @@ try {
       $env:DIRECT_DATABASE_URL="postgresql://erp_migrator:$($config.HQ_MIGRATOR)@127.0.0.1:54886/seri_bd_development"
       try { corepack pnpm --filter @erp/database prisma:migrate:deploy; Confirm-BangladeshStep } finally {Remove-Item Env:DIRECT_DATABASE_URL}
       if ($Action -eq 'Infrastructure') {return}
-      $env:HQ_ADMIN_PASSWORD=$config.HQ_ADMIN_PASSWORD
-      node infrastructure/deployment/bangladesh/install.cjs
+    }
+    if ($Action -in 'AdminSetup','PostingSetup','PasswordTestSetup') {
+      $port=docker compose -p $project -f (Join-Path $PSScriptRoot compose.yaml) port database 5432
+      if ($LASTEXITCODE -ne 0 -or $port -ne '127.0.0.1:54886') {throw 'Unexpected Bangladesh database.'}
+      node infrastructure/deployment/bangladesh/install.cjs $Action
       Confirm-BangladeshStep
+      return
+    }
+    if ($Action -in 'Install','VoucherSetup','Verify','CheckVouchers','TestVouchers') {
+      $env:BD_VOUCHER_REVIEWER_1_PASSWORD=$config.BD_VOUCHER_REVIEWER_1_PASSWORD
+      $env:BD_VOUCHER_REVIEWER_2_PASSWORD=$config.BD_VOUCHER_REVIEWER_2_PASSWORD
+    }
+    if ($Action -in 'Install','VoucherSetup') {
+      $env:HQ_ADMIN_PASSWORD=$config.HQ_ADMIN_PASSWORD
+      $env:HQ_CHECKER_PASSWORD=$config.HQ_CHECKER_PASSWORD
+      $env:BD_PAYROLL_TREASURY_PASSWORD=$config.BD_PAYROLL_TREASURY_PASSWORD
+      node infrastructure/deployment/bangladesh/install.cjs $Action
+      Confirm-BangladeshStep
+      if ($Action -eq 'VoucherSetup') {return}
     }
     if ($Action -eq 'Pause') { Invoke-BangladeshStack stop; return }
     if ($Action -in 'Start','Install') { Invoke-BangladeshStack up -d --wait }
-    if ($Action -in 'Test','TestUI','Verify','Measure') {
+    if ($Action -in 'Test','TestUI','Verify','Measure','CheckVouchers','TestVouchers') {
       $env:HQ_ADMIN_PASSWORD=$config.HQ_ADMIN_PASSWORD
       $env:BD_TEST_DIR=$localDir
-      $env:BD_TEST_PROFILE=if ($Rehearsal) {'rehearsal'} else {'development'}
+      $env:BD_TEST_PROFILE=if ($VoucherRehearsal) {'voucher-rehearsal'} elseif ($Rehearsal) {'rehearsal'} else {'development'}
+      if ($Action -in 'TestVouchers','CheckVouchers') {
+        $container=docker compose -p $project -f (Join-Path $PSScriptRoot compose.yaml) port database 5432
+        if ($LASTEXITCODE -ne 0 -or $container -ne '127.0.0.1:54886' -or
+          (Get-NetTCPConnection -State Listen -LocalPort 4868).OwningProcess -ne [int](Get-Content $webPid)) {throw 'Wrong test environment'}
+        node apps/web/bangladesh/tests/vouchers.cjs $Action
+        Confirm-BangladeshStep
+        return
+      }
       node apps/web/bangladesh/tests/check.cjs $Action
       Confirm-BangladeshStep
       return

@@ -37,16 +37,24 @@ import { erp } from '@/shared/api';
 import { accountingDay, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { SabreReceiptInbox } from './sabre-receipt-inbox';
+import { isBangladesh } from '@/shared/edition';
 import { IurInbox } from './sabre-iur';
 import { prepareReceiptPrint, receiptPrintLimit, type ReceiptPrintPosition } from './receipt-print';
-import { SaleRows, TicketRows } from './receipt-register-tables';
+import {
+  ReceiptRegisterTable,
+  RegisterColumns,
+  registerOrder,
+  type RegisterColumn,
+  type RegisterMode as Mode,
+} from './receipt-register-tables';
 import { ticketPath } from './ticketing-data';
 
-type Mode = 'list' | 'details';
+type HiddenColumns = Record<Mode, RegisterColumn[]>;
 interface ReturnView {
   filter: Record<string, string>;
   mode: Mode;
   pin: boolean;
+  hiddenColumns: HiddenColumns;
   scroll: number;
   tableX: number;
   tableY: number;
@@ -68,6 +76,12 @@ const viewSchema = z.object({
   filter: z.partialRecord(z.enum(viewFields), z.string().max(80)),
   mode: z.enum(['list', 'details']),
   pin: z.boolean(),
+  hiddenColumns: z
+    .object({
+      list: z.array(z.enum(registerOrder.list)).max(registerOrder.list.length),
+      details: z.array(z.enum(registerOrder.details)).max(registerOrder.details.length),
+    })
+    .optional(),
 });
 const registerPath = ticketPath + '/sales-register';
 const searchKeys = ['receiptNumber', 'pnr', 'ticket', 'phone', 'customerId'];
@@ -121,6 +135,9 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
   const [withDates, setWithDates] = useState(Boolean(filter.from && filter.to));
   const [mode, setMode] = useState<Mode>(returnView?.mode ?? 'list');
   const [pin, setPin] = useState(returnView?.pin ?? false);
+  const [hiddenColumns, setHiddenColumns] = useState<HiddenColumns>(
+    returnView?.hiddenColumns ?? { list: [], details: [] },
+  );
   const [formVersion, setFormVersion] = useState(0);
   const [viewMessage, setViewMessage] = useState('');
   const [advanced, setAdvanced] = useState(false);
@@ -314,7 +331,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
       const saved = Object.fromEntries(
         viewFields.flatMap((field) => (filter[field] ? [[field, filter[field]]] : [])),
       );
-      localStorage.setItem(viewKey, JSON.stringify({ filter: saved, mode, pin }));
+      localStorage.setItem(viewKey, JSON.stringify({ filter: saved, mode, pin, hiddenColumns }));
       const skipped = optionalFilters.filter(({ key }) => filter[key] && !saved[key]);
       setViewMessage(
         skipped.length
@@ -350,6 +367,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
       setWithDates(Boolean(view.filter.from && view.filter.to));
       setMode(view.mode);
       setPin(view.pin);
+      setHiddenColumns(view.hiddenColumns ?? { list: [], details: [] });
       setFormVersion((version) => version + 1);
       setIssues([]);
       setViewMessage('Saved view applied.');
@@ -642,6 +660,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
             filter,
             mode,
             pin,
+            hiddenColumns,
             scroll: window.scrollY,
             tableX: tableRegion.current?.scrollLeft ?? 0,
             tableY: tableRegion.current?.scrollTop ?? 0,
@@ -662,8 +681,12 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
           )
         }
       />
-      <SabreReceiptInbox base={base} />
-      <IurInbox base={base} />
+      {(!isBangladesh || !generation.startsWith('records.')) && (
+        <>
+          <SabreReceiptInbox base={base} />
+          <IurInbox base={base} />
+        </>
+      )}
       <div className="sale-register-filters">
         <Panel title="Find ticket sales">
           <form
@@ -1017,6 +1040,16 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
             )}
             {tools === 'view' && (
               <div className="register-tools" role="group" aria-label="Receipt view preferences">
+                <RegisterColumns
+                  mode={mode}
+                  canCost={canCost}
+                  canReadMaster={canReadMaster}
+                  hidden={hiddenColumns[mode]}
+                  onChange={(next) => {
+                    setHiddenColumns((current) => ({ ...current, [mode]: next }));
+                    setViewMessage('');
+                  }}
+                />
                 <Button
                   type="button"
                   variant={pin ? 'primary' : 'outline'}
@@ -1091,16 +1124,14 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
               aria-label="Receipt register rows"
               aria-busy={list.isFetching}
             >
-              {mode === 'list' ? (
-                <SaleRows
-                  base={base}
-                  rows={printRows ?? data.items}
-                  canCost={canCost}
-                  canReadMaster={canReadMaster}
-                />
-              ) : (
-                <TicketRows base={base} rows={printRows ?? data.items} canCost={canCost} />
-              )}
+              <ReceiptRegisterTable
+                base={base}
+                rows={printRows ?? data.items}
+                mode={mode}
+                canCost={canCost}
+                canReadMaster={canReadMaster}
+                hidden={hiddenColumns[mode]}
+              />
               {!data.items.length && (
                 <div className="sale-register-empty">
                   <Notice title="No receipts match these filters">

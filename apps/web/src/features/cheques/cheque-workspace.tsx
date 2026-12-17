@@ -21,6 +21,7 @@ import { Button } from '@erp/ui/button';
 import { Banknote, ClipboardList, List, Plus, Save, Search } from 'lucide-react';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import { ledgerPath } from '@/entities/workspace';
 import { ApiError, erp } from '@/shared/api';
 import { accountingDay, exact, localDay } from '@/shared/format';
@@ -129,6 +130,7 @@ function ChequeForm({
   onEdited: (edited: boolean) => void;
 }) {
   const { caps, company, generation, scope, timezone, dirty, refreshAfterChange } = useCompany();
+  const verification = useCommandVerification();
   const [fields, setFields] = useState(() => blank(localDay(timezone)));
   const [selectedYear, setSelectedYear] = useState('');
   const [accountSearch, setAccountSearch] = useState('');
@@ -287,6 +289,7 @@ function ChequeForm({
       setIssue(unmatchedSchemaMessage(event.currentTarget, input.error.issues));
       return;
     }
+    if (!verification.authorize()) return;
     busy.current = true;
     setSaving(true);
     onBusy(true);
@@ -305,7 +308,7 @@ function ChequeForm({
       dirty(false);
       void refreshAfterChange(path);
     } catch (error) {
-      setError(error);
+      if (!verification.promptFor(error)) setError(error);
       if (error instanceof ApiError && error.code === 'CHEQUE_ALREADY_DEPOSITED') {
         setSource(undefined);
         void sources.refetch();
@@ -320,6 +323,7 @@ function ChequeForm({
   return (
     <>
       {savedHere && <Notice tone="success" title={titles[kind] + ' saved'} />}
+      {verification.dialog}
       {Boolean(error ?? lookupError) && <Failure error={error ?? lookupError} />}
       {issue && <Notice tone="error" title={issue} />}
       {!record && !canLoadForm && (

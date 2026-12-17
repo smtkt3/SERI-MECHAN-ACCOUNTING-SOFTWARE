@@ -2,6 +2,9 @@ import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nes
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
   supplierItemQuerySchema,
+  AgentAdvanceDraftSchema,
+  AgentAdvanceQuerySchema,
+  type AgentAdvanceCommand,
   cashCustomerQuerySchema,
   cashCustomerPhoneLookupSchema,
   cashCustomerSearchSchema,
@@ -10,10 +13,13 @@ import {
   commercialListSchema,
   commercialPathSchema,
   commercialSaveSchema,
+  MyInvoisSandboxStatusQuerySchema,
   receivingMappingSchema,
   ticketCollectionApprovalSchema,
   ticketApprovalSchema,
   ticketCompareDatesSchema,
+  TicketChangeRequestSchema,
+  type TicketChangeRequest,
   ticketCompareQuerySchema,
   ticketDocumentCreateSchema,
   ticketIdSchema,
@@ -44,6 +50,9 @@ import {
   type AuthenticatedRequestContext,
 } from '../../../core/tenancy/authenticated-context';
 import { TicketingService } from '../application/ticketing.service';
+import { MyInvoisStatusService } from '../application/myinvois-status.service';
+import { TicketChangeService } from '../application/ticket-change.service';
+import { AgentAdvanceService } from '../application/agent-advance.service';
 
 const actions = ticketIdSchema.extend({
   action: z.enum(['check', 'submit', 'approve', 'post', 'cancel', 'withdraw']),
@@ -60,7 +69,12 @@ const partyPipe = new ZodValidationPipe(ticketPartySchema);
 @RequireMinScope('company')
 @Controller({ path: 'travel/ticketing', version: '1' })
 export class TicketingController {
-  constructor(private readonly service: TicketingService) {}
+  constructor(
+    private readonly service: TicketingService,
+    private readonly myInvois: MyInvoisStatusService,
+    private readonly ticketChanges: TicketChangeService,
+    private readonly advances: AgentAdvanceService,
+  ) {}
 
   @Get('vouchers')
   @RequirePermission('travel.ticketing.cost')
@@ -82,6 +96,19 @@ export class TicketingController {
     input: z.output<typeof commercialPathSchema>,
   ) {
     return this.service.commercialVoucher(ctx, 'detail', input);
+  }
+
+  @Post('vouchers/:id/myinvois-sandbox-status')
+  @HttpCode(200)
+  @RequirePermission('travel.ticketing.cost')
+  @ApiOperation({ summary: 'Verify the sandbox document status for a saved Malaysian Tax Invoice' })
+  sandboxStatus(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(new ZodValidationPipe(commercialPathSchema)) path: z.output<typeof commercialPathSchema>,
+    @Body(new ZodValidationPipe(MyInvoisSandboxStatusQuerySchema))
+    query: z.output<typeof MyInvoisSandboxStatusQuerySchema>,
+  ) {
+    return this.myInvois.status(ctx, path.id, query);
   }
 
   @Post('vouchers')
@@ -112,6 +139,49 @@ export class TicketingController {
     input: z.output<typeof ticketSaleRegisterQuerySchema>,
   ) {
     return this.service.salesRegister(ctx, input);
+  }
+
+  @Get('documents/:id/ticket-changes')
+  @RequirePermission('travel.ticketing.read')
+  @ApiOperation({ summary: 'Read the saved ticket change drafts linked to a posted receipt' })
+  ticketChangeDrafts(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) path: z.output<typeof ticketIdSchema>,
+  ) {
+    return this.ticketChanges.list(ctx, path.id);
+  }
+
+  @Get('parties/:id/advance-drafts')
+  @RequirePermission('travel.ticketing.collect')
+  @ApiOperation({ summary: 'List a company agent’s recorded advance drafts' })
+  agentAdvanceDrafts(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) path: z.output<typeof ticketIdSchema>,
+    @Query(new ZodValidationPipe(AgentAdvanceQuerySchema)) query: z.output<typeof AgentAdvanceQuerySchema>,
+  ) {
+    return this.advances.list(ctx, path.id, query.code);
+  }
+
+  @Post('parties/:id/advance-drafts')
+  @RequirePermission('travel.ticketing.collect')
+  @ApiOperation({ summary: 'Record a cash or bank advance draft before allocating it to tickets' })
+  saveAgentAdvance(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) path: z.output<typeof ticketIdSchema>,
+    @Body(new ZodValidationPipe(AgentAdvanceDraftSchema)) command: AgentAdvanceCommand,
+  ) {
+    return this.advances.save(ctx, path.id, command);
+  }
+
+  @Post('documents/:id/ticket-changes')
+  @RequirePermission('travel.ticketing.draft')
+  @ApiOperation({ summary: 'Save a linked reissue, void or extra service draft for finance review' })
+  saveTicketChange(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) path: z.output<typeof ticketIdSchema>,
+    @Body(new ZodValidationPipe(TicketChangeRequestSchema)) input: TicketChangeRequest,
+  ) {
+    return this.ticketChanges.save(ctx, path.id, input);
   }
 
   @Get('compare')

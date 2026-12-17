@@ -64,7 +64,7 @@ const ticketNumber = (value: string) => value.replace(/[\s-]/g, '');
 const validTicket = /^\d{8,18}$/;
 const validCost = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,4})?$/;
 const normalCurrency = (value: string) =>
-  value.toUpperCase() === 'RM' ? 'MYR' : value.toUpperCase();
+  value.toUpperCase() === 'RM' ? 'MYR' : value.toUpperCase() === 'TK' ? 'BDT' : value.toUpperCase();
 
 function sourceCost(value: string, declaredCurrency: string | undefined, base: string) {
   if (value.length > 64) throw new Error('Enter a valid supplier cost.');

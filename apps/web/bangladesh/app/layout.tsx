@@ -4,6 +4,7 @@ import '../../src/app/workspace.css';
 import '../../src/app/enterprise.css';
 import '../../src/app/workspace-polish.css';
 import './teal.css';
+import '../../src/app/workspace-appearance.css';
 import { FormValidation } from '@/shared/form-validation-mount';
 export const metadata = {
   title: 'Seri Mechan Accounting · Bangladesh',

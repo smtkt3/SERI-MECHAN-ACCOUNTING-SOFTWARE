@@ -58,6 +58,7 @@ export const directVoucherSchema = z.union([
 export type DirectVoucherInput = z.output<typeof directVoucherSchema>;
 export interface DirectVoucherOptions {
   kinds: string[];
+  approvalKinds?: string[];
   accounts?: Record<string, string>;
 }
 export interface DirectVoucherResult {

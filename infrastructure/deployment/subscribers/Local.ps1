@@ -7,7 +7,7 @@ $ref='puwoukgphqxbwalfsseq'
 $marker=Join-Path $private 'desktop.active'
 $console=Join-Path $PSScriptRoot 'Console.ps1'
 $container='seri-subscriber-local'
-$image='seri-subscriber-local:ops-callback-20261215'
+$image='seri-subscriber-local:settings2-20261216'
 $site='http://127.0.0.1:54877'
 function Read-SubscriberValue([string]$name) {
   $encrypted=(Get-Content -LiteralPath (Join-Path $private "$name.dpapi") -Raw).Trim()

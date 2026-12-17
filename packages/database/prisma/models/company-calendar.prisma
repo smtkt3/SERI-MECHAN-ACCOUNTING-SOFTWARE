@@ -18,7 +18,7 @@ model CalendarEntry {
   version         Int      @default(1)
   lastOperationId String   @map("last_operation_id") @db.Uuid
   lastFingerprint String   @map("last_fingerprint") @db.Char(64)
-  updatedAt       DateTime @map("updated_at") @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  updatedAt         DateTime                @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
   company         Company  @relation(fields:[tenantId,companyId], references:[tenantId,id], onDelete:Restrict,onUpdate:Restrict)
   assignee        User     @relation("CalendarAssignee",fields:[assigneeId],references:[id],onDelete:Restrict,onUpdate:NoAction)
   creator         User     @relation("CalendarCreator",fields:[creatorId],references:[id],onDelete:Restrict,onUpdate:NoAction)

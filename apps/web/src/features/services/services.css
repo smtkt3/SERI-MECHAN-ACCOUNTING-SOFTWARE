@@ -1,0 +1,164 @@
+.services {
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.services .panel-body {
+  padding: 16px;
+}
+.services .svc-walkthrough {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.services .svc-grid,
+.services .svc-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 14px;
+  align-items: end;
+}
+.services .svc-presets a {
+  min-height: 54px;
+}
+.services .svc-line,
+.services .svc-field-row,
+.services .svc-filters {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.services .svc-field-row + .svc-field-row {
+  border-top: 1px solid var(--border, #dce3ef);
+  padding-top: 12px;
+}
+.services .svc-line .field,
+.services .svc-filters .field,
+.services .svc-field-row .field {
+  flex: 1 1 115px;
+  min-width: 0;
+}
+.services .svc-line .field:first-child,
+.services .svc-filters .field:first-child,
+.services .svc-field-row .field:first-child {
+  flex: 2 1 240px;
+}
+.services .svc-field-row .field:last-child {
+  flex-basis: 100%;
+}
+.services .svc-line input[inputmode],
+.services td.svc-money {
+  text-align: right;
+}
+.services td.svc-money {
+  white-space: nowrap;
+}
+.services .svc-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+}
+.services .svc-check input,
+.services .field input[type='checkbox'] {
+  height: 17px;
+  width: 17px;
+  accent-color: #255eca;
+}
+.services .field input[type='checkbox'] {
+  margin: 10px 0;
+}
+.services .svc-end {
+  justify-content: flex-end;
+  text-align: right;
+}
+.services .svc-filters {
+  padding: 14px 16px;
+}
+.services .svc-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid #dce4ee;
+  overflow: hidden;
+}
+.svc-summary div {
+  padding: 14px 18px;
+  display: grid;
+  gap: 4px;
+}
+.svc-summary strong {
+  font-size: 1.16rem;
+  overflow-wrap: anywhere;
+}
+.svc-summary span {
+  font-size: 0.8rem;
+  opacity: 0.9;
+}
+.svc-summary div:last-child {
+  background: #173e74;
+  color: white;
+}
+.services .svc-empty {
+  padding: 36px 16px;
+  text-align: center;
+  color: #506483;
+}
+.services .svc-empty h3 {
+  margin: 0 0 6px;
+  color: #1b3658;
+}
+.services .svc-tag {
+  font-size: 12px;
+  color: #1952a6;
+  background: #e8f2ff;
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+.services .svc-message {
+  font-size: 13px;
+  font-weight: 500;
+}
+.services .svc-grid > div {
+  overflow-wrap: anywhere;
+}
+.services .scroll-area {
+  overflow: auto;
+}
+.services .svc-print {
+  min-width: 0;
+  overflow-x: auto;
+}
+.services .svc-print td:first-child {
+  overflow-wrap: anywhere;
+}
+.services table {
+  width: 100%;
+}
+.services th,
+.services td {
+  padding: 10px 12px;
+}
+@media print {
+  .services:has(.svc-print) > .stack > :not(.svc-print),
+  .services .svc-filters {
+    display: none !important;
+  }
+  .services .scroll-area,
+  .services .svc-print {
+    overflow: visible;
+  }
+  .services th,
+  .services td {
+    font-size: 9pt;
+    padding: 4px;
+  }
+  .services .svc-print {
+    break-inside: avoid;
+  }
+}

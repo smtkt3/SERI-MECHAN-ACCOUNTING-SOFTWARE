@@ -1,4 +1,5 @@
 import { ApiError } from '../../src/shared/api-error';
+import { workspaceRequest } from '../../src/shared/workspace-request';
 import { enter, exitTest, sessionGeneration } from './identity';
 import { scenario, testCompany } from './scenario';
 import { screenData } from './screen-data';
@@ -21,19 +22,31 @@ export async function erp<T>(
   if (!generation) throw new ApiError(401, 'SESSION_EXPIRED');
   const method = options?.method ?? 'GET';
   if (generation.startsWith('records.')) {
-    const result = await recordsRequest(generation, {
-      path,
-      scope,
-      method,
-      parameters,
-      body: options?.body,
+    return workspaceRequest(generation, path, scope?.companyId, options, async () => {
+      const result = await recordsRequest(generation, {
+        path,
+        scope,
+        method,
+        parameters,
+        body: options?.body,
+      }).catch(() => {
+        options?.signal?.throwIfAborted();
+        throw new ApiError(503, 'ERP_UNAVAILABLE');
+      });
+      options?.signal?.throwIfAborted();
+      if (!result.ok) {
+        if (result.status === 401) window.dispatchEvent(new Event('erp-session-lost'));
+        const issue = 'issue' in result ? result.issue : undefined;
+        throw new ApiError(
+          result.status,
+          result.code,
+          issue?.correlationId,
+          issue?.errors,
+          issue?.detail,
+        );
+      }
+      return result.data as T;
     });
-    options?.signal?.throwIfAborted();
-    if (!result.ok) {
-      if (result.status === 401) window.dispatchEvent(new Event('erp-session-lost'));
-      throw new ApiError(result.status, result.code);
-    }
-    return result.data as T;
   }
   if (method === 'GET' && !scope && path === 'me') return scenario.profile as T;
   if (method === 'GET' && !scope && path === 'me/companies') return scenario.companies as T;

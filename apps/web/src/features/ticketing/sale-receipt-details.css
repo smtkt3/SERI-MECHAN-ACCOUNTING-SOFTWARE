@@ -341,6 +341,12 @@
   gap: 10px;
 }
 
+.receipt-detail-page .receipt-refund-steps {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
 .receipt-detail-page .ticket-document-bottom .table-region {
   margin-bottom: 7px;
 }

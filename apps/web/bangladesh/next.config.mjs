@@ -1,16 +1,10 @@
 import path from 'node:path';
 export default {
+  env: { NEXT_PUBLIC_WORKSPACE_EDITION: 'BD' },
   transpilePackages: ['@erp/ui'],
   webpack(config) {
     // The walkthrough and company records use the same workspace components.
-    config.resolve.alias['bd-record-switch$'] = path.resolve(process.cwd(), 'records/switch.tsx');
     config.resolve.alias['@/shared/api$'] = path.resolve(process.cwd(), 'ui-test/transport.ts');
-    config.module.rules.push({
-      test: /\.tsx?$/,
-      include: path.resolve(process.cwd(), '../src'),
-      enforce: 'pre',
-      use: [path.resolve(process.cwd(), 'localize.cjs')],
-    });
     return config;
   },
   poweredByHeader: false,

@@ -5,7 +5,7 @@ const dueDateFormat = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric',
   month: 'long',
   year: 'numeric',
-  timeZone: 'Asia/Kuala_Lumpur',
+  timeZone: 'UTC',
 });
 
 const htmlEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -17,11 +17,18 @@ function escapeHtml(value: string) {
 }
 
 export function renderCalendarReminder(
-  { dueDate, daysBefore }: Pick<CalendarClaim, 'dueDate' | 'daysBefore'>,
+  { dueDate, daysBefore, timezone }: Pick<CalendarClaim, 'dueDate' | 'daysBefore' | 'timezone'>,
   linkUrl: string,
 ) {
   const subject = 'Seri Mechan calendar reminder';
-  const due = dueDateFormat.format(Date.parse(dueDate + 'T00:00:00+08:00'));
+  // dueDate is already a company-local calendar date, not an instant to convert.
+  const due = dueDateFormat.format(Date.parse(dueDate + 'T00:00:00Z'));
+  const zoneLabel =
+    timezone === 'Asia/Kuala_Lumpur'
+      ? 'Malaysia time'
+      : timezone === 'Asia/Dhaka'
+        ? 'Bangladesh time'
+        : timezone;
   const lead = daysBefore === 1 ? '1 day before' : String(daysBefore) + ' days before';
   const local = new URL(linkUrl).hostname === '127.0.0.1';
   const footer = local
@@ -31,7 +38,7 @@ export function renderCalendarReminder(
     'Seri Mechan Calendar',
     '',
     'You have a Calendar item coming up.',
-    'Due ' + due + ' (Malaysia time).',
+    'Due ' + due + ' (' + zoneLabel + ').',
     'This reminder was scheduled ' + lead + ' the due date.',
     '',
     'Open Calendar item',
@@ -70,7 +77,7 @@ export function renderCalendarReminder(
                   <td style="padding:17px 18px;">
                     <p style="margin:0 0 6px;color:#245EAB;font-size:12px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;">Due date</p>
                     <p style="margin:0;color:#142033;font-size:21px;line-height:27px;font-weight:700;">${escapeHtml(due)}</p>
-                    <p style="margin:7px 0 0;color:#4B5D74;font-size:13px;line-height:21px;">${escapeHtml(lead)} &middot; Malaysia time</p>
+                    <p style="margin:7px 0 0;color:#4B5D74;font-size:13px;line-height:21px;">${escapeHtml(lead)} &middot; ${escapeHtml(zoneLabel)}</p>
                   </td>
                 </tr>
               </table>

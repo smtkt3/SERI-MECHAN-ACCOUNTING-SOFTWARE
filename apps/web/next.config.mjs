@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export default {
+  env: { NEXT_PUBLIC_WORKSPACE_EDITION: 'MY' },
   output: 'standalone',
   agentRules: false,
   outputFileTracingRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'),

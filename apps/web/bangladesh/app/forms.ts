@@ -351,6 +351,80 @@ const statement = [
 ];
 export const forms: Record<string, Sheet> = {
   ...taxForms,
+  payroll: sheet(
+    'Period',
+    section('Payroll run', month('Period', true), day('Pay date', true), note),
+  ),
+  'payroll-settings': sheet(
+    'Scheme',
+    section(
+      'Payroll settings',
+      ...dates,
+      text('Scheme', true),
+      text('Treatment'),
+      text('Payable account'),
+    ),
+  ),
+  'approval-rules': sheet(
+    'Workflow',
+    section(
+      'Approval rules',
+      text('Workflow', true),
+      text('Primary reviewer', true),
+      text('Backup reviewer', true),
+      text('Second reviewer'),
+      check('Queue approval emails'),
+    ),
+  ),
+  'voucher-builder': {
+    ...sheet(
+      'Service name',
+      section(
+        'Voucher identity',
+        text('Service name', true),
+        text('Invoice prefix', true),
+        whole('Sidebar order'),
+        active,
+      ),
+      section(
+        'Accounting',
+        text('Customer receivable', true),
+        text('Income', true),
+        text('Supplier cost'),
+        text('Supplier payable'),
+        text('Tax account'),
+      ),
+    ),
+    detail: section(
+      'Custom fields',
+      text('Field label', true),
+      choose('Input type', ['Text', 'Long text', 'Date', 'Number', 'Checkbox', 'Dropdown'], true),
+      check('Required'),
+      check('Print'),
+    ),
+  },
+  services: {
+    ...sheet(
+      'Service',
+      section(
+        'Invoice',
+        text('Service', true),
+        date,
+        text('Customer', true),
+        text('Supplier'),
+        reference,
+        note,
+      ),
+    ),
+    detail: section(
+      'Service lines',
+      text('Description', true),
+      whole('Quantity', true),
+      money('Unit selling', true),
+      money('Unit cost'),
+      money('Line tax'),
+    ),
+  },
   receipt: {
     ...sheet(
       'PNR',

@@ -15,7 +15,7 @@ export async function exerciseRefundPolicy(
 ) {
   const apiPath = 'accounting/configuration/refund-policy';
   const open = async (actor: Reviewer) => {
-    await actor.page.goto(actor.base + '/settings#refund-posting-policy');
+    await actor.page.goto(actor.base + '/settings/refund-posting-policy');
     return actor.page.locator('#refund-posting-policy');
   };
   const form = await open(maker);

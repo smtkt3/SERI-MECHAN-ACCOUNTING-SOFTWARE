@@ -6,6 +6,7 @@ import { currentSession, isCurrentSession } from '../../src/shared/server/sessio
 import { webSettings } from '../../src/shared/server/settings';
 import {
   companyLocaleSchema,
+  dhakaStaffOperation,
   dashboardSalesInsightsSchema,
   ticketIssuanceSummarySchema,
   ticketMasterQuerySchema,
@@ -14,6 +15,8 @@ import {
 } from '@erp/contracts';
 import type { Kind } from './edition';
 import type { Capabilities } from '../../src/entities/workspace';
+import { problem } from '../../src/shared/api-error';
+import { accessPolicySchema, workspaceAuthenticatorStateSchema } from '@erp/contracts';
 
 export const tenant = '019b4a00-0faa-7000-8000-000000004868';
 export const company = '019b4a00-0faa-7000-8001-000000004868';
@@ -23,6 +26,7 @@ export class ApiFailure extends Error {
   constructor(
     public status: number,
     public code: string,
+    public issue?: z.output<typeof problem>,
   ) {
     super('Bangladesh workspace request failed');
   }
@@ -46,32 +50,42 @@ type Session = NonNullable<Awaited<ReturnType<typeof currentSession>>>;
 export async function request(
   session: Session,
   path: string,
-  method: 'GET' | 'POST' | 'PATCH' = 'GET',
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' = 'GET',
   body?: unknown,
-  records = false,
+  records: boolean | 'tenant-role' = false,
 ): Promise<unknown> {
   if (!(await isCurrentSession(session))) throw new ApiFailure(401, 'EXPIRED');
+  if (records === 'tenant-role' && !dhakaStaffOperation(method, path, body))
+    throw new ApiFailure(403, 'BD_OPERATION_UNAVAILABLE');
   const res = await fetch(webSettings().api + '/api/v1/' + path, {
     method,
     cache: 'no-store',
-    signal: AbortSignal.timeout(10000),
+    // Match the workspace proxy deadline for accounting commands and reports.
+    signal: AbortSignal.timeout(23000),
     redirect: 'error',
     headers: {
       'x-private-relay': z.string().min(32).parse(process.env.BD_RELAY),
       ...(records && { 'x-bd-mode': 'records' }),
       'x-correlation-id': randomUUID(),
       authorization: 'Bearer ' + session.token,
-      ...(path === 'me/companies' ? {} : scope),
+      ...(path === 'me/companies'
+        ? {}
+        : records === 'tenant-role'
+          ? { 'x-tenant-id': tenant }
+          : scope),
       ...(body ? { 'content-type': 'application/json' } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!(await isCurrentSession(session))) throw new ApiFailure(401, 'EXPIRED');
   if (!res.ok) {
-    const problem = z.object({ code: z.string() }).safeParse(await res.json().catch(() => null));
-    throw new ApiFailure(res.status, problem.success ? problem.data.code : 'FAILED');
+    const issue = problem.safeParse(await res.json().catch(() => null)).data;
+    throw new ApiFailure(res.status, issue?.code ?? 'FAILED', issue);
   }
-  return res.json();
+  if (res.status === 204 || res.status === 205) return null;
+  return res.json().catch(() => {
+    throw new ApiFailure(502, 'INVALID_SERVICE_RESPONSE');
+  });
 }
 
 const companySchema = z.object({
@@ -113,6 +127,12 @@ export async function workspace(generation?: string): Promise<Workspace | null> 
         branchId: z.null(),
       }),
       companyLocale: companyLocaleSchema,
+      authenticator: workspaceAuthenticatorStateSchema.optional(),
+      sectionAccess: z
+        .object({ version: z.int().nonnegative() })
+        .loose()
+        .transform(({ version, ...policy }) => ({ version, ...accessPolicySchema.parse(policy) }))
+        .optional(),
     })
     .parse(permissions);
   if (caps.companyLocale.edition !== 'BD') throw new ApiFailure(403, 'EDITION_ACCESS_DENIED');

@@ -8,14 +8,17 @@ import { workflowPath } from './workspace';
 
 const path = workflowPath + '/direct';
 
-export function useDirectVoucher(kind: string, creating: boolean) {
+export function useDirectVoucher(kind: string, creating: boolean, allowReview = false) {
   const { caps, generation, scope, refreshAfterChange } = useCompany();
   const eligible =
     creating &&
     ['accounting.journal.create', 'accounting.journal.post', 'accounting.ledger.read'].every(
       (permission) => caps.permissions.includes(permission),
     );
-  const options = useCompanyQuery<DirectVoucherOptions>(path, {}, eligible);
+  const reviewEligible = allowReview && ['accounting.journal.create', 'accounting.ledger.read'].every(
+    (permission) => caps.permissions.includes(permission),
+  );
+  const options = useCompanyQuery<DirectVoucherOptions>(path, {}, eligible || reviewEligible);
   const pending = useRef<DirectVoucherInput | null>(null);
   const [checking, setChecking] = useState(false);
   const [complete, setComplete] = useState(false);
@@ -74,5 +77,6 @@ export function useDirectVoucher(kind: string, creating: boolean) {
     await refreshAfterChange(path, true);
     return result;
   }
-  return { active: active || checking, busy, label, post, accounts: options.data?.accounts };
+  return { active: active || checking, routed: options.data?.approvalKinds?.includes(kind) === true,
+    busy, label, post, accounts: options.data?.accounts };
 }

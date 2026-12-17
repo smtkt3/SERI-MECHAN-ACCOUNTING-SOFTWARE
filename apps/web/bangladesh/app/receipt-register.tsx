@@ -7,7 +7,6 @@ import { Panel, Notice } from './ticket-panels';
 import { receiptRows } from './register-data';
 import type { Draft } from './preview-store';
 import type { Choices } from './editor';
-import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -551,9 +550,6 @@ export function ReceiptRegister({
             <Plus size={16} />
             New Receipt
           </Button>
-          <Link prefetch={false} href="/?view=sabre-imports">
-            Sabre imports
-          </Link>
         </div>
         {saved && (
           <span role="status" className="tag">

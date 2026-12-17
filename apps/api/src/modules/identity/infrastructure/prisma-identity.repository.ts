@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { dhakaCustomRolePrefix } from '@erp/contracts';
 import type {
   AccessRevision,
   AccessUpdate,
@@ -31,6 +32,7 @@ import { evaluateLastAdminProtectionPolicy, type PermissionCode } from '@erp/per
 import { DomainRuleViolationError } from '../../../common/errors/domain.exception';
 import { DatabaseLifecycleService } from '../../../core/database/database-lifecycle.service';
 import { SecurityAuditWriterService } from '../../../core/security/security-audit-writer.service';
+import { isDhakaRoleManager } from '../../../core/tenancy/company-edition';
 import {
   ResolvedUserMembershipsSchema,
   toDatabaseTenantScope,
@@ -259,7 +261,12 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
       return coversScope && ra.permissions.includes(requiredPermission);
     });
 
-    if (!stillHoldsPermission) {
+    if (
+      !stillHoldsPermission ||
+      (ctx.companyLocale?.edition === 'BD' &&
+        ['identity.role.create', 'identity.role.update', 'identity.user.invite', 'identity.invitation.cancel'].includes(requiredPermission) &&
+        (fresh.user.id !== ctx.userId || !isDhakaRoleManager(fresh)))
+    ) {
       throw new DomainRuleViolationError({
         statusCode: 403,
         slug: 'authorization-revoked-concurrently',
@@ -1166,7 +1173,15 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
       const r = await tx.role.findFirst({
-        where: { id: roleId },
+        where: {
+          id: roleId,
+          ...(ctx.companyLocale?.edition === 'BD' && ctx.scopeLevel === 'tenant' && {
+            tenantId: scope.tenantId,
+            scopeLevel: AccessScopeLevel.company,
+            isSystem: false,
+            code: { startsWith: dhakaCustomRolePrefix },
+          }),
+        },
         include: {
           rolePermissions: {
             include: { permission: { select: { code: true } } },
@@ -1300,7 +1315,13 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
       await this.lockTenantAndVerifyActorAuthority(tx, ctx, scope.tenantId, 'identity.role.update');
 
       const existing = await tx.role.findFirst({
-        where: { id: roleId, tenantId: scope.tenantId, isSystem: false },
+        where: {
+          id: roleId, tenantId: scope.tenantId, isSystem: false,
+          ...(ctx.companyLocale?.edition === 'BD' && {
+            scopeLevel: AccessScopeLevel.company,
+            code: { startsWith: dhakaCustomRolePrefix },
+          }),
+        },
         include: {
           rolePermissions: { include: { permission: { select: { code: true } } } },
         },
@@ -1658,6 +1679,8 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
   ): Promise<InvitationDto> {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
+      if (ctx.companyLocale?.edition === 'BD')
+        await this.lockTenantAndVerifyActorAuthority(tx, ctx, scope.tenantId, 'identity.user.invite');
       // Validate target company and branch exist and are ACTIVE before creating invitation (Section 8)
       if (params.companyId !== null) {
         const company = await tx.company.findFirst({
@@ -1841,8 +1864,18 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
   ): Promise<InvitationDto> {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
+      if (ctx.companyLocale?.edition === 'BD')
+        await this.lockTenantAndVerifyActorAuthority(tx, ctx, scope.tenantId, 'identity.invitation.cancel');
       const existing = await tx.userInvitation.findFirst({
-        where: { id: invitationId, tenantId: scope.tenantId },
+        where: {
+          id: invitationId, tenantId: scope.tenantId,
+          ...(ctx.companyLocale?.edition === 'BD' && {
+            companyId: ctx.companyId,
+            scopeLevel: AccessScopeLevel.company,
+            branchId: null,
+            providerSyncStatus: 'local_captured',
+          }),
+        },
       });
       if (!existing) {
         throw new DomainRuleViolationError({

@@ -95,6 +95,37 @@
 .sale-register .sale-register-filters p {
   margin: 0;
 }
+@media screen {
+  .sale-register-table .register-hidden {
+    display: none;
+  }
+  .sale-register .register-columns {
+    flex: 1 0 100%;
+    min-width: 0;
+    padding: 4px 10px 6px;
+    border-bottom: 1px solid var(--border);
+    color: var(--ink);
+  }
+  .register-columns legend {
+    padding-top: 6px;
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .register-columns > div {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr));
+    gap: 2px 10px;
+  }
+  .register-columns label {
+    min-height: 30px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .sale-register .register-columns .button {
+    color: var(--primary);
+    padding-inline: 0;
+  }
+}
 @container receipt-filters (max-width: 935px) {
   .sale-register .sale-register-filters .sale-register-fields {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

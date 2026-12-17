@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { subscriberEditionSchema, subscriptionCommandSchema } from '@erp/contracts';
+import { dhakaRecordOperation, subscriberEditionSchema, subscriptionCommandSchema } from '@erp/contracts';
 import { deploymentEdition, developmentDhaka } from '../src/config/company-edition';
 import {
   allowsDhakaRead,
@@ -83,7 +83,7 @@ const ctx = {
 };
 const ticket = '/api/v1/travel/ticketing/';
 describe('Isolated Bangladesh API', () => {
-  it('only expands records for the local company and never for financial commands', () => {
+  it('limits travel records to reporting and directory commands', () => {
     const call = (method: string, path: string, mfa = 'aal2') =>
       allowsDhakaRecords(
         ctx,
@@ -126,6 +126,156 @@ describe('Isolated Bangladesh API', () => {
     expect(
       allowsDhakaRecords(ctx, 'GET', ticket + 'reports/:view', { view: '../masters' }, 'aal2'),
     ).toBe(false);
+  });
+  it('allows only the local payroll operations with the feature enabled and write assurance', () => {
+    const root = '/api/v1/business/payroll';
+    const params = { id: company.companyId };
+    expect(allowsDhakaRecords(ctx, 'GET', root, params, 'aal1')).toBe(false);
+    expect(allowsDhakaRecords(ctx, 'GET', root + '/runs/:id', params, 'aal1', true)).toBe(true);
+    for (const path of ['/employees', '/settings', '/settings/approve', '/runs', '/runs/:id/review', '/runs/:id/release']) {
+      expect(allowsDhakaRecords(ctx, 'POST', root + path, params, 'aal2', true)).toBe(true);
+      expect(allowsDhakaRecords(ctx, 'POST', root + path, params, 'aal1', true)).toBe(false);
+    }
+    for (const path of ['/runs/:id/post', '/../settings', '/runs/:id/release/']) {
+      expect(allowsDhakaRecords(ctx, 'POST', root + path, params, 'aal2', true)).toBe(false);
+    }
+    expect(allowsDhakaRecords(ctx, 'POST', root + '/runs/:id/release', { id: 'unknown' }, 'aal2', true)).toBe(false);
+    expect(allowsDhakaRecords({ ...ctx, companyId: 'foreign' }, 'GET', root, params, 'aal2', true)).toBe(false);
+  });
+  it('keeps both approval inboxes available to the relay under their own feature gates', () => {
+    const inbox = 'accounting/payment-approvals';
+    const fallback = 'accounting/journal-workflows';
+    expect(dhakaRecordOperation('GET', inbox, company.companyId)).toBe('service-read');
+    expect(dhakaRecordOperation('GET', fallback, company.companyId)).toBe('workspace-read');
+    const get = (path: string, services: boolean, workspace: boolean) =>
+      allowsDhakaRecords(ctx, 'GET', '/api/v1/' + path, {}, 'aal1', false, services, workspace);
+    expect(get(inbox, true, true)).toBe(true);
+    expect(get(fallback, true, true)).toBe(true);
+    expect(get(inbox, false, true)).toBe(false);
+    expect(get(fallback, true, false)).toBe(false);
+  });
+  it('requires the isolated records workspace switch, scope and assurance for common operations', () => {
+    const params = {
+      id: company.companyId,
+      reviewId: company.tenantId,
+      revision: '2',
+      action: 'submit',
+    };
+    for (const [method, path, write] of [
+      ['GET', 'travel/ticketing/compare'],
+      ['GET', 'travel/ticketing/compare/sources'],
+      ['GET', 'travel/ticketing/operations/:id'],
+      ['GET', 'travel/ticketing/masters/routine/parties/:id/profile', true],
+      ['GET', 'travel/ticketing/masters/routine/operations/:id', true],
+      ['POST', 'travel/ticketing/masters/routine/parties', true],
+      ['GET', 'travel/ticketing/vouchers/:id'],
+      ['GET', 'travel/ticketing/collection-sources/:id'],
+      ['GET', 'travel/ticketing/refunds/compare'],
+      ['POST', 'travel/ticketing/refunds/search'],
+      ['POST', 'travel/ticketing/refunds/sources/search'],
+      ['POST', 'travel/ticketing/documents', true],
+      ['PATCH', 'travel/ticketing/documents/:id', true],
+      ['POST', 'travel/ticketing/documents/:id/:action', true],
+      ['POST', 'travel/ticketing/documents/:id/ticket-changes', true],
+      ['POST', 'travel/ticketing/vouchers', true],
+      ['POST', 'travel/ticketing/refunds', true],
+      ['POST', 'travel/ticketing/refunds/:id/withdraw', true],
+      ['GET', 'accounting/ledger/financial-statements'],
+      ['GET', 'accounting/journal-workflows/:id/revisions/:revision'],
+      ['GET', 'accounting/journal-workflows/:id/reviews/:reviewId'],
+      ['GET', 'accounting/accounts/groups'],
+      ['GET', 'accounting/financial-years/:id/periods'],
+      ['GET', 'accounting/close-reviews/:id'],
+      ['POST', 'accounting/bank-reconciliations/:id', true],
+      ['POST', 'accounting/payment-approvals/settings', true],
+      ['POST', 'accounting/journal-workflows/:id/submit', true],
+      ['PATCH', 'accounting/journal-workflows/:id/draft', true],
+      ['PUT', 'accounting/currencies', true],
+      ['GET', 'users/:id/company-access'],
+      ['GET', 'operations/exceptions/summary'],
+      ['GET', 'operations/calendar/accounts'],
+      ['POST', 'operations/calendar', true],
+      ['PATCH', 'operations/exceptions/:id', true],
+      ['POST', 'assets/register', true],
+      ['POST', 'finance/cheques/search'],
+      ['POST', 'finance/cheques', true],
+    ] as const) {
+      const route = '/api/v1/' + path;
+      expect(allowsDhakaRead(ctx, method, route, undefined), path).toBe(false);
+      expect(allowsDhakaRecords(ctx, method, route, params, 'aal2', true, true), path).toBe(false);
+      const run = (scope: typeof ctx, assurance?: string) =>
+        allowsDhakaRecords(scope, method, route, params, assurance, false, false, true);
+      expect(run(ctx, 'aal2'), path).toBe(true);
+      expect(run(ctx, 'aal1'), path).toBe(!write);
+      expect(run(ctx), path).toBe(!write);
+      expect(run({ ...ctx, memberships: { companyMemberships: [] } }, 'aal2'), path).toBe(false);
+      expect(run({ ...ctx, isPlatformAdmin: true }, 'aal2'), path).toBe(false);
+    }
+  });
+  it('rejects alternate scopes, malformed paths, external operations and unsupported commands', () => {
+    const params = { id: company.companyId };
+    const run = (method: string, path: string, values: Parameters<typeof allowsDhakaRecords>[3] = params) =>
+      allowsDhakaRecords(ctx, method, '/api/v1/' + path, values, 'aal2', false, false, true);
+    for (const [method, path] of [
+      ['POST', 'accounting/service-vouchers/invoice'],
+      ['GET', 'accounting/ledger/journals'],
+      ['POST', 'accounting/payment-approvals/:id/decision'],
+      ['POST', 'business/payroll/runs/:id/release'],
+      ['POST', 'travel/ticketing/masters/routine'],
+      ['POST', 'travel/ticketing/vouchers/:id/myinvois-sandbox-status'],
+      ['GET', 'integrations/portal-settings'],
+      ['POST', 'integrations/bsp/worker/claim'],
+      ['POST', 'operations/calendar/worker/claim'],
+      ['POST', 'travel/ticketing/sabre/retrieve'],
+      ['POST', 'accounting/account-templates/:id/apply'],
+      ['POST', 'accounting/journal-workflows/:id/post-now'],
+      ['PATCH', 'workspace-authenticator'],
+      ['POST', 'subscriptions'],
+      ['POST', 'platform/users/:id/activate'],
+      ['POST', 'users/:id/password-reset'],
+      ['POST', 'roles'],
+      ['POST', 'invitations'],
+      ['POST', 'companies'],
+      ['PUT', 'travel/ticketing/documents'],
+      ['DELETE', 'operations/exceptions/:id'],
+      ['GET', 'operations/exceptions/../calendar'],
+      ['GET', 'operations/exceptions/%2E%2E/calendar'],
+      ['GET', 'operations/calendar?tenant=foreign'],
+      ['GET', 'operations/calendar/'],
+    ] as const) expect(run(method, path), path).toBe(false);
+    expect(run('GET', 'companies/:id', { id: company.tenantId })).toBe(false);
+    expect(run('GET', 'operations/exceptions/:id', { id: 'policy' })).toBe(false);
+    expect(run('GET', 'accounting/journal-workflows/:id/reviews/:reviewId', params)).toBe(false);
+    for (const revision of ['0', '01', '-1', '1/2', '10000000000']) {
+      expect(run('GET', 'accounting/journal-workflows/:id/revisions/:revision', { ...params, revision })).toBe(false);
+    }
+    for (const action of ['direct', 'ticket-changes', 'check/../submit', 'post?', '']) {
+      expect(run('POST', 'travel/ticketing/documents/:id/:action', { ...params, action })).toBe(false);
+    }
+  });
+  it('limits service invoices to the enabled local records company and verified writes', () => {
+    const root = '/api/v1/accounting/service-vouchers';
+    const approvals = '/api/v1/accounting/payment-approvals';
+    const params = { id: company.companyId };
+    const ledger = '/api/v1/accounting/ledger/';
+    for (const route of [root, approvals, approvals + '/:id', '/api/v1/accounting/accounts',
+      ledger + 'account', ledger + 'management', ledger + 'trial-balance', ledger + 'journals',
+      ledger + 'journals/:id', '/api/v1/accounting/journal-workflows/:id/approval-context']) {
+      expect(allowsDhakaRecords(ctx, 'POST', route, params, 'aal2', true, true)).toBe(false);
+      expect(allowsDhakaRecords({...ctx, companyId:'foreign'}, 'GET', route, params, 'aal2', true, true)).toBe(false);
+      expect(allowsDhakaRecords(ctx, 'GET', route, params, 'aal1', true, false)).toBe(false);
+      expect(allowsDhakaRecords(ctx, 'GET', route, params, 'aal1', false, true)).toBe(true);
+      expect(allowsDhakaRead(ctx, 'GET', route, undefined)).toBe(false);
+    }
+    for (const route of [root + '/template', root + '/invoice', root + '/activity', approvals + '/:id/decision']) {
+      expect(allowsDhakaRecords(ctx, 'POST', route, params, 'aal2', false, true)).toBe(true);
+      expect(allowsDhakaRecords(ctx, 'POST', route, params, 'aal1', true, true)).toBe(false);
+      expect(allowsDhakaRecords({ ...ctx, companyId: 'foreign' }, 'POST', route, params, 'aal2', true, true)).toBe(false);
+    }
+    expect(allowsDhakaRecords(ctx, 'GET', ledger + 'journals/:id', {id:'invalid'}, 'aal2', true, true)).toBe(false);
+    for (const route of [root + '/post', approvals + '/settings', approvals + '/:id/post', '/api/v1/accounting/journal-workflows/direct']) {
+      expect(allowsDhakaRecords(ctx, 'POST', route, params, 'aal2', true, true)).toBe(false);
+    }
   });
   it('permits membership discovery and exact scoped reads', () => {
     const unscoped = { ...ctx, companyId: null, scopeLevel: null };

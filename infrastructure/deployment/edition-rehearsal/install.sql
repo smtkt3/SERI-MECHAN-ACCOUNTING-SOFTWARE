@@ -108,8 +108,8 @@ BEGIN
   PERFORM set_config('app.internal_privileged_tenant_id',coalesce(prior,''),true);
   d:=platform.edition_rehearsal_day(s.profile);
   RETURN CASE WHEN platform.current_tenant_id()='019b4a00-0faa-7000-8000-000000000068' THEN 'active'
-    WHEN s.tenant_id IS NULL OR d IS NULL OR s.suspended OR d<s.starts THEN 'blocked'
-    WHEN d>s.ends THEN 'read' ELSE 'active' END;
+    WHEN s.tenant_id IS NULL OR d IS NULL OR s.suspended OR d<s.starts OR platform.subscription_staff_blocked(s) THEN 'blocked'
+    WHEN d>s.ends+CASE WHEN s.trial THEN 0 ELSE coalesce((s.profile->>'graceDays')::integer,0) END THEN 'read' ELSE 'active' END;
 END $$;
 
 -- Exercise the real console's existing identity checks, idempotency, locks, audit,
@@ -133,6 +133,7 @@ BEGIN
     ($old$ends<d$old$,$new$ends<platform.edition_rehearsal_day(profile)$new$),
     ($old$starts<=d$old$,$new$starts<=platform.edition_rehearsal_day(profile)$new$),
     ($old$ends BETWEEN d AND d+30$old$,$new$ends BETWEEN platform.edition_rehearsal_day(profile) AND platform.edition_rehearsal_day(profile)+30$new$),
+    ($old$ends BETWEEN d AND d+reminder$old$,$new$ends BETWEEN platform.edition_rehearsal_day(profile) AND platform.edition_rehearsal_day(profile)+reminder$new$),
     ($old$d BETWEEN starts AND ends$old$,$new$platform.edition_rehearsal_day(profile) BETWEEN starts AND ends$new$),
     ($old$'edition','MY','id',b.tenant_id$old$,$new$'edition',b.profile->>'edition','id',b.tenant_id$new$),
     ($old$label:=s.profile->>'name';$old$,

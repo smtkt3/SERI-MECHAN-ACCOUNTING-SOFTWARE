@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 
 import { useState, type ReactNode } from 'react';
 import {
@@ -39,7 +40,7 @@ const sections = [
 type Section = (typeof sections)[number]['name'];
 
 const amount = (value: string) => summaryMoney(value, sampleCurrency);
-const money = (value: string) => 'RM ' + amount(value);
+const money = (value: string) => edition.moneyPrefix + amount(value);
 const customer = (row: SampleReceipt) => row.agent ?? 'Walk-in customer';
 
 function ReportTable({ headers, children }: { headers: readonly string[]; children: ReactNode }) {
@@ -108,7 +109,9 @@ export function ClientWalkthrough({ endWalkthrough }: { endWalkthrough: () => Pr
         <div>
           <span className="demo-label">Read-only client demo</span>
           <h1>Seri Mechan Travel</h1>
-          <p>Sample activity through {accountingDay(sampleDate)} · MYR</p>
+          <p>
+            Sample activity through {accountingDay(sampleDate)} · {sampleCurrency}
+          </p>
         </div>
         <form action={endWalkthrough}>
           <Button type="submit" variant="outline">
@@ -121,7 +124,7 @@ export function ClientWalkthrough({ endWalkthrough }: { endWalkthrough: () => Pr
         {[
           {
             label: 'Tickets issued',
-            value: sampleTotals.tickets.toLocaleString('en-MY'),
+            value: sampleTotals.tickets.toLocaleString(edition.locale),
             icon: Ticket,
           },
           { label: 'Ticket sales', value: money(sampleTotals.sales), icon: ChartNoAxesCombined },
@@ -250,8 +253,17 @@ export function ClientWalkthrough({ endWalkthrough }: { endWalkthrough: () => Pr
               'Receipt',
               'Agent / customer',
               ...(isPayments
-                ? ['Cash (MYR)', 'Bank (MYR)', 'Received (MYR)']
-                : ['Selling (MYR)', 'Received (MYR)', 'Refund applied (MYR)', 'Due (MYR)']),
+                ? [
+                    'Cash (' + sampleCurrency + ')',
+                    'Bank (' + sampleCurrency + ')',
+                    'Received (' + sampleCurrency + ')',
+                  ]
+                : [
+                    'Selling (' + sampleCurrency + ')',
+                    'Received (' + sampleCurrency + ')',
+                    'Refund applied (' + sampleCurrency + ')',
+                    'Due (' + sampleCurrency + ')',
+                  ]),
             ]}
           >
             {rows.map((receipt) => (

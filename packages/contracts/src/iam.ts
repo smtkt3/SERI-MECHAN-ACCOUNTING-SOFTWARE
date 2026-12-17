@@ -202,6 +202,7 @@ export type SecurityAuditQuery = z.infer<typeof SecurityAuditQuerySchema>;
 
 export const workspaceAuthenticatorModeSchema = z.enum(['on', 'selected', 'off']);
 export const workspaceAuthenticatorStateSchema = z.strictObject({
+  localTransactionTest: z.literal(true).optional(),
   mode: workspaceAuthenticatorModeSchema,
   verifyDraftPeriods: z.boolean(),
   version: z.number().int().positive(),
@@ -214,4 +215,12 @@ export const updateWorkspaceAuthenticatorSchema = z.strictObject({
   reason: z.string().trim().min(5).max(300),
 });
 export type WorkspaceAuthenticatorState = z.output<typeof workspaceAuthenticatorStateSchema>;
+// A read-only capability from the scoped server session. The settings command
+// cannot set this flag, and no downstream command accepts it as evidence.
+export function transactionAssured(level: string, policy?: WorkspaceAuthenticatorState) {
+  return (
+    level === 'aal2' ||
+    (level === 'aal1' && policy?.mode === 'off' && policy.localTransactionTest === true)
+  );
+}
 export type UpdateWorkspaceAuthenticator = z.input<typeof updateWorkspaceAuthenticatorSchema>;

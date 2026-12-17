@@ -1,4 +1,5 @@
 'use client';
+import { isBangladesh } from '@/shared/edition';
 
 import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
@@ -433,10 +434,16 @@ function StatementDocument({
         <h3>Ledger reconciliation</h3>
         {!currentHistory && <p>No posted ledger history through the selected date.</p>}
         {!priorHistory && <p>No posted ledger history for the comparative date.</p>}
-        {!report.framework && (
-          <p>An approved MPERS or MFRS framework was unavailable for this date.</p>
+        {isBangladesh && synthetic ? (
+          <p>Test working paper · Bangladesh reporting policy pending finance review.</p>
+        ) : report.framework ? (
+          <p>Configured framework · {report.framework.toUpperCase()}</p>
+        ) : (
+          <p>
+            An approved {isBangladesh ? 'financial reporting framework' : 'MPERS or MFRS framework'}{' '}
+            was unavailable for this date.
+          </p>
         )}
-        {report.framework && <p>Configured framework · {report.framework.toUpperCase()}</p>}
         {currentHistory && (
           <p>
             {position

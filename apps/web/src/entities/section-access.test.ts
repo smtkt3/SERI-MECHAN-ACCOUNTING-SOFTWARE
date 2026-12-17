@@ -53,6 +53,15 @@ describe('employee section permissions', () => {
     ]);
     expect(accessPath('/journals/new')).toEqual(['/journals', 'create']);
   });
+  it('keeps payroll configuration grants separate from payroll runs', () => {
+    const policy = emptyAccess();
+    policy.sections['/payroll'] = ['view'];
+    expect(allowsPage(policy, ...accessPath('/payroll/employees'))).toBe(true);
+    expect(allowsPage(policy, ...accessPath('/payroll/settings'))).toBe(false);
+    policy.sections['/settings#payroll'] = ['view'];
+    expect(allowsPage(policy, ...accessPath('/payroll/settings'))).toBe(true);
+    expect(allowsPage(policy, ...accessPath('/payroll/new'))).toBe(false);
+  });
   it('withholds financial pages and unsupported scopes even when checked', () => {
     const p: AccessPolicy = {
       ...emptyAccess(),

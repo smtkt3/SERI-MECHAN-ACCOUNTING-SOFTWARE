@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import type { OffsetPaginatedResult, UserSummaryDto } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
+import { isBangladesh } from '@/shared/edition';
 import { useCompanyQuery } from '@/entities/company-session';
 import { Failure, Notice, Panel } from '@/shared/ui';
 import { AccessPages, AccessTable, useAccessAction } from '@/features/user-access/controls';
@@ -26,7 +27,7 @@ export function StaffSettings() {
   }
   return (
     <section id="staff">
-      <Panel title="Staff">
+      <Panel title="Company directory">
         <div className="panel-body stack">
           {query.isPending && <Notice title="Loading staff" />}
           {query.error && <Failure error={query.error} />}
@@ -45,19 +46,23 @@ export function StaffSettings() {
                       {person.status === 'active' ? person.tenantMembershipStatus : person.status}
                     </td>
                     <td>
-                      <Button
-                        variant="outline"
-                        disabled={
-                          action.working ||
-                          !person.primaryEmail ||
-                          person.status !== 'active' ||
-                          person.tenantMembershipStatus !== 'active'
-                        }
-                        aria-label={'Reset password for ' + person.displayName}
-                        onClick={() => void reset(person)}
-                      >
-                        Reset password
-                      </Button>
+                      {isBangladesh ? (
+                        <span className="muted">Email reset unavailable locally</span>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          disabled={
+                            action.working ||
+                            !person.primaryEmail ||
+                            person.status !== 'active' ||
+                            person.tenantMembershipStatus !== 'active'
+                          }
+                          aria-label={'Reset password for ' + person.displayName}
+                          onClick={() => void reset(person)}
+                        >
+                          Reset password
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 ))}

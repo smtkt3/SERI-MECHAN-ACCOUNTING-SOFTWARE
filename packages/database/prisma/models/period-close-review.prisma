@@ -1,0 +1,23 @@
+model PeriodCloseReview {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  financialYearId String   @map("financial_year_id") @db.Uuid
+  periodId        String   @map("period_id") @db.Uuid
+  revision        Int
+  periodVersion   Int      @map("period_version")
+  ledgerVersion   BigInt   @map("ledger_version")
+  checklist       Json
+  evidence        Json
+  preparedBy      String   @map("prepared_by") @db.Uuid
+  reviewedBy      String?  @map("reviewed_by") @db.Uuid
+  recordedAt      DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  period   AccountingPeriod @relation(fields: [tenantId, companyId, financialYearId, periodId], references: [tenantId, companyId, financialYearId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_period_close_review_period")
+  preparer User             @relation("PeriodCloseReview_preparer", fields: [preparedBy], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "period_close_reviews_prepared_by_fkey")
+  reviewer User?            @relation("PeriodCloseReview_reviewer", fields: [reviewedBy], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "period_close_reviews_reviewed_by_fkey")
+
+  @@unique([tenantId, companyId, periodId, revision], map: "uq_period_close_review_revision")
+  @@map("period_close_reviews")
+  @@schema("accounting")
+}

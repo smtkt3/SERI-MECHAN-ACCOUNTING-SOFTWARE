@@ -23,6 +23,7 @@ import { Button } from '@erp/ui/button';
 import { List, Plus, Save, Trash2 } from 'lucide-react';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { useDirectVoucher } from '@/entities/direct-voucher';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import { ledgerPath, workflowPath } from '@/entities/workspace';
 import { erp } from '@/shared/api';
 import { exact, localDay } from '@/shared/format';
@@ -58,6 +59,7 @@ export function CashVoucherEditor({
   const { caps, company, scope, generation, timezone, dirty } = useCompany();
   const receiving = kind === 'receive';
   const direct = useDirectVoucher(kind, !workflow);
+  const verification = useCommandVerification();
   const title = receiving ? 'Receive Voucher' : 'Payment Voucher';
   const registerPath = base + '/' + kind + '-vouchers';
   const cashSide = receiving ? 'debit' : 'credit';
@@ -229,6 +231,7 @@ export function CashVoucherEditor({
       setIssue('Check the voucher date, reference and total amount.');
       return;
     }
+    if (!verification.authorize()) return;
     const fingerprint = JSON.stringify([workflow?.version, result.data]);
     if (operation.current?.fingerprint !== fingerprint)
       operation.current = { id: crypto.randomUUID(), fingerprint };
@@ -262,7 +265,7 @@ export function CashVoucherEditor({
       if (workflow) await onSaved?.();
       else router.push(registerPath + '/' + response.workflow.id);
     } catch (problem) {
-      setError(problem);
+      if (!verification.promptFor(problem)) setError(problem);
     } finally {
       setSaving(false);
       busy.current = false;
@@ -502,6 +505,7 @@ export function CashVoucherEditor({
         </dl>
       </Panel>
       {issue && <Notice title={issue} tone="error" />}
+      {verification.dialog}
       {Boolean(error) && <Failure error={error} />}
       <div className="actions contra-actions">
         <Button type="submit" disabled={saving || direct.busy}>

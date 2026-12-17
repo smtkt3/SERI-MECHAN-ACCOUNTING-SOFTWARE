@@ -85,9 +85,14 @@ if (Object.keys(process.env).some((k) => k.startsWith('BSP_')))
 const apiOnly = process.env.ERP_TICKETING_TEST_API_ONLY === '1';
 if (apiOnly && !process.env.ERP_BROWSER_CONTROL_KEY)
   throw new Error('An isolated control key is required for API acceptance.');
-// This currency comparison reuses the synthetic MPERS policy only inside a fresh
-// Testcontainer. It does not configure an edition, certify a policy or enable the BD app.
+// Rehearse synthetic policies only inside a fresh Testcontainer. None of the
+// settings or transactions reach either installed company.
 const settlementCurrency = process.env.ERP_TEST_CURRENCY_REHEARSAL;
+const ownerCurrencyFixture =
+  process.env.ERP_TEST_PASSWORD_TRANSACTIONS === '1' &&
+  process.env.ERP_LOCAL_AUTHENTICATOR === '1' &&
+  process.env.ERP_TEST_CONFIRMED_TICKET_SALE === '1' &&
+  process.env.ERP_TEST_CONFIRMED_TICKET_COLLECTION !== '1';
 if (
   settlementCurrency &&
   (!['BDT', 'MYR'].includes(settlementCurrency) ||
@@ -95,7 +100,7 @@ if (
     !process.send ||
     process.env.ERP_TEST_REFUND_POSTING !== '1' ||
     process.env.ERP_TEST_REFUND_POLICY_SETTINGS === '1' ||
-    process.env.ERP_TEST_OWNER_POSTING === '1' ||
+    (process.env.ERP_TEST_OWNER_POSTING === '1' && !ownerCurrencyFixture) ||
     process.env.ERP_COMPANY_EDITION ||
     process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE)
 )
@@ -485,6 +490,16 @@ async function configuration() {
     await bind(checker, 'finance_controller', second);
   }
   const ticketingPolicy = await configureTicketingFixture(admin, tenant, primary.id, start);
+  if (process.env.ERP_TEST_PAYROLL === '1') {
+    const result = await admin.query(
+      `INSERT INTO accounting.accounts(id,tenant_id,company_id,code,name,classification,reporting_subcategory,normal_balance,updated_at)
+       SELECT f.id,a.tenant_id,a.company_id,f.code,f.name,a.classification,a.reporting_subcategory,a.normal_balance,now()
+       FROM accounting.accounts a CROSS JOIN (VALUES ($3::uuid,'2198','Payroll salary payable'),($4::uuid,'2199','Payroll statutory payable')) f(id,code,name)
+       WHERE (a.tenant_id,a.company_id,a.code)=($1,$2,'2111')`,
+      [tenant,primary.id,uid(),uid()],
+    );
+    if (result.rowCount !== 2) throw new Error('Missing the synthetic payroll liability accounts.');
+  }
   if (process.env.ERP_TEST_CONFIRMED_TICKET_SALE === '1') {
     const source = uid();
     const {
@@ -537,11 +552,11 @@ async function configuration() {
     ticketingPolicy.ownerManagedPostingV1 = { ownerId: preparer.id, role: 'senior_accountant' };
     ticketingPolicy.ticketDirectSaleV1.postCollection = true;
     await run(
-      "INSERT INTO config.company_financial_profiles(id,tenant_id,company_id,reporting_currency_code,financial_year_end_month,financial_year_end_day,principal_vs_agent_policy,configuration_status,effective_from,approved_by_user_id,approved_at,updated_at,policy_payload,created_by_user_id) VALUES ($1,$2,$3,'MYR',12,31,'principal_gross','approved',$4,$5,now(),now(),$6,$7)",
-      [profile, tenant, primary.id, policyStart, preparer.id, ticketingPolicy, installer],
+      "INSERT INTO config.company_financial_profiles(id,tenant_id,company_id,reporting_currency_code,financial_year_end_month,financial_year_end_day,principal_vs_agent_policy,configuration_status,effective_from,approved_by_user_id,approved_at,updated_at,policy_payload,created_by_user_id) VALUES ($1,$2,$3,$8,12,31,'principal_gross','approved',$4,$5,now(),now(),$6,$7)",
+      [profile, tenant, primary.id, policyStart, preparer.id, ticketingPolicy, installer, fixtureCurrency],
     );
     await run(
-      "INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,effective_to,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,updated_at,policy_payload) VALUES ($1,$2,$3,$4,1,'approved',$5,$6,'unconfigured','MYR','MYR','half_up','unconfigured','principal_gross',$7,$8,now(),now(),$9)",
+      "INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,effective_to,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,updated_at,policy_payload) VALUES ($1,$2,$3,$4,1,'approved',$5,$6,'unconfigured',$10,$10,'half_up','unconfigured','principal_gross',$7,$8,now(),now(),$9)",
       [
         postingPolicy,
         tenant,
@@ -552,6 +567,7 @@ async function configuration() {
         installer,
         preparer.id,
         ticketingPolicy,
+        fixtureCurrency,
       ],
     );
     await run(
@@ -960,6 +976,18 @@ try {
   }
   await bind(checker, 'finance_controller', primary);
   await bind(currencyApprover, 'approving_officer', primary);
+
+  if (process.env.ERP_TEST_PAYROLL === '1') {
+    if (!settlementCurrency || !apiOnly) throw new Error('Use a disposable MYR or BDT payroll fixture.');
+    await bind(preparer, 'hr_payroll_officer', primary);
+    await bind(checker, 'approving_officer', primary);
+    await bind(executor, 'treasury_officer', primary);
+    await admin.query(
+      "INSERT INTO platform.company_editions(id,tenant_id,company_id,edition) VALUES($1,$2,$3,$4)",
+      [uid(),tenant,primary.id,fixtureCurrency === 'BDT' ? 'BD' : 'MY'],
+    );
+  }
+
   if (process.env.ERP_TEST_REFUND_POSTING === '1') {
     const reviewRole = uid();
     await admin.query(
@@ -1350,7 +1378,7 @@ try {
       apiOrigin: 'http://127.0.0.1:' + apiPort,
       authOrigin: auth.origin,
       publishableKey: 'local-fixture-publishable-only',
-      email: administrator.email,
+      email: process.env.ERP_TEST_PAYMENT_APPROVAL === '1' ? preparer.email : administrator.email,
       password: fixturePassword,
       tenantId: tenant,
       companyId: primary.id,

@@ -2,23 +2,22 @@
 import { setClientDemo } from '../../src/shared/server/client-demo';
 import { checkLocal, workspace } from '../app/backend';
 import { signIn, logout, currentSession, isCurrentSession } from '../../src/shared/server/session';
-import { displayGeneration } from '../records/mode';
+import { displayGeneration, showCompanyRecords } from '../records/mode';
+import { staffDomain, staffUsername } from '../records/usernames';
 // Authentication is the only private service used by the isolated UI.
 export async function enter(login: string, password: string) {
   await checkLocal(true);
-  const email = 'bd-admin@bd.serimechan.localhost';
-  if (
-    typeof login !== 'string' ||
-    !['bd-admin', email].includes(login.trim().toLowerCase()) ||
-    typeof password !== 'string' ||
-    !password ||
-    password.length > 128
-  )
-    return false;
-  const result = await signIn(email, password);
+  const username = staffUsername(login);
+  if (!username || typeof password !== 'string' || !password || password.length > 128) return false;
+  const result = await signIn(username + staffDomain, password);
   if (!result) return false;
   try {
-    if (await workspace(result.generation)) return true;
+    const context = await workspace(result.generation);
+    if (context?.session.generation === result.generation) {
+      // The landing view is session-specific. All record access still uses verified company grants.
+      if (username === 'bd-admin') await showCompanyRecords(result.generation);
+      return true;
+    }
   } catch {
     await logout(result.generation);
     return false;

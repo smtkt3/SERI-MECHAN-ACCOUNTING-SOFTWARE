@@ -1,6 +1,6 @@
 import { usernameFor } from '@/shared/server/staff-login';
 import { z } from 'zod';
-import { assetRegisterQuerySchema } from '@erp/contracts';
+import { AgentAdvanceQuerySchema, assetRegisterQuerySchema, BankReviewQuerySchema } from '@erp/contracts';
 import { problem, protectsMutation, requestJson } from '@/shared/server/http';
 import { currentSession, isCurrentSession } from '@/shared/server/session';
 import { webSettings } from '@/shared/server/settings';
@@ -15,6 +15,9 @@ import {
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const workflow = 'accounting/journal-workflows';
+const paymentApprovals = 'accounting/payment-approvals';
+const payroll = 'business/payroll';
+const services='accounting/service-vouchers';
 const ticketing = 'travel/ticketing';
 const ticketIssuance = ticketing + '/reports/ticket-issuance';
 const sabre = ticketing + '/sabre';
@@ -48,6 +51,10 @@ const exceptionQueryKeys = new Set([
 const portalSettings = 'integrations/portal-settings';
 const matches = (prefix: string, suffix = '') =>
   new RegExp('^' + prefix + '/' + uuid + suffix + '$', 'i');
+const advanceDrafts = matches(ticketing + '/parties', '/advance-drafts');
+const advanceQueryKeys = new Set(Object.keys(AgentAdvanceQuerySchema.shape));
+const bankReview = matches('accounting/bank-reconciliations');
+const bankReviewQueryKeys = new Set(Object.keys(BankReviewQuerySchema.shape));
 const receiptExchangeRates = 'accounting/exchange-rates/receipt';
 const navigation = new Set(['me', 'me/companies']);
 const scopedReads = new Set([
@@ -122,6 +129,14 @@ const scopedReads = new Set([
 ]);
 const canRead = (path: string) =>
   scopedReads.has(path) ||
+  path === payroll ||
+  path === services ||
+  matches(payroll + '/runs').test(path) ||
+  path === paymentApprovals ||
+  path === paymentApprovals + '/settings' ||
+  matches(paymentApprovals).test(path) ||
+  matches('accounting/bank-reconciliations', '(?:/ledger)?').test(path) ||
+  matches('accounting/close-reviews').test(path) ||
   matches(operationsExceptions).test(path) ||
   matches('integrations/bsp/revisions', '(?:/raw)?').test(path) ||
   matches(workflow, '(?:/(?:history|approval-context))?').test(path) ||
@@ -130,6 +145,8 @@ const canRead = (path: string) =>
   matches('accounting/ledger/journals').test(path) ||
   matches('companies').test(path) ||
   matches(ticketing + '/documents').test(path) ||
+  matches(ticketing + '/documents', '/ticket-changes').test(path) ||
+  advanceDrafts.test(path) ||
   matches(ticketing + '/vouchers').test(path) ||
   matches(ticketing + '/iur').test(path) ||
   matches(refunds).test(path) ||
@@ -152,6 +169,17 @@ const canRead = (path: string) =>
   matches(ticketing + '/cash-customers').test(path);
 
 const canPost = (path: string) =>
+  [payroll + '/settings', payroll + '/settings/approve', payroll + '/employees', payroll + '/runs'].includes(path) ||
+  matches(payroll + '/runs', '/(?:review|release)').test(path) ||
+  path === paymentApprovals + '/settings' ||
+  matches(paymentApprovals, '/decision').test(path) ||
+  [services+'/template',services+'/invoice',services+'/activity'].includes(path) ||
+  path === paymentApprovals + '/invoices' ||
+  bankReview.test(path) ||
+  advanceDrafts.test(path) ||
+  matches(ticketing + '/documents', '/ticket-changes').test(path) ||
+  matches(ticketing + '/vouchers', '/myinvois-sandbox-status').test(path) ||
+  matches('accounting/close-reviews', '(?:/approve)?').test(path) ||
   path === 'accounting/configuration/refund-policy/submit' ||
   path === 'accounting/configuration/refund-policy/approve' ||
   path === 'accounting/configuration/refund-policy/officer-approval' ||
@@ -314,7 +342,9 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
     const settings = webSettings();
     const destination = new URL('/api/v1/' + path, settings.api);
     const permittedQuery =
-      path === calendar
+      path === services ? new Set(['view','templateId','documentId','search','from','to','cursor']) : path === payroll
+        ? new Set(['tab', 'period'])
+        : path === calendar
         ? new Set(['from', 'to', 'focus', 'billSearch', 'billFocus'])
         : path === calendarAccounts
           ? new Set(['search', 'selected'])
@@ -330,9 +360,13 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
                     ? exchangeRateQueryKeys
                     : path === assets
                       ? assetQueryKeys
-                      : path === accounts
-                        ? accountQueryKeys
-                        : queryKeys;
+                      : advanceDrafts.test(path)
+                        ? advanceQueryKeys
+                        : bankReview.test(path)
+                          ? bankReviewQueryKeys
+                          : path === accounts
+                            ? accountQueryKeys
+                            : queryKeys;
     for (const [key, value] of source.searchParams) {
       if (key === 'tenant' || key === 'company') continue;
       if (

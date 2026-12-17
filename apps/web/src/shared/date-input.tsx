@@ -1,4 +1,5 @@
 'use client';
+import { edition } from './edition';
 
 import { CalendarDays } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ComponentPropsWithRef } from 'react';
@@ -24,7 +25,7 @@ function captionFor(value: string, type: CalendarType) {
   return accountingDay(value);
 }
 
-export function DateInput({ type = 'date', timeZone = 'Asia/Kuala_Lumpur', ...props }: Props) {
+export function DateInput({ type = 'date', timeZone = edition.timezone, ...props }: Props) {
   if (type === 'text' && props.inputMode === 'decimal') return <DecimalInput {...props} />;
   if (isCalendarType(type)) {
     return <CalendarInput {...props} type={type} timeZone={timeZone} />;

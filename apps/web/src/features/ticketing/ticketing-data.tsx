@@ -6,6 +6,7 @@ import {
   parseFinancialDecimal,
 } from '@erp/financial-math';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import { ApiError, erp } from '@/shared/api';
 import { Failure, Notice } from '@/shared/ui';
 import { Button } from '@erp/ui/button';
@@ -50,6 +51,7 @@ interface Pending {
 
 export function useTicketCommand(document: string, operationPath = ticketPath + '/operations/') {
   const { generation, scope, profile, refreshAfterChange } = useCompany();
+  const verification = useCommandVerification();
   const storage = [
     'ticketing-operation',
     profile.id,
@@ -85,6 +87,7 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
     showFieldError?: (error: unknown) => boolean,
   ) {
     if (busy.current || (pending && (!pending.absent || pending.action !== action))) return null;
+    if (!verification.authorize()) return null;
     busy.current = true;
     setWorking(true);
     setError(undefined);
@@ -110,7 +113,7 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
       if (!(cause instanceof ApiError) || cause.status >= 500 || cause.status === 401)
         remember(operation);
       else remember();
-      if (!showFieldError?.(cause)) setError(cause);
+      if (!verification.promptFor(cause) && !showFieldError?.(cause)) setError(cause);
       return null;
     } finally {
       busy.current = false;
@@ -119,6 +122,7 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
   }
   async function reconcile() {
     if (!pending || busy.current) return null;
+    if (pending.action.startsWith('routine-') && !verification.authorize()) return null;
     busy.current = true;
     setWorking(true);
     setError(undefined);
@@ -145,14 +149,14 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
       );
       return outcome;
     } catch (cause) {
-      setError(cause);
+      if (!verification.promptFor(cause)) setError(cause);
       return null;
     } finally {
       busy.current = false;
       setWorking(false);
     }
   }
-  return { run, reconcile, pending, working, error, message };
+  return { run, reconcile, pending, working, error, message, verification };
 }
 
 export function TicketFeedback({
@@ -164,6 +168,7 @@ export function TicketFeedback({
 }) {
   return (
     <>
+      {command.verification.dialog}
       {command.pending && !command.pending.absent && (
         <Notice title="Operation outcome is unconfirmed" tone="warning">
           <p>Recover the same operation before sending another command.</p>

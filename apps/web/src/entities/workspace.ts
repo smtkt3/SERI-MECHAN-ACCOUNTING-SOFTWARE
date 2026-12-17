@@ -1,5 +1,6 @@
 import type {
   CurrentUserProfileDto,
+  CompanyLocale,
   SectionAccess,
   WorkspaceAuthenticatorState,
 } from '@erp/contracts';
@@ -14,6 +15,7 @@ export interface Company {
   status: string;
 }
 export interface Capabilities {
+  companyLocale?: CompanyLocale;
   sectionAccess?: SectionAccess;
   activeScope: Profile['activeScope'];
   mfaLevel: Profile['mfaLevel'];

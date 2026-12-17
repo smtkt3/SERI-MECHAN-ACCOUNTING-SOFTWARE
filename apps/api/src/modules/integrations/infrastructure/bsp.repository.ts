@@ -24,6 +24,7 @@ import {
 } from '@erp/contracts';
 import { addFinancialDecimals, compareDecimals } from '@erp/financial-math';
 import { DatabaseLifecycleService } from '../../../core/database/database-lifecycle.service';
+import { subscriptionsEnabled } from '../../../config/subscription-mode';
 import {
   toDatabaseTenantScope,
   type AuthenticatedRequestContext as Ctx,
@@ -135,20 +136,28 @@ export class BspRepository extends BspEvidence {
     if (!ctx.effectivePermissions.has('platform.company.update'))
       allow(ctx, 'airlines.bsp.reconcile');
     return this.run(ctx, async (tx, o) => {
-      const [f, attempts, revisions, last, success, receiver] = await Promise.all([
-        current(tx, o),
-        tx.bspAttempt.findMany({ where: o, orderBy: { at: 'desc' }, take: 100 }),
-        tx.bspRevision.findMany({ where: o, orderBy: { at: 'desc' }, take: 100 }),
-        tx.bspAttempt.findFirst({
-          where: { ...o, channel: { not: 'settings' } },
-          orderBy: { at: 'desc' },
-        }),
-        tx.bspAttempt.findFirst({
-          where: { ...o, status: { in: ['parsed', 'duplicate'] } },
-          orderBy: { finishedAt: 'desc' },
-        }),
-        tx.bspReceiverState.findUnique({ where: lookup(o) }),
-      ]);
+      // A scoped Prisma transaction owns one PostgreSQL client. Finish each
+      // query before starting the next on that connection.
+      const f = await current(tx, o);
+      const attempts = await tx.bspAttempt.findMany({
+        where: o,
+        orderBy: { at: 'desc' },
+        take: 100,
+      });
+      const revisions = await tx.bspRevision.findMany({
+        where: o,
+        orderBy: { at: 'desc' },
+        take: 100,
+      });
+      const last = await tx.bspAttempt.findFirst({
+        where: { ...o, channel: { not: 'settings' } },
+        orderBy: { at: 'desc' },
+      });
+      const success = await tx.bspAttempt.findFirst({
+        where: { ...o, status: { in: ['parsed', 'duplicate'] } },
+        orderBy: { finishedAt: 'desc' },
+      });
+      const receiver = await tx.bspReceiverState.findUnique({ where: lookup(o) });
       return {
         config: f ? bspFeedConfig.parse(f.config) : null,
         version: f?.version ?? 0,
@@ -348,6 +357,15 @@ export class BspRepository extends BspEvidence {
               orderBy: { at: 'desc' },
             });
             if (prior) return { id: prior.id, stored: true };
+          }
+          if (subscriptionsEnabled) {
+            const [state] = await tx.$queryRaw<{ paused: boolean }[]>(
+              Prisma.sql`SELECT platform.subscription_uploads_paused() AS paused`,
+            );
+            if (state?.paused !== false)
+              throw new ConflictException(
+                'New BSP uploads are paused for this agency. Contact your administrator.',
+              );
           }
           const row = await tx.bspAttempt.create({
             data: {

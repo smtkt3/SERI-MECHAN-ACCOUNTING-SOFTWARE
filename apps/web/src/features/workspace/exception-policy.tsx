@@ -5,6 +5,7 @@ import { Button } from '@erp/ui/button';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import { invalidateResources, refreshAuthorization } from '@/entities/company-queries';
 import { ApiError, erp } from '@/shared/api';
 import { Failure, Notice } from '@/shared/ui';
@@ -24,6 +25,7 @@ export function ExceptionPolicyPanel() {
 
 function PolicyForm({ policy }: { policy: ExceptionPolicy }) {
   const workspace = useCompany();
+  const verification = useCommandVerification();
   const { scope, generation } = workspace;
   const client = useQueryClient();
   const [followUp, setFollowUp] = useState(policy.followUpDays?.toString() ?? '');
@@ -57,6 +59,7 @@ function PolicyForm({ policy }: { policy: ExceptionPolicy }) {
       setMessage(parsed.error.issues[0]?.message ?? 'Check the reminder policy.');
       return;
     }
+    if (!verification.authorize()) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -71,6 +74,7 @@ function PolicyForm({ policy }: { policy: ExceptionPolicy }) {
       await invalidateResources(client, workspace, [exceptionPath]);
     } catch (issue) {
       if (!controller.signal.aborted) {
+        if (verification.promptFor(issue)) return;
         setError(issue);
         if (issue instanceof ApiError && issue.status === 403) {
           await Promise.all([
@@ -149,6 +153,7 @@ function PolicyForm({ policy }: { policy: ExceptionPolicy }) {
           {message}
         </p>
       )}
+      {verification.dialog}
       {!!error && <Failure error={error} />}
       <div>
         <Button type="submit" disabled={busy}>

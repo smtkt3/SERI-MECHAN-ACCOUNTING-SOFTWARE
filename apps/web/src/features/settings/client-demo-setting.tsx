@@ -24,7 +24,7 @@ export function ClientDemoSetting() {
   }
   return (
     <section id="client-demo">
-      <Panel title="Client walkthrough">
+      <Panel title="Sample workspace">
         <div className="panel-body stack">
           <p>
             Open a read-only dashboard with sample sales charts, ticket summaries, split payments,

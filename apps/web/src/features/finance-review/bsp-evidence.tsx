@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BSP_MAX_BYTES,
   bspFeedConfig,
+  dhakaBspDefaults,
   type BspFeed,
   type BspOverview,
   type BspDetail,
@@ -12,6 +13,8 @@ import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { ApiError, erp } from '@/shared/api';
 import { Panel, Failure, Notice } from '@/shared/ui';
 import { Button } from '@erp/ui/button';
+import { useCommandVerification } from '@/features/auth/command-verification';
+import { isBangladesh } from '@/shared/edition';
 const base = 'integrations/bsp';
 const defaults: BspFeed = {
   publisher: '',
@@ -71,8 +74,10 @@ export function BspEvidencePanel({ settings = false }: { settings?: boolean }) {
   );
 }
 function Contents({ settings }: { settings: boolean }) {
+  const verification = useCommandVerification();
   const { generation, scope, caps } = useCompany(),
     path = base + (settings ? '/settings' : '');
+  const localSetup = isBangladesh && generation.startsWith('records.') && settings;
   const query = useCompanyQuery<BspOverview>(path, {}),
     data = query.data;
   const [draft, setDraft] = useState<{ config: BspFeed; version: number } | null>(null);
@@ -97,7 +102,8 @@ function Contents({ settings }: { settings: boolean }) {
       live.current = false;
     };
   }, []);
-  const config = draft?.config ?? data?.config ?? defaults;
+  const current = draft?.config ?? data?.config ?? defaults;
+  const config = localSetup ? { ...current, ...dhakaBspDefaults } : current;
   function edit(key: keyof BspFeed, value: string | boolean | number) {
     setDraft({
       version: draft?.version ?? data?.version ?? 0,
@@ -118,6 +124,7 @@ function Contents({ settings }: { settings: boolean }) {
       }
     } catch (e) {
       if (!isLive()) return;
+      if (verification.promptFor(e)) return;
       if (e instanceof ApiError && e.code === 'BSP_REVIEW_STALE') {
         command.current = null;
         setReason('');
@@ -152,6 +159,13 @@ function Contents({ settings }: { settings: boolean }) {
   return (
     <Panel title={settings ? 'BSP file receiver' : 'Received BSP evidence'}>
       <div className="panel-body stack bsp-evidence">
+        {verification.dialog}
+        {localSetup && (
+          <p>
+            Use test values only. You can save feed settings here. Live retrieval, file parsing and
+            credentials are disabled on this local site.
+          </p>
+        )}
         {query.isError ? (
           <>
             <Failure error={query.error} />
@@ -192,17 +206,29 @@ function Contents({ settings }: { settings: boolean }) {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const parsed = bspFeedConfig.safeParse(config);
+                  if (!parsed.success) {
+                    const labelsByKey = new Map(Object.entries({ ...textFields, ...labels }));
+                    const fields = parsed.error.issues.map(
+                      (issue) => labelsByKey.get(String(issue.path[0])) ?? 'Feed settings',
+                    );
+                    setMessage(
+                      'Check these fields before saving. ' + [...new Set(fields)].join(', '),
+                    );
+                    return;
+                  }
+                  if (!verification.authorize(true)) return;
                   void run(async () => {
-                    const parsed = bspFeedConfig.parse(config);
                     await send(
                       'settings',
-                      { config: parsed, version: draft?.version ?? data.version },
+                      { config: parsed.data, version: draft?.version ?? data.version },
                       'PATCH',
                     );
                     setDraft(null);
                   }, 'Feed settings saved.');
                 }}
               >
+                <p>Publisher, feed, agency and ticket source are fixed after the first save.</p>
                 <div className="form-grid">
                   {(Object.keys(textFields) as (keyof typeof textFields)[]).map((k) => (
                     <label key={k}>
@@ -210,6 +236,10 @@ function Contents({ settings }: { settings: boolean }) {
                       <input
                         required
                         type={typeof defaults[k] === 'number' ? 'number' : 'text'}
+                        readOnly={
+                          (localSetup && k === 'secretRef') ||
+                          (!!data.config && ['publisher', 'feed', 'agency', 'source'].includes(k))
+                        }
                         value={config[k]}
                         onChange={(e) => {
                           edit(
@@ -226,6 +256,7 @@ function Contents({ settings }: { settings: boolean }) {
                     <label key={k}>
                       {labels[k]}
                       <select
+                        disabled={localSetup && k === 'parser'}
                         value={config[k]}
                         onChange={(e) => {
                           edit(k, e.target.value);
@@ -241,6 +272,7 @@ function Contents({ settings }: { settings: boolean }) {
                 <label>
                   <input
                     type="checkbox"
+                    disabled={localSetup}
                     checked={config.enabled}
                     onChange={(e) => {
                       edit('enabled', e.target.checked);

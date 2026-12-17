@@ -16,6 +16,7 @@ import {
 import {
   subscriptionError,
   type SubscriptionPort,
+  type DeliveryEvent,
   type Result,
 } from '../application/subscription.service';
 
@@ -129,7 +130,11 @@ export class SubscriptionRepository implements SubscriptionPort {
     if (!this.settings) subscriptionError('Email delivery is not configured.', 503);
     return deliverInvitation(this.settings, message);
   }
-  async execute(ctx: AuthenticatedRequestContext, req?: SubscriptionRequest, subject?: string) {
+  async execute(
+    ctx: AuthenticatedRequestContext,
+    req?: SubscriptionRequest | DeliveryEvent,
+    subject?: string,
+  ) {
     const command = JSON.stringify(req?.command ?? { action: 'list' });
     const hash = createHash('sha256').update(command).digest('hex');
     return this.db.runInTenantTransaction(toDatabaseTenantScope(ctx), async (tx) => {

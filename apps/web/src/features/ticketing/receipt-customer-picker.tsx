@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 
 import { ChevronDown } from 'lucide-react';
 import {
@@ -17,7 +18,7 @@ export type ReceiptCustomer = Pick<
   'id' | 'kind' | 'name' | 'code' | 'active' | 'phone' | 'availableCredit'
 >;
 
-const names = new Intl.Collator('en-MY', { sensitivity: 'base', numeric: true });
+const names = new Intl.Collator(edition.locale, { sensitivity: 'base', numeric: true });
 
 function digits(value: string) {
   return value.replace(/\D/g, '');
@@ -71,7 +72,7 @@ export function ReceiptCustomerPicker({
     searchDirectory ? { search: debounced } : { phone: fullPhone },
   );
   const kind = walkIn ? 'direct' : 'agent';
-  const text = query.toLocaleLowerCase('en-MY');
+  const text = query.toLocaleLowerCase(edition.locale);
   const displayed = new Map<string, ReceiptCustomer>();
   const fill = (items: ReceiptCustomer[] | undefined) => {
     for (const party of items ?? []) {
@@ -84,7 +85,7 @@ export function ReceiptCustomerPicker({
       choices?.filter(
         (party) =>
           !query ||
-          (party.name + ' ' + party.code).toLocaleLowerCase('en-MY').includes(text) ||
+          (party.name + ' ' + party.code).toLocaleLowerCase(edition.locale).includes(text) ||
           (phoneSearch && digits(party.phone ?? '').includes(digits(query))),
       ),
     );

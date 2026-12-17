@@ -8,6 +8,7 @@ import {
   MoneyContractSchema,
   NonNegativeMonetaryAmountStringSchema,
   OutboxEventEnvelopeSchema,
+  paymentApprovalRuleSchema,
   ProblemDetailsSchema,
   QuantityStringSchema,
   RateFractionStringSchema,
@@ -15,6 +16,35 @@ import {
 } from '../src/index';
 
 describe('@erp/contracts financial & API contracts', () => {
+  it('compares payment reviewers as UUIDs even when the same ID has different casing', () => {
+    const primaryId = '019b4a00-0faa-7000-8000-000000000001';
+    const fallbackId = '019b4a00-0faa-7000-8000-000000000002';
+    const valid = {
+      kind: 'payment',
+      primaryId,
+      fallbackId,
+      secondId: null,
+      secondFrom: null,
+      escalateAfterHours: 1,
+      emailEnabled: true,
+    };
+    expect(
+      paymentApprovalRuleSchema.parse({ ...valid, primaryId: primaryId.toUpperCase() }),
+    ).toEqual(valid);
+    expect(() =>
+      paymentApprovalRuleSchema.parse({ ...valid, fallbackId: primaryId.toUpperCase() }),
+    ).toThrow('Select different reviewers.');
+    for (const reviewer of [primaryId, fallbackId]) {
+      expect(() =>
+        paymentApprovalRuleSchema.parse({
+          ...valid,
+          secondId: reviewer.toUpperCase(),
+          secondFrom: '100',
+        }),
+      ).toThrow('Select different reviewers.');
+    }
+  });
+
   it('enforces exact NUMERIC(20,4) monetary strings and rejects numbers, negative zero, and overflow (MED-06)', () => {
     expect(MonetaryAmountStringSchema.safeParse('1250.50').success).toBe(true);
     expect(MonetaryAmountStringSchema.safeParse('-0.0025').success).toBe(true);

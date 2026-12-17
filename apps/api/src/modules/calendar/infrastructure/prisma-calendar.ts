@@ -54,26 +54,43 @@ export class PrismaCalendar implements CalendarRepository {
     return z.object({ id: z.uuid() }).parse(await this.call(scope, 'save', input));
   }
   async claim(scope: CalendarScope) {
-    return calendarClaimSchema.parse(await this.call(scope, 'claim', {}));
+    return this.call(scope, 'claim', {});
   }
   async finish(scope: CalendarScope, input: CalendarFinish) {
     return z.object({ updated: z.boolean() }).parse(await this.call(scope, 'finish', input));
   }
 
   private async call(scope: CalendarScope, action: string, payload: object) {
-    const [row] = await this.db.runInTenantTransaction(
+    // Bind the time zone to the same company and transaction that leases the reminder.
+    const zone =
+      action === 'claim'
+        ? Prisma.sql`, (SELECT timezone FROM platform.companies
+          WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.companyId}::uuid
+            AND status = 'active') AS timezone`
+        : Prisma.empty;
+    const data = await this.db.runInTenantTransaction(
       {
         scopeLevel: 'company',
         tenantId: scope.tenantId,
         companyId: scope.companyId,
         actorId: scope.actorId,
       },
-      (tx) =>
-        tx.$queryRaw<{ data: unknown }[]>(Prisma.sql`SELECT business.calendar_access(
-        ${scope.subject},${action},${JSON.stringify(payload)}::jsonb) AS data`),
+      async (tx) => {
+        const [row] = await tx.$queryRaw<{ data: unknown; timezone?: string | null }[]>(
+          Prisma.sql`SELECT business.calendar_access(
+            ${scope.subject},${action},${JSON.stringify(payload)}::jsonb) AS data${zone}`,
+        );
+        if (action !== 'claim' || issue.safeParse(row?.data).success) return row?.data;
+        // An invalid claim must roll back the lease, not leave a pending delivery.
+        return calendarClaimSchema.parse(
+          row?.data && typeof row.data === 'object'
+            ? { ...row.data, timezone: row.timezone }
+            : row?.data,
+        );
+      },
       { isolationLevel: 'ReadCommitted' },
     );
-    const parsed = issue.safeParse(row?.data);
+    const parsed = issue.safeParse(data);
     if (parsed.success) {
       const code = parsed.data.error;
       const [statusCode, message] = issues[code];
@@ -84,6 +101,6 @@ export class PrismaCalendar implements CalendarRepository {
         slug: code.toLowerCase().replaceAll('_', '-'),
       });
     }
-    return row?.data;
+    return data;
   }
 }

@@ -44,9 +44,18 @@ const errorText: Record<string, string> = {
   POSTING_APPROVAL_REQUIRED:
     'The current approval is missing or expired. Refresh the workflow before proceeding.',
   WORKFLOW_POSTING_UNRESOLVED: 'Posting status is not yet confirmed. Reconcile with the ledger.',
+  BD_UI_TEST_ONLY: 'UI test only. No changes were sent to the accounting service.',
   VOUCHER_POSTING_ABSENT: 'No posting was found. Check the details and submit again.',
   VOUCHER_POLICY_UNAVAILABLE: 'Direct posting is unavailable for this company, role or entry date.',
   VOUCHER_MAPPING_REQUIRED: 'Check the invoice posting accounts for this company.',
+  SERVICE_FIELDS_INVALID: 'Check the required custom fields and their formats.',
+  SERVICE_CHANGED:
+    'This voucher changed or is inactive. Refresh and review the latest version and dates.',
+  SERVICE_DUPLICATE: 'A voucher type already uses this name or prefix.',
+  SERVICE_PENDING: 'An approval is already pending for this invoice.',
+  SERVICE_LIMIT: 'This amount is above the remaining balance or available credit.',
+  SERVICE_NOT_FOUND: 'This service invoice is unavailable.',
+  SERVICE_CREDIT_REQUIRED: 'Open the service invoice and issue a credit instead.',
   COMMERCIAL_VOUCHER_POSTED: 'This invoice has already been posted.',
   WORKFLOW_IDEMPOTENCY_MISMATCH: 'This submission was already used for another voucher.',
   POSTING_APPROVAL_EFFECT_MISMATCH:
@@ -98,13 +107,15 @@ const errorText: Record<string, string> = {
 export const presentError = (error: unknown) =>
   error instanceof ApiError
     ? (errorText[error.code] ??
-      (error.status === 403
-        ? 'Access to this resource is denied.'
-        : error.status >= 500
-          ? 'The service is temporarily unavailable. Try again.'
-          : error.status === 404
-            ? 'This record is unavailable in the selected company.'
-            : 'The request could not be completed. Check the current workflow and try again.'))
+      (error.status === 429
+        ? 'Wait a minute, then try again. Check any recent saves before resubmitting.'
+        : error.status === 403
+          ? 'Access to this resource is denied.'
+          : error.status >= 500
+            ? 'The service is temporarily unavailable. Try again.'
+            : error.status === 404
+              ? 'This record is unavailable in the selected company.'
+              : 'The request could not be completed. Check the current workflow and try again.'))
     : 'The service is temporarily unavailable. Try again.';
 
 export function Notice({
@@ -147,15 +158,17 @@ export function Notice({
 export function Failure({ error, retry }: { error: unknown; retry?: () => void }) {
   if (error instanceof ApiError && error.fieldIssuesShown) return null;
   const title =
-    error instanceof ApiError && error.status === 403
-      ? 'Access restricted'
-      : error instanceof ApiError && error.status >= 500
-        ? 'Service unavailable'
-        : 'Request could not be completed';
+    error instanceof ApiError && error.status === 429
+      ? 'Too many requests'
+      : error instanceof ApiError && error.status === 403
+        ? 'Access restricted'
+        : error instanceof ApiError && error.status >= 500
+          ? 'Service unavailable'
+          : 'Request could not be completed';
   return (
     <Notice title={title} tone="error">
       {presentError(error)}
-      {retry && error instanceof ApiError && error.status >= 500 && (
+      {retry && error instanceof ApiError && (error.status === 429 || error.status >= 500) && (
         <button type="button" className="text-link" onClick={retry}>
           Try again
         </button>

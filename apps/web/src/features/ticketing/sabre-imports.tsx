@@ -180,7 +180,7 @@ export function SabreImports({ base, developer = false }: { base: string; develo
         actions={
           <>
             <Button asChild variant="outline">
-              <WorkspaceLink href={base + '/settings#sabre'}>Sabre settings</WorkspaceLink>
+              <WorkspaceLink href={base + '/settings/sabre'}>Sabre settings</WorkspaceLink>
             </Button>
             <Button asChild variant="outline">
               <WorkspaceLink href={docLink(base, developer ? 'sabre' : 'new-sale')}>

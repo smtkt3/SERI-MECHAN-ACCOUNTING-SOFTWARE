@@ -184,7 +184,7 @@ export function RefundPostingSettings({ onStepUp }: { onStepUp: () => void }) {
   );
   return (
     <section id="refund-posting-policy">
-      <Panel title="Refund posting policy">
+      <Panel title="Accounts and tax treatment">
         <div className="panel-body stack">
           {query.isPending && <Notice title="Loading refund posting policy" />}
           {query.error && <Failure error={query.error} />}

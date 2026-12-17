@@ -9,7 +9,7 @@ import {
   useRef,
   type ReactNode,
 } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, erp, type ApiScope } from '@/shared/api';
 import { registerWorkspaceDirtyCheck } from '@/shared/dirty-navigation';
 import {
@@ -25,6 +25,7 @@ import {
   postingChange,
   refreshAuthorization,
   refreshMasterReads,
+  sameEditorAfterVerification,
 } from './company-queries';
 import type { WorkspaceScope } from './workspace';
 import { allowsSection, type SectionAction } from '@erp/contracts';
@@ -206,6 +207,16 @@ export function useCompanyQuery<T>(
   const { generation, scope } = workspace;
   const query = useQuery<T>({
     queryKey: companyReadKey(workspace, path, parameters, enabled, readBody, workspace.entitlement),
+    // Preserve the mounted form only across step-up for the same read. CompanySession
+    // remounts for changes of identity, company, permissions or section access.
+    ...(workspace.caps.mfaLevel === 'aal2' && {
+      placeholderData: (previous, query) =>
+        query?.state.status === 'success' &&
+        !query.state.isInvalidated &&
+        sameEditorAfterVerification(query.queryKey, workspace, path, parameters, enabled, readBody)
+          ? keepPreviousData(previous)
+          : undefined,
+    }),
     queryFn: async ({ signal }) => {
       try {
         return await erp<T>(generation, path, scope, parameters, {

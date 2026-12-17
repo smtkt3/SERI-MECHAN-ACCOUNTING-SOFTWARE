@@ -10,6 +10,7 @@ import { Button } from '@erp/ui/button';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { useCompany } from '@/entities/company-session';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import { companyPrefix, refreshAuthorization } from '@/entities/company-queries';
 import { erp, ApiError } from '@/shared/api';
 import { summaryMoney } from '@/shared/format';
@@ -238,6 +239,7 @@ function ActionFields({
   onRiskRefresh: (message: string | undefined) => void;
 }) {
   const workspace = useCompany();
+  const verification = useCommandVerification();
   const { generation, scope, timezone } = workspace;
   const queryClient = useQueryClient();
   const [person, setPerson] = useState(row.assigneeId ?? '');
@@ -306,6 +308,7 @@ function ActionFields({
       setMessage(issue instanceof Error ? issue.message : 'Check the task details.');
       return;
     }
+    if (!verification.authorize()) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -322,6 +325,7 @@ function ActionFields({
       await refresh();
     } catch (issue) {
       if (controller.signal.aborted) return;
+      if (verification.promptFor(issue)) return;
       if (issue instanceof ApiError && (issue.status === 403 || issue.status === 404)) {
         onDenied();
         await refreshAuthorization(queryClient, workspace, scope);
@@ -435,6 +439,7 @@ function ActionFields({
           {message}
         </p>
       )}
+      {verification.dialog}
       {!!error && <Failure error={error} />}
       <div>
         <Button

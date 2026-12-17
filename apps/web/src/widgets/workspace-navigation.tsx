@@ -1,513 +1,338 @@
-import { allowsSection, type SectionAccess } from '@erp/contracts';
-import WorkspaceLink from '@/shared/workspace-link';
-import { inboxPermissions, settingsAccess } from '@/features/workspace/permissions';
-import { useUrlFragment } from '@/shared/use-url-fragment';
+import { useEffect, useId, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { allowsSection, servicePath, type SectionAccess, type ServiceMenu } from '@erp/contracts';
 import {
   Banknote,
+  BookOpen,
   CalendarDays,
-  Check,
-  CodeXml,
+  ChartColumn,
   ChevronDown,
-  ClipboardList,
+  ContactRound,
   FileCheck2,
+  History,
   Inbox,
+  Landmark,
   LayoutDashboard,
+  Plus,
+  ReceiptText,
   Settings2,
+  ShieldCheck,
   SquarePen,
+  Star,
   Ticket,
+  Users,
+  Wallet,
 } from 'lucide-react';
+import { useCompanyQuery } from '@/entities/company-session';
+import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
+import WorkspaceLink from '@/shared/workspace-link';
+import {
+  favoritePaths,
+  favoriteStorageKey,
+  quickCreate,
+  resolveShortcuts,
+  workspaceNavigationItem,
+  type NavigationGroup,
+  type NavigationItem,
+} from './workspace-destinations';
+import './workspace-shortcuts.css';
 
-interface NavigationItem {
-  title: string;
-  path: string;
-  permissions?: readonly string[];
-}
+export { workspaceNavigationItem };
 
-const supplierPayments: NavigationItem = {
-  title: 'Supplier payments',
-  path: '/payment-vouchers/supplier',
-  permissions: ['travel.ticketing.read', 'travel.ticketing.cost', 'travel.ticketing.pay'],
+const icons = {
+  Ticketing: Ticket,
+  Invoices: ReceiptText,
+  Collections: Wallet,
+  Expenses: Banknote,
+  Banking: Landmark,
+  Accounting: BookOpen,
+  Payroll: Users,
+  Contacts: ContactRound,
+  Reports: ChartColumn,
+  'Master Entry': SquarePen,
+  'User Accessibility': ShieldCheck,
+  Settings: Settings2,
 };
-const calendar: NavigationItem = {
-  title: 'Calendar',
-  path: '/calendar',
-  permissions: ['platform.company.read'],
+const primaryIcons: Record<string, typeof Ticket> = {
+  '': LayoutDashboard,
+  '/calendar': CalendarDays,
+  '/exceptions': Inbox,
+  '/approvals': FileCheck2,
 };
-const dashboard: NavigationItem = { title: 'Dashboard', path: '' };
-const settings = {
-  title: 'Settings',
-  path: '/settings',
-  permissions: ['platform.company.read'],
-} satisfies NavigationItem;
-const settingsOverview: NavigationItem = { ...settings, title: 'Overview' };
-const currencySettings = {
-  title: 'Currencies',
-  path: '/settings/currencies',
-  permissions: ['platform.company.read', 'accounting.currency.read'],
-} satisfies NavigationItem;
-const accountingSettings = {
-  title: 'Accounting settings',
-  path: '/report-settings',
-  permissions: ['accounting.configuration.read'],
-} satisfies NavigationItem;
-const exceptionInbox = { title: 'Exception Inbox', path: '/exceptions' } satisfies NavigationItem;
-const developerHub = {
-  title: 'Developer Hub',
-  path: '/ticketing/developer-hub',
-  permissions: ['travel.ticketing.read', 'travel.ticketing.draft', 'travel.ticketing.cost'],
-} satisfies NavigationItem;
-
-const groups: readonly {
-  title: string;
-  icon: typeof Ticket;
-  items: readonly NavigationItem[];
-  permissions?: readonly string[];
-}[] = [
-  {
-    title: 'Ticketing',
-    icon: Ticket,
-    items: [
-      {
-        title: 'Compare',
-        path: '/ticketing/compare',
-        permissions: ['travel.ticketing.read', 'travel.ticketing.cost'],
-      },
-      { title: 'Receipt', path: '/ticketing', permissions: ['travel.ticketing.read'] },
-      {
-        title: 'Receipt Voucher',
-        path: '/ticketing/new-receipt',
-        permissions: ['travel.ticketing.read', 'travel.ticketing.collect'],
-      },
-      {
-        title: 'Refund',
-        path: '/ticketing/refund',
-        permissions: ['travel.ticketing.read', 'travel.ticketing.cost'],
-      },
-      {
-        title: 'Refund Compare',
-        path: '/ticketing/refund-compare',
-        permissions: ['travel.ticketing.read', 'travel.ticketing.cost'],
-      },
-      {
-        title: 'Sabre Imports',
-        path: '/ticketing/sabre',
-        permissions: ['travel.ticketing.read'],
-      },
-    ],
-  },
-  {
-    title: 'Voucher',
-    icon: Banknote,
-    items: [
-      {
-        title: 'Contra Voucher',
-        path: '/contra-vouchers',
-        permissions: ['accounting.ledger.read'],
-      },
-      {
-        title: 'Hotel Invoice',
-        path: '/hotel-invoices',
-        permissions: ['travel.ticketing.read', 'travel.ticketing.cost'],
-      },
-      {
-        title: 'Incentive Invoice',
-        path: '/incentive-invoices',
-        permissions: ['travel.ticketing.read', 'travel.ticketing.cost'],
-      },
-      { title: 'Journal Voucher', path: '/journals', permissions: ['accounting.ledger.read'] },
-      {
-        title: 'Payment Voucher',
-        path: '/payment-vouchers',
-        permissions: ['accounting.ledger.read'],
-      },
-      {
-        title: 'Quotation',
-        path: '/quotations',
-        permissions: ['travel.ticketing.read', 'travel.ticketing.cost'],
-      },
-      {
-        title: 'Receive Voucher',
-        path: '/receive-vouchers',
-        permissions: ['accounting.ledger.read'],
-      },
-      {
-        title: 'Tax Invoice',
-        path: '/tax-invoices',
-        permissions: ['travel.ticketing.read', 'travel.ticketing.cost'],
-      },
-    ],
-  },
-  {
-    title: 'Cheque',
-    icon: Check,
-    items: [
-      {
-        title: 'Cheque Deposit',
-        path: '/cheque-deposit',
-        permissions: ['accounting.ledger.read'],
-      },
-      {
-        title: 'Cheque Payment',
-        path: '/cheque-payment',
-        permissions: ['accounting.ledger.read'],
-      },
-      {
-        title: 'Cheque Receive',
-        path: '/cheque-receive',
-        permissions: ['accounting.ledger.read'],
-      },
-    ],
-  },
-  {
-    title: 'Reports',
-    icon: ClipboardList,
-    items: [
-      {
-        title: 'General Statement',
-        path: '/general-statement',
-        permissions: ['accounting.ledger.read'],
-      },
-      {
-        title: 'Agent Statement',
-        path: '/agent-statement',
-        permissions: ['travel.reporting.read'],
-      },
-      { title: 'Balance Sheet', path: '/balance-sheet', permissions: ['accounting.ledger.read'] },
-      { title: 'Cash Flow', path: '/cash-flow', permissions: ['accounting.ledger.read'] },
-      { title: 'Cash Book', path: '/cash-book', permissions: ['accounting.ledger.read'] },
-      { title: 'Cash Customer', path: '/cash-customer', permissions: ['travel.reporting.read'] },
-      {
-        title: 'Income & Expense',
-        path: '/profit-loss',
-        permissions: ['accounting.ledger.read'],
-      },
-      {
-        title: 'Receipts and Payments',
-        path: '/receipts-and-payments',
-        permissions: ['accounting.ledger.read'],
-      },
-      {
-        title: 'Source Statement',
-        path: '/source-statement',
-        permissions: ['travel.reporting.read'],
-      },
-      { title: 'Posted journals', path: '/posted', permissions: ['accounting.ledger.read'] },
-      { title: 'General Ledger', path: '/ledger', permissions: ['accounting.ledger.read'] },
-      { title: 'Trial Balance', path: '/trial-balance', permissions: ['accounting.ledger.read'] },
-      {
-        title: 'Ticket reporting',
-        path: '/ticket-dashboard',
-        permissions: ['travel.reporting.read'],
-      },
-    ],
-  },
-  {
-    title: 'Finance review',
-    icon: FileCheck2,
-    items: [
-      { title: 'Approvals', path: '/approvals', permissions: ['accounting.journal.approve'] },
-      {
-        title: 'Accounting readiness',
-        path: '/readiness',
-        permissions: ['accounting.configuration.read'],
-      },
-      {
-        title: 'BSP and airline reconciliation',
-        path: '/airline-review',
-        permissions: ['travel.ticketing.read', 'travel.ticketing.cost'],
-      },
-      {
-        title: 'Bank and gateway matching',
-        path: '/bank-review',
-        permissions: ['accounting.ledger.read', 'accounting.account.read'],
-      },
-      {
-        title: 'Month-end close',
-        path: '/close-review',
-        permissions: [
-          'accounting.financial_year.read',
-          'accounting.period.read',
-          'accounting.ledger.read',
-        ],
-      },
-    ],
-  },
-  {
-    title: 'Master Entry',
-    icon: SquarePen,
-    items: [
-      {
-        title: 'Account',
-        path: '/master-entry/account',
-        permissions: ['accounting.account.read'],
-      },
-      { title: 'Agent Info', path: '/master-entry/agent', permissions: ['travel.master.read'] },
-      {
-        title: 'Asset Info',
-        path: '/master-entry/asset',
-        permissions: ['accounting.ledger.read'],
-      },
-      {
-        title: 'Carriers Info',
-        path: '/master-entry/carrier',
-        permissions: ['travel.master.read'],
-      },
-      {
-        title: 'Customer Info',
-        path: '/master-entry/customer',
-        permissions: ['travel.master.read'],
-      },
-      {
-        title: 'Fiscal Year',
-        path: '/master-entry/fiscal-year',
-        permissions: ['accounting.financial_year.read'],
-      },
-      { title: 'Hotel Info', path: '/master-entry/hotel', permissions: ['travel.master.read'] },
-      { title: 'Route Info', path: '/master-entry/route', permissions: ['travel.master.read'] },
-      {
-        title: 'Sectors Info',
-        path: '/master-entry/sector',
-        permissions: ['travel.master.read'],
-      },
-      {
-        title: 'Sources Info',
-        path: '/master-entry/source',
-        permissions: ['travel.master.read'],
-      },
-    ],
-  },
-  {
-    title: 'User Accessibility',
-    icon: Settings2,
-    items: [
-      {
-        title: 'Users',
-        path: '/user-access/register',
-        permissions: ['identity.role.read', 'identity.invitation.read'],
-      },
-      { title: 'Roles', path: '/user-access/roles', permissions: ['identity.role.read'] },
-      {
-        title: 'Permissions',
-        path: '/user-access/accessibility',
-        permissions: [
-          'identity.user.read',
-          'identity.role.read',
-          'identity.permission.read',
-          'identity.role.assign',
-        ],
-      },
-      {
-        title: 'Activity log',
-        path: '/user-access/history',
-        permissions: ['identity.user.read', 'identity.role.assign', 'identity.role.read'],
-      },
-      { title: 'Events', path: '/user-access/events', permissions: ['identity.permission.read'] },
-    ],
-  },
-  {
-    title: settings.title,
-    icon: Settings2,
-    permissions: settings.permissions,
-    items: [
-      settingsOverview,
-      currencySettings,
-      { title: 'Staff', path: '/settings#staff' },
-      { title: 'Account and sign-in', path: '/settings#sign-in' },
-      {
-        title: 'Refund posting policy',
-        path: '/settings#refund-posting-policy',
-        permissions: ['accounting.configuration.read'],
-      },
-      { title: 'Refund rules', path: '/settings#refund-rules' },
-      accountingSettings,
-      { title: 'MyInvois', path: '/settings#myinvois' },
-      { title: 'BSPlink', path: '/settings#bsplink' },
-      { title: 'Sabre', path: '/settings#sabre' },
-      { title: 'Client walkthrough', path: '/settings#client-demo' },
-    ],
-  },
-];
-
-const items: NavigationItem[] = groups.flatMap((group) => group.items);
-
-export function workspaceNavigationItem(route: string, id?: string): NavigationItem | undefined {
-  if (route === 'payment-vouchers' && id?.startsWith('supplier')) return supplierPayments;
-  if (route === 'settings') return id === 'currencies' ? currencySettings : settings;
-  if (route === 'report-settings') return accountingSettings;
-  if (route === 'exceptions') return exceptionInbox;
-  if (route === 'calendar') return calendar;
-  if (route === 'ticketing' && id === 'developer-hub') return developerHub;
-  if (!route) return dashboard;
-  const section = '/' + route;
-  const selected =
-    route === 'ticketing' && /^refund-(?:new(?:-[a-f0-9-]{36})?|[a-f0-9-]{36})$/.test(id ?? '')
-      ? 'refund'
-      : route === 'ticketing' && id === 'receipt-vouchers'
-        ? 'new-receipt'
-        : id;
-  return (
-    items.find((item) => item.path === section + (selected ? '/' + selected : '')) ??
-    items.find((item) => item.path === section)
-  );
-}
-
-export function WorkspaceNavigation({
-  base,
-  route,
-  id,
-  permissions,
-  access,
-  roles,
-  companyScoped,
-  onExpandRail,
-  onSectionNavigate,
-}: {
+const categories: Record<NavigationGroup['title'], string> = {
+  Ticketing: 'Sales',
+  Invoices: 'Sales',
+  Collections: 'Finance',
+  Expenses: 'Finance',
+  Banking: 'Finance',
+  Accounting: 'Finance',
+  Payroll: 'People',
+  Contacts: 'People',
+  Reports: 'Insights',
+  'Master Entry': 'Administration',
+  'User Accessibility': 'Administration',
+  Settings: 'Administration',
+};
+const tools = [
+  { title: 'Create', Icon: Plus },
+  { title: 'Favorites', Icon: Star },
+  { title: 'Recent', Icon: History },
+] as const;
+interface NavigationProps {
   base: string;
   route: string;
   id?: string;
   permissions: readonly string[];
   access?: SectionAccess;
-  roles: readonly string[];
-  companyScoped: boolean;
+  userId?: string;
+  navigation: { primary: NavigationItem[]; groups: NavigationGroup[] };
+  recent: NavigationItem[];
   onExpandRail: () => void;
   onSectionNavigate: () => void;
-}) {
-  const current = workspaceNavigationItem(route, id);
-  const fragment = useUrlFragment();
-  const onSettingsOverview = current === settings;
-  const { staffAdmin, canReadRefundRules } = settingsAccess(permissions, roles);
+}
+
+export function WorkspaceNavigation(props: NavigationProps) {
+  const { userId, base } = props;
   return (
     <nav aria-label="Accounting navigation" className="workspace-navigation">
-      {allowsSection(access, '/') && (
-        <WorkspaceLink
-          warmOnIntent={companyScoped}
-          href={base}
-          aria-label="Dashboard"
-          title="Dashboard"
-          className="workspace-nav-dashboard"
-          aria-current={current === dashboard ? 'page' : undefined}
-        >
-          <LayoutDashboard size={17} aria-hidden="true" />
-          <span>Dashboard</span>
-        </WorkspaceLink>
+      {userId ? (
+        <CompanyNavigation {...props} userId={userId} key={favoriteStorageKey(userId, base)} />
+      ) : (
+        allowsSection(props.access, '/') && (
+          <WorkspaceLink
+            href={base}
+            aria-label="Dashboard"
+            title="Dashboard"
+            className="workspace-nav-dashboard"
+          >
+            <LayoutDashboard size={17} aria-hidden="true" />
+            <span>Dashboard</span>
+          </WorkspaceLink>
+        )
       )}
-      {companyScoped &&
-        allowsSection(access, calendar.path) &&
-        permissions.includes('platform.company.read') && (
-          <WorkspaceLink
-            href={base + calendar.path}
-            aria-label="Calendar"
-            title="Calendar"
-            className="workspace-nav-dashboard"
-            aria-current={current === calendar ? 'page' : undefined}
+    </nav>
+  );
+}
+
+function CompanyNavigation({
+  base,
+  route,
+  id,
+  permissions,
+  access,
+  userId,
+  navigation,
+  recent,
+  onExpandRail,
+  onSectionNavigate,
+}: NavigationProps & { userId: string }) {
+  const router = useRouter();
+  const current = workspaceNavigationItem(route, id);
+  const { primary, groups } = navigation;
+  const pages = [...primary, ...groups.flatMap((group) => group.items)];
+  const menu = useCompanyQuery<ServiceMenu>(
+    servicePath,
+    { view: 'menu' },
+    pages.some((item) => item.path === '/services'),
+    () => 60000,
+    undefined,
+    () => 15000,
+  );
+  const services = (menu.data ?? []).map((template) => ({
+    title: template.name,
+    path: '/services/' + template.id,
+  }));
+  const create = quickCreate(pages, permissions, access);
+  if (
+    allowsSection(access, '/services', 'create') &&
+    permissions.includes('travel.ticketing.draft') &&
+    permissions.includes('accounting.journal.create') &&
+    pages.some((item) => item.path === '/services')
+  ) {
+    create.push(...services.map((item) => ({ title: item.title, path: item.path + '/new' })));
+  }
+  const panel = useId();
+  const [open, setOpen] = useState<(typeof tools)[number]['title']>();
+  const key = favoriteStorageKey(userId, base);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  useEffect(() => {
+    function refresh(event?: StorageEvent) {
+      if (event?.key && event.key !== key) return;
+      try {
+        setFavorites(favoritePaths(localStorage.getItem(key)));
+      } catch {
+        /* Private browsing can restrict local preferences. */
+      }
+    }
+    refresh();
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+    };
+  }, [key]);
+  useEffect(() => {
+    setOpen(undefined);
+  }, [route, id]);
+  function toggleFavorite(path: string) {
+    const next = favorites.includes(path)
+      ? favorites.filter((item) => item !== path)
+      : [path, ...favorites];
+    setFavorites(next);
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      /* Keep the session's choices available in memory. */
+    }
+  }
+  const favoriteItems = resolveShortcuts(favorites, [...pages, ...services]);
+  const shortcuts = open === 'Create' ? create : open === 'Favorites' ? favoriteItems : recent;
+  const selected =
+    route === 'services' && id && services.some((item) => item.path === '/services/' + id)
+      ? '/services/' + id
+      : current?.path === '/ticketing/new-receipt' && !allowsSection(access, current.path, 'create')
+        ? '/ticketing/receipt-vouchers'
+        : current?.path;
+  function pageLink(item: NavigationItem, shortcut?: string) {
+    const PrimaryIcon = primaryIcons[item.path];
+    const active = !shortcut && selected === item.path ? 'page' : undefined;
+    const label = shortcut ? shortcut + ' · ' + item.title : item.title;
+    const pinned = favorites.includes(item.path);
+    const toggle = (pinned ? 'Remove from favorites' : 'Add to favorites') + ' · ' + item.title;
+    return (
+      <div key={item.path} className="nav-destination">
+        <WorkspaceLink
+          warmOnIntent
+          href={base + item.path}
+          aria-label={label}
+          title={item.title}
+          className={PrimaryIcon && !shortcut ? 'workspace-nav-dashboard' : undefined}
+          aria-current={active}
+          onNavigate={() => {
+            setOpen(undefined);
+            onSectionNavigate();
+          }}
+        >
+          {PrimaryIcon && !shortcut ? <PrimaryIcon size={17} aria-hidden="true" /> : null}
+          <span>{item.title}</span>
+        </WorkspaceLink>
+        {shortcut !== 'Create' && (
+          <button
+            type="button"
+            aria-label={toggle}
+            title={toggle}
+            aria-pressed={pinned}
+            className="nav-pin"
+            onClick={() => {
+              toggleFavorite(item.path);
+            }}
           >
-            <CalendarDays size={17} aria-hidden="true" /> <span>Calendar</span>
-          </WorkspaceLink>
+            <Star size={14} fill={pinned ? 'currentColor' : 'none'} aria-hidden="true" />
+          </button>
         )}
-      {companyScoped &&
-        allowsSection(access, exceptionInbox.path) &&
-        inboxPermissions.some((permission) => permissions.includes(permission)) && (
-          <WorkspaceLink
-            warmOnIntent
-            href={base + exceptionInbox.path}
-            aria-label="Exception Inbox"
-            title="Exception Inbox"
-            className="workspace-nav-dashboard"
-            aria-current={current === exceptionInbox ? 'page' : undefined}
-          >
-            <Inbox size={17} aria-hidden="true" /> <span>Exception Inbox</span>
-          </WorkspaceLink>
-        )}
-      {companyScoped &&
-        groups.map((group) => {
-          if (group.permissions?.some((code) => !permissions.includes(code))) return null;
-          const entries =
-            access && group.title === 'Voucher' ? [...group.items, supplierPayments] : group.items;
-          const visible = entries
-            .filter((item) => {
-              if (item.path === '/settings#staff') return staffAdmin;
-              if (item.path === '/settings#refund-rules') return canReadRefundRules;
-              return true;
-            })
-            .map((item) =>
-              !access &&
-              item.path === '/payment-vouchers' &&
-              !permissions.includes('accounting.ledger.read')
-                ? supplierPayments
-                : item,
-            )
-            .filter(
-              (item) =>
-                allowsSection(access, item.path) &&
-                !item.permissions?.some((code) => !permissions.includes(code)),
-            )
-            .map((item) => ({ item }));
-          if (visible.length === 0) return null;
-          const activeItem =
-            current === supplierPayments && permissions.includes('accounting.ledger.read')
-              ? visible.find(({ item }) => item.path === '/payment-vouchers')?.item
-              : onSettingsOverview && group.title === settings.title
-                ? (visible.find(({ item }) => item.path === settings.path + fragment)?.item ??
-                  settingsOverview)
-                : current;
-          const selected =
-            visible.some(({ item }) => item === activeItem) ||
-            (group.title === 'Reports' && route === 'ticket-dashboard' && Boolean(id));
-          return (
-            <details key={group.title} className="workspace-nav-group" open={selected}>
-              <summary onClick={onExpandRail} title={group.title} aria-label={group.title}>
-                <group.icon size={17} aria-hidden="true" />
+      </div>
+    );
+  }
+  return (
+    <>
+      <div
+        className="nav-shortcuts"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !open) return;
+          event.stopPropagation();
+          event.currentTarget.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
+          setOpen(undefined);
+        }}
+      >
+        <div className="nav-tools">
+          {tools.map(({ title, Icon }) =>
+            title === 'Create' && !create.length ? null : (
+              <button
+                key={title}
+                type="button"
+                aria-label={title}
+                title={title}
+                aria-expanded={open === title}
+                aria-controls={panel}
+                className={title === 'Create' ? 'nav-create' : undefined}
+                onClick={() => {
+                  onExpandRail();
+                  setOpen(open === title ? undefined : title);
+                }}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {title === 'Create' && <span>Create</span>}
+              </button>
+            ),
+          )}
+        </div>
+        <div id={panel} hidden={!open} className="nav-quick-panel">
+          {open && (
+            <>
+              <div className="nav-section-title">{open === 'Recent' ? 'Recent pages' : open}</div>
+              {shortcuts.length ? (
+                shortcuts.map((item) => pageLink(item, open))
+              ) : (
+                <p>
+                  {open === 'Favorites'
+                    ? 'Select the star beside a page to save it here.'
+                    : 'Pages you visit appear here.'}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      {primary.map((item) => pageLink(item))}
+      {groups.map((group, index) => {
+        const Icon = icons[group.title];
+        const category = categories[group.title];
+        const previous = groups[index - 1];
+        const active = group.items.some(
+          (item) => item.path === selected || (item.path === '/services' && route === 'services'),
+        );
+        const payroll =
+          group.title === 'Payroll' &&
+          route !== 'payroll' &&
+          group.items.some((item) => item.path === '/payroll');
+        return (
+          <div key={group.title} className="nav-division">
+            {(!previous || categories[previous.title] !== category) && (
+              <div className="nav-section-title">{category}</div>
+            )}
+            <details className="workspace-nav-group" open={active}>
+              <summary
+                title={group.title}
+                aria-label={group.title}
+                onClick={(event) => {
+                  onExpandRail();
+                  if (!payroll) return;
+                  event.preventDefault();
+                  if (confirmWorkspaceNavigation()) router.push(base + '/payroll');
+                }}
+              >
+                <Icon size={17} aria-hidden="true" />
                 <span>{group.title}</span>
                 <ChevronDown size={14} className="workspace-nav-chevron" aria-hidden="true" />
               </summary>
               <ul>
-                {visible.map(({ item }) => {
-                  const hash = item.path.split('#')[1];
-                  const section =
-                    hash ?? (item === settingsOverview ? 'settings-overview' : undefined);
-                  const active = item === activeItem ? (hash ? 'location' : 'page') : undefined;
-                  return (
-                    <li key={item.title}>
-                      {onSettingsOverview && section ? (
-                        <a href={'#' + section} aria-current={active} onClick={onSectionNavigate}>
-                          {item.title}
-                        </a>
-                      ) : (
-                        <WorkspaceLink
-                          warmOnIntent
-                          href={
-                            base +
-                            (item.path === '/ticketing/new-receipt' &&
-                            !allowsSection(access, item.path, 'create')
-                              ? '/ticketing/receipt-vouchers'
-                              : item.path)
-                          }
-                          aria-current={active}
-                        >
-                          {item.title}
-                        </WorkspaceLink>
-                      )}
+                {group.items
+                  .flatMap((item) => (item.path === '/services' ? [item, ...services] : [item]))
+                  .map((item) => (
+                    <li key={item.path}>{pageLink(item)}</li>
+                  ))}
+                {group.items.some((item) => item.path === '/services') &&
+                  create.some((item) => item.path === '/voucher-builder/new') && (
+                    <li>
+                      <WorkspaceLink href={base + '/voucher-builder/new'}>
+                        ＋ Create voucher type
+                      </WorkspaceLink>
                     </li>
-                  );
-                })}
+                  )}
               </ul>
             </details>
-          );
-        })}
-      {companyScoped &&
-        allowsSection(access, developerHub.path) &&
-        developerHub.permissions.every((permission) => permissions.includes(permission)) && (
-          <WorkspaceLink
-            warmOnIntent
-            href={base + developerHub.path}
-            aria-label="Developer Hub"
-            title="Developer Hub"
-            className="workspace-nav-dashboard"
-            aria-current={current === developerHub ? 'page' : undefined}
-          >
-            <CodeXml size={17} aria-hidden="true" /> <span>Developer Hub</span>
-          </WorkspaceLink>
-        )}
-    </nav>
+          </div>
+        );
+      })}
+    </>
   );
 }

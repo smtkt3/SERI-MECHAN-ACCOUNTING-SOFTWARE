@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 import { DateInput } from '@/shared/date-input';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -416,7 +417,7 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
           <dl className="dashboard-totals" aria-label="Ticket activity and balances">
             {(
               [
-                ['Tickets issued', Ticket, data.sales.count.toLocaleString('en-MY')],
+                ['Tickets issued', Ticket, data.sales.count.toLocaleString(edition.locale)],
                 [
                   'Ticket sales',
                   TrendingUp,

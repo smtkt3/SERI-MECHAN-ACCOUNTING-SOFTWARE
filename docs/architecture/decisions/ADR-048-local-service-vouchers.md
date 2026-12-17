@@ -1,0 +1,11 @@
+# ADR-048 — Configurable service vouchers
+
+Approved scope of the owner's MY 4866 and BD 4868 request, 17 December 2026. Retain existing fixed forms, assurance, separation of duties, edition and company boundaries and the journal gateway. No hosted rollout, live HQ activity, statutory issuance or bank instructions. The BD walkthrough stays read-only. Only the isolated company records relay can handle BD service operations and their approval inbox.
+
+An authorised company administrator publishes versioned templates with validated fields and a unique stable prefix. Blank, inactive and changed templates cannot issue new invoices. Each revision preserves its template, field values and parties. Non-executable fields never define posting commands. Explicit mappings support gross sales or fee income plus pass-through liabilities in base currency. Tax amounts come from the operator under the company's approved treatment. No rate or recognition choice is inferred.
+
+Use existing journal workflows and the payment approval inbox. When company-wide routing exists it takes precedence. Otherwise bind the request to an explicit service version and independent reviewer pair without turning on global routing. No direct posting. Invoice recognition, collections, credits, payouts and supplier payments are separate commands. Keep posted records immutable. Serialize changes under the company journal lock, reserve pending settlements and calculate outstanding balances from confirmed journals only. Test financial effects on disposable PostgreSQL before activation.
+
+### Local BD role assignment
+
+The owner authorised the local Dhaka company on 4868 to add voucher configuration, invoice preparation, cost viewing and ledger reads for bd-admin. Account lookup supports the General Ledger selector. Two separate company-scoped reviewers receive company read, ledger read, journal approval and journal posting only. Neither the maker nor the reviewers receive backdating rights. The local records relay permits exact GET routes for ledger reads and journal provenance under the existing BD service gate. Direct journal writes remain blocked. Use a separate rehearsal profile for test postings, leaving the working books empty.

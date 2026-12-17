@@ -1,6 +1,15 @@
-import { companyLocaleSchema, dhakaRecordOperation, type CompanyEdition } from '@erp/contracts';
+import {
+  BRANCH_ID_HEADER,
+  COMPANY_ID_HEADER,
+  TENANT_ID_HEADER,
+  companyLocaleSchema,
+  dhakaRecordOperation,
+  dhakaStaffOperation,
+  type CompanyEdition,
+} from '@erp/contracts';
+import { z } from 'zod';
 import { developmentDhaka } from '../../config/company-edition';
-import type { AuthenticatedRequestContext } from './authenticated-context';
+import type { AuthenticatedRequestContext, ResolvedUserMemberships } from './authenticated-context';
 
 export function verifyCompanyLocale(expected: CompanyEdition, candidate: unknown) {
   const parsed = companyLocaleSchema.safeParse(candidate);
@@ -48,25 +57,150 @@ export function allowsDhakaRead(
   );
 }
 
+const id = z.uuid();
+
+// A tenant grant alone is insufficient. Check the assigned local operator and
+// both active grants against the database identity, including on locked writes.
+export function isDhakaRoleManager(memberships: ResolvedUserMemberships) {
+  const { user, roleAssignments, companyMemberships, tenantMemberships } = memberships;
+  const [tenant] = tenantMemberships;
+  const [company] = companyMemberships;
+  return (
+    !user.isPlatformAdmin &&
+    user.status === 'active' &&
+    user.identityStatus === 'active' &&
+    user.primaryEmail === 'bd-admin@bd.serimechan.localhost' &&
+    tenantMemberships.length === 1 &&
+    tenant?.tenantId === developmentDhaka.tenantId &&
+    tenant.membershipStatus === 'active' &&
+    tenant.tenantStatus === 'active' &&
+    companyMemberships.length === 1 &&
+    company?.tenantId === tenant.tenantId &&
+    company.companyId === developmentDhaka.companyId &&
+    company.membershipStatus === 'active' &&
+    company.companyStatus === 'active' &&
+    company.baseCurrency === 'BDT' &&
+    roleAssignments.some((role) =>
+      role.tenantId === tenant.tenantId && role.status === 'active' &&
+      !role.isSystemRole && role.roleCode === 'bd_workspace_administrator' &&
+      role.roleScopeLevel === 'tenant' && role.scopeLevel === 'tenant' &&
+      role.companyId === null && role.branchId === null
+    ) &&
+    roleAssignments.some((role) =>
+      role.tenantId === tenant.tenantId && role.status === 'active' &&
+      role.isSystemRole && role.roleCode === 'company_admin' &&
+      role.roleScopeLevel === 'company' && role.scopeLevel === 'company' &&
+      role.companyId === company.companyId && role.branchId === null
+    )
+  );
+}
+
+export function dhakaStaffDecision(
+  ctx: Pick<AuthenticatedRequestContext,
+    'isPlatformAdmin' | 'tenantId' | 'companyId' | 'branchId' | 'scopeLevel' |
+    'memberships' | 'effectivePermissions' | 'mfaLevel'
+  >,
+  request: {
+    headers: Record<string, string | string[] | undefined>;
+    method: string;
+    route: string;
+    params?: { id?: unknown };
+    body?: unknown;
+    query?: unknown;
+  },
+  localCapture: boolean,
+): 'allow' | 'deny' | 'step-up' {
+  const { headers, route, method, params, body, query } = request;
+  const tenantScope = ctx.scopeLevel === 'tenant';
+  if (
+    !route.startsWith('/api/v1/') ||
+    ctx.tenantId !== developmentDhaka.tenantId ||
+    ctx.isPlatformAdmin ||
+    !isDhakaRoleManager(ctx.memberships) ||
+    headers[TENANT_ID_HEADER] !== ctx.tenantId ||
+    headers[BRANCH_ID_HEADER] !== undefined || ctx.branchId !== null ||
+    (query !== undefined && !z.strictObject({}).safeParse(query).success) ||
+    (tenantScope
+      ? headers[COMPANY_ID_HEADER] !== undefined || ctx.companyId !== null
+      : !localCapture || ctx.scopeLevel !== 'company' ||
+        ctx.companyId !== developmentDhaka.companyId || headers[COMPANY_ID_HEADER] !== ctx.companyId)
+  ) return 'deny';
+  const path = route.slice('/api/v1/'.length).replace(':id', id.safeParse(params?.id).data ?? ':invalid');
+  const operation = dhakaStaffOperation(method, path, body, tenantScope ? undefined : developmentDhaka.companyId);
+  if (!operation) return 'deny';
+  if (operation === 'permissions')
+    return ctx.effectivePermissions.has('identity.role.create') ||
+      ctx.effectivePermissions.has('identity.role.update') ? 'allow' : 'deny';
+  const required = {
+    create: 'identity.role.create',
+    update: 'identity.role.update',
+    invite: 'identity.user.invite',
+    cancel: 'identity.invitation.cancel',
+  } as const;
+  if (!ctx.effectivePermissions.has(required[operation])) return 'deny';
+  return ctx.mfaLevel === 'aal2' ? 'allow' : ctx.mfaLevel === 'aal1' ? 'step-up' : 'deny';
+}
+
+const routeParameters = {
+  id,
+  reviewId: id,
+  revision: z.string().regex(/^[1-9][0-9]{0,9}$/),
+  view: z.enum(['dashboard', 'receivables', 'payables']),
+  action: z.enum(['check', 'submit', 'approve', 'post', 'cancel', 'withdraw']),
+};
+
 // Separate from the original walkthrough. Only a verified member of the one
 // local company can use this surface. All ordinary guards still apply.
-export function allowsDhakaRecords(
+export function dhakaRecordsDecision(
   ctx: Parameters<typeof allowsDhakaRead>[0],
   method: string,
   route: string,
-  params: { id?: unknown; view?: unknown } | undefined,
+  params: Partial<Record<keyof typeof routeParameters, unknown>> | undefined,
   mfa: string | undefined,
-) {
+  payrollEnabled = false,
+  servicesEnabled = false,
+  workspaceEnabled = false,
+  body?: unknown,
+): 'allow' | 'deny' | 'step-up' {
   if (
     !ctx ||
     !allowsDhakaRead(ctx, 'GET', '/api/v1/me/permissions', undefined) ||
     !route.startsWith('/api/v1/')
   )
-    return false;
-  const path = route.slice('/api/v1/'.length).replace(/:(id|view)\b/g, (_, key: 'id' | 'view') => {
-    const value = params?.[key];
-    return typeof value === 'string' && /^[a-zA-Z0-9-]+$/.test(value) ? value : ':invalid';
-  });
-  const operation = dhakaRecordOperation(method, path, developmentDhaka.companyId);
-  return operation !== null && (operation !== 'directory' || mfa === 'aal2');
+    return 'deny';
+  const path = route.slice('/api/v1/'.length).replace(
+    /:(id|view|action|revision|reviewId)\b/g,
+    (_, key: keyof typeof routeParameters) => routeParameters[key].safeParse(params?.[key]).data ?? ':invalid',
+  );
+  const operation = dhakaRecordOperation(method, path, developmentDhaka.companyId, body);
+  switch (operation) {
+    case 'read':
+    case 'search':
+      return 'allow';
+    case 'workspace-read':
+      return workspaceEnabled ? 'allow' : 'deny';
+    case 'service-read':
+      return servicesEnabled ? 'allow' : 'deny';
+    case 'payroll-read':
+      return payrollEnabled ? 'allow' : 'deny';
+    case 'directory':
+      break;
+    case 'workspace-write':
+      if (!workspaceEnabled) return 'deny';
+      break;
+    case 'service-write':
+      if (!servicesEnabled) return 'deny';
+      break;
+    case 'payroll-write':
+      if (!payrollEnabled) return 'deny';
+      break;
+    default:
+      return 'deny';
+  }
+  if (mfa === 'aal2') return 'allow';
+  return workspaceEnabled && mfa === 'aal1' ? 'step-up' : 'deny';
+}
+
+export function allowsDhakaRecords(...args: Parameters<typeof dhakaRecordsDecision>) {
+  return dhakaRecordsDecision(...args) === 'allow';
 }

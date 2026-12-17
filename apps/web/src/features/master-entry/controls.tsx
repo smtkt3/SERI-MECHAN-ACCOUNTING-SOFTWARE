@@ -7,6 +7,7 @@ import { Printer } from 'lucide-react';
 import type { AccountDto, OffsetPaginatedResult } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import { erp } from '@/shared/api';
 import { Failure, Notice } from '@/shared/ui';
 
@@ -14,6 +15,7 @@ export const label = (value: string) => value.replaceAll('_', ' ');
 
 export function useMasterSave() {
   const { generation, scope, refreshAfterChange } = useCompany();
+  const verification = useCommandVerification();
   const running = useRef(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -23,7 +25,7 @@ export function useMasterSave() {
     path: string,
     send: () => Promise<Result>,
   ): Promise<false | { saved: Result }> {
-    if (running.current) return false;
+    if (running.current || !verification.authorize()) return false;
     running.current = true;
     setWorking(true);
     setError(undefined);
@@ -34,7 +36,7 @@ export function useMasterSave() {
       setMessage('Changes saved.');
       return { saved: result };
     } catch (cause) {
-      setError(cause);
+      if (!verification.promptFor(cause)) setError(cause);
       return false;
     } finally {
       running.current = false;
@@ -50,6 +52,7 @@ export function useMasterSave() {
     working,
     feedback: (
       <>
+        {verification.dialog}
         {Boolean(error) && <Failure error={error} />}
         {message && <Notice title={message} />}
       </>

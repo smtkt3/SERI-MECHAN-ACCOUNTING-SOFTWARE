@@ -4,13 +4,17 @@ import { useState } from 'react';
 import { z } from 'zod';
 import {
   myInvoisEnvironmentSchema,
+  MyInvoisSandboxStatusQuerySchema,
   type CommercialRecord,
   type MyInvoisEnvironment,
+  type MyInvoisSandboxStatus,
 } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { useCompany } from '@/entities/company-session';
 import { useCompanyPortalSettings } from '@/entities/company-portal-settings';
 import { companyPath } from '@/entities/workspace';
+import { erp } from '@/shared/api';
+import { eventTime } from '@/shared/format';
 import { Failure, Notice, Panel } from '@/shared/ui';
 import { evidenceScope, readEvidence } from './statement-files';
 import { EvidenceExport } from './review-controls';
@@ -180,7 +184,7 @@ export function MyInvoisReview({
                 </p>
               )}
               <a
-                href={companyPath(company) + '/settings#myinvois'}
+                href={companyPath(company) + '/settings/myinvois'}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -202,6 +206,9 @@ export function MyInvoisReview({
             </div>
             {settings.isPending && <Notice title="Loading company portal environment" />}
             {settings.error && <Failure error={settings.error} />}
+            {canRecordEnvironment && environment === 'sandbox' && record.currency === 'MYR' && (
+              <SandboxStatus key={`${record.id}/${String(record.revision)}`} record={record} />
+            )}
             {filingEnvironment &&
               configuredEnvironment &&
               filingEnvironment !== configuredEnvironment && (
@@ -351,5 +358,72 @@ export function MyInvoisReview({
         )}
       </div>
     </Panel>
+  );
+}
+
+function SandboxStatus({ record }: { record: CommercialRecord }) {
+  const { generation, scope, timezone } = useCompany();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [result, setResult] = useState<MyInvoisSandboxStatus | null>(null);
+  async function checkStatus(fields: FormData) {
+    if (pending) return;
+    const query = MyInvoisSandboxStatusQuerySchema.safeParse({
+      submissionUid: fields.get('submissionUid'),
+      documentUid: fields.get('documentUid'),
+      revision: record.revision,
+    });
+    setResult(null);
+    if (!query.success) {
+      setError(new Error('Enter the submission ID and document UUID shown in MyInvois Sandbox.'));
+      return;
+    }
+    setError(null);
+    setPending(true);
+    try {
+      setResult(
+        await erp<MyInvoisSandboxStatus>(
+          generation,
+          'travel/ticketing/vouchers/' + record.id + '/myinvois-sandbox-status',
+          scope,
+          {},
+          { method: 'POST', body: query.data },
+        ),
+      );
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void checkStatus(new FormData(event.currentTarget));
+      }}
+    >
+      <div className="finance-review-filters">
+        <label>
+          Sandbox submission ID
+          <input name="submissionUid" minLength={8} maxLength={100} required disabled={pending} />
+        </label>
+        <label>
+          Sandbox document UUID
+          <input name="documentUid" minLength={8} maxLength={100} required disabled={pending} />
+        </label>
+        <Button type="submit" variant="outline" disabled={pending}>
+          {pending ? 'Checking sandbox' : 'Check document status'}
+        </Button>
+      </div>
+      {error !== null && <Failure error={error} />}
+      {result && (
+        <Notice title={'MyInvois Sandbox · ' + result.status}>
+          {result.documentUid} · Checked {eventTime(result.checkedAt, timezone)}
+        </Notice>
+      )}
+    </form>
   );
 }

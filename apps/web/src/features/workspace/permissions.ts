@@ -1,4 +1,14 @@
+import { payrollPermissions } from '@erp/contracts';
+
 export const inboxPermissions = ['operations.exceptions.read'] as const;
+
+export function payrollAccess(permissions: readonly string[]) {
+  return {
+    canOpenPayroll: payrollPermissions.some((code) => permissions.includes(code)),
+    canConfigurePayroll:
+      permissions.includes('payroll.run.prepare') || permissions.includes('payroll.run.approve'),
+  };
+}
 
 export function settingsAccess(permissions: readonly string[], roles: readonly string[]) {
   const has = (code: string) => permissions.includes(code);

@@ -24,6 +24,7 @@ import { Button } from '@erp/ui/button';
 import { FilePlus2, List, Plus, Save, Trash2 } from 'lucide-react';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { useDirectVoucher } from '@/entities/direct-voucher';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import { workflowPath } from '@/entities/workspace';
 import { erp } from '@/shared/api';
 import { exact, localDay } from '@/shared/format';
@@ -55,6 +56,7 @@ export function ContraVoucherEditor({
   const router = useRouter();
   const { caps, company, generation, scope, timezone, dirty } = useCompany();
   const direct = useDirectVoucher('contra', !workflow);
+  const verification = useCommandVerification();
   const today = localDay(timezone);
   const [date, setDate] = useState(draft?.accountingDate ?? today);
   const backdated = Boolean(date && date < today);
@@ -246,6 +248,7 @@ export function ContraVoucherEditor({
       setIssue('Check the voucher date and line details.');
       return;
     }
+    if (!verification.authorize()) return;
     const fingerprint = JSON.stringify([workflow?.version, result.data]);
     if (operation.current?.fingerprint !== fingerprint)
       operation.current = { fingerprint, id: crypto.randomUUID() };
@@ -283,7 +286,7 @@ export function ContraVoucherEditor({
         router.push(base + '/contra-vouchers/' + response.workflow.id + '?saved=1');
       }
     } catch (problem) {
-      setError(problem);
+      if (!verification.promptFor(problem)) setError(problem);
     } finally {
       inFlight.current = false;
       setSaving(false);
@@ -498,6 +501,7 @@ export function ContraVoucherEditor({
         </dl>
       </Panel>
       {issue && <Notice title={issue} tone="error" />}
+      {verification.dialog}
       {Boolean(error) && <Failure error={error} />}
       {saved && <Notice title="Voucher draft saved" tone="success" />}
       <div className="actions contra-actions">

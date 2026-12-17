@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
+import { switchWorkspaceView } from '@/shared/end-workspace-session';
 import { changeView } from './actions';
 
 export function RecordsSwitch({ generation }: { generation: string }) {
@@ -12,10 +13,7 @@ export function RecordsSwitch({ generation }: { generation: string }) {
     setBusy(true);
     setFailed(false);
     try {
-      if (await changeView(generation)) {
-        window.location.replace('/workspace');
-        return;
-      }
+      if (await switchWorkspaceView(() => changeView(generation))) return;
     } catch {
       /* Keep the original view until the session can be revalidated. */
     }

@@ -12,16 +12,29 @@ import {
 } from 'lucide-react';
 import { control, problem } from './control';
 
-export function Brand({ business = false }: { business?: boolean }) {
+export function Brand({
+  business = false,
+  name = 'Seri Mechan',
+  logo,
+}: {
+  business?: boolean;
+  name?: string;
+  logo?: string;
+}) {
   return (
     <div className="brand">
-      <svg viewBox="0 0 40 40" width="39" height="39" aria-hidden>
-        <rect width="40" height="40" fill="#44d9b5" rx="12" />
-        <path d="M9 28 14 16 31 9 24 26 12 31l7-10z" fill="#0e2930" />
-        <path d="m16 24 15-15-8 18z" fill="#fff" />
-      </svg>
+      {logo ? (
+        <img src={logo} alt="" width={39} height={39} />
+      ) : (
+        <svg viewBox="0 0 40 40" width="39" height="39" aria-hidden>
+          <rect width="40" height="40" fill="#44d9b5" rx="12" />
+          <path d="M9 28 14 16 31 9 24 26 12 31l7-10z" fill="#0e2930" />
+          <path d="m16 24 15-15-8 18z" fill="#fff" />
+        </svg>
+      )}
       <div>
-        Seri Mechan<small>{business ? 'ACCOUNTING' : 'SUPER ADMIN'}</small>
+        {name}
+        <small>{business ? 'ACCOUNTING' : 'SUPER ADMIN'}</small>
       </div>
     </div>
   );
@@ -239,7 +252,9 @@ export function Auth({
                 <>
                   {!activate && (
                     <label>
-                      Username
+                      {signIn === 'http://127.0.0.1:54877/sign-in'
+                        ? 'Username or team email'
+                        : 'Username'}
                       <div className="fieldIcon">
                         <UserRound />
                         <input

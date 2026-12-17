@@ -190,7 +190,28 @@ export class SectionAccessInterceptor implements NestInterceptor {
         '/report-settings',
       );
     };
-    if (path.startsWith('accounting/journal-workflows')) {
+    if (path === 'accounting/service-vouchers' || path.startsWith('accounting/service-vouchers/')) {
+      if (read && q.view==='report') need('/service-reports');
+      else if(read && (q.view==='menu'||q.view==='setup')) any('/services','/voucher-builder');
+      else if(id==='template') need('/voucher-builder',b.id?'edit':'create');
+      else {
+        need('/services',read?undefined:id==='activity'?'post':b.documentId?'edit':'create');
+        if (b.submit===true) need('/services','post');
+      }
+    } else if (path === 'business/payroll' || path.startsWith('business/payroll/')) {
+      if (id === 'settings' || (read && req.query && value((req.query as Record<string, unknown>).tab) === 'settings')) {
+        need('/settings#payroll', read ? undefined : path.endsWith('/approve') ? 'post' : 'edit');
+      } else {
+        need('/payroll', read ? undefined : path.endsWith('/review') || path.endsWith('/release') ? 'post' : id === 'employees' && b.id ? 'edit' : 'create');
+      }
+    } else if (path.startsWith('accounting/payment-approvals')) {
+      if (id === 'settings') need('/settings#approval-rules', read ? undefined : 'edit');
+      else if (id === 'invoices') {
+        const key = invoice(value(draft.kind));
+        need(key, b.documentId ? 'edit' : 'create');
+      }
+      else if (id !== 'worker') need('/approvals', read ? undefined : 'post');
+    } else if (path.startsWith('accounting/journal-workflows')) {
       if (id === 'direct') {
         if (read)
           any(
@@ -250,6 +271,8 @@ export class SectionAccessInterceptor implements NestInterceptor {
       else if (area === 'exchange-rates' && read)
         any('/settings/currencies', '/ticketing', '/report-settings');
       else if (area === 'configuration' && id === 'readiness') any('/readiness', '/close-review');
+      else if (area === 'close-reviews') need('/close-review', read ? 'view' : 'edit');
+      else if (area === 'bank-reconciliations') need('/bank-review', read ? 'view' : 'edit');
       else if (area === 'configuration' && id === 'refund-policy')
         need(
           '/settings#refund-posting-policy',

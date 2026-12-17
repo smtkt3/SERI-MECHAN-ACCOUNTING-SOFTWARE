@@ -223,7 +223,7 @@ describe(
         'local_dev_runtime_only',
       );
 
-      // Apply ALL 5 migrations strictly as non-superuser `erp_migrator`
+      // Apply the complete migration chain as non-superuser `erp_migrator`.
       runPrismaCommand('migrate deploy', migratorUrl);
       await seedDevelopmentDatabase(migratorUrl, 'test');
       await bootstrapDevelopmentIam(migratorUrl, 'test');
@@ -332,6 +332,7 @@ describe(
         'platform.branches',
         'platform.companies',
         'platform.company_access_revisions',
+        'platform.company_editions',
         'platform.company_memberships',
         'platform.departments',
         'platform.external_identities',
@@ -339,6 +340,9 @@ describe(
         'platform.role_assignments',
         'platform.role_permissions',
         'platform.roles',
+        'platform.subscription_events',
+        'platform.subscription_plans',
+        'platform.subscriptions',
         'platform.tenant_memberships',
         'platform.tenants',
         'platform.user_invitations',
@@ -374,6 +378,10 @@ describe(
         privsByTable.set(p.table_name, set);
       }
       expect(privsByTable.get('external_identities')).toBeUndefined();
+      expect([...(privsByTable.get('company_editions') ?? [])]).toEqual(['SELECT']);
+      for (const table of ['subscription_events', 'subscription_plans', 'subscriptions']) {
+        expect(privsByTable.get(table)).toBeUndefined();
+      }
       expect([...(privsByTable.get('workspace_events') ?? [])].sort()).toEqual([
         'INSERT',
         'SELECT',

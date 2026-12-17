@@ -1,4 +1,6 @@
 'use client';
+import { edition, isBangladesh } from '@/shared/edition';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import { DecimalInput } from '@/shared/decimal-input';
 import { DateInput } from '@/shared/date-input';
 
@@ -117,18 +119,20 @@ export function CommercialVoucher({
       key={detail.data.revision}
       base={base}
       kind={kind}
-      editable={editable && detail.data.status !== 'posted'}
+      editable={editable && detail.data.status !== 'posted' && !detail.data.approvalRequestId}
       record={detail.data}
     />
   );
   return kind === 'tax-invoice' ? (
     <div className="stack">
       {form}
-      <MyInvoisReview
-        key={`${detail.data.id}/${String(detail.data.revision)}`}
-        record={detail.data}
-        editable={editable}
-      />
+      {!isBangladesh && (
+        <MyInvoisReview
+          key={`${detail.data.id}/${String(detail.data.revision)}`}
+          record={detail.data}
+          editable={editable}
+        />
+      )}
       <Register base={base} kind={kind} editable={editable} />
     </div>
   ) : (
@@ -358,7 +362,10 @@ function Register({
                 label: 'Status',
                 render: (row) => (
                   <Status
-                    value={kind === 'quotation' && row.status === 'draft' ? 'Unsent' : row.status}
+                    value={
+                      row.approvalState ??
+                      (kind === 'quotation' && row.status === 'draft' ? 'Unsent' : row.status)
+                    }
                   />
                 ),
               },
@@ -408,10 +415,11 @@ function VoucherForm({
   record?: CommercialRecord;
 }) {
   const { caps, company, generation, scope, timezone, dirty, refreshAfterChange } = useCompany();
+  const verification = useCommandVerification();
   const router = useRouter();
   const taxInvoice = kind === 'tax-invoice';
   const travelDocument = kind === 'quotation' || taxInvoice;
-  const direct = useDirectVoucher(kind, !record && !travelDocument);
+  const direct = useDirectVoucher(kind, !record && !travelDocument, editable && !travelDocument);
   const DocumentIcon = documentIcons[kind];
   const advanceField = taxInvoice ? 'advanceAmount' : 'proposedAdvance';
   const today = localDay(timezone);
@@ -705,17 +713,48 @@ function VoucherForm({
       return;
     }
     const backdateReason =
-      direct.active && get('entryDate') < today ? get('backdateReason').trim() : undefined;
+      (direct.active || direct.routed) && get('entryDate') < today
+        ? get('backdateReason').trim()
+        : undefined;
     if (backdateReason !== undefined && backdateReason.length < 10) {
       setIssue('Explain the earlier invoice date in at least 10 characters.');
       return;
     }
+    if (!verification.authorize()) return;
     const fingerprint = JSON.stringify([record?.id, record?.revision, parsed.data, backdateReason]);
     if (operation.current?.fingerprint !== fingerprint)
       operation.current = { id: crypto.randomUUID(), fingerprint };
     inFlight.current = true;
     setSaving(true);
     try {
+      if (
+        direct.routed &&
+        (parsed.data.kind === 'hotel' || parsed.data.kind === 'incentive') &&
+        event.nativeEvent instanceof SubmitEvent &&
+        event.nativeEvent.submitter instanceof HTMLButtonElement &&
+        event.nativeEvent.submitter.value === 'send-for-approval'
+      ) {
+        const saved = await erp<{ id: string }>(
+          generation,
+          'accounting/payment-approvals/invoices',
+          scope,
+          {},
+          {
+            method: 'POST',
+            body: {
+              operationId: operation.current.id,
+              draft: parsed.data,
+              ...(record && { documentId: record.id, expectedRevision: record.revision }),
+              ...(backdateReason && { backdateReason }),
+            },
+          },
+        );
+        dirty(false);
+        setChanged(false);
+        await refreshAfterChange(path);
+        router.replace(base + '/' + saved.id);
+        return;
+      }
       if (direct.active && (parsed.data.kind === 'hotel' || parsed.data.kind === 'incentive')) {
         const posted = await direct.post({
           operationId: operation.current.id,
@@ -750,7 +789,7 @@ function VoucherForm({
       await refreshAfterChange(path);
       if (!record) router.push(base + '/' + saved.id);
     } catch (error) {
-      setFailure(error);
+      if (!verification.promptFor(error)) setFailure(error);
     } finally {
       inFlight.current = false;
       setSaving(false);
@@ -771,14 +810,27 @@ function VoucherForm({
             ? record.journalNumber
               ? 'Posted · ' + record.journalNumber
               : 'Posted'
-            : record
-              ? 'Revision ' + String(record.revision)
-              : taxInvoice
-                ? 'Draft invoice'
-                : undefined
+            : record?.approvalRequestId
+              ? 'Pending approval'
+              : record
+                ? 'Revision ' + String(record.revision)
+                : taxInvoice
+                  ? 'Draft invoice'
+                  : undefined
         }
         actions={
           <>
+            {record?.approvalRequestId && (
+              <Button asChild variant="outline">
+                <WorkspaceLink
+                  href={
+                    base.slice(0, base.lastIndexOf('/')) + '/approvals/' + record.approvalRequestId
+                  }
+                >
+                  View approval
+                </WorkspaceLink>
+              </Button>
+            )}
             {record?.workflowId && (
               <Button asChild>
                 <WorkspaceLink
@@ -819,7 +871,7 @@ function VoucherForm({
             <input readOnly value={record?.number ?? 'Assigned on save'} />
           </label>
           {field('entryDate', kind === 'hotel' ? 'Invoice date' : 'Entry date', 'date')}
-          {direct.active && get('entryDate') < today && (
+          {(direct.active || direct.routed) && get('entryDate') < today && (
             <label>
               Backdate reason
               <input
@@ -869,7 +921,10 @@ function VoucherForm({
                 taxInvoice
                   ? [
                       { id: 'draft', name: 'Draft' },
-                      { id: 'ready_for_review', name: 'Ready for MyInvois review' },
+                      {
+                        id: 'ready_for_review',
+                        name: 'Ready for ' + edition.taxReview + ' review',
+                      },
                     ]
                   : ['draft', 'sent', 'accepted', 'declined', 'expired'].map((id) => ({
                       id,
@@ -1152,6 +1207,7 @@ function VoucherForm({
         </Panel>
       )}
       {issue && <Notice title={issue} tone="error" />}
+      {verification.dialog}
       {Boolean(failure) && <Failure error={failure} />}
       {editable && (
         <div className="actions contra-actions">
@@ -1167,8 +1223,14 @@ function VoucherForm({
               Save draft
             </Button>
           )}
+          {direct.routed && (
+            <Button type="submit" value="send-for-approval" disabled={saving || direct.busy}>
+              Submit for approval
+            </Button>
+          )}
           <Button
             type="submit"
+            variant={direct.routed ? 'outline' : 'primary'}
             value={taxInvoice ? 'prepare-invoice' : 'save'}
             disabled={saving || direct.busy}
           >
@@ -1178,7 +1240,7 @@ function VoucherForm({
               : kind === 'quotation'
                 ? 'Save'
                 : taxInvoice
-                  ? 'Save for MyInvois review'
+                  ? 'Save for ' + edition.taxReview + ' review'
                   : direct.label}
           </Button>
         </div>

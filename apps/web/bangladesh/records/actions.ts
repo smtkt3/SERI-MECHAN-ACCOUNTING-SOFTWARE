@@ -1,10 +1,11 @@
 'use server';
 import { cookies } from 'next/headers';
 import { z } from 'zod';
-import { dhakaRecordOperation } from '@erp/contracts';
+import { dhakaRecordOperation, dhakaStaffOperation, UserSummaryDtoSchema } from '@erp/contracts';
 import { ApiFailure, checkLocal, company, request, tenant, workspace } from '../app/backend';
 import { authenticator, currentSession, isCurrentSession } from '../../src/shared/server/session';
-import { displayGeneration, recordsSession, viewCookie } from './mode';
+import { displayGeneration, recordsSession, showCompanyRecords, viewCookie } from './mode';
+import { staffUsername } from './usernames';
 
 export async function changeView(generation: string) {
   await checkLocal(true);
@@ -15,25 +16,21 @@ export async function changeView(generation: string) {
     generation !== (await displayGeneration(session.generation))
   )
     return false;
-  const jar = await cookies();
   if (generation === session.generation) {
     if (!(await workspace(generation))) return false;
-    jar.set(viewCookie, session.generation, {
-      httpOnly: true,
-      sameSite: 'strict',
-      path: '/',
-      maxAge: 28800,
-    });
+    await showCompanyRecords(session.generation);
   } else {
-    jar.delete(viewCookie);
+    (await cookies()).delete(viewCookie);
   }
   return true;
 }
 
 const input = z.strictObject({
-  path: z.string().min(1).max(140),
-  scope: z.strictObject({ tenantId: z.literal(tenant), companyId: z.literal(company) }).optional(),
-  method: z.enum(['GET', 'PATCH', 'POST']),
+  path: z.string().min(1).max(256),
+  scope: z
+    .strictObject({ tenantId: z.literal(tenant), companyId: z.literal(company).optional() })
+    .optional(),
+  method: z.enum(['GET', 'PATCH', 'POST', 'PUT']),
   parameters: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,40}$/), z.string().max(4096)),
   body: z.record(z.string(), z.unknown()).optional(),
 });
@@ -60,21 +57,36 @@ export async function recordsRequest(generation: string, raw: unknown) {
     const parsed = input.safeParse(raw);
     if (!parsed.success) throw new ApiFailure(403, 'COMPANY_SCOPE_REQUIRED');
     const { path, scope, method, parameters, body } = parsed.data;
-    const operation = dhakaRecordOperation(method, path, company);
+    const roleScope = scope !== undefined && scope.companyId === undefined;
+    const staff = scope && dhakaStaffOperation(method, path, body, scope.companyId);
+    const operation = roleScope ? staff : (staff ?? dhakaRecordOperation(method, path, company, body));
     if (
       !operation ||
+      ((staff || path === 'integrations/bsp/settings') && Object.keys(parameters).length > 0) ||
       (!scope && path !== 'me' && path !== 'me/companies') ||
       (method === 'GET' ? !!body : !body || Object.keys(parameters).length > 0)
     )
       throw new ApiFailure(403, 'BD_OPERATION_UNAVAILABLE');
     const query = new URLSearchParams(parameters).toString();
-    return {
-      ok: true as const,
-      data: await request(session, query ? path + '?' + query : path, method, body, true),
-    };
+    const data = await request(
+      session,
+      query ? path + '?' + query : path,
+      method,
+      body,
+      roleScope ? 'tenant-role' : true,
+    );
+    if (path === 'users' && method === 'GET') {
+      const users = z.looseObject({ items: z.array(UserSummaryDtoSchema) }).parse(data);
+      const items = users.items.map((item) => ({
+        ...item,
+        username: staffUsername(item.primaryEmail, true),
+      }));
+      return { ok: true as const, data: { ...users, items } };
+    }
+    return { ok: true as const, data };
   } catch (error) {
     if (error instanceof ApiFailure)
-      return { ok: false as const, status: error.status, code: error.code };
+      return { ok: false as const, status: error.status, code: error.code, issue: error.issue };
     return { ok: false as const, status: 503, code: 'ERP_UNAVAILABLE' };
   }
 }

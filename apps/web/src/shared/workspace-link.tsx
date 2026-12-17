@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useContext, useEffect, useRef } from 'react';
 import { accessPath, allowsPage } from '@erp/contracts';
 import { SectionContext } from './section-context';
+import { settingsSectionKey } from './settings-routes';
 import type { ComponentProps } from 'react';
 import { confirmWorkspaceNavigation } from './dirty-navigation';
 
@@ -56,7 +57,7 @@ export default function WorkspaceLink({
   }
   if (policy && typeof props.href === 'string' && props.href.startsWith('/workspace/')) {
     const relative = '/' + props.href.split('/').slice(4).join('/');
-    const [section, action] = accessPath(relative, policy);
+    const [section, action] = accessPath(settingsSectionKey(relative), policy);
     if (!allowsPage(policy, section, action)) return null;
   }
   return (

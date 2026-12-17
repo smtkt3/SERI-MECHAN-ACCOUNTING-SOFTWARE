@@ -1,5 +1,6 @@
 import '@fontsource-variable/inter';
 import './style.css';
+import './settings.css';
 export const metadata = {
   title: 'Seri Mechan · Super Admin',
   description: 'Seri Mechan business subscriptions',

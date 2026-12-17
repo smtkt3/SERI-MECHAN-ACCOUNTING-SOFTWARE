@@ -1,4 +1,5 @@
 'use client';
+import { edition } from '@/shared/edition';
 
 import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
@@ -27,6 +28,7 @@ import {
   type ExceptionView,
 } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { useCommandVerification } from '@/features/auth/command-verification';
 import {
   companyPrefix,
   invalidateResources,
@@ -169,6 +171,7 @@ function InboxWorkspace({
   query: string;
 }) {
   const workspace = useCompany();
+  const verification = useCommandVerification();
   const { caps, generation, scope, company, timezone } = workspace;
   const client = useQueryClient();
   const [selection, setSelection] = useState(() => initialSelection(memoryKey, query));
@@ -251,6 +254,7 @@ function InboxWorkspace({
 
   async function run(action: 'scan' | 'export') {
     if (activeRequest.current) return;
+    if (action === 'scan' && !verification.authorize()) return;
     const controller = new AbortController();
     activeRequest.current = controller;
     setCommand(action);
@@ -293,10 +297,13 @@ function InboxWorkspace({
         window.setTimeout(() => {
           URL.revokeObjectURL(url);
         }, 1000);
-        setCommandNotice(result.count.toLocaleString('en-MY') + ' authorized records exported.');
+        setCommandNotice(
+          result.count.toLocaleString(edition.locale) + ' authorized records exported.',
+        );
       }
     } catch (error) {
       if (!controller.signal.aborted) {
+        if (verification.promptFor(error)) return;
         setCommandError(error);
         if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
           await Promise.all([
@@ -480,6 +487,7 @@ function InboxWorkspace({
           </>
         }
       />
+      {verification.dialog}
       {!!commandError && <Failure error={commandError} />}
       {commandNotice && (
         <p role="status" className="muted">
@@ -493,7 +501,7 @@ function InboxWorkspace({
         >
           {scan.state === 'busy'
             ? 'Coverage will update when the running scan records its progress.'
-            : scan.processed.toLocaleString('en-MY') + ' records checked in this batch.'}
+            : scan.processed.toLocaleString(edition.locale) + ' records checked in this batch.'}
           {(scan.state === 'partial' || scan.state === 'failed') &&
             ' Cases with unverified sources retain their existing records.'}
         </Notice>
@@ -725,7 +733,7 @@ function InboxWorkspace({
         aside={
           register.data ? (
             <span className="muted">
-              {register.data.total.toLocaleString('en-MY')} authorized records
+              {register.data.total.toLocaleString(edition.locale)} authorized records
               {register.isFetching && <span role="status"> · Refreshing</span>}
             </span>
           ) : undefined
@@ -869,7 +877,8 @@ function DetectorCoverage({ summary, timezone }: { summary: ExceptionSummary; ti
           <ul aria-label="Internal reminders">
             {summary.reminders.map((reminder) => (
               <li key={reminder.type}>
-                <strong>{reminder.count.toLocaleString('en-MY')}</strong> · {label(reminder.type)}
+                <strong>{reminder.count.toLocaleString(edition.locale)}</strong> ·{' '}
+                {label(reminder.type)}
               </li>
             ))}
           </ul>

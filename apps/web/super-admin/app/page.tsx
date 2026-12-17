@@ -1,6 +1,19 @@
 'use client';
+import { operatorDefaults, platformDefaults } from '@erp/contracts';
+import { evaluate } from './monitoring';
+import { OperatorTools, type Monitor } from './operator-tools';
+import { Settings, Alerts } from './settings';
+import { Statement } from './statement';
 import { useState, useEffect, useRef } from 'react';
-import { Attention, Extra, Resource, SupportRow, views, subtitles } from './operations';
+import {
+  Attention,
+  CapacityStatus,
+  Extra,
+  Resource,
+  SupportRow,
+  views,
+  subtitles,
+} from './operations';
 import {
   LayoutGrid,
   Building2,
@@ -34,8 +47,29 @@ import type { SubscriptionOverview, Subscriber } from '@erp/contracts';
 type Overview = SubscriptionOverview & { testUntil?: string };
 import { Auth, Brand } from './auth';
 import { Editor, type EditorState } from './editor';
-import { businessToday, country, money, day, expiry, labels, days } from './utils';
+import {
+  agencyCustomPlan,
+  businessToday,
+  country,
+  money,
+  day,
+  expiry,
+  labels,
+  days,
+  fileLimitLabel,
+  isAgencyCustomPlan,
+} from './utils';
 import { control, problem } from './control';
+
+const customQuoteEmail =
+  'mailto:info@serimechan.com?subject=' +
+  encodeURIComponent('Seri Mechan Accounting | Agency Custom quote') +
+  '&body=' +
+  encodeURIComponent(
+    'Hello, I would like a quote for the Agency Custom plan.\r\n\r\n' +
+      'Agency name: \r\nBranches: \r\nStaff: \r\nFile storage (GB): \r\n' +
+      'Preferred billing cycle: \r\n',
+  );
 
 const sections = [
   'Overview',
@@ -162,6 +196,7 @@ function Charts({ data }: { data: Overview }) {
 }
 
 export default function Home() {
+  const [delegated, showTeam] = useState<Monitor>();
   const [signIn, setSignIn] = useState<string>();
   const [rehearsal, setRehearsal] = useState(false);
   const [data, setData] = useState<Overview>(),
@@ -175,6 +210,85 @@ export default function Home() {
     [filter, setFilter] = useState('All'),
     [notice, notify] = useState('');
   const revision = useRef(0);
+  const [bell, ring] = useState(false);
+  const [jump, setJump] = useState<{ tab: 'backups' | 'health' }>();
+  const [checks, setChecks] = useState<{ health: number; backups: number } | null>();
+  const [statement, printFor] = useState<Subscriber>();
+  const guard = useRef(false);
+  const prefs = data?.preferences ?? platformDefaults;
+  const rule = prefs.subscriptions;
+  const alerts = prefs.notifications;
+  const [capacityCount, setCapacityCount] = useState(0);
+  const [issueCount, setIssueCount] = useState(0);
+  useEffect(() => {
+    if (!data) return;
+    const original = document.title;
+    document.title = prefs.general.name + ' · Super Admin';
+    const icon = document.createElement('link');
+    icon.rel = 'icon';
+    if (prefs.general.logo) {
+      icon.href = prefs.general.logo;
+      document.head.appendChild(icon);
+    }
+    return () => {
+      document.title = original;
+      icon.remove();
+    };
+  }, [data, prefs.general]);
+  const desktopSession = !!delegated || data?.delivery?.mode === 'supabase';
+  const targets = prefs.backups ?? operatorDefaults.backups;
+  const ownerDesktop = data?.delivery?.mode === 'supabase' && !delegated;
+  useEffect(() => {
+    if (!ownerDesktop) return;
+    let active = true;
+    function refreshAlerts() {
+      if (document.hidden) return;
+      void control<Monitor>({ action: 'monitor', health: true, passive: true })
+        .then((info) => {
+          if (!active) return;
+          const result = evaluate(info, targets);
+          setChecks({ health: result.health.length, backups: result.backups.length });
+        })
+        .catch(() => {
+          if (active) setChecks(null);
+        });
+    }
+    const start = setTimeout(refreshAlerts, bell ? 0 : 1500);
+    const update = setInterval(refreshAlerts, 300000);
+    return () => {
+      active = false;
+      clearTimeout(start);
+      clearInterval(update);
+    };
+  }, [ownerDesktop, targets, bell]);
+  useEffect(() => {
+    if (!desktopSession) return;
+    let generation = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      const request = ++generation;
+      clearTimeout(timer);
+      if (document.hidden) return;
+      try {
+        const state = await control<{ remainingMs: number }>({ action: 'sessionStatus' });
+        if (request === generation)
+          timer = setTimeout(
+            () => void check(),
+            Math.max(1000, Math.min(60000, state.remainingMs)),
+          );
+      } catch {
+        if (request === generation) reset();
+      }
+    }
+    const visible = () => void check();
+    document.addEventListener('visibilitychange', visible);
+    timer = setTimeout(visible, 60000);
+    return () => {
+      generation++;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, [desktopSession]);
   const [page, setPage] = useState(1);
   const browseKey = JSON.stringify({
     page,
@@ -184,6 +298,11 @@ export default function Home() {
   });
   const displayed = useRef(browseKey);
   function go(tab: Section, f = 'All') {
+    if (guard.current && tab !== section && !window.confirm('Discard unsaved settings?')) return;
+    if (tab === 'Settings' && (f === 'health' || f === 'backups')) {
+      setJump({ tab: f });
+      f = 'All';
+    } else if (tab !== 'Settings') setJump(undefined);
     setPage(1);
     setSection(tab);
     setFilter(f);
@@ -195,10 +314,16 @@ export default function Home() {
     const token = ++revision.current;
     setBusy(true);
     try {
-      const d = await control<Overview | { signedOut: true; signIn: string; rehearsal?: boolean }>({
+      const d = await control<
+        Overview | Monitor | { signedOut: true; signIn: string; rehearsal?: boolean }
+      >({
         action: 'overview',
         query: JSON.parse(browseKey) as unknown,
       });
+      if ('panel' in d) {
+        if (token === revision.current) showTeam(d);
+        return;
+      }
       if ('signedOut' in d) {
         setSignIn(d.signIn);
         setRehearsal(!!d.rehearsal);
@@ -210,6 +335,11 @@ export default function Home() {
         setSignIn(d.delivery?.signIn);
         setRehearsal(!!d.rehearsal);
         setData(d);
+        const view = views[section];
+        if (view === 'overview' || view === 'usage' || view === 'reports')
+          setCapacityCount(d.summary?.alerts ?? 0);
+        if (view === 'overview' || view === 'settings' || view === 'delivery')
+          setIssueCount(d.summary?.mailIssues ?? 0);
         setError('');
       }
       return d;
@@ -220,9 +350,21 @@ export default function Home() {
       }
     }
   }
+  async function refreshOwner() {
+    const next = await refresh();
+    if (!next) throw Error('Owner session required.');
+    return next;
+  }
   function reset() {
+    guard.current = false;
+    setChecks(undefined);
+    ring(false);
+    printFor(undefined);
+    setIssueCount(0);
+    setCapacityCount(0);
     revision.current++;
     setBusy(false);
+    showTeam(undefined);
     setData(undefined);
     notify('');
     open(undefined);
@@ -272,6 +414,28 @@ export default function Home() {
         <Brand />
       </div>
     );
+  if (delegated)
+    return (
+      <main className="op-desk">
+        <section className="card pref-form">
+          <header>
+            <div>
+              <h2>{delegated.panel.name}</h2>
+              <p>{delegated.panel.role} · Super Admin</p>
+            </div>
+            <button
+              className="btn"
+              onClick={() => void control({ action: 'logout' }).finally(reset)}
+            >
+              Sign out
+            </button>
+          </header>
+          <fieldset>
+            <OperatorTools tab="desk" initial={delegated} />
+          </fieldset>
+        </section>
+      </main>
+    );
   if (!data)
     return (
       <>
@@ -289,7 +453,7 @@ export default function Home() {
   const home = section === 'Overview',
     payments = section === 'Payments',
     plans = section === 'Plans & pricing';
-  const soon = list.filter((b) => expiry(b, businessToday(data, b.edition)));
+  const soon = list.filter((b) => expiry(b, businessToday(data, b.edition), rule.reminderDays));
   const summary = data.summary;
   const renewals = summary?.expiring ?? soon.length;
   const security = section === 'Security',
@@ -349,7 +513,7 @@ export default function Home() {
       icon: Clock3,
       tab: 'Subscriptions' as const,
       f: 'Expiring',
-      note: 'Next 30 days',
+      note: 'Next ' + String(rule.reminderDays) + ' days',
     },
   ];
   const filtered = summary
@@ -358,7 +522,7 @@ export default function Home() {
         (b) =>
           (filter === 'All' ||
             (filter === 'Expiring'
-              ? expiry(b, businessToday(data, b.edition))
+              ? expiry(b, businessToday(data, b.edition), rule.reminderDays)
               : filter === 'Unpaid'
                 ? money(b.due) !== 'RM 0.00'
                 : b.status === filter)) &&
@@ -374,7 +538,7 @@ export default function Home() {
   return (
     <div className={'frame ' + (menu ? 'opened' : '')}>
       <aside>
-        <Brand />
+        <Brand name={prefs.general.name} logo={prefs.general.logo} />
         <button
           aria-label="Close menu"
           className="mobile icon"
@@ -414,6 +578,7 @@ export default function Home() {
             title="Sign out"
             aria-label="Sign out"
             onClick={() => {
+              if (guard.current && !confirm('Discard unsaved settings and sign out?')) return;
               void control({ action: 'logout' })
                 .then(reset)
                 .catch((e: unknown) => {
@@ -469,17 +634,42 @@ export default function Home() {
             </button>
             <button
               className="icon bell"
-              title="Renewals due"
-              aria-label="Renewals due"
+              title="Notifications"
+              aria-label="Notifications"
               onClick={() => {
-                go('Subscriptions', 'Expiring');
+                ring(true);
               }}
             >
               <Bell />
-              {renewals > 0 && <i />}
+              {((ownerDesktop && (checks === null || !!checks?.health || !!checks?.backups)) ||
+                (alerts.renewals && renewals > 0) ||
+                (alerts.capacity && capacityCount > 0) ||
+                (alerts.mailIssues && issueCount > 0) ||
+                (alerts.unpaid && !!summary?.unpaid) ||
+                (alerts.newBusinesses && !!summary?.todayCount) ||
+                (alerts.support && !!summary?.openTickets)) && <i />}
             </button>
           </div>
         </div>
+        {bell && (
+          <Alerts
+            data={data}
+            checks={checks}
+            go={navigate}
+            close={() => {
+              ring(false);
+            }}
+          />
+        )}
+        {statement && (
+          <Statement
+            business={statement}
+            prefs={prefs}
+            close={() => {
+              printFor(undefined);
+            }}
+          />
+        )}
         <main className="content">
           <header className="pagehead">
             <div>
@@ -516,6 +706,16 @@ export default function Home() {
             )}
           </header>
           {error && <div role="alert">{error}</div>}
+          {section === 'Settings' && (
+            <Settings
+              data={data}
+              jump={jump}
+              refresh={refreshOwner}
+              guard={guard}
+              notify={notify}
+              go={navigate}
+            />
+          )}
           <Extra data={data} section={section} go={navigate} open={open} />{' '}
           {home && (
             <>
@@ -561,35 +761,56 @@ export default function Home() {
           )}
           {plans ? (
             <div className="plans">
-              {data.plans.map((p) => (
-                <article className="card" key={p.name}>
-                  <Layers3 />
-                  <h2>{p.name}</h2>
-                  <h3>
-                    {money(p.monthly)} <small>/ month</small>
-                  </h3>
-                  <p>{money(p.yearly)} / year</p>
-                  <hr />
-                  <p>
-                    <Users /> {p.seats} staff
-                  </p>
-                  <p>
-                    <GitBranch /> {p.branches} {p.branches === 1 ? 'branch' : 'branches'}
-                  </p>
-                  <p>
-                    <HardDrive />
-                    {p.storageMiB ? String(p.storageMiB) + ' MiB' : 'No file limit'}
-                  </p>
-                  <button
-                    className="btn"
-                    onClick={() => {
-                      open({ mode: 'plan', plan: p });
-                    }}
-                  >
-                    Edit {p.name}
-                  </button>
-                </article>
-              ))}
+              {data.plans
+                .filter((p) => !isAgencyCustomPlan(p.name))
+                .map((p) => (
+                  <article className="card" key={p.name}>
+                    <Layers3 />
+                    <h2>{p.name}</h2>
+                    <h3>
+                      {money(p.monthly)} <small>/ month</small>
+                    </h3>
+                    <p>{money(p.yearly)} / year</p>
+                    <hr />
+                    <p>
+                      <Users /> {p.seats} staff
+                    </p>
+                    <p>
+                      <GitBranch /> {p.branches} {p.branches === 1 ? 'branch' : 'branches'}
+                    </p>
+                    <p>
+                      <HardDrive />
+                      {fileLimitLabel(p.storageMiB)}
+                    </p>
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        open({ mode: 'plan', plan: p });
+                      }}
+                    >
+                      Edit {p.name}
+                    </button>
+                  </article>
+                ))}
+              <article className="card quote-plan" aria-labelledby="agency-custom-heading">
+                <Layers3 aria-hidden="true" />
+                <h2 id="agency-custom-heading">{agencyCustomPlan}</h2>
+                <h3>Custom quote</h3>
+                <p>Tell us how many branches, staff and how much file storage your agency needs.</p>
+                <a
+                  className="btn primary"
+                  href={
+                    prefs.general.supportEmail
+                      ? customQuoteEmail.replace(
+                          'info@serimechan.com',
+                          encodeURIComponent(prefs.general.supportEmail).replace('%40', '@'),
+                        )
+                      : customQuoteEmail
+                  }
+                >
+                  Contact sales <ArrowUpRight aria-hidden="true" />
+                </a>
+              </article>
             </div>
           ) : ![
               'Overview',
@@ -645,15 +866,25 @@ export default function Home() {
                         'Expired',
                         'Suspended',
                         'Unpaid',
+                        ...(section === 'Businesses' ? ['New today'] : []),
+                        ...(security && !data.rehearsal ? ['Mail issues'] : []),
                         ...(security
                           ? data.rehearsal
                             ? ['Unlinked']
                             : ['Unlinked', 'Pending email']
                           : []),
-                        ...(usage ? ['Near capacity'] : []),
+                        ...(usage
+                          ? summary?.alerts === undefined
+                            ? ['Near capacity']
+                            : ['Capacity alerts', 'Paused controls', 'Near capacity']
+                          : []),
                       ].map((f) => (
                         <option key={f} value={f}>
-                          {f === 'All' ? 'All statuses' : f}
+                          {f === 'All'
+                            ? 'All statuses'
+                            : f === 'Near capacity'
+                              ? 'File usage ≥ ' + String(alerts.warning) + '%'
+                              : f}
                         </option>
                       ))}
                     </select>
@@ -684,7 +915,7 @@ export default function Home() {
                             : payments
                               ? 'Due'
                               : 'Price',
-                        '',
+                        usage ? 'Actions' : '',
                       ].map((x) => (
                         <th key={x}>{x}</th>
                       ))}
@@ -719,24 +950,20 @@ export default function Home() {
                         {usage ? (
                           <>
                             <td>
-                              {b.usage?.staff ?? '—'} / {b.seats}
+                              {b.usage?.staff ?? '—'} / {b.seats} <small>staff</small>
                             </td>
                             <td>
-                              {b.usage?.branches ?? '—'} / {b.branches}
+                              {b.usage?.branches ?? '—'} / {b.branches} <small>branches</small>
                             </td>
                             <td>
-                              <Resource business={b} />
+                              <Resource business={b} warning={alerts.warning} />
                             </td>
                             <td>
-                              <button
-                                className="link"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  open({ mode: 'terms', business: b });
-                                }}
-                              >
-                                Edit limits
-                              </button>
+                              <CapacityStatus
+                                business={b}
+                                warning={alerts.warning}
+                                critical={alerts.critical}
+                              />
                             </td>
                           </>
                         ) : security ? (
@@ -754,7 +981,8 @@ export default function Home() {
                             <td>
                               {!b.suspended &&
                                 (b.linked ? (
-                                  data.delivery?.mode === 'supabase' && (
+                                  data.delivery?.mode === 'supabase' &&
+                                  (prefs.email.recovery ? (
                                     <button
                                       className="link"
                                       onClick={(e) => {
@@ -764,7 +992,9 @@ export default function Home() {
                                     >
                                       Send reset
                                     </button>
-                                  )
+                                  ) : (
+                                    <small>Recovery paused</small>
+                                  ))
                                 ) : (
                                   <button
                                     className="link"
@@ -789,26 +1019,87 @@ export default function Home() {
                             </td>
                             <td>
                               {payments ? money(b.paid) : day(b.end)}
-                              {!payments && expiry(b, businessToday(data, b.edition)) && (
-                                <small className="gold">
-                                  {days(b.end, businessToday(data, b.edition))} days left
-                                </small>
-                              )}
+                              {!payments &&
+                                b.status === 'Expired' &&
+                                !b.trial &&
+                                days(b.end, data.today) + (b.graceDays ?? 0) >= 0 && (
+                                  <small>Within grace period</small>
+                                )}
+                              {!payments &&
+                                expiry(b, businessToday(data, b.edition), rule.reminderDays) && (
+                                  <small className="gold">
+                                    {days(b.end, businessToday(data, b.edition))} days left
+                                  </small>
+                                )}
                             </td>
                             <td>{money(payments ? b.due : b.price)}</td>
                           </>
                         )}
                         <td>
-                          {payments && !b.trial && money(b.due) !== 'RM 0.00' ? (
-                            <button
-                              className="link"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                open({ mode: 'payment', business: b });
-                              }}
-                            >
-                              Record payment
-                            </button>
+                          {usage ? (
+                            <>
+                              <button
+                                className="link"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  open({
+                                    mode: b.usage?.staffPaused === undefined ? 'terms' : 'capacity',
+                                    business: b,
+                                  });
+                                }}
+                              >
+                                {b.usage?.staffPaused === undefined
+                                  ? 'Edit limits'
+                                  : 'Manage capacity'}
+                              </button>
+                              {b.usage?.staffPaused !== undefined && (
+                                <>
+                                  <button
+                                    className="history-link"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      open({ mode: 'capacityStaff', business: b });
+                                    }}
+                                  >
+                                    <Users />
+                                    Staff access
+                                  </button>
+                                  <button
+                                    className="history-link"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      open({ mode: 'capacityHistory', business: b });
+                                    }}
+                                  >
+                                    <History />
+                                    Change history
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          ) : payments && !b.trial ? (
+                            <div className="billing-links">
+                              <button
+                                className="link"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  printFor(b);
+                                }}
+                              >
+                                View statement
+                              </button>
+                              {money(b.due) !== 'RM 0.00' && (
+                                <button
+                                  className="link"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    open({ mode: 'payment', business: b });
+                                  }}
+                                >
+                                  Record payment
+                                </button>
+                              )}
+                            </div>
                           ) : section === 'Subscriptions' ? (
                             <button
                               className="link"
@@ -834,6 +1125,12 @@ export default function Home() {
                   <b>
                     {summary?.total || list.length ? 'No matching businesses' : 'No businesses yet'}
                   </b>
+                  {usage && !summary?.total && !list.length && (
+                    <small>
+                      Once you add a business, you can manage its limits, pause access and review
+                      changes here.
+                    </small>
+                  )}
                   {(section !== 'Businesses' || query || filter !== 'All') && (
                     <button
                       className="link"
@@ -875,7 +1172,7 @@ export default function Home() {
                       : e.detail}
                     <small>
                       {e.actor ? e.actor + ' · ' : ''}{' '}
-                      {new Date(e.at).toLocaleString('en-GB', { timeZone: 'Asia/Kuala_Lumpur' })}
+                      {new Date(e.at).toLocaleString('en-GB', { timeZone: prefs.general.zone })}
                     </small>
                   </div>
                 ))}
@@ -935,7 +1232,7 @@ export default function Home() {
           key={edit.mode}
           state={edit}
           data={data}
-          refresh={refresh}
+          refresh={refreshOwner}
           open={open}
           close={() => {
             open(undefined);
