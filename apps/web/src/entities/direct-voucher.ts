@@ -15,9 +15,11 @@ export function useDirectVoucher(kind: string, creating: boolean, allowReview = 
     ['accounting.journal.create', 'accounting.journal.post', 'accounting.ledger.read'].every(
       (permission) => caps.permissions.includes(permission),
     );
-  const reviewEligible = allowReview && ['accounting.journal.create', 'accounting.ledger.read'].every(
-    (permission) => caps.permissions.includes(permission),
-  );
+  const reviewEligible =
+    allowReview &&
+    ['accounting.journal.create', 'accounting.ledger.read'].every((permission) =>
+      caps.permissions.includes(permission),
+    );
   const options = useCompanyQuery<DirectVoucherOptions>(path, {}, eligible || reviewEligible);
   const pending = useRef<DirectVoucherInput | null>(null);
   const [checking, setChecking] = useState(false);
@@ -77,6 +79,12 @@ export function useDirectVoucher(kind: string, creating: boolean, allowReview = 
     await refreshAfterChange(path, true);
     return result;
   }
-  return { active: active || checking, routed: options.data?.approvalKinds?.includes(kind) === true,
-    busy, label, post, accounts: options.data?.accounts };
+  return {
+    active: active || checking,
+    routed: options.data?.approvalKinds?.includes(kind) === true,
+    busy,
+    label,
+    post,
+    accounts: options.data?.accounts,
+  };
 }

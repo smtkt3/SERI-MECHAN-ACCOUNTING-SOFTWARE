@@ -80,25 +80,42 @@ export function isDhakaRoleManager(memberships: ResolvedUserMemberships) {
     company.membershipStatus === 'active' &&
     company.companyStatus === 'active' &&
     company.baseCurrency === 'BDT' &&
-    roleAssignments.some((role) =>
-      role.tenantId === tenant.tenantId && role.status === 'active' &&
-      !role.isSystemRole && role.roleCode === 'bd_workspace_administrator' &&
-      role.roleScopeLevel === 'tenant' && role.scopeLevel === 'tenant' &&
-      role.companyId === null && role.branchId === null
+    roleAssignments.some(
+      (role) =>
+        role.tenantId === tenant.tenantId &&
+        role.status === 'active' &&
+        !role.isSystemRole &&
+        role.roleCode === 'bd_workspace_administrator' &&
+        role.roleScopeLevel === 'tenant' &&
+        role.scopeLevel === 'tenant' &&
+        role.companyId === null &&
+        role.branchId === null,
     ) &&
-    roleAssignments.some((role) =>
-      role.tenantId === tenant.tenantId && role.status === 'active' &&
-      role.isSystemRole && role.roleCode === 'company_admin' &&
-      role.roleScopeLevel === 'company' && role.scopeLevel === 'company' &&
-      role.companyId === company.companyId && role.branchId === null
+    roleAssignments.some(
+      (role) =>
+        role.tenantId === tenant.tenantId &&
+        role.status === 'active' &&
+        role.isSystemRole &&
+        role.roleCode === 'company_admin' &&
+        role.roleScopeLevel === 'company' &&
+        role.scopeLevel === 'company' &&
+        role.companyId === company.companyId &&
+        role.branchId === null,
     )
   );
 }
 
 export function dhakaStaffDecision(
-  ctx: Pick<AuthenticatedRequestContext,
-    'isPlatformAdmin' | 'tenantId' | 'companyId' | 'branchId' | 'scopeLevel' |
-    'memberships' | 'effectivePermissions' | 'mfaLevel'
+  ctx: Pick<
+    AuthenticatedRequestContext,
+    | 'isPlatformAdmin'
+    | 'tenantId'
+    | 'companyId'
+    | 'branchId'
+    | 'scopeLevel'
+    | 'memberships'
+    | 'effectivePermissions'
+    | 'mfaLevel'
   >,
   request: {
     headers: Record<string, string | string[] | undefined>;
@@ -118,19 +135,32 @@ export function dhakaStaffDecision(
     ctx.isPlatformAdmin ||
     !isDhakaRoleManager(ctx.memberships) ||
     headers[TENANT_ID_HEADER] !== ctx.tenantId ||
-    headers[BRANCH_ID_HEADER] !== undefined || ctx.branchId !== null ||
+    headers[BRANCH_ID_HEADER] !== undefined ||
+    ctx.branchId !== null ||
     (query !== undefined && !z.strictObject({}).safeParse(query).success) ||
     (tenantScope
       ? headers[COMPANY_ID_HEADER] !== undefined || ctx.companyId !== null
-      : !localCapture || ctx.scopeLevel !== 'company' ||
-        ctx.companyId !== developmentDhaka.companyId || headers[COMPANY_ID_HEADER] !== ctx.companyId)
-  ) return 'deny';
-  const path = route.slice('/api/v1/'.length).replace(':id', id.safeParse(params?.id).data ?? ':invalid');
-  const operation = dhakaStaffOperation(method, path, body, tenantScope ? undefined : developmentDhaka.companyId);
+      : !localCapture ||
+        ctx.scopeLevel !== 'company' ||
+        ctx.companyId !== developmentDhaka.companyId ||
+        headers[COMPANY_ID_HEADER] !== ctx.companyId)
+  )
+    return 'deny';
+  const path = route
+    .slice('/api/v1/'.length)
+    .replace(':id', id.safeParse(params?.id).data ?? ':invalid');
+  const operation = dhakaStaffOperation(
+    method,
+    path,
+    body,
+    tenantScope ? undefined : developmentDhaka.companyId,
+  );
   if (!operation) return 'deny';
   if (operation === 'permissions')
     return ctx.effectivePermissions.has('identity.role.create') ||
-      ctx.effectivePermissions.has('identity.role.update') ? 'allow' : 'deny';
+      ctx.effectivePermissions.has('identity.role.update')
+      ? 'allow'
+      : 'deny';
   const required = {
     create: 'identity.role.create',
     update: 'identity.role.update',
@@ -168,10 +198,13 @@ export function dhakaRecordsDecision(
     !route.startsWith('/api/v1/')
   )
     return 'deny';
-  const path = route.slice('/api/v1/'.length).replace(
-    /:(id|view|action|revision|reviewId)\b/g,
-    (_, key: keyof typeof routeParameters) => routeParameters[key].safeParse(params?.[key]).data ?? ':invalid',
-  );
+  const path = route
+    .slice('/api/v1/'.length)
+    .replace(
+      /:(id|view|action|revision|reviewId)\b/g,
+      (_, key: keyof typeof routeParameters) =>
+        routeParameters[key].safeParse(params?.[key]).data ?? ':invalid',
+    );
   const operation = dhakaRecordOperation(method, path, developmentDhaka.companyId, body);
   switch (operation) {
     case 'read':

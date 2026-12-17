@@ -1,6 +1,10 @@
 import { usernameFor } from '@/shared/server/staff-login';
 import { z } from 'zod';
-import { AgentAdvanceQuerySchema, assetRegisterQuerySchema, BankReviewQuerySchema } from '@erp/contracts';
+import {
+  AgentAdvanceQuerySchema,
+  assetRegisterQuerySchema,
+  BankReviewQuerySchema,
+} from '@erp/contracts';
 import { problem, protectsMutation, requestJson } from '@/shared/server/http';
 import { currentSession, isCurrentSession } from '@/shared/server/session';
 import { webSettings } from '@/shared/server/settings';
@@ -17,7 +21,7 @@ const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const workflow = 'accounting/journal-workflows';
 const paymentApprovals = 'accounting/payment-approvals';
 const payroll = 'business/payroll';
-const services='accounting/service-vouchers';
+const services = 'accounting/service-vouchers';
 const ticketing = 'travel/ticketing';
 const ticketIssuance = ticketing + '/reports/ticket-issuance';
 const sabre = ticketing + '/sabre';
@@ -169,11 +173,16 @@ const canRead = (path: string) =>
   matches(ticketing + '/cash-customers').test(path);
 
 const canPost = (path: string) =>
-  [payroll + '/settings', payroll + '/settings/approve', payroll + '/employees', payroll + '/runs'].includes(path) ||
+  [
+    payroll + '/settings',
+    payroll + '/settings/approve',
+    payroll + '/employees',
+    payroll + '/runs',
+  ].includes(path) ||
   matches(payroll + '/runs', '/(?:review|release)').test(path) ||
   path === paymentApprovals + '/settings' ||
   matches(paymentApprovals, '/decision').test(path) ||
-  [services+'/template',services+'/invoice',services+'/activity'].includes(path) ||
+  [services + '/template', services + '/invoice', services + '/activity'].includes(path) ||
   path === paymentApprovals + '/invoices' ||
   bankReview.test(path) ||
   advanceDrafts.test(path) ||
@@ -342,31 +351,39 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
     const settings = webSettings();
     const destination = new URL('/api/v1/' + path, settings.api);
     const permittedQuery =
-      path === services ? new Set(['view','templateId','documentId','search','from','to','cursor']) : path === payroll
-        ? new Set(['tab', 'period'])
-        : path === calendar
-        ? new Set(['from', 'to', 'focus', 'billSearch', 'billFocus'])
-        : path === calendarAccounts
-          ? new Set(['search', 'selected'])
-          : path === calendarVersion
-            ? new Set<string>()
-            : path === ticketIssuance
-              ? new Set(['date', 'branch'])
-              : path === operationsExceptions || path === exceptionExport
-                ? exceptionQueryKeys
-                : path === receiptExchangeRates
-                  ? new Set(['sourceCurrencyCode', 'targetCurrencyCode', 'toDate', 'page', 'limit'])
-                  : path === 'accounting/exchange-rates'
-                    ? exchangeRateQueryKeys
-                    : path === assets
-                      ? assetQueryKeys
-                      : advanceDrafts.test(path)
-                        ? advanceQueryKeys
-                        : bankReview.test(path)
-                          ? bankReviewQueryKeys
-                          : path === accounts
-                            ? accountQueryKeys
-                            : queryKeys;
+      path === services
+        ? new Set(['view', 'templateId', 'documentId', 'search', 'from', 'to', 'cursor'])
+        : path === payroll
+          ? new Set(['tab', 'period'])
+          : path === calendar
+            ? new Set(['from', 'to', 'focus', 'billSearch', 'billFocus'])
+            : path === calendarAccounts
+              ? new Set(['search', 'selected'])
+              : path === calendarVersion
+                ? new Set<string>()
+                : path === ticketIssuance
+                  ? new Set(['date', 'branch'])
+                  : path === operationsExceptions || path === exceptionExport
+                    ? exceptionQueryKeys
+                    : path === receiptExchangeRates
+                      ? new Set([
+                          'sourceCurrencyCode',
+                          'targetCurrencyCode',
+                          'toDate',
+                          'page',
+                          'limit',
+                        ])
+                      : path === 'accounting/exchange-rates'
+                        ? exchangeRateQueryKeys
+                        : path === assets
+                          ? assetQueryKeys
+                          : advanceDrafts.test(path)
+                            ? advanceQueryKeys
+                            : bankReview.test(path)
+                              ? bankReviewQueryKeys
+                              : path === accounts
+                                ? accountQueryKeys
+                                : queryKeys;
     for (const [key, value] of source.searchParams) {
       if (key === 'tenant' || key === 'company') continue;
       if (

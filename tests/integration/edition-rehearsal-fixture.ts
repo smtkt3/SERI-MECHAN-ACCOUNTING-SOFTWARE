@@ -15,7 +15,10 @@ const installer = sql('infrastructure/deployment/edition-rehearsal/install.sql')
 // The December 16 subscriber release has 89 base migrations plus capacity and settings.
 // Rehearse ADR-044 on that release, without later accounting or edition dependencies.
 function subscriberBaseline(migrations: string[]) {
-  const base = migrations.slice(0, migrations.indexOf('20261215040000_subscription_operations') + 1);
+  const base = migrations.slice(
+    0,
+    migrations.indexOf('20261215040000_subscription_operations') + 1,
+  );
   expect(base).toHaveLength(89);
   return [
     ...base,

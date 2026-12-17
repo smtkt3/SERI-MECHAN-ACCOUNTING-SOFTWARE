@@ -14,7 +14,7 @@
     "dev:worker": "pnpm --filter @erp/worker dev",
     "typecheck": "turbo run typecheck",
     "typecheck:root": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint .",
+    "lint": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js apps/web && node --max-old-space-size=4608 node_modules/eslint/bin/eslint.js . --ignore-pattern \"apps/web/**\"",
     "lint:accounting-web": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js \"apps/web/*.ts\" apps/web/src apps/web/e2e apps/web/bangladesh packages/ui --max-warnings=0",
     "lint:accounting-backend": "node --max-old-space-size=4608 node_modules/eslint/bin/eslint.js apps/api apps/worker packages/accounting-engine packages/config packages/contracts packages/database packages/financial-math packages/observability packages/permissions tests/integration tests/architecture --max-warnings=0",
     "lint:fix": "eslint . --fix",

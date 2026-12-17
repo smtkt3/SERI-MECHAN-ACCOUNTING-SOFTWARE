@@ -7,6 +7,7 @@ export function commandAssured(
   { generation, caps }: Pick<WorkspaceScope, 'generation' | 'caps'>,
   protectedAction = false,
 ) {
-  if (generation.startsWith('records.')) return transactionAssured(caps.mfaLevel, caps.authenticator);
+  if (generation.startsWith('records.'))
+    return transactionAssured(caps.mfaLevel, caps.authenticator);
   return !protectedAction || workspaceAssuranceSatisfied(caps);
 }

@@ -1,5 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { transactionAssured, type CloseReviewApproval, type CloseReviewDraft } from '@erp/contracts';
+import {
+  transactionAssured,
+  type CloseReviewApproval,
+  type CloseReviewDraft,
+} from '@erp/contracts';
 import { DomainRuleViolationError } from '../../../../common/errors/domain.exception';
 import type { AuthenticatedRequestContext } from '../../../../core/tenancy/authenticated-context';
 import { requireJournalCompany } from '../../shared/application/company-scope.guard';

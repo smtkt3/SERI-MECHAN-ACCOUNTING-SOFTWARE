@@ -118,11 +118,15 @@ export class PrismaPayroll implements PayrollRepository {
     } catch (error) {
       if (error instanceof DomainRuleViolationError) throw error;
       const meta = error instanceof Prisma.PrismaClientKnownRequestError ? error.meta : undefined;
-      const driver = meta?.driverAdapterError as {
-        cause?: { originalMessage?: string; originalCode?: string };
-      } | undefined;
-      const diagnostic = driver?.cause?.originalMessage ?? (error instanceof Error ? error.message : '');
-      const state = driver?.cause?.originalCode ?? (typeof meta?.code === 'string' ? meta.code : '');
+      const driver = meta?.driverAdapterError as
+        | {
+            cause?: { originalMessage?: string; originalCode?: string };
+          }
+        | undefined;
+      const diagnostic =
+        driver?.cause?.originalMessage ?? (error instanceof Error ? error.message : '');
+      const state =
+        driver?.cause?.originalCode ?? (typeof meta?.code === 'string' ? meta.code : '');
       const known = /\b(?:PAYROLL_[A-Z_]+|MFA_ASSURANCE_REQUIRED)\b/.exec(diagnostic)?.[0];
       const code =
         known && failures[known] ? known : state === '23505' ? 'PAYROLL_CONFLICT' : undefined;

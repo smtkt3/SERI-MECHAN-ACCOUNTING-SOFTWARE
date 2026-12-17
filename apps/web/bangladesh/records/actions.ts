@@ -59,7 +59,9 @@ export async function recordsRequest(generation: string, raw: unknown) {
     const { path, scope, method, parameters, body } = parsed.data;
     const roleScope = scope !== undefined && scope.companyId === undefined;
     const staff = scope && dhakaStaffOperation(method, path, body, scope.companyId);
-    const operation = roleScope ? staff : (staff ?? dhakaRecordOperation(method, path, company, body));
+    const operation = roleScope
+      ? staff
+      : (staff ?? dhakaRecordOperation(method, path, company, body));
     if (
       !operation ||
       ((staff || path === 'integrations/bsp/settings') && Object.keys(parameters).length > 0) ||

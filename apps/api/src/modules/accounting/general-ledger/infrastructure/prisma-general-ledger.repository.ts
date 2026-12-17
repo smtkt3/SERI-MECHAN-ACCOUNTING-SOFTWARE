@@ -186,7 +186,11 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
     });
   }
 
-  async accountLedger(scope: ResolvedCompanyAccountingContext, query: AccountLedgerQuery, bankOnly = false) {
+  async accountLedger(
+    scope: ResolvedCompanyAccountingContext,
+    query: AccountLedgerQuery,
+    bankOnly = false,
+  ) {
     return this.snapshot(scope, async (tx) => {
       const metadata = await this.reportContext(tx, scope, query);
       const context = this.cursorContext(scope, query, 'account', query.accountId);

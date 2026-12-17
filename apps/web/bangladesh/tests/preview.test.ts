@@ -30,7 +30,9 @@ describe('Bangladesh workspace', () => {
       group: 'Settings',
       title: 'Accounting Setup',
     });
-    expect(menu.some(({ id }) => ['sabre-imports', 'developer-hub', 'airline-review'].includes(id))).toBe(false);
+    expect(
+      menu.some(({ id }) => ['sabre-imports', 'developer-hub', 'airline-review'].includes(id)),
+    ).toBe(false);
   });
   for (const page of menu.filter((item) => !live(item.id))) {
     it('renders ' + page.title + ' without a country or authentication leak', () => {

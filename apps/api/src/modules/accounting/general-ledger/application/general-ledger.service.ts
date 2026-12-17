@@ -45,7 +45,11 @@ export class GeneralLedgerService {
     return result;
   }
 
-  async accountLedger(ctx: AuthenticatedRequestContext, query: AccountLedgerQuery, bankOnly = false) {
+  async accountLedger(
+    ctx: AuthenticatedRequestContext,
+    query: AccountLedgerQuery,
+    bankOnly = false,
+  ) {
     const result = await this.repository.accountLedger(
       requireJournalCompany(ctx, 'accounting.ledger.read'),
       query,

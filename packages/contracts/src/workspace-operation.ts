@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { bspConfigCommand, bspFeedConfig } from './bsp';
-import { CreateInvitationRequestSchema, CreateRoleRequestSchema, UpdateRoleRequestSchema, updateWorkspaceAuthenticatorSchema } from './iam';
+import {
+  CreateInvitationRequestSchema,
+  CreateRoleRequestSchema,
+  UpdateRoleRequestSchema,
+  updateWorkspaceAuthenticatorSchema,
+} from './iam';
 
 // Explicit operations shared by the Dhaka private relay and API guard. These
 // are transport boundaries, never grants. The API still resolves membership, the
@@ -53,13 +58,22 @@ register('GET', 'read', ticket, [
   'statements/:id',
   'parties/:id/profile',
 ]);
-register('POST', 'search', ticket, ['sales-register', 'cash-customers/search', 'cash-customers/phone']);
+register('POST', 'search', ticket, [
+  'sales-register',
+  'cash-customers/search',
+  'cash-customers/phone',
+]);
 register('POST', 'directory', ticket, ['masters', 'parties']);
 register('PATCH', 'directory', ticket, ['masters', 'parties/:id']);
 
 register('GET', 'payroll-read', payroll, ['', '/runs/:id']);
 register('POST', 'payroll-write', payroll, [
-  '/employees', '/settings', '/settings/approve', '/runs', '/runs/:id/review', '/runs/:id/release',
+  '/employees',
+  '/settings',
+  '/settings/approve',
+  '/runs',
+  '/runs/:id/review',
+  '/runs/:id/release',
 ]);
 register('GET', 'service-read', accounting, [
   'service-vouchers',
@@ -113,7 +127,9 @@ register('POST', 'workspace-write', ticket, [
   'masters/routine/parties',
   'documents',
   'documents/:id/ticket-changes',
-  ...['check', 'submit', 'approve', 'post', 'cancel', 'withdraw'].map((op) => 'documents/:id/' + op),
+  ...['check', 'submit', 'approve', 'post', 'cancel', 'withdraw'].map(
+    (op) => 'documents/:id/' + op,
+  ),
   'parties/:id/advance-drafts',
   'parties/:id/disable',
   'receiving-accounts',
@@ -176,7 +192,14 @@ register('POST', 'workspace-write', accounting, [
   'payment-approvals/invoices',
 ]);
 register('POST', 'workspace-write', workflow + ':id/', [
-  'submit', 'review', 'approve', 'reject', 'withdraw', 'cancel', 'post', 'reconcile',
+  'submit',
+  'review',
+  'approve',
+  'reject',
+  'withdraw',
+  'cancel',
+  'post',
+  'reconcile',
 ]);
 register('PATCH', 'workspace-write', accounting, [
   'accounts/:id',
@@ -241,24 +264,33 @@ const invitation = CreateInvitationRequestSchema.omit({ branchId: true })
   .strict();
 const empty = z.strictObject({});
 
-export function dhakaStaffOperation(method: string, path: string, body: unknown, companyId?: string) {
+export function dhakaStaffOperation(
+  method: string,
+  path: string,
+  body: unknown,
+  companyId?: string,
+) {
   if (companyId === undefined) {
     if (method === 'GET' && path === 'me/permissions' && body === undefined) return 'permissions';
-    if (method === 'POST' && path === 'roles' && companyRole.safeParse(body).success) return 'create';
+    if (method === 'POST' && path === 'roles' && companyRole.safeParse(body).success)
+      return 'create';
     if (
       method === 'PATCH' &&
       path.startsWith('roles/') &&
       uuid.safeParse(path.slice('roles/'.length)).success &&
       roleChange.safeParse(body).success
-    ) return 'update';
+    )
+      return 'update';
   } else if (method === 'POST') {
-    if (path === 'invitations' && invitation.safeParse(body).data?.companyId === companyId) return 'invite';
+    if (path === 'invitations' && invitation.safeParse(body).data?.companyId === companyId)
+      return 'invite';
     if (
       path.startsWith('invitations/') &&
       path.endsWith('/cancel') &&
       uuid.safeParse(path.slice('invitations/'.length, -'/cancel'.length)).success &&
       empty.safeParse(body).success
-    ) return 'cancel';
+    )
+      return 'cancel';
   }
   return null;
 }
@@ -278,10 +310,16 @@ const localFeed = bspConfigCommand.extend({
   }),
 });
 
-export function dhakaRecordOperation(method: string, path: string, companyId: string, body?: unknown) {
+export function dhakaRecordOperation(
+  method: string,
+  path: string,
+  companyId: string,
+  body?: unknown,
+) {
   if (path === 'workspace-authenticator') {
     return method === 'PATCH' && updateWorkspaceAuthenticatorSchema.safeParse(body).success
-      ? 'workspace-write' : null;
+      ? 'workspace-write'
+      : null;
   }
   if (path === 'integrations/bsp/settings') {
     if (method === 'GET' && body === undefined) return 'workspace-read';
@@ -295,11 +333,12 @@ export function dhakaRecordOperation(method: string, path: string, companyId: st
   const direct = operations.get(method + ' ' + path);
   if (direct) return direct;
   const parts = path.split('/');
-  const key = parts.map((part, index) => {
-    if (part.length === 36 && uuid.safeParse(part).success) return ':id';
-    if (parts[index - 1] === 'revisions' && /^[1-9][0-9]{0,9}$/.test(part)) return ':revision';
-    return part;
-  }).join('/');
+  const key = parts
+    .map((part, index) => {
+      if (part.length === 36 && uuid.safeParse(part).success) return ':id';
+      if (parts[index - 1] === 'revisions' && /^[1-9][0-9]{0,9}$/.test(part)) return ':revision';
+      return part;
+    })
+    .join('/');
   return operations.get(method + ' ' + key) ?? null;
 }
-

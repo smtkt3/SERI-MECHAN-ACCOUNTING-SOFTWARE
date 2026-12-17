@@ -567,7 +567,8 @@
     background: var(--soft-accent);
     color: var(--primary-dark);
   }
-  .settings-entry > svg, .settings-search > svg {
+  .settings-entry > svg,
+  .settings-search > svg {
     color: var(--muted);
   }
   .workspace-settings .settings-entry:is(:hover, :focus-visible) {

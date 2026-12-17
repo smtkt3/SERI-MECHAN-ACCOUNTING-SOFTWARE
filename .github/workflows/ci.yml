@@ -53,6 +53,11 @@ jobs:
       - name: Run unit, smoke, and AST architecture boundary tests
         run: pnpm test
 
+      - name: Check Cloudflare staging gateway, isolation and target configuration
+        run: |
+          pnpm exec tsc --noEmit -p infrastructure/deployment/cloudflare-containers
+          pnpm exec vitest run infrastructure/deployment/cloudflare-containers/tests
+
       - name: Audit production dependencies
         run: pnpm audit --prod
 
@@ -130,8 +135,7 @@ jobs:
       - name: Smoke-test API container liveness & readiness
         run: |
           docker run -d --name erp-api-ci -p 3001:3001 -e NODE_ENV=development -e PORT=3001 travel-erp-api:ci
-          sleep 4
-          curl -fsS http://127.0.0.1:3001/api/v1/health/live
+          curl -fsS --retry 15 --retry-delay 2 --retry-all-errors --connect-timeout 2 --max-time 5 http://127.0.0.1:3001/api/v1/health/live
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3001/api/v1/health/ready)
           test "$STATUS" -eq 503
           docker stop erp-api-ci && docker rm erp-api-ci
@@ -139,7 +143,6 @@ jobs:
       - name: Smoke-test Worker container standby liveness & graceful shutdown
         run: |
           docker run -d --name erp-worker-ci -p 3002:3002 -e NODE_ENV=development -e WORKER_MODE=standby -e WORKER_HEALTH_PORT=3002 travel-erp-worker:ci
-          sleep 4
-          curl -fsS http://127.0.0.1:3002/health/live
+          curl -fsS --retry 15 --retry-delay 2 --retry-all-errors --connect-timeout 2 --max-time 5 http://127.0.0.1:3002/health/live
           curl -fsS http://127.0.0.1:3002/health/ready
           docker stop erp-worker-ci && docker rm erp-worker-ci

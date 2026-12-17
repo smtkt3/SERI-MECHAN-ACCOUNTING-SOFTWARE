@@ -1,5 +1,5 @@
 // Single staging target, separate from all approved local origins and future public sites.
-export const site = 'https://my-staging.smaccounting.com';
+export const site = 'https://my-staging.seritrip.com';
 
 const reserved = new Set(['pnipvspmywinnbnwzhkf', 'pkfvrkrfwrmtxeeaxzsg', 'puwoukgphqxbwalfsseq']);
 export const stagingProject = (value) =>

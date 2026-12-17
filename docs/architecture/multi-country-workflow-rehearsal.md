@@ -4,11 +4,11 @@ Reviewed 15 December 2026 under [ADR-043](decisions/ADR-043-local-edition-rehear
 
 ## Where to look
 
-| Address | Behaviour |
-| --- | --- |
-| [Malaysia HQ](https://127.0.0.1:4866/sign-in) | Existing installation. Verified the HTTPS sign-in page and redirect. No business data was read or written. |
-| [Super Admin](http://127.0.0.1:4867/) | Existing console. Verified the entry page only. The live-connected profile still provisions Malaysia only. The MY/BD selector is restricted to the separate test profile. |
-| [Bangladesh](http://localhost:4868/) | The default walkthrough uses test fixtures. Choose **Company records** for the local Dhaka database. Choose **UI walkthrough** to return. Both views block financial posting. |
+| Address                                       | Behaviour                                                                                                                                                                     |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Malaysia HQ](https://127.0.0.1:4866/sign-in) | Existing installation. Verified the HTTPS sign-in page and redirect. No business data was read or written.                                                                    |
+| [Super Admin](http://127.0.0.1:4867/)         | Existing console. Verified the entry page only. The live-connected profile still provisions Malaysia only. The MY/BD selector is restricted to the separate test profile.     |
+| [Bangladesh](http://localhost:4868/)          | The default walkthrough uses test fixtures. Choose **Company records** for the local Dhaka database. Choose **UI walkthrough** to return. Both views block financial posting. |
 
 ## Stage 4. Subscriber operations
 
@@ -26,10 +26,10 @@ Playwright verified both views, the 65 walkthrough navigation links, dashboard d
 
 The two independent PostgreSQL runs used the same synthetic policy and identical amounts in MYR and BDT. No conversion or statutory tax calculation was applied. Ticket Summary counted two tickets under the expected airline, agent and issuing employee. Sales were 200.00, split collections were 120.00 cash and 30.00 bank.
 
-| Ticket | Gross refund | Penalty | Agency fee | Applied against due | Paid back | Supplier recovery |
-| --- | ---: | --- | ---: | ---: | ---: | ---: |
-| Partially refunded | 80.00 | 10.00 customer | 5.00 | 50.00 | 15.00 | 45.00 |
-| Fully refunded | 100.00 | 15.00 agency | 5.00 | 0.00 | 95.00 | 55.00 |
+| Ticket             | Gross refund | Penalty        | Agency fee | Applied against due | Paid back | Supplier recovery |
+| ------------------ | -----------: | -------------- | ---------: | ------------------: | --------: | ----------------: |
+| Partially refunded |        80.00 | 10.00 customer |       5.00 |               50.00 |     15.00 |             45.00 |
+| Fully refunded     |       100.00 | 15.00 agency   |       5.00 |                0.00 |     95.00 |             55.00 |
 
 Each run reconciled six journals with 770.00 on each side and closing debits and credits of 80.00. Cash plus bank was 40.00, customer dues were zero and supplier payables were 40.00. Self-approval failed and a repeated posting request did not duplicate a journal.
 

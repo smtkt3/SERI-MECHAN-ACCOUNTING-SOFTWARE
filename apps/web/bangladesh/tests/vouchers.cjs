@@ -85,7 +85,9 @@ async function makerLedgerLinks(page) {
     'voucher-builder': 'Settings',
   }))
     await page
-      .locator('aside nav details:has(> summary[aria-label="' + group + '"]) a[href$="/' + route + '"]')
+      .locator(
+        'aside nav details:has(> summary[aria-label="' + group + '"]) a[href$="/' + route + '"]',
+      )
       .first()
       .waitFor({ state: 'attached' });
 }
@@ -161,7 +163,9 @@ async function exercise(maker, reviewer, primary) {
       .selectOption({ label: 'BD Voucher Reviewer ' + index });
   await confirmAction(maker, 'Create voucher type');
   await link(maker, 'New invoice').waitFor();
-  const sidebar = maker.locator('aside nav details:has(> summary[aria-label="Invoices"]) a').filter({ hasText: name });
+  const sidebar = maker
+    .locator('aside nav details:has(> summary[aria-label="Invoices"]) a')
+    .filter({ hasText: name });
   await sidebar.waitFor({ state: 'attached' });
   assert.equal(await sidebar.getAttribute('href'), new URL(maker.url()).pathname);
   log('Created ' + prefix + ' with automatic sidebar link');

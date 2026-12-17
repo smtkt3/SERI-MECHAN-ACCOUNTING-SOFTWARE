@@ -16,7 +16,9 @@ async function configurePayrollTestLedger(db, { tenant, company, uuid, preparer,
     "SELECT pg_advisory_xact_lock(hashtextextended('accounting_coa:'||$1||':'||$2,0))",
     scope,
   );
-  const { rows: [anchor] } = await db.query(
+  const {
+    rows: [anchor],
+  } = await db.query(
     `SELECT to_char(clock_timestamp() AT TIME ZONE c.timezone,'YYYY') AS year
      FROM platform.companies c JOIN platform.company_editions e
        ON (e.tenant_id,e.company_id)=(c.tenant_id,c.id)
@@ -40,7 +42,11 @@ async function configurePayrollTestLedger(db, { tenant, company, uuid, preparer,
          OR EXISTS(SELECT FROM accounting.accounts WHERE (tenant_id,company_id)=($1,$2)) AS configured`,
     scope,
   );
-  assert.equal(exists.rows[0].configured, false, 'Existing books or configuration require manual review');
+  assert.equal(
+    exists.rows[0].configured,
+    false,
+    'Existing books or configuration require manual review',
+  );
   const start = anchor.year + '-01-01';
   const end = anchor.year + '-12-31';
   const profile = uuid();

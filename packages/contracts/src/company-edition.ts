@@ -22,4 +22,9 @@ export type CompanyLocale = z.output<typeof companyLocaleSchema>;
 // the local API must never make it available for subscriptions implicitly.
 export const subscriberEditionSchema = companyEditionSchema.extract(['MY']);
 
-export { dhakaRecordOperation, dhakaStaffOperation, dhakaCustomRolePrefix, dhakaBspDefaults } from './workspace-operation';
+export {
+  dhakaRecordOperation,
+  dhakaStaffOperation,
+  dhakaCustomRolePrefix,
+  dhakaBspDefaults,
+} from './workspace-operation';

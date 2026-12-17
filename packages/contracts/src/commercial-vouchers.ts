@@ -135,7 +135,7 @@ const totals = z.strictObject({
 const summary = z.strictObject({
   id,
   approvalRequestId: id.optional(),
-  approvalState: z.enum(['pending','awaiting_second','approved','posting_blocked']).optional(),
+  approvalState: z.enum(['pending', 'awaiting_second', 'approved', 'posting_blocked']).optional(),
   workflowId: id.optional(),
   journalNumber: z.string().optional(),
   kind: commercialKindSchema,

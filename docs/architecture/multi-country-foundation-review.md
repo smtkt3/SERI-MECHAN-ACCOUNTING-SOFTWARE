@@ -6,12 +6,12 @@ Reviewed 15 December 2026 for stages 01–03. The target is Super Admin, Malaysi
 
 ## Installation boundaries
 
-| Site | Current boundary | Hosting target |
-| --- | --- | --- |
-| HQ on 4866 | Existing independent installation, original credentials and financial settings | Separate migration decision |
-| Super Admin on 4867 | May administer live subscribers through the local console, depending on the installation profile | admin.smaccounting.com with operator-only access |
-| Malaysian subscribers | Dedicated subscriber service, with loopback 54877 in the local Supabase profile | my.smaccounting.com |
-| Bangladesh on 4868 | Isolated development company, separate local Auth and ERP, synthetic screen data, financial commands disabled | bd.smaccounting.com after a separate country release |
+| Site                  | Current boundary                                                                                              | Hosting target                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| HQ on 4866            | Existing independent installation, original credentials and financial settings                                | Separate migration decision                          |
+| Super Admin on 4867   | May administer live subscribers through the local console, depending on the installation profile              | admin.smaccounting.com with operator-only access     |
+| Malaysian subscribers | Dedicated subscriber service, with loopback 54877 in the local Supabase profile                               | my.smaccounting.com                                  |
+| Bangladesh on 4868    | Isolated development company, separate local Auth and ERP, synthetic screen data, financial commands disabled | bd.smaccounting.com after a separate country release |
 
 The earlier Cloudflare staging directory describes a Tunnel to an external Docker host. The new [Containers profile](../../infrastructure/deployment/cloudflare-containers/) prepares a private Malaysian staging target. Cloudflare dashboard access alone does not enable Containers. Confirm the account, available plan and domain before any upload. Preserve existing origins, deployments and recovery callbacks until replacement tests pass.
 

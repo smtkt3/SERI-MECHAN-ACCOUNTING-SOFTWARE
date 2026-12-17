@@ -157,7 +157,8 @@ export class TicketingController {
   agentAdvanceDrafts(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Param(idPipe) path: z.output<typeof ticketIdSchema>,
-    @Query(new ZodValidationPipe(AgentAdvanceQuerySchema)) query: z.output<typeof AgentAdvanceQuerySchema>,
+    @Query(new ZodValidationPipe(AgentAdvanceQuerySchema))
+    query: z.output<typeof AgentAdvanceQuerySchema>,
   ) {
     return this.advances.list(ctx, path.id, query.code);
   }
@@ -175,7 +176,9 @@ export class TicketingController {
 
   @Post('documents/:id/ticket-changes')
   @RequirePermission('travel.ticketing.draft')
-  @ApiOperation({ summary: 'Save a linked reissue, void or extra service draft for finance review' })
+  @ApiOperation({
+    summary: 'Save a linked reissue, void or extra service draft for finance review',
+  })
   saveTicketChange(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Param(idPipe) path: z.output<typeof ticketIdSchema>,

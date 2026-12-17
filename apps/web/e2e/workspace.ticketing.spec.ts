@@ -2736,7 +2736,9 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     'href',
     maker.base + '/approvals',
   );
-  await expect(nav.locator('a[href$="/ticketing/sabre"], a[href$="/airline-review"]')).toHaveCount(0);
+  await expect(nav.locator('a[href$="/ticketing/sabre"], a[href$="/airline-review"]')).toHaveCount(
+    0,
+  );
   await expect(nav.locator('a[href*="/user-access/"]')).toHaveCount(0);
   await expect(maker.page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
   const menus = [
@@ -2754,8 +2756,21 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     ],
     ['Collections', ['Receipt Voucher', 'Receive Voucher']],
     ['Expenses', ['Payment Voucher', 'Supplier payments']],
-    ['Banking', ['Contra Voucher', 'Cheque Deposit', 'Cheque Payment', 'Cheque Receive', 'Bank Reconciliation', 'Cash Book']],
-    ['Accounting', ['Journal Voucher', 'Posted journals', 'General Ledger', 'Trial Balance', 'Month-end close']],
+    [
+      'Banking',
+      [
+        'Contra Voucher',
+        'Cheque Deposit',
+        'Cheque Payment',
+        'Cheque Receive',
+        'Bank Reconciliation',
+        'Cash Book',
+      ],
+    ],
+    [
+      'Accounting',
+      ['Journal Voucher', 'Posted journals', 'General Ledger', 'Trial Balance', 'Month-end close'],
+    ],
     ['Contacts', ['Agent Info', 'Customer Info', 'Hotel Info', 'Sources Info']],
     [
       'Reports',
@@ -2774,14 +2789,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     ],
     [
       'Master Entry',
-      [
-        'Account',
-        'Asset Info',
-        'Carriers Info',
-        'Fiscal Year',
-        'Route Info',
-        'Sectors Info',
-      ],
+      ['Account', 'Asset Info', 'Carriers Info', 'Fiscal Year', 'Route Info', 'Sectors Info'],
     ],
     [
       'Settings',
@@ -6012,7 +6020,8 @@ test('Receipt Voucher finds a posted receipt, allocates a collection and lists s
     await page.setViewportSize({ width: 1440, height: 900 });
     const navigation = page.getByRole('navigation', { name: 'Accounting navigation' });
     const link = navigation.getByRole('link', { name: 'Receipt Voucher', exact: true });
-    if (!(await link.isVisible())) await navigation.getByText('Collections', { exact: true }).click();
+    if (!(await link.isVisible()))
+      await navigation.getByText('Collections', { exact: true }).click();
     await link.click();
     await expect(page.getByRole('heading', { name: 'Receipt Voucher', exact: true })).toBeVisible();
     await chooseOption(

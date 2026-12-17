@@ -14,7 +14,10 @@ export const updateCompanyPortalSettingsSchema = companyPortalSettingsSchema.ext
 });
 export type UpdateCompanyPortalSettings = z.output<typeof updateCompanyPortalSettingsSchema>;
 
-const providerUid = z.string().trim().regex(/^[A-Za-z0-9-]{8,100}$/);
+const providerUid = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9-]{8,100}$/);
 export const MyInvoisSandboxStatusQuerySchema = z.strictObject({
   submissionUid: providerUid,
   documentUid: providerUid,

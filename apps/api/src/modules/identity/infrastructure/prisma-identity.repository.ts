@@ -264,7 +264,12 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
     if (
       !stillHoldsPermission ||
       (ctx.companyLocale?.edition === 'BD' &&
-        ['identity.role.create', 'identity.role.update', 'identity.user.invite', 'identity.invitation.cancel'].includes(requiredPermission) &&
+        [
+          'identity.role.create',
+          'identity.role.update',
+          'identity.user.invite',
+          'identity.invitation.cancel',
+        ].includes(requiredPermission) &&
         (fresh.user.id !== ctx.userId || !isDhakaRoleManager(fresh)))
     ) {
       throw new DomainRuleViolationError({
@@ -1175,12 +1180,13 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
       const r = await tx.role.findFirst({
         where: {
           id: roleId,
-          ...(ctx.companyLocale?.edition === 'BD' && ctx.scopeLevel === 'tenant' && {
-            tenantId: scope.tenantId,
-            scopeLevel: AccessScopeLevel.company,
-            isSystem: false,
-            code: { startsWith: dhakaCustomRolePrefix },
-          }),
+          ...(ctx.companyLocale?.edition === 'BD' &&
+            ctx.scopeLevel === 'tenant' && {
+              tenantId: scope.tenantId,
+              scopeLevel: AccessScopeLevel.company,
+              isSystem: false,
+              code: { startsWith: dhakaCustomRolePrefix },
+            }),
         },
         include: {
           rolePermissions: {
@@ -1316,7 +1322,9 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
 
       const existing = await tx.role.findFirst({
         where: {
-          id: roleId, tenantId: scope.tenantId, isSystem: false,
+          id: roleId,
+          tenantId: scope.tenantId,
+          isSystem: false,
           ...(ctx.companyLocale?.edition === 'BD' && {
             scopeLevel: AccessScopeLevel.company,
             code: { startsWith: dhakaCustomRolePrefix },
@@ -1680,7 +1688,12 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
       if (ctx.companyLocale?.edition === 'BD')
-        await this.lockTenantAndVerifyActorAuthority(tx, ctx, scope.tenantId, 'identity.user.invite');
+        await this.lockTenantAndVerifyActorAuthority(
+          tx,
+          ctx,
+          scope.tenantId,
+          'identity.user.invite',
+        );
       // Validate target company and branch exist and are ACTIVE before creating invitation (Section 8)
       if (params.companyId !== null) {
         const company = await tx.company.findFirst({
@@ -1865,10 +1878,16 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {
       if (ctx.companyLocale?.edition === 'BD')
-        await this.lockTenantAndVerifyActorAuthority(tx, ctx, scope.tenantId, 'identity.invitation.cancel');
+        await this.lockTenantAndVerifyActorAuthority(
+          tx,
+          ctx,
+          scope.tenantId,
+          'identity.invitation.cancel',
+        );
       const existing = await tx.userInvitation.findFirst({
         where: {
-          id: invitationId, tenantId: scope.tenantId,
+          id: invitationId,
+          tenantId: scope.tenantId,
           ...(ctx.companyLocale?.edition === 'BD' && {
             companyId: ctx.companyId,
             scopeLevel: AccessScopeLevel.company,

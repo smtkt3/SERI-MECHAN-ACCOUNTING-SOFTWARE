@@ -262,18 +262,29 @@ describe('Company accounting edition database boundary', () => {
       "SELECT platform.bootstrap_upsert_user_access($1,'Calendar Test','calendar@example.invalid',false,'supabase',$2,$3,$4,null,'company_admin','company',$5,$6,$7,$8,$9,$10)",
       [actorId, actorSubject, local.tenantId, otherCompany, id(), id(), id(), id(), id(), id()],
     );
-    await withTenantTransaction(app, { tenantId: local.tenantId, companyId: otherCompany, actorId }, async (db) => {
-      const input = {
-        operationId: id(), kind: 'task', title: 'Synthetic reminder', notes: '', dueDate: '2027-05-10',
-        assigneeId: actorId, state: 'open', remind: true, reminderDays: [1],
-      };
-      await db.query("SELECT business.calendar_access($1,'save',$2)", [actorSubject, input]);
-      const row = await db.query<{ scheduled: Date }>(
-        `SELECT (business.calendar_access($1, 'list', $2) #>> '{items,0,reminders,0,scheduledAt}')::timestamptz AS scheduled`,
-        [actorSubject, { from: '2027-05-01', to: '2027-05-20' }],
-      );
-      expect(row.rows[0]?.scheduled.toISOString()).toBe('2027-05-09T01:00:00.000Z');
-    });
+    await withTenantTransaction(
+      app,
+      { tenantId: local.tenantId, companyId: otherCompany, actorId },
+      async (db) => {
+        const input = {
+          operationId: id(),
+          kind: 'task',
+          title: 'Synthetic reminder',
+          notes: '',
+          dueDate: '2027-05-10',
+          assigneeId: actorId,
+          state: 'open',
+          remind: true,
+          reminderDays: [1],
+        };
+        await db.query("SELECT business.calendar_access($1,'save',$2)", [actorSubject, input]);
+        const row = await db.query<{ scheduled: Date }>(
+          `SELECT (business.calendar_access($1, 'list', $2) #>> '{items,0,reminders,0,scheduledAt}')::timestamptz AS scheduled`,
+          [actorSubject, { from: '2027-05-01', to: '2027-05-20' }],
+        );
+        expect(row.rows[0]?.scheduled.toISOString()).toBe('2027-05-09T01:00:00.000Z');
+      },
+    );
   });
 
   it('locks the company during binding and rolls back the binding if onboarding fails', async () => {
@@ -315,7 +326,9 @@ describe('Company accounting edition database boundary', () => {
           [scope.tenantId, scope.companyId],
         ),
       );
-      expect(profile.rows).toEqual([{ edition: 'BD', base_currency: 'BDT', timezone: 'Asia/Dhaka' }]);
+      expect(profile.rows).toEqual([
+        { edition: 'BD', base_currency: 'BDT', timezone: 'Asia/Dhaka' },
+      ]);
     }
     for (const scope of [
       operator,

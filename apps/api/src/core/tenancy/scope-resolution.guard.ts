@@ -7,7 +7,12 @@ import { allowsDhakaRead, dhakaRecordsDecision, dhakaStaffDecision } from './com
 import { DomainRuleViolationError } from '../../common/errors/domain.exception';
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { BRANCH_ID_HEADER, COMPANY_ID_HEADER, TENANT_ID_HEADER, transactionAssured } from '@erp/contracts';
+import {
+  BRANCH_ID_HEADER,
+  COMPANY_ID_HEADER,
+  TENANT_ID_HEADER,
+  transactionAssured,
+} from '@erp/contracts';
 import {
   ALLOW_PROVISIONING_AUTH_KEY,
   ALLOW_UNSCOPED_AUTH_KEY,
@@ -90,30 +95,42 @@ export class ScopeResolutionGuard implements CanActivate {
         (request.params as { view?: unknown } | undefined)?.view,
       )
     ) {
-      if (!authContext || process.env.ERP_BD_RECORDS !== '1' || request.headers['x-bd-mode'] !== 'records')
+      if (
+        !authContext ||
+        process.env.ERP_BD_RECORDS !== '1' ||
+        request.headers['x-bd-mode'] !== 'records'
+      )
         return this.workspaceAuthenticator.denyEditionAccess(authContext);
       const workspace = process.env.ERP_BD_LOCAL_WORKSPACE === '1';
       const route = requestRoute(request);
-      const staff = workspace && (authContext.scopeLevel === 'tenant' ||
-        (request.method === 'POST' && route.startsWith('/api/v1/invitations')));
-      const decision = staff ? dhakaStaffDecision(authContext, {
-        method: request.method,
-        headers: request.headers,
-        params: request.params as { id?: unknown },
-        query: request.query,
-        body: request.body,
-        route,
-      }, this.config.invitationDeliveryMode === 'local_capture') : dhakaRecordsDecision(
-        authContext,
-        request.method,
-        route,
-        request.params as Parameters<typeof dhakaRecordsDecision>[3],
-        authContext.mfaLevel,
-        process.env.ERP_BD_LOCAL_PAYROLL === '1',
-        process.env.ERP_BD_LOCAL_SERVICES === '1',
-        workspace,
-        request.body,
-      );
+      const staff =
+        workspace &&
+        (authContext.scopeLevel === 'tenant' ||
+          (request.method === 'POST' && route.startsWith('/api/v1/invitations')));
+      const decision = staff
+        ? dhakaStaffDecision(
+            authContext,
+            {
+              method: request.method,
+              headers: request.headers,
+              params: request.params as { id?: unknown },
+              query: request.query,
+              body: request.body,
+              route,
+            },
+            this.config.invitationDeliveryMode === 'local_capture',
+          )
+        : dhakaRecordsDecision(
+            authContext,
+            request.method,
+            route,
+            request.params as Parameters<typeof dhakaRecordsDecision>[3],
+            authContext.mfaLevel,
+            process.env.ERP_BD_LOCAL_PAYROLL === '1',
+            process.env.ERP_BD_LOCAL_SERVICES === '1',
+            workspace,
+            request.body,
+          );
       if (decision === 'deny') return this.workspaceAuthenticator.denyEditionAccess(authContext);
       requiresDhakaStepUp = decision === 'step-up';
       verifyDhakaCompany = staff && authContext.scopeLevel === 'tenant';
@@ -121,11 +138,16 @@ export class ScopeResolutionGuard implements CanActivate {
     if (authContext) {
       // Verify the local edition under the separately checked direct company
       // membership. Keep the original tenant context for role authorisation.
-      const policies = await this.workspaceAuthenticator.resolve(verifyDhakaCompany
-        ? { ...authContext, scopeLevel: 'company', companyId: developmentDhaka.companyId }
-        : authContext);
+      const policies = await this.workspaceAuthenticator.resolve(
+        verifyDhakaCompany
+          ? { ...authContext, scopeLevel: 'company', companyId: developmentDhaka.companyId }
+          : authContext,
+      );
       // Only prompt after the persisted legal company and its locale were verified.
-      if (requiresDhakaStepUp && !transactionAssured(authContext.mfaLevel, policies.workspaceAuthenticator))
+      if (
+        requiresDhakaStepUp &&
+        !transactionAssured(authContext.mfaLevel, policies.workspaceAuthenticator)
+      )
         return this.workspaceAuthenticator.denyEditionAccess(authContext, 'step-up');
       if (
         subscriptionsEnabled &&

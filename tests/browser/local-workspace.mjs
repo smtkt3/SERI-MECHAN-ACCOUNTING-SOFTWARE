@@ -496,7 +496,7 @@ async function configuration() {
        SELECT f.id,a.tenant_id,a.company_id,f.code,f.name,a.classification,a.reporting_subcategory,a.normal_balance,now()
        FROM accounting.accounts a CROSS JOIN (VALUES ($3::uuid,'2198','Payroll salary payable'),($4::uuid,'2199','Payroll statutory payable')) f(id,code,name)
        WHERE (a.tenant_id,a.company_id,a.code)=($1,$2,'2111')`,
-      [tenant,primary.id,uid(),uid()],
+      [tenant, primary.id, uid(), uid()],
     );
     if (result.rowCount !== 2) throw new Error('Missing the synthetic payroll liability accounts.');
   }
@@ -553,7 +553,16 @@ async function configuration() {
     ticketingPolicy.ticketDirectSaleV1.postCollection = true;
     await run(
       "INSERT INTO config.company_financial_profiles(id,tenant_id,company_id,reporting_currency_code,financial_year_end_month,financial_year_end_day,principal_vs_agent_policy,configuration_status,effective_from,approved_by_user_id,approved_at,updated_at,policy_payload,created_by_user_id) VALUES ($1,$2,$3,$8,12,31,'principal_gross','approved',$4,$5,now(),now(),$6,$7)",
-      [profile, tenant, primary.id, policyStart, preparer.id, ticketingPolicy, installer, fixtureCurrency],
+      [
+        profile,
+        tenant,
+        primary.id,
+        policyStart,
+        preparer.id,
+        ticketingPolicy,
+        installer,
+        fixtureCurrency,
+      ],
     );
     await run(
       "INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,effective_to,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,updated_at,policy_payload) VALUES ($1,$2,$3,$4,1,'approved',$5,$6,'unconfigured',$10,$10,'half_up','unconfigured','principal_gross',$7,$8,now(),now(),$9)",
@@ -978,13 +987,14 @@ try {
   await bind(currencyApprover, 'approving_officer', primary);
 
   if (process.env.ERP_TEST_PAYROLL === '1') {
-    if (!settlementCurrency || !apiOnly) throw new Error('Use a disposable MYR or BDT payroll fixture.');
+    if (!settlementCurrency || !apiOnly)
+      throw new Error('Use a disposable MYR or BDT payroll fixture.');
     await bind(preparer, 'hr_payroll_officer', primary);
     await bind(checker, 'approving_officer', primary);
     await bind(executor, 'treasury_officer', primary);
     await admin.query(
-      "INSERT INTO platform.company_editions(id,tenant_id,company_id,edition) VALUES($1,$2,$3,$4)",
-      [uid(),tenant,primary.id,fixtureCurrency === 'BDT' ? 'BD' : 'MY'],
+      'INSERT INTO platform.company_editions(id,tenant_id,company_id,edition) VALUES($1,$2,$3,$4)',
+      [uid(), tenant, primary.id, fixtureCurrency === 'BDT' ? 'BD' : 'MY'],
     );
   }
 

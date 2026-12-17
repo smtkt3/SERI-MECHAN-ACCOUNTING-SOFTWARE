@@ -41,7 +41,8 @@ export async function POST(req: Request) {
       redirect: 'error',
       signal: AbortSignal.timeout(10000),
     });
-    if (!r.ok || !(await isCurrentSession(session))) return problem(403, 'SUBSCRIBER_ACCESS_DENIED');
+    if (!r.ok || !(await isCurrentSession(session)))
+      return problem(403, 'SUBSCRIBER_ACCESS_DENIED');
     const portal = subscriberPortalSchema.parse(await r.json());
     if (command.action === 'read') return Response.json(portal, { headers });
     if (

@@ -362,8 +362,9 @@ function TicketDocumentPage({
   const queryClient = useQueryClient();
   const detail = useCompanyQuery<TicketDetail>(ticketPath + '/documents/' + id);
   const routedSource = detail.data?.document.kind;
-  const approval = useApprovalInbox(routedSource === 'supplier_payment' || routedSource === 'supplier_correction')
-    .data?.items.find((item) => item.sourceId === id);
+  const approval = useApprovalInbox(
+    routedSource === 'supplier_payment' || routedSource === 'supplier_correction',
+  ).data?.items.find((item) => item.sourceId === id);
   const command = useTicketCommand(id);
   const { printTicket, ticketPrintCopy } = useSaleTicketPrint();
   const [editing, setEditing] = useState(false);
@@ -1167,7 +1168,11 @@ function TicketDocumentPage({
               </Button>
             )}
             {approval && (doc.status === 'submitted' || doc.status === 'approved') && (
-              <Button asChild variant="outline"><WorkspaceLink href={base + '/approvals/' + approval.id}>View approval request</WorkspaceLink></Button>
+              <Button asChild variant="outline">
+                <WorkspaceLink href={base + '/approvals/' + approval.id}>
+                  View approval request
+                </WorkspaceLink>
+              </Button>
             )}
             {!approval && mayPost && canApprove && choice && (
               <>

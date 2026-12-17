@@ -245,7 +245,9 @@ function RefundForm({
   canWrite: boolean;
 }) {
   const { timezone, dirty, caps } = useCompany();
-  const approval = useApprovalInbox(Boolean(saved)).data?.items.find((item) => item.sourceId === saved?.id);
+  const approval = useApprovalInbox(Boolean(saved)).data?.items.find(
+    (item) => item.sourceId === saved?.id,
+  );
   const router = useRouter();
   useEffect(
     () => () => {
@@ -385,9 +387,14 @@ function RefundForm({
                     </Button>
                   )}
                 {approval && (saved.status === 'submitted' || saved.status === 'approved') && (
-                  <Button asChild variant="outline"><WorkspaceLink href={base + '/approvals/' + approval.id}>View approval request</WorkspaceLink></Button>
+                  <Button asChild variant="outline">
+                    <WorkspaceLink href={base + '/approvals/' + approval.id}>
+                      View approval request
+                    </WorkspaceLink>
+                  </Button>
                 )}
-                {!approval && saved.status === 'submitted' &&
+                {!approval &&
+                  saved.status === 'submitted' &&
                   saved.canReview &&
                   caps.permissions.includes('travel.ticketing.approve') && (
                     <Button
@@ -398,15 +405,17 @@ function RefundForm({
                       Approve refund
                     </Button>
                   )}
-                {!approval && saved.canPost && caps.permissions.includes('travel.ticketing.post') && (
-                  <Button
-                    type="button"
-                    disabled={command.working}
-                    onClick={() => void transition('post')}
-                  >
-                    Post refund
-                  </Button>
-                )}
+                {!approval &&
+                  saved.canPost &&
+                  caps.permissions.includes('travel.ticketing.post') && (
+                    <Button
+                      type="button"
+                      disabled={command.working}
+                      onClick={() => void transition('post')}
+                    >
+                      Post refund
+                    </Button>
+                  )}
                 {allowsSection(caps.sectionAccess, '/ticketing/refund', 'cancel') &&
                   saved.isOwner &&
                   (saved.status === 'submitted' || saved.status === 'approved') && (

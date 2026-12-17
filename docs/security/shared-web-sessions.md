@@ -8,11 +8,11 @@ grants, ledger entries or provider credentials are changed by selecting a store.
 
 ## Settings
 
-| Web server environment variable | Value |
-| --- | --- |
-| `ERP_WEB_SESSION_STORE` | `redis` on every replica in the rehearsal |
-| `ERP_WEB_SESSION_REDIS_URL` | Secret authenticated `rediss://` URL. Query parameters and fragments are forbidden. Only a synthetic loopback app can use `redis://127.0.0.1`. |
-| `ERP_WEB_SESSION_ENCRYPTION_KEY` | Secret 32 cryptographically random bytes encoded as 43 unpadded base64url characters. Generate in the deployment secret manager. |
+| Web server environment variable  | Value                                                                                                                                          |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERP_WEB_SESSION_STORE`          | `redis` on every replica in the rehearsal                                                                                                      |
+| `ERP_WEB_SESSION_REDIS_URL`      | Secret authenticated `rediss://` URL. Query parameters and fragments are forbidden. Only a synthetic loopback app can use `redis://127.0.0.1`. |
+| `ERP_WEB_SESSION_ENCRYPTION_KEY` | Secret 32 cryptographically random bytes encoded as 43 unpadded base64url characters. Generate in the deployment secret manager.               |
 
 All replicas of a site must use the same app and Auth origins, encryption key
 and Redis endpoint. Use a separate key for each site and environment. A key

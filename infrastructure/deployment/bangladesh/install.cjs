@@ -127,7 +127,9 @@ async function run() {
       try {
         const setup = passwordTest
           ? require('./password-test.cjs').installPasswordTest
-          : postingSetup ? require('./posting-setup.cjs').installPosting : installAdmin;
+          : postingSetup
+            ? require('./posting-setup.cjs').installPosting
+            : installAdmin;
         await setup(db, runtime, {
           tenant,
           company,

@@ -119,7 +119,9 @@ export function WorkflowDetail({
 }) {
   const { generation, profile, company, caps, scope, timezone } = useCompany();
   const path = workflowPath + '/' + id;
-  const routed = useApprovalInbox(voucher !== 'receive').data?.items.find((item) => item.sourceId === id);
+  const routed = useApprovalInbox(voucher !== 'receive').data?.items.find(
+    (item) => item.sourceId === id,
+  );
   const key = receiptKey(profile.id, company.id, id);
   const reconciliationKey = key + ':reconcile';
   const [unresolved, setUnresolved] = useState(false);
@@ -571,7 +573,11 @@ export function WorkflowDetail({
         )}
       <div className="actions">
         {routed && (workflow.status === 'submitted' || workflow.status === 'approved') && (
-          <Button asChild variant="outline"><WorkspaceLink href={base + '/approvals/' + routed.id}>View approval request</WorkspaceLink></Button>
+          <Button asChild variant="outline">
+            <WorkspaceLink href={base + '/approvals/' + routed.id}>
+              View approval request
+            </WorkspaceLink>
+          </Button>
         )}
         {!routed && workflow.status === 'approved' && isExecutor && !held && !who.expired && (
           <Button disabled={!!busy} onClick={() => void send('post', {}, true)}>

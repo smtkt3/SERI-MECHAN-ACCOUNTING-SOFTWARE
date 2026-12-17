@@ -19,7 +19,17 @@ services:
       - ../local-hq/database-init.sql:/docker-entrypoint-initdb.d/10-headquarters.sql:ro
       - ../../docker/postgres/init-roles.sql:/opt/erp/init-roles.sql:ro
     healthcheck:
-      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'erp_migrator', '-d', '${PLATFORM_DATABASE:-seri_subscriptions}']
+      test:
+        [
+          'CMD',
+          'pg_isready',
+          '-h',
+          '127.0.0.1',
+          '-U',
+          'erp_migrator',
+          '-d',
+          '${PLATFORM_DATABASE:-seri_subscriptions}',
+        ]
       interval: 4s
       timeout: 3s
       retries: 20
@@ -68,7 +78,7 @@ services:
     depends_on: [identity, gateway]
     environment:
       NODE_ENV: development
-      ERP_SUBSCRIPTIONS_LOCAL: "1"
+      ERP_SUBSCRIPTIONS_LOCAL: '1'
       PLATFORM_TEST_UNTIL: ${PLATFORM_TEST_UNTIL:-}
       HOST: 127.0.0.1
       PORT: 54879

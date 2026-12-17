@@ -367,9 +367,7 @@ function Overview({ id, company, today }: { id: string; company: string; today: 
       <div className="bdTiles">
         {(settings
           ? menu.filter((i) => (i.group === 'Settings' && i.id !== id) || i.id === 'tax-profile')
-          : menu.filter((i) =>
-              ['receipt', 'permissions', 'readiness'].includes(i.id),
-            )
+          : menu.filter((i) => ['receipt', 'permissions', 'readiness'].includes(i.id))
         ).map((i) => (
           <Link key={i.id} className="panel" prefetch={false} href={href(i.id)}>
             {i.title}
@@ -409,8 +407,7 @@ export function Preview({ page, company, today, scope, selected, choices }: Prop
   const [success, saved] = useState(false);
   const sheet = forms[view],
     initial = items.find((d) => d.id === edit);
-  if (view === 'settings')
-    return <Overview id={view} company={company} today={today} />;
+  if (view === 'settings') return <Overview id={view} company={company} today={today} />;
   if (view === 'compare' || view === 'refund-compare')
     return (
       <TicketCompare

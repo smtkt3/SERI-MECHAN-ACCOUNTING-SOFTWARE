@@ -19,7 +19,8 @@ services:
       - ../local-hq/database-init.sql:/docker-entrypoint-initdb.d/10-headquarters.sql:ro
       - ../../docker/postgres/init-roles.sql:/opt/erp/init-roles.sql:ro
     healthcheck:
-      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'erp_migrator', '-d', 'seri_bd_development']
+      test:
+        ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'erp_migrator', '-d', 'seri_bd_development']
       interval: 4s
       timeout: 3s
       retries: 20

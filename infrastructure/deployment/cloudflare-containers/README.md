@@ -1,6 +1,6 @@
 # Private Cloudflare Containers rehearsal
 
-**Local preparation only.** This profile is for one synthetic Malaysia test company. The proposed origin is `https://my-staging.smaccounting.com`. There are no routes, preview URLs or workers.dev publication in the template. Keep the existing [Tunnel deployment](../cloudflare-staging/README.md), HQ, local console and Bangladesh service separate.
+**Private staging.** This profile is for one synthetic Malaysia test company at `https://my-staging.seritrip.com`. There are no routes, preview URLs or workers.dev publication in the template. Keep the existing [Tunnel deployment](../cloudflare-staging/README.md), HQ, local console and Bangladesh service separate.
 
 ## Request path
 
@@ -46,18 +46,18 @@ The template deliberately fails this check while unconfigured. The check reads o
 
 Configure these six values separately via the protected staging secret store. Never include secret values in the manifest, container layers or logs.
 
-| Worker secret | Required format |
-| --- | --- |
-| `SUPABASE_PUBLISHABLE_KEY` | Staging Auth publishable key |
-| `DATABASE_URL` | Restricted `erp_app_runtime` PostgreSQL URL for the same project, Direct or Session Pooler on 5432, `/postgres`, no URL options |
-| `ERP_SUPABASE_CA_B64` | Base64 of the verified staging root CA certificate |
-| `MASTER_ENTRY_PROFILE_KEY` | Independent 32-byte master entry key in hexadecimal |
-| `ERP_WEB_SESSION_REDIS_URL` | Password-authenticated `rediss://` endpoint for staging sessions only |
-| `ERP_WEB_SESSION_ENCRYPTION_KEY` | Independent 32 random bytes encoded as unpadded base64url |
+| Worker secret                    | Required format                                                                                                                 |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `SUPABASE_PUBLISHABLE_KEY`       | Staging Auth publishable key                                                                                                    |
+| `DATABASE_URL`                   | Restricted `erp_app_runtime` PostgreSQL URL for the same project, Direct or Session Pooler on 5432, `/postgres`, no URL options |
+| `ERP_SUPABASE_CA_B64`            | Base64 of the verified staging root CA certificate                                                                              |
+| `MASTER_ENTRY_PROFILE_KEY`       | Independent 32-byte master entry key in hexadecimal                                                                             |
+| `ERP_WEB_SESSION_REDIS_URL`      | Password-authenticated `rediss://` endpoint for staging sessions only                                                           |
+| `ERP_WEB_SESSION_ENCRYPTION_KEY` | Independent 32 random bytes encoded as unpadded base64url                                                                       |
 
 ## Release gates
 
 - The Workers Paid plan and usage charges need account owner approval. Verify [pricing](https://developers.cloudflare.com/containers/platform/pricing/), cold start, resource capacity, lifecycle and cost with a controlled pilot. Do not enable a public route in the template.
-- Use a separate staging Supabase project, pre-provisioned synthetic users signing in by email, an exact Auth reset callback, MFA and a protected Redis instance. Rehearse a denied Access request, a successful sign-in, logout, session rotation, restart and denied cross-company requests. Check no authentication assertions, cookies or financial payloads appear in logs.
+- Use a separate staging Supabase project, pre-provisioned synthetic users signing in by email, the exact Auth reset callback `https://my-staging.seritrip.com/reset-password`, MFA and a protected Redis instance. Rehearse a denied Access request, a successful sign-in, logout, session rotation, restart and denied cross-company requests. Check no authentication assertions, cookies or financial payloads appear in logs.
 - Use the existing [financial and recovery checklist](../cloudflare-staging/README.md#rehearse-and-record-the-result) in the synthetic environment. Preserve a compatible image and manifest pair for rollback. Never automatically revert the schema.
 - Admin, BD, public subscribers, privileged staff invitations, integration webhooks and asynchronous processing are outside this rehearsal. No service-role, migration or queue credentials are passed to it. The independently supervised BullMQ worker needs its own release and readiness evidence before any queued workflow is advertised.

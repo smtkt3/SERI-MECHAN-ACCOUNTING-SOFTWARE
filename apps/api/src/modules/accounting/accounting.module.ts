@@ -13,7 +13,10 @@ import { CLOSE_REVIEW_REPOSITORY } from './close-review/application/close-review
 import { CloseReviewService } from './close-review/application/close-review.service';
 import { PrismaCloseReviewRepository } from './close-review/infrastructure/prisma-close-review.repository';
 import { CloseReviewController } from './close-review/presentation/close-review.controller';
-import { BANK_REVIEW_REPOSITORY, BankReviewService } from './bank-reconciliation/application/bank-review.service';
+import {
+  BANK_REVIEW_REPOSITORY,
+  BankReviewService,
+} from './bank-reconciliation/application/bank-review.service';
 import { PrismaBankReviewRepository } from './bank-reconciliation/infrastructure/prisma-bank-review.repository';
 import { BankReviewController } from './bank-reconciliation/presentation/bank-review.controller';
 import { CHART_OF_ACCOUNTS_REPOSITORY } from './chart-of-accounts/application/chart-of-accounts.port';
@@ -63,7 +66,10 @@ import { JOURNAL_WORKFLOW_REPOSITORY } from './journal-workflow/application/jour
 import { JournalWorkflowService } from './journal-workflow/application/journal-workflow.service';
 import { PrismaJournalWorkflowRepository } from './journal-workflow/infrastructure/prisma-journal-workflow.repository';
 import { JournalWorkflowController } from './journal-workflow/presentation/journal-workflow.controller';
-import { PAYMENT_APPROVAL_REPOSITORY, PaymentApprovalService } from './payment-approvals/application/payment-approval.service';
+import {
+  PAYMENT_APPROVAL_REPOSITORY,
+  PaymentApprovalService,
+} from './payment-approvals/application/payment-approval.service';
 import { PaymentApprovalRepository } from './payment-approvals/infrastructure/payment-approval.repository';
 import { PaymentApprovalController } from './payment-approvals/presentation/payment-approval.controller';
 import { ServiceVoucherController } from './payment-approvals/presentation/service-voucher.controller';

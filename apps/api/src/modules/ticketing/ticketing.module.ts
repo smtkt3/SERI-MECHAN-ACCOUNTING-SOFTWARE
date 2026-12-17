@@ -9,7 +9,10 @@ import { TicketingService } from './application/ticketing.service';
 import { PrismaTicketingRepository } from './infrastructure/prisma-ticketing.repository';
 import { SabreClient } from './infrastructure/sabre-client';
 import { MyInvoisSandboxClient } from './infrastructure/myinvois-sandbox-client';
-import { MYINVOIS_SANDBOX_CLIENT, MyInvoisStatusService } from './application/myinvois-status.service';
+import {
+  MYINVOIS_SANDBOX_CLIENT,
+  MyInvoisStatusService,
+} from './application/myinvois-status.service';
 import { SabreImportController } from './presentation/sabre.controller';
 import { TicketingController } from './presentation/ticketing.controller';
 import { TicketRefundController } from './presentation/ticket-refund.controller';
