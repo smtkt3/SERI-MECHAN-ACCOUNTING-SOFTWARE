@@ -490,8 +490,14 @@ export async function rehearseErpBackupRestore(
       '20261217130000_calendar_company_timezone',
       '20261217140000_local_transaction_assurance',
       '20261217150000_approval_fallback_retry',
+      '20261219090000_supplier_source_links',
+      '20261219120000_receipt_corrections',
+      '20261219140000_local_receipt_adjustments',
+      '20261219160000_staff_branch_access',
+      '20261219170000_operating_branch_scope',
+      '20261219190000_payroll_advances',
     ]);
-    expect(directories).toHaveLength(105);
+    expect(directories).toHaveLength(111);
     expect(history.rows).toEqual(
       directories.map((migration_name) => ({
         migration_name,

@@ -444,6 +444,23 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     ).trim();
   }
   const op = () => ({ operationId: randomUUID() });
+  function expireTicketApproval(documentId: string) {
+    // Exercise the deferred commit check under the document's actual preparer.
+    // A missing actor is deliberately denied by the branch policies.
+    expect(documentId).toMatch(/^[a-f0-9-]{36}$/i);
+    const expired = sql(`BEGIN;
+      SET LOCAL app.current_scope_level='company';
+      SET LOCAL app.current_tenant_id='${fixture.tenant}';
+      SET LOCAL app.current_company_id='${fixture.company}';
+      SELECT set_config('app.current_actor_id',prepared_by::text,true) IS NOT NULL
+        FROM travel.ticket_documents WHERE tenant_id='${fixture.tenant}'
+        AND company_id='${fixture.company}' AND id='${documentId}';
+      UPDATE travel.ticket_documents SET expires_at=now()-interval '1 second'
+        WHERE tenant_id='${fixture.tenant}' AND company_id='${fixture.company}'
+        AND id='${documentId}' RETURNING id;
+      COMMIT;`);
+    expect(expired.split(/\r?\n/)).toEqual(['t', documentId]);
+  }
   function companyToday() {
     return sql(
       "SELECT (now() AT TIME ZONE timezone)::date::text FROM platform.companies WHERE id='" +
@@ -5011,6 +5028,12 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     const secondCustomer = parties[0]?.id,
       secondSupplier = parties[1]?.id;
     if (!secondCustomer || !secondSupplier) throw Error('Missing scoped secondary parties');
+    const secondary = ok(
+      await maker(prefix + '/lookups', 'GET', undefined, fixture.second),
+    ) as TicketLookups;
+    const secondBranch = secondary.branches?.[0]?.id;
+    if (!secondBranch || secondBranch === issuingBranch)
+      throw Error('Missing separate issuing branch for the secondary company');
     const gated = ok(
       await maker(
         prefix + '/documents',
@@ -5019,6 +5042,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           ...op(),
           draft: {
             ...sale('0000010234567', date('10'), secondCustomer, secondSupplier),
+            branchId: secondBranch,
             currency: 'SGD',
           },
         },
@@ -6197,14 +6221,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       ok(await maker(workflow + '/cancel', 'POST', { ...op(), expectedVersion: 6 }));
       const expired = await prepare(draft);
       await authorise(expired.id);
-      sql(
-        `BEGIN;
-       SET LOCAL app.current_scope_level='company';
-       SET LOCAL app.current_tenant_id='${fixture.tenant}';
-       SET LOCAL app.current_company_id='${fixture.company}';
-       UPDATE travel.ticket_documents SET expires_at=now()-interval '1 second' WHERE id='${expired.id}';
-       COMMIT;`,
-      );
+      expireTicketApproval(expired.id);
       expectCode(
         await maker(document(expired.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
         409,
@@ -6664,15 +6681,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     ok(await maker(route + '/cancel', 'POST', { ...op(), expectedVersion: 6 }));
     const exp = await prepare(first);
     await authorise(exp.id);
-    sql(
-      "BEGIN; SET LOCAL app.current_scope_level='company'; SET LOCAL app.current_tenant_id='" +
-        fixture.tenant +
-        "'; SET LOCAL app.current_company_id='" +
-        fixture.company +
-        "'; UPDATE travel.ticket_documents SET expires_at=now()-interval '1 second' WHERE id='" +
-        exp.id +
-        "'; COMMIT;",
-    );
+    expireTicketApproval(exp.id);
     expectCode(
       await maker(document(exp.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
       409,

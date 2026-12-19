@@ -397,7 +397,7 @@ model LocalReceiptCorrection {
   tenantId  String   @map("tenant_id") @db.Uuid
   companyId String   @map("company_id") @db.Uuid
   dbName    String   @map("db_name")
-  enabledAt DateTime @default(now()) @map("enabled_at") @db.Timestamptz(6)
+  enabledAt DateTime @default(dbgenerated("transaction_timestamp()")) @map("enabled_at") @db.Timestamptz(6)
   company   Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([tenantId, companyId])
@@ -428,7 +428,7 @@ model ReceiptEdit {
   previousName     String   @map("previous_name")
   customerName     String   @map("customer_name")
   fields           Json
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(dbgenerated("transaction_timestamp()")) @map("created_at") @db.Timestamptz(6)
   document         TicketDocument @relation(fields: [tenantId, companyId, documentId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
   original         TicketRevision @relation(fields: [tenantId, companyId, documentId, originalRevision], references: [tenantId, companyId, documentId, revision], onDelete: Restrict, onUpdate: Restrict)
   editor           User @relation(fields: [editorId], references: [id], onDelete: Restrict, onUpdate: Restrict)

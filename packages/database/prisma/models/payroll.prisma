@@ -63,7 +63,7 @@ model PayrollPolicy {
 
 model PayrollRun {
   operatingBranchId String? @map("operating_branch_id") @db.Uuid
-  operatingBranch Branch? @relation(fields:[tenantId,companyId,operatingBranchId], references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"payroll_run_branch")
+  operatingBranch Branch? @relation(fields:[tenantId,companyId,operatingBranchId], references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction,map:"payroll_run_branch")
   claims PayrollClaim[]
   id              String              @id @default(uuid(7)) @db.Uuid
   tenantId        String              @map("tenant_id") @db.Uuid

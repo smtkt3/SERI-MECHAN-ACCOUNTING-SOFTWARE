@@ -337,6 +337,7 @@ describe(
         'platform.departments',
         'platform.external_identities',
         'platform.permissions',
+        'platform.record_branches',
         'platform.role_assignments',
         'platform.role_permissions',
         'platform.roles',
@@ -378,6 +379,7 @@ describe(
         privsByTable.set(p.table_name, set);
       }
       expect(privsByTable.get('external_identities')).toBeUndefined();
+      expect(privsByTable.get('record_branches')).toBeUndefined();
       expect([...(privsByTable.get('company_editions') ?? [])]).toEqual(['SELECT']);
       for (const table of ['subscription_events', 'subscription_plans', 'subscriptions']) {
         expect(privsByTable.get(table)).toBeUndefined();

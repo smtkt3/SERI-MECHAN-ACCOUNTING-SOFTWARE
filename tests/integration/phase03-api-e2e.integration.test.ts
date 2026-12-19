@@ -818,14 +818,16 @@ describe(
         aal: 'aal2',
       });
 
-      // 1. Cashier initially lacks department.manage (403)
+      // Department creation is company-wide. The cashier is assigned to KUL in
+      // A1, so exercise the full grant/revoke cycle in A2 without a branch limit.
+      // The same JWT must still be denied in A1 while the A2 grant is active.
       const beforeAssign = await api.inject({
         method: 'POST',
         url: '/api/v1/departments',
         headers: {
           authorization: `Bearer ${cashierJwt}`,
           [TENANT_ID_HEADER]: TENANT_A,
-          [COMPANY_ID_HEADER]: COMPANY_A1,
+          [COMPANY_ID_HEADER]: COMPANY_A2,
         },
         payload: { code: 'CASH-DEPT', name: 'Cashier Unauthorized Dept' },
       });
@@ -836,7 +838,7 @@ describe(
         method: 'POST',
         url: '/api/v1/memberships',
         headers: { authorization: `Bearer ${alphaAdmin}`, [TENANT_ID_HEADER]: TENANT_A },
-        payload: { userId: SYNTHETIC_DEV_USERS.ALPHA_KUL_CASHIER.userId, companyId: COMPANY_A1 },
+        payload: { userId: SYNTHETIC_DEV_USERS.ALPHA_KUL_CASHIER.userId, companyId: COMPANY_A2 },
       });
       expect(memResp.statusCode).toBe(201);
 
@@ -862,20 +864,32 @@ describe(
           userId: SYNTHETIC_DEV_USERS.ALPHA_KUL_CASHIER.userId,
           roleId: deptRoleId,
           scopeLevel: 'company',
-          companyId: COMPANY_A1,
+          companyId: COMPANY_A2,
         },
       });
       expect(assignResp.statusCode).toBe(201);
       const assignmentId = assignResp.json().id as string;
 
-      // 3. Cashier can now create department cleanly (201)
-      const afterAssign = await api.inject({
+      const outsideGrant = await api.inject({
         method: 'POST',
         url: '/api/v1/departments',
         headers: {
           authorization: `Bearer ${cashierJwt}`,
           [TENANT_ID_HEADER]: TENANT_A,
           [COMPANY_ID_HEADER]: COMPANY_A1,
+        },
+        payload: { code: 'KUL-DENIED', name: 'Branch staff cannot administer the company' },
+      });
+      expect(outsideGrant.statusCode).toBe(403);
+
+      // 3. Cashier can create a department in the granted company only.
+      const afterAssign = await api.inject({
+        method: 'POST',
+        url: '/api/v1/departments',
+        headers: {
+          authorization: `Bearer ${cashierJwt}`,
+          [TENANT_ID_HEADER]: TENANT_A,
+          [COMPANY_ID_HEADER]: COMPANY_A2,
         },
         payload: { code: 'TEMP-DEPT', name: 'Temporary Authorised Dept' },
       });
@@ -897,7 +911,7 @@ describe(
         headers: {
           authorization: `Bearer ${cashierJwt}`,
           [TENANT_ID_HEADER]: TENANT_A,
-          [COMPANY_ID_HEADER]: COMPANY_A1,
+          [COMPANY_ID_HEADER]: COMPANY_A2,
         },
         payload: { code: 'POST-REV-DEPT', name: 'Must Be Denied' },
       });
