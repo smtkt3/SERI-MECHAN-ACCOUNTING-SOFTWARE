@@ -60,15 +60,24 @@ const groups: Group[] = [
     title: 'Accounting',
     paths: ['/journals', '/posted', '/ledger', '/trial-balance', '/close-review'],
   },
-  { title: 'Payroll', paths: ['/payroll', '/payroll/employees', '/payroll/settings'] },
+  {
+    title: 'Payroll',
+    paths: [
+      '/payroll',
+      '/payroll/employees',
+      '/payroll/attendance',
+      '/payroll/advances',
+      '/payroll/commission',
+      '/payroll/new',
+      '/payroll/payments',
+      '/payroll/payslips',
+      '/payroll/reports',
+      '/payroll/settings',
+    ],
+  },
   {
     title: 'Contacts',
-    paths: [
-      '/master-entry/agent',
-      '/master-entry/customer',
-      '/master-entry/hotel',
-      '/master-entry/source',
-    ],
+    paths: ['/master-entry/agent', '/master-entry/customer', '/master-entry/hotel'],
   },
   {
     title: 'Reports',
@@ -90,10 +99,13 @@ const groups: Group[] = [
     paths: [
       '/master-entry/account',
       '/master-entry/asset',
+      '/master-entry/branch',
       '/master-entry/carrier',
       '/master-entry/fiscal-year',
       '/master-entry/route',
       '/master-entry/sector',
+      '/master-entry/source',
+      '/master-entry/supplier',
     ],
   },
   {
@@ -150,8 +162,20 @@ for (const { path, title, requires } of accessSections) {
   }
 }
 // Payroll has independent rights. The employees page shares the payroll section.
-catalog.set('/payroll', { title: 'Payroll Runs', path: '/payroll' });
-catalog.set('/payroll/employees', { title: 'Employees', path: '/payroll/employees' });
+catalog.set('/payroll', { title: 'Payroll Dashboard', path: '/payroll' });
+for (const [slug, title] of Object.entries({
+  employees: 'Employee Info',
+  attendance: 'Attendance & Leave',
+  advances: 'Salary Advance',
+  commission: 'Commission',
+  new: 'Process Payroll',
+  payments: 'Salary Payment',
+  payslips: 'Payslips',
+  reports: 'Payroll Reports',
+})) {
+  const path = '/payroll/' + slug;
+  catalog.set(path, { title, path });
+}
 catalog.set('/payroll/settings', { title: 'Payroll Settings', path: '/payroll/settings' });
 
 export function workspaceNavigationItem(route: string, id?: string) {
@@ -192,7 +216,17 @@ export function navigationDestinations({
     if (!allowsSection(access, section)) return [];
     if (path === '/settings/staff' && !staffAdmin) return [];
     if (path === '/settings/refund-rules' && !canReadRefundRules) return [];
-    if (path.startsWith('/payroll/') && !canConfigurePayroll) return [];
+    if (
+      path.startsWith('/payroll/') &&
+      !canConfigurePayroll &&
+      !['/payroll/advances', '/payroll/payments', '/payroll/reports'].includes(path)
+    )
+      return [];
+    if (
+      path === '/payroll/new' &&
+      (!permissions.includes('payroll.run.prepare') || !allowsSection(access, '/payroll', 'create'))
+    )
+      return [];
     if (bangladesh && records) {
       if (path === '/ledger' && !permissions.includes('accounting.account.read')) return [];
     }

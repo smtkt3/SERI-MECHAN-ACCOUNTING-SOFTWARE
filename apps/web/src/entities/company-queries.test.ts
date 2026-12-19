@@ -127,6 +127,30 @@ describe('private workspace reads', () => {
       expect(client.getQueryState(foreign)?.isInvalidated).toBe(false);
     }
   });
+  it('refreshes payroll, balances and reporting tabs together within the active company', async () => {
+    const path = 'business/payroll';
+    const other = { ...workspace, scope: { ...scope, companyId: 'other' } };
+    const foreign = companyReadKey(other, path, { tab: 'reports' }, true);
+    const keys = [
+      ...['overview', 'employees', 'advances', 'reports', 'batch'].map((tab) =>
+        companyReadKey(workspace, path, { tab }, true),
+      ),
+      companyReadKey(workspace, path + '/runs/example', {}, true),
+      companyReadKey(workspace, 'accounting/accounts', {}, true),
+      companyReadKey(workspace, 'accounting/ledger/management', { view: 'cash-book' }, true),
+      companyReadKey(workspace, 'accounting/ledger/trial-balance', {}, true),
+      companyReadKey(workspace, 'operations/calendar', {}, true),
+    ];
+    for (const route of [path, path + '/advances/example/release', path + '/runs/example/review']) {
+      const event = postingChange(route, true);
+      expect(event).toBe('voucherPosting');
+      for (const key of [...keys, foreign]) client.setQueryData(key, []);
+      if (event) await refreshMasterReads(client, workspace, event);
+      for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(foreign)?.isInvalidated).toBe(false);
+    }
+    expect(changedReads('travel/ticketing/documents', true)).toContain(path);
+  });
   it('refreshes the ledger, registers and calendar after a confirmed voucher', () => {
     const path = 'accounting/journal-workflows/direct';
     expect(postingChange(path)).toBeUndefined();
@@ -243,6 +267,10 @@ describe('private workspace reads', () => {
       'travel/ticketing/parties',
       'travel/ticketing/reports/dashboard',
       'travel/ticketing/statements/one',
+      'travel/ticketing/supplier-items/one',
+      'accounting/accounts',
+      'accounting/journal-workflows',
+      'accounting/ledger/management',
       'travel/ticketing/sales-register',
       'accounting/ledger/account',
       'operations/calendar/accounts',
@@ -282,6 +310,25 @@ describe('private workspace reads', () => {
     expect(changedReads('travel/ticketing/documents/one/post')).toContain('accounting/ledger');
     expect(changedReads('travel/ticketing/documents', true)).toContain(
       'travel/ticketing/cash-customers',
+    );
+  });
+  it('reloads receipt reports, comparison and allocation sources after a correction', () => {
+    const resources = changedReads('travel/ticketing/documents/posted-sale', true);
+    expect(resources).toEqual(
+      expect.arrayContaining([
+        'travel/ticketing/documents',
+        'travel/ticketing/sales-register',
+        'travel/ticketing/compare',
+        'travel/ticketing/refunds',
+        'travel/ticketing/cash-customers',
+        'travel/ticketing/reports',
+        'travel/ticketing/statements',
+        'travel/ticketing/collection-source',
+        'travel/ticketing/open-items',
+        'travel/ticketing/supplier-items',
+        'operations/calendar',
+        'accounting/ledger',
+      ]),
     );
   });
   it('refreshes financial reports when receipt posting is recovered from the operation lookup', async () => {

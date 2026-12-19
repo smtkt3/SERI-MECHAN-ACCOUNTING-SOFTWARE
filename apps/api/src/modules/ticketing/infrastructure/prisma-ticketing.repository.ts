@@ -101,6 +101,14 @@ const errors: Record<string, [number, string]> = {
     'Select a shorter date range or one source to compare up to 5,000 tickets.',
   ],
   TICKET_COMPARE_TOO_MANY_SOURCES: [422, 'Select a shorter date range to load source choices.'],
+  TICKET_SOURCE_SUPPLIER_LOCKED: [
+    409,
+    'This source already has an approved supplier. Update the posting policy before changing the link.',
+  ],
+  TICKET_PAYABLE_MISSING: [
+    422,
+    'Configure an active trade payable control account for this company.',
+  ],
   TICKET_MASTER_INVALID: [422, 'Check the fields for this master entry.'],
   MASTER_ENTRY_CHANGED: [409, 'This record changed. Reopen the latest version before saving.'],
   TICKET_MASTER_CODE_EXISTS: [409, 'This code already exists in the selected master list.'],
@@ -184,6 +192,27 @@ const errors: Record<string, [number, string]> = {
     422,
     'Select an eligible cash or bank account for this payment method.',
   ],
+  RECEIPT_EDIT_CONFLICT: [
+    409,
+    'This receipt or its payments changed. Refresh the receipt and review the latest version.',
+  ],
+  RECEIPT_EDIT_UNAVAILABLE: [
+    409,
+    'This receipt cannot be corrected here. Check its source, operator and linked transactions.',
+  ],
+  RECEIPT_EDIT_LOCKED: [
+    409,
+    'Keep the customer, branch, source, ticket count and original accounting date unchanged.',
+  ],
+  RECEIPT_EDIT_PAYMENT: [
+    422,
+    'Check the linked receipt voucher, receiving account and payment amount.',
+  ],
+  RECEIPT_EDIT_FINANCIAL: [
+    409,
+    'A financial correction requires an active correction policy and an open period.',
+  ],
+  RECEIPT_EDIT_EMPTY: [422, 'Change at least one receipt detail before saving.'],
   TICKET_SUPPLIER_INELIGIBLE: [422, 'Select an eligible supplier for this company.'],
   TICKET_CUSTOMER_INELIGIBLE: [422, 'Select an eligible billed customer for this company.'],
   TICKET_DOCUMENT_INCOMPLETE: [422, 'Complete the required ticket or voucher details.'],

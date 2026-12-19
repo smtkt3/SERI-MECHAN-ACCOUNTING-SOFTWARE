@@ -4,7 +4,7 @@ import { edition } from '@/shared/edition';
 import type { TicketIssuanceSummary } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { useState } from 'react';
-import { useCompanyQuery } from '@/entities/company-session';
+import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { DateInput } from '@/shared/date-input';
 import { accountingDay } from '@/shared/format';
 import { Failure } from '@/shared/ui';
@@ -12,7 +12,8 @@ import { TicketIssuanceTables } from './ticket-issuance-tables';
 import { ticketPath } from './ticketing-data';
 
 export function DashboardTicketSummary({ today }: { today: string }) {
-  const [branch, setBranch] = useState('');
+  const activeBranch = useCompany().caps.branchView?.id;
+  const [branch, setBranch] = useState(activeBranch ?? '');
   const [date, setDate] = useState(today);
   const [selected, setSelected] = useState(today);
   const report = useCompanyQuery<TicketIssuanceSummary>(ticketPath + '/reports/ticket-issuance', {
@@ -45,18 +46,19 @@ export function DashboardTicketSummary({ today }: { today: string }) {
         <label>
           Issuing branch
           <select
+            disabled={!!activeBranch}
             value={branch}
             onChange={(event) => {
               setBranch(event.target.value);
             }}
           >
-            <option value="">All branches</option>
+            {!activeBranch && <option value="">All branches</option>}
             {data?.branches.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.code} - {item.name}
               </option>
             ))}
-            <option value="unassigned">Unassigned</option>
+            {!activeBranch && <option value="unassigned">Unassigned</option>}
           </select>
         </label>
         <Button type="submit">Show tickets</Button>

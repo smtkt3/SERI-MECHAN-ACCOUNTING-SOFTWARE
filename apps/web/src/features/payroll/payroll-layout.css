@@ -1,6 +1,76 @@
 .payroll-workspace {
   --payroll-soft: color-mix(in srgb, var(--primary) 7%, var(--paper));
 }
+.sample-pay :is(.sample-switch, .sample-tabs, .sample-ok) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.sample-pay .sample-switch button,
+.sample-pay .sample-tabs button {
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.5rem 0.8rem;
+  min-height: 2.4rem;
+  cursor: pointer;
+}
+.sample-pay .sample-tabs button {
+  border-color: transparent;
+  background: transparent;
+}
+.sample-pay .sample-tabs {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.5rem;
+}
+.sample-pay .sample-switch button[aria-pressed='true'] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: white;
+}
+.sample-pay .sample-tabs button[aria-pressed='true'],
+.sample-pay .sample-tabs button:hover,
+.sample-pay .sample-switch button:hover:not([aria-pressed='true']) {
+  background: var(--payroll-soft);
+  color: var(--primary-dark);
+  border-color: var(--border);
+}
+.sample-pay .sample-ok {
+  font-weight: 600;
+  color: var(--primary-dark);
+}
+.sample-pay .payroll-slip-breakdown h3 {
+  font-size: 1rem;
+  margin: 0 0 0.3rem;
+}
+.sample-pay .payroll-slip-breakdown section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sample-pay .payroll-slip-net,
+.sample-pay .payroll-evidence > div {
+  flex-wrap: wrap;
+  gap: 0.25rem 0.6rem;
+}
+.sample-pay .payroll-slip-net {
+  margin-top: 0.65rem;
+}
+.sample-pay .payroll-evidence dd {
+  font-weight: 600;
+}
+.sample-pay .payroll-evidence > div {
+  padding: 0.45rem 0;
+}
+.sample-pay .payroll-slip-breakdown small {
+  color: var(--muted);
+}
+.sample-pay .payroll-slip-breakdown h4 {
+  margin-top: 1rem;
+}
 .payroll-walkthrough {
   border: 1px solid var(--border);
   border-inline-start: 3px solid var(--primary);
@@ -222,6 +292,144 @@
 }
 .payroll-metadata dd {
   font-weight: 600;
+}
+.pay-ready,
+.pay-figures,
+.pay-grid,
+.pay-att-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.85rem;
+  align-items: end;
+  min-width: 0;
+}
+.pay-ready,
+.pay-filters {
+  padding: 0.85rem 1rem;
+  align-items: center;
+}
+.pay-ready small,
+.pay-figures span,
+.pay-att-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.78rem;
+  margin-bottom: 0.25rem;
+}
+.pay-figures > div {
+  background: var(--panel, var(--canvas));
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  padding: 0.9rem 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.pay-figures > div:nth-child(3) {
+  background: var(--payroll-soft, var(--canvas));
+  border-color: var(--primary);
+}
+.pay-figures strong {
+  font-size: 1.2rem;
+  overflow-wrap: anywhere;
+}
+.pay-figures small {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.pay-filters {
+  display: flex;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+.pay-filters :is(input, select) {
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+.pay-filters .pay-check {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.pay-att-row {
+  grid-template-columns: 1.6fr 1fr 1fr 1.2fr 1.7fr auto;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+.pay-att-row :is(input, label),
+.pay-grid :is(input, label, select) {
+  width: 100%;
+  min-width: 0;
+}
+.pay-att-row [role='status'],
+.pay-att-row [role='alert'] {
+  grid-column: 1/-1;
+}
+.pay-adjust {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.pay-adjust:empty {
+  display: none;
+}
+.payroll-workspace summary {
+  cursor: pointer;
+}
+.payroll-workspace details > summary.panel-heading::after {
+  content: '+';
+  margin-left: auto;
+}
+.payroll-workspace details[open] > summary.panel-heading::after {
+  content: '−';
+}
+.pay-brand {
+  height: auto;
+  max-width: 11rem;
+}
+.pay-print {
+  display: grid;
+  gap: 1rem;
+}
+.pay-print section.panel > button {
+  margin: 0 1rem 1rem;
+}
+@media (max-width: 1100px) {
+  .pay-att-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media print {
+  body:has(.pay-print)
+    :is(
+      header:not(.payroll-slip-header),
+      nav,
+      aside,
+      button,
+      .payroll-workspace > div:not(.pay-print),
+      .payroll-workspace > section:not(.pay-print),
+      [data-payroll-private]
+    ) {
+    display: none !important;
+  }
+  .pay-print {
+    display: block;
+  }
+  .pay-print:has([data-only]) > section:not([data-only]) {
+    display: none !important;
+  }
+  .pay-print > section {
+    break-after: page;
+    break-inside: avoid;
+    box-shadow: none;
+    border: 0;
+  }
+  .pay-print > section:last-child,
+  .pay-print > section[data-only] {
+    break-after: auto;
+  }
 }
 @media (max-width: 900px) {
   .payroll-metrics {

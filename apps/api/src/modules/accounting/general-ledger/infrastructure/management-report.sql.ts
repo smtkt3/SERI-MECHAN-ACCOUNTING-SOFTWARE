@@ -17,7 +17,7 @@ export function managementQuery(
   const ledger = Prisma.sql`
     SELECT l.account_id, l.account_classification::text AS classification,
       l.line_number, l.base_debit, l.base_credit, j.id AS journal_id, j.accounting_date, j.journal_number,
-      coalesce(j.source_module='travel_ticketing' AND j.source_document_type='supplier_correction',false) AS corrective,
+      coalesce(j.source_module='travel_ticketing' AND j.source_document_type IN ('supplier_correction','receipt_adjustment'),false) AS corrective,
       coalesce(l.description,j.description) AS details, j.description AS journal_description,
       a.code, a.name, a.account_subtype, a.reporting_subcategory::text AS category
     FROM accounting.journal_lines l
@@ -36,8 +36,8 @@ export function managementQuery(
       category, classification,
       coalesce(sum(base_debit-base_credit) FILTER (WHERE accounting_date < ${query.from}::date),0.0000)::text AS opening,
       coalesce(sum(CASE WHEN corrective AND ${cashReport}::boolean THEN 0 ELSE base_debit END) FILTER (WHERE accounting_date >= ${query.from}::date),0.0000)::text AS debit,
-      coalesce(sum(base_debit) FILTER (WHERE corrective AND accounting_date >= ${query.from}::date),0.0000)::text AS adjustment,
-      coalesce(sum(base_credit) FILTER (WHERE accounting_date >= ${query.from}::date),0.0000)::text AS credit,
+      coalesce(sum(base_debit-base_credit) FILTER (WHERE corrective AND ${cashReport}::boolean AND accounting_date >= ${query.from}::date),0.0000)::text AS adjustment,
+      coalesce(sum(CASE WHEN corrective AND ${cashReport}::boolean THEN 0 ELSE base_credit END) FILTER (WHERE accounting_date >= ${query.from}::date),0.0000)::text AS credit,
       sum(base_debit-base_credit)::text AS closing,
       coalesce(sum(base_debit-base_credit) FILTER (WHERE accounting_date <= ${query.from}::date),0.0000)::text AS comparison
     FROM ledger GROUP BY account_id, code, name, category, classification`;
@@ -70,8 +70,9 @@ export function managementQuery(
         code || ' · ' || name AS account, details AS description,
         CASE WHEN account_subtype='bank_account' THEN 0.0000 ELSE base_debit-base_credit END AS cash,
         CASE WHEN account_subtype='bank_account' THEN base_debit-base_credit ELSE 0.0000 END AS bank,
-        CASE WHEN corrective THEN 0.0000 ELSE base_debit END AS received, base_credit AS paid,
-        CASE WHEN corrective THEN base_debit ELSE 0.0000 END AS adjustment
+        CASE WHEN corrective THEN 0.0000 ELSE base_debit END AS received,
+        CASE WHEN corrective THEN 0.0000 ELSE base_credit END AS paid,
+        CASE WHEN corrective THEN base_debit-base_credit ELSE 0.0000 END AS adjustment
       FROM ledger WHERE accounting_date >= ${query.from}::date`
     : Prisma.sql`
       SELECT to_char(accounting_date,'YYYY-MM-DD') || ':' || journal_id::text AS key,
@@ -81,7 +82,7 @@ export function managementQuery(
         coalesce(sum(base_debit-base_credit) FILTER (WHERE account_subtype='bank_account'),0.0000) AS bank,
         CASE WHEN corrective THEN 0.0000 ELSE greatest(sum(base_debit-base_credit),0.0000) END AS received,
         CASE WHEN corrective THEN sum(base_debit-base_credit) ELSE 0.0000 END AS adjustment,
-        greatest(-sum(base_debit-base_credit),0.0000) AS paid
+        CASE WHEN corrective THEN 0.0000 ELSE greatest(-sum(base_debit-base_credit),0.0000) END AS paid
       FROM ledger WHERE accounting_date >= ${query.from}::date
       GROUP BY accounting_date,journal_id,journal_number,journal_description,corrective
       HAVING sum(base_debit-base_credit) <> 0`;

@@ -225,6 +225,8 @@ model AccountGroup {
 }
 
 model Account {
+  staffAdvances PayrollAdvance[] @relation("AdvanceAsset")
+  staffAdvancePayments PayrollAdvance[] @relation("AdvanceFunding")
   id                   String                      @id @default(uuid(7)) @db.Uuid
   tenantId             String                      @map("tenant_id") @db.Uuid
   companyId            String                      @map("company_id") @db.Uuid

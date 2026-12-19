@@ -4,6 +4,8 @@ import { dhakaCustomRolePrefix } from '@erp/contracts';
 import type {
   AccessRevision,
   AccessUpdate,
+  BranchAccessUpdate,
+  BranchAccessDirectory,
   AssignRoleRequest,
   CompanyUserAccess,
   CreateRoleRequest,
@@ -998,6 +1000,181 @@ export class PrismaIdentityRepository implements IdentityRepositoryPort {
         isImplemented: p.isImplemented,
         description: p.description,
       }));
+    });
+  }
+
+  async companyBranchOptions(ctx: AuthenticatedRequestContext) {
+    const scope = toDatabaseTenantScope(ctx);
+    const { tenantId, companyId } = scope;
+    if (
+      scope.scopeLevel !== 'company' ||
+      !companyId ||
+      ctx.sectionAccess ||
+      !ctx.effectivePermissions.has('platform.branch.read') ||
+      !ctx.effectivePermissions.has('identity.role.assign')
+    )
+      return { items: [] };
+    return this.db.runInTenantTransaction(scope, async (tx) => ({
+      items: await tx.branch.findMany({
+        where: { tenantId, companyId, status: 'active' },
+        select: { tenantId: true, companyId: true, id: true, code: true, name: true, status: true },
+        orderBy: { code: 'asc' },
+      }),
+    }));
+  }
+
+  async branchAccess(
+    ctx: AuthenticatedRequestContext,
+    input?: BranchAccessUpdate,
+  ): Promise<BranchAccessDirectory> {
+    const scope = toDatabaseTenantScope(ctx);
+    const { tenantId, companyId } = scope;
+    const deny = () =>
+      new DomainRuleViolationError({
+        statusCode: 403,
+        code: 'INSUFFICIENT_PERMISSIONS',
+        slug: 'branch-access-denied',
+        message: 'Choose an active staff member and active branches in this company.',
+      });
+    if (!companyId || scope.scopeLevel !== 'company' || ctx.sectionAccess) throw deny();
+    const company = { tenantId, companyId };
+    return this.db.runInTenantTransaction(scope, async (tx) => {
+      if (input) {
+        await this.lockTenantAndVerifyActorAuthority(tx, ctx, tenantId, 'identity.role.assign');
+        await this.lockTenantAndVerifyActorAuthority(
+          tx,
+          ctx,
+          tenantId,
+          'identity.membership.manage',
+        );
+        await tx.$queryRaw(
+          Prisma.sql`SELECT id FROM platform.branches WHERE tenant_id=${tenantId}::uuid AND company_id=${companyId}::uuid ORDER BY id FOR SHARE`,
+        );
+      }
+      const branches = await tx.branch.findMany({
+        where: company,
+        select: { id: true, code: true, name: true, status: true, version: true },
+        orderBy: { code: 'asc' },
+      });
+      const roles = await tx.roleAssignment.findMany({
+        where: { tenantId, status: 'active', OR: [{ scopeLevel: 'tenant' }, { companyId }] },
+        select: {
+          userId: true,
+          branchId: true,
+          scopeLevel: true,
+          role: {
+            select: {
+              rolePermissions: {
+                where: { permission: { code: 'identity.role.assign' } },
+                select: { permissionId: true },
+              },
+            },
+          },
+        },
+      });
+      const protectedStaff = new Set(
+        roles
+          .filter(
+            (r) =>
+              r.scopeLevel === 'tenant' ||
+              (r.scopeLevel === 'company' && r.role.rolePermissions.length > 0),
+          )
+          .map((r) => r.userId),
+      );
+      const getMembers = () =>
+        tx.companyMembership.findMany({
+          where: {
+            ...company,
+            status: 'active',
+            tenantMembership: { status: 'active' },
+            user: { status: 'active' },
+          },
+          select: {
+            id: true,
+            userId: true,
+            user: { select: { displayName: true, isPlatformAdmin: true } },
+            branchMemberships: {
+              where: company,
+              select: { id: true, branchId: true, version: true, status: true },
+            },
+          },
+          orderBy: [{ user: { displayName: 'asc' } }, { userId: 'asc' }],
+        });
+      const versionOf = (rows: { version: number }[]) => rows.reduce((v, m) => v + m.version, 0);
+      let members = await getMembers();
+      if (input) {
+        const { userId, branchIds } = input;
+        const member = members.find((m) => m.userId === userId);
+        if (
+          !member ||
+          userId === ctx.userId ||
+          member.user.isPlatformAdmin ||
+          protectedStaff.has(userId) ||
+          branchIds.some((id) => !branches.some((b) => b.id === id && b.status === 'active'))
+        )
+          throw deny();
+        const prior = member.branchMemberships;
+        if (versionOf(prior) !== input.version)
+          throw new DomainRuleViolationError({
+            statusCode: 409,
+            code: 'ACCESS_VERSION_CONFLICT',
+            slug: 'branch-version-conflict',
+            message: 'Branch assignments changed. Reload the staff list before saving.',
+          });
+        if (!branchIds.length && !prior.length) throw deny();
+        for (const branch of branches) {
+          const branchId = branch.id;
+          const current = prior.find((m) => m.branchId === branchId);
+          const add = branchIds.includes(branchId);
+          if (add === (current?.status === 'active')) continue;
+          const key = { ...company, userId, branchId };
+          const membership = await tx.branchMembership.upsert({
+            where: { tenantId_companyId_branchId_userId: key },
+            create: { ...key, companyMembershipId: member.id, status: 'active' },
+            update: { status: add ? 'active' : 'revoked', version: { increment: 1 } },
+          });
+          if (!add)
+            await tx.roleAssignment.updateMany({
+              where: { ...key, scopeLevel: 'branch', status: 'active' },
+              data: { status: 'revoked', revokedByUserId: ctx.userId, revokedAt: new Date() },
+            });
+          await this.securityAudit.recordInTransaction(tx, {
+            ...company,
+            branchId,
+            actorUserId: ctx.userId,
+            actorSubject: ctx.externalSubject,
+            targetType: 'branch_membership',
+            targetId: membership.id,
+            action: add ? 'membership.granted' : 'branch_membership.revoked',
+            outcome: 'success',
+            correlationId: ctx.correlationId,
+            reason: 'Staff branch assignment updated in Branch Info',
+            metadata: { targetUserId: userId, scopeLevel: 'branch' },
+          });
+        }
+        members = await getMembers();
+      }
+      return {
+        branches,
+        items: members.map((m) => ({
+          userId: m.userId,
+          name: m.user.displayName || 'Unnamed user',
+          protected:
+            m.user.isPlatformAdmin || m.userId === ctx.userId || protectedStaff.has(m.userId),
+          branchIds: m.branchMemberships
+            .filter((b) => b.status === 'active')
+            .map((b) => b.branchId),
+          branchRoleIds: roles
+            .filter(
+              (r) =>
+                r.userId === m.userId &&
+                r.branchId &&
+                m.branchMemberships.some((b) => b.status === 'active' && b.branchId === r.branchId),
+            )
+            .flatMap((r) => (r.branchId ? [r.branchId] : [])),
+          version: versionOf(m.branchMemberships),
+        })),
+      };
     });
   }
 

@@ -58,7 +58,10 @@ const actions = ticketIdSchema.extend({
   action: z.enum(['check', 'submit', 'approve', 'post', 'cancel', 'withdraw']),
 });
 const reports = z.strictObject({ view: z.enum(['dashboard', 'receivables', 'payables']) });
-const lookup = z.strictObject({ search: z.string().trim().max(100).optional() });
+const lookup = z.strictObject({
+  supplierDirectory: z.literal('true').optional(),
+  search: z.string().trim().max(100).optional(),
+});
 const operation = z.strictObject({ operationId: z.uuid() });
 const idPipe = new ZodValidationPipe(ticketIdSchema);
 const reportPipe = new ZodValidationPipe(ticketReportQuerySchema);
@@ -343,6 +346,10 @@ export class TicketingController {
   }
 
   @Get('lookups')
+  @ApiOperation({
+    summary:
+      'List company parties and receiving accounts with optional supplier and source mappings',
+  })
   @RequirePermission('travel.master.read')
   lookups(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
@@ -426,13 +433,22 @@ export class TicketingController {
   }
 
   @Patch('documents/:id')
+  @ApiOperation({
+    summary: 'Revise a draft or correct a posted receipt with a reason and expected version',
+  })
   @RequirePermission('travel.ticketing.read')
   revise(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Param(idPipe) { id }: z.output<typeof ticketIdSchema>,
     @Body(new ZodValidationPipe(ticketReviseSchema)) input: z.output<typeof ticketReviseSchema>,
   ) {
-    return this.service.write(ctx, 'revise', id, input, input.draft);
+    return this.service.write(
+      ctx,
+      'correctReceipt' in input ? 'correct-receipt' : 'revise',
+      id,
+      input,
+      input.draft,
+    );
   }
 
   @Post('documents/:id/:action')

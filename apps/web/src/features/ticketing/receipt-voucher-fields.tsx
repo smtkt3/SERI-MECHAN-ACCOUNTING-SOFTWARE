@@ -661,6 +661,7 @@ export function TenderRows({
   onRows,
   base,
   salePlan = false,
+  preservePayment = false,
   compact,
 }: {
   rows: Payment[];
@@ -671,6 +672,7 @@ export function TenderRows({
   onRows: (rows: Payment[]) => void;
   base: string;
   salePlan?: boolean;
+  preservePayment?: boolean;
   compact?: { summary: ReactNode; note: ReactNode; showTools: boolean };
 }) {
   const { caps } = useCompany();
@@ -953,7 +955,7 @@ export function TenderRows({
               {single && showDetails && (
                 <div className="voucher-fields compact-voucher-payment-extra">{paymentDetails}</div>
               )}
-              {(!single || showTools) && (
+              {(!single || showTools) && (!preservePayment || rows.length > 1) && (
                 <Button
                   type="button"
                   variant="ghost"

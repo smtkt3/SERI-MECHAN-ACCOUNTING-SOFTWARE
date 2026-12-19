@@ -4,7 +4,7 @@ import {
   type ExecutionContext,
   type NestInterceptor,
 } from '@nestjs/common';
-import { mergeMap, type Observable } from 'rxjs';
+import { map, mergeMap, type Observable } from 'rxjs';
 import {
   allowsSection,
   expiredAccess,
@@ -53,7 +53,7 @@ const party = (kind: string) =>
     : kind === 'direct'
       ? '/master-entry/customer'
       : kind === 'supplier'
-        ? '/master-entry/source'
+        ? '/master-entry/supplier'
         : '';
 const master = (kind: string) => '/master-entry/' + kind;
 function deny(): never {
@@ -93,9 +93,13 @@ function stripSensitive(v: unknown, p: SectionAccess): unknown {
             name,
           )) ||
         (!p.privateFields.includes('customerBalance') &&
+          object(v).kind !== 'supplier' &&
           /^(customerBalance|receivable|outstanding|remaining|creditLimit|limitBalance|balance|due)$/i.test(
             name,
           )) ||
+        (!p.privateFields.includes('supplierBalance') &&
+          object(v).kind === 'supplier' &&
+          ['overdue', 'applicableCredits', 'availableCredit'].includes(name)) ||
         (!p.privateFields.includes('supplierBalance') &&
           /^(supplierBalance|outstandingBills|payable|outstanding|remaining)$/i.test(name)) ||
         (!p.privateFields.includes('bankBalance') &&
@@ -103,6 +107,15 @@ function stripSensitive(v: unknown, p: SectionAccess): unknown {
       return [name, hide ? null : stripSensitive(x, p)];
     }),
   );
+}
+
+function assertBranchInput(input: unknown, branch: string) {
+  if (!input || typeof input !== 'object') return;
+  for (const [key, item] of Object.entries(input)) {
+    if ((key === 'branchId' || key === 'branch') && item && item !== branch) deny();
+    if (key === 'branchIds' && Array.isArray(item) && item.some((id) => id !== branch)) deny();
+    if (typeof item === 'object') assertBranchInput(item, branch);
+  }
 }
 
 // Additional company limits can only narrow grants verified by the existing guards.
@@ -123,6 +136,20 @@ export class SectionAccessInterceptor implements NestInterceptor {
     const req = context.switchToHttp().getRequest<AuthenticatedFastifyRequest>();
     const ctx = req.authContext,
       p = ctx?.sectionAccess;
+    if (ctx?.branchView?.id) {
+      assertBranchInput(req.body, ctx.branchView.id);
+      assertBranchInput(req.query, ctx.branchView.id);
+    }
+    if (ctx?.branchView?.id && !p && requestRoute(req).includes('/travel/ticketing/reports/')) {
+      return next.handle().pipe(
+        map((output: unknown) => {
+          const data = object(output);
+          if (Array.isArray(data.branches))
+            data.branches = data.branches.filter((b) => object(b).id === ctx.branchView?.id);
+          return output;
+        }),
+      );
+    }
     if (!ctx || !p) return next.handle();
     const params = object(req.params),
       q = object(req.query),
@@ -167,7 +194,7 @@ export class SectionAccessInterceptor implements NestInterceptor {
     let family = '';
     let section: string;
     const financial =
-      p.scope === 'company' &&
+      (p.scope === 'company' || p.scope === 'branch') &&
       p.privateFields.includes('supplierBalance') &&
       p.privateFields.includes('bankBalance');
     const shared = () => {
@@ -190,6 +217,23 @@ export class SectionAccessInterceptor implements NestInterceptor {
         '/report-settings',
       );
     };
+    // Section and field grants still apply. The database narrows source
+    // rows before totals, pagination, lookups, and exports are calculated.
+    const restricted = p.branchIds !== undefined || p.scope === 'branch';
+    if (restricted) {
+      const selected = p.branchIds?.[0];
+      if (!selected || (ctx.branchView && ctx.branchView.id !== selected)) deny();
+      if (
+        path.startsWith('users/branch-access') ||
+        path.startsWith('branches') ||
+        path.startsWith('invitations') ||
+        path.startsWith('users/') ||
+        (!read && path === 'users')
+      )
+        deny();
+      if (!read && draft.kind === 'sale' && draft.branchId !== selected) deny();
+    }
+
     if (path === 'accounting/service-vouchers' || path.startsWith('accounting/service-vouchers/')) {
       if (read && q.view === 'report') need('/service-reports');
       else if (read && (q.view === 'menu' || q.view === 'setup'))
@@ -325,26 +369,28 @@ export class SectionAccessInterceptor implements NestInterceptor {
           if (resource && draft.kind && draft.kind !== kind) deny();
           section = ticket(kind);
           need(section, last === 'check' ? 'post' : action);
+          if (!read && b.correctReceipt === true) {
+            need('/ticketing', 'edit');
+            need('/ticketing', 'post');
+            if (!p.privateFields.includes('cost') || !p.privateFields.includes('customerBalance'))
+              deny();
+            if (b.collectionPlan) {
+              need('/ticketing/new-receipt', 'edit');
+              need('/ticketing/new-receipt', 'post');
+            }
+          }
           if (!read && b.recordReceipt === true) need(section, 'post');
           if (!read && b.collectionPlan !== undefined && b.collectionPlan !== null) {
-            need('/ticketing/new-receipt', 'create');
-            if (b.recordReceipt === true) need('/ticketing/new-receipt', 'post');
+            if (!(
+              restricted &&
+              p.receiptCollection &&
+              ctx.effectivePermissions.has('travel.ticketing.collect')
+            )) {
+              need('/ticketing/new-receipt', 'create');
+              if (b.recordReceipt === true) need('/ticketing/new-receipt', 'post');
+            }
           }
           if (!read && p.scope === 'assigned' && !resource) deny();
-          if (
-            !read &&
-            p.scope === 'branch' &&
-            (!resource || draft.kind) &&
-            !ctx.memberships.branchMemberships.some(
-              (m) =>
-                m.companyId === ctx.companyId &&
-                m.tenantId === ctx.tenantId &&
-                m.membershipStatus === 'active' &&
-                m.branchStatus === 'active' &&
-                m.branchId === draft.branchId,
-            )
-          )
-            deny();
         }
       } else if (route === 'vouchers') {
         const doc = resource || value(b.documentId);
@@ -404,6 +450,7 @@ export class SectionAccessInterceptor implements NestInterceptor {
           '/master-entry/agent',
           '/master-entry/customer',
           '/master-entry/source',
+          '/master-entry/supplier',
           '/tax-invoices',
           '/quotations',
           '/hotel-invoices',
@@ -466,6 +513,30 @@ export class SectionAccessInterceptor implements NestInterceptor {
     return next.handle().pipe(
       mergeMap(async (output: unknown) => {
         const data = object(output);
+        if (restricted && Array.isArray(data.branches))
+          data.branches = data.branches.filter((b) => object(b).id === p.branchIds?.[0]);
+        if (
+          restricted &&
+          (path === 'users' ||
+            Array.isArray(data.staff) ||
+            Array.isArray(data.assignees) ||
+            Array.isArray(data.users))
+        ) {
+          const ids = await this.db.runInTenantTransaction(toDatabaseTenantScope(ctx), (tx) =>
+            tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT platform.branch_colleagues() AS id`),
+          );
+          const permitted = new Set(ids.map((o) => o.id));
+          for (const k of path === 'users' ? ['items'] : ['staff', 'users', 'assignees']) {
+            const list = data[k];
+            if (Array.isArray(list)) {
+              const filtered = list.filter((item) =>
+                permitted.has(value(object(item).userId ?? object(item).id)),
+              );
+              data[k] = filtered;
+              if (path === 'users' && 'total' in data) data.total = filtered.length;
+            }
+          }
+        }
         if (id === 'direct' && read && Array.isArray(data.kinds)) {
           data.kinds = data.kinds.filter((k) => {
             const page = workflow(value(k)) || invoice(value(k));
@@ -509,12 +580,47 @@ export class SectionAccessInterceptor implements NestInterceptor {
         ) {
           delete data.saleItem;
         }
+        if (data.receiptEdit) {
+          const info = object(data.receiptEdit);
+          if (!p.privateFields.includes('cost') || !p.privateFields.includes('customerBalance')) {
+            delete data.receiptEdit;
+          } else {
+            if (!can('/ticketing', 'edit') || !can('/ticketing', 'post')) info.canEdit = false;
+            if (!can('/ticketing/new-receipt')) {
+              delete info.payments;
+              delete data.collectionPlan;
+              delete data.originalCollectionPlan;
+              if (Array.isArray(info.changes)) {
+                for (const change of info.changes) {
+                  const item = object(change);
+                  if (Array.isArray(item.fields))
+                    item.fields = item.fields.filter((f) => object(f).label !== 'Payment');
+                }
+              }
+            }
+            if (
+              !can('/ticketing/new-receipt') ||
+              !can('/ticketing/new-receipt', 'create') ||
+              !can('/ticketing/new-receipt', 'edit') ||
+              !can('/ticketing/new-receipt', 'post')
+            )
+              info.canAdjustCollection = false;
+          }
+        }
         if (path.startsWith('travel/ticketing/collection-sources') && !can('/ticketing')) {
           data.canOpenSource = false;
           if (Array.isArray(data.items))
             for (const item of data.items) object(item).canOpenSource = false;
         }
         if (path.endsWith('/lookups')) {
+          if (!can('/master-entry/source') && !can('/master-entry/supplier'))
+            delete data.supplierSources;
+          if (
+            !can('/master-entry/source') &&
+            !can('/master-entry/supplier') &&
+            !can('/payment-vouchers/supplier')
+          )
+            delete data.supplierAccount;
           if (
             !can('/master-entry/account') &&
             !can('/ticketing') &&
@@ -531,7 +637,8 @@ export class SectionAccessInterceptor implements NestInterceptor {
                 return (
                   can(party(kind)) ||
                   (kind === 'supplier'
-                    ? can('/payment-vouchers/supplier') ||
+                    ? can('/master-entry/source') ||
+                      can('/payment-vouchers/supplier') ||
                       can('/source-statement') ||
                       can('/ticketing', 'create')
                     : can('/ticketing') ||
@@ -559,7 +666,9 @@ export class SectionAccessInterceptor implements NestInterceptor {
           const items = data.items;
           const keyOf = (v: unknown) => value(object(v).id) || value(object(v).workflowId);
           const keys =
-            p.scope === 'company' ? undefined : await this.keys(ctx, family, items.map(keyOf));
+            p.scope === 'company' || p.scope === 'branch'
+              ? undefined
+              : await this.keys(ctx, family, items.map(keyOf));
           const rows = items.filter((v) => {
             const key = keys?.get(keyOf(v));
             if (keys && (!key || !visible(key, p))) return false;

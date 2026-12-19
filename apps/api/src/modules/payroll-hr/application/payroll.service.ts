@@ -7,6 +7,11 @@ import type { AuthenticatedRequestContext } from '../../../core/tenancy/authenti
 export const PAYROLL_REPOSITORY = Symbol('PAYROLL_REPOSITORY');
 
 const permissions = {
+  advance: 'payroll.run.prepare',
+  'advance-review': 'payroll.run.approve',
+  'advance-release': 'payroll.run.release',
+  attendance: 'payroll.run.prepare',
+  preview: 'payroll.run.prepare',
   policy: 'payroll.run.prepare',
   employee: 'payroll.run.prepare',
   submit: 'payroll.run.prepare',

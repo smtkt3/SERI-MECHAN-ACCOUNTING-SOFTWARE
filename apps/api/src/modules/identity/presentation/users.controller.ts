@@ -3,6 +3,8 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   PasswordResetRequestSchema,
   accessUpdateSchema,
+  branchAccessUpdateSchema,
+  type BranchAccessUpdate,
   type AccessUpdate,
   type PasswordResetRequest,
   OffsetPaginationQuerySchema,
@@ -40,6 +42,29 @@ export class UsersController {
     @Query(new ZodValidationPipe(OffsetPaginationQuerySchema)) query: OffsetPaginationQuery,
   ): Promise<OffsetPaginatedResult<UserSummaryDto>> {
     return this.userService.listUsers(ctx, query.page, query.limit);
+  }
+
+  @Get('branch-access')
+  @RequirePermission('identity.role.assign')
+  @RequireMinScope('company')
+  @ApiOperation({
+    summary: 'List company branches and the branch limits for each active staff member',
+  })
+  branches(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.userService.branchAccess(ctx);
+  }
+
+  @Post('branch-access')
+  @HttpCode(200)
+  @RequirePermission('identity.role.assign')
+  @RequireMinScope('company')
+  @RequireMfa()
+  @ApiOperation({ summary: 'Replace one employee’s branch assignments without granting roles' })
+  saveBranches(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(branchAccessUpdateSchema)) input: BranchAccessUpdate,
+  ) {
+    return this.userService.branchAccess(ctx, input);
   }
 
   @Get('section-history')

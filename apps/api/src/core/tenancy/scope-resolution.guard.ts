@@ -142,6 +142,7 @@ export class ScopeResolutionGuard implements CanActivate {
         verifyDhakaCompany
           ? { ...authContext, scopeLevel: 'company', companyId: developmentDhaka.companyId }
           : authContext,
+        readHeader(request.headers, 'x-workspace-branch'),
       );
       // Only prompt after the persisted legal company and its locale were verified.
       if (

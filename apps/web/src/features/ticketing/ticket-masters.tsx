@@ -14,6 +14,7 @@ import {
   masterDetailsSchema,
   ticketMasterCreateSchema,
   ticketMasterEditSchema,
+  type TicketLookups,
   type MasterDetails,
   type TicketMasterEntry,
   type TicketMasterKind,
@@ -65,6 +66,22 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
   const [search, setSearch] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [editor, setEditor] = useState<TicketMasterEntry | 'new'>();
+  const [supplierId, setSupplierId] = useState('');
+  const [supplierSearch, setSupplierSearch] = useState('');
+  const supplierTerm = useDebouncedValue(supplierSearch.trim());
+  const directory = useCompanyQuery<TicketLookups>(
+    ticketPath + '/lookups',
+    { supplierDirectory: 'true' },
+    kind === 'source',
+  );
+  const matches = useCompanyQuery<TicketLookups>(
+    ticketPath + '/lookups',
+    { search: supplierTerm },
+    kind === 'source' && !!supplierTerm,
+  );
+  const choices = supplierTerm ? matches : directory;
+  const linked = (id?: string) => directory.data?.supplierSources?.find((s) => s.id === id);
+  const payable = directory.data?.supplierAccount;
   const [accountId, setAccountId] = useState('');
   const [sectorId, setSectorId] = useState('');
   const [sectorName, setSectorName] = useState<string>();
@@ -105,6 +122,8 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
 
   function edit(entry?: TicketMasterEntry) {
     if ((editor && entry?.id === current?.id) || !edits.canReplace()) return;
+    setSupplierSearch('');
+    setSupplierId(entry?.details?.supplierId ?? '');
     setAccountId(entry?.details?.accountId ?? '');
     setSectorId(entry?.details?.sectorId ?? '');
     setSectorName(entry?.sector ?? undefined);
@@ -145,7 +164,10 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
       const flightType = data.get('flightType');
       if (typeof flightType === 'string') details.flightType = flightType;
     }
-    if (kind === 'source') details.accountId = accountId;
+    if (kind === 'source') {
+      if (accountId) details.accountId = accountId;
+      if (supplierId && !linked(current?.id)?.approved) details.supplierId = supplierId;
+    }
     const validated = masterDetailsSchema.safeParse(details);
     if (!validated.success) {
       setIssue(unmatchedSchemaMessage(event.currentTarget, validated.error.issues));
@@ -313,7 +335,60 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                   </label>
                 )}
                 {kind === 'source' && (
-                  <AccountPicker title="Account" value={accountId} onChange={setAccountId} />
+                  <>
+                    <SearchSelect
+                      label="Supplier"
+                      name="supplierId"
+                      placeholder="Choose supplier"
+                      searchHint="Supplier name or code"
+                      value={
+                        linked(current?.id)?.approved ? linked(current?.id)?.supplierId : supplierId
+                      }
+                      selectedLabel={linked(current?.id)?.supplierName}
+                      options={(choices.data?.suppliers ?? [])
+                        .filter((p) => p.active)
+                        .map((p) => ({ id: p.id, label: p.name, detail: p.code }))}
+                      pending={choices.isFetching || supplierSearch.trim() !== supplierTerm}
+                      onSearch={setSupplierSearch}
+                      onSelect={setSupplierId}
+                      allowClear={!current?.details?.supplierId}
+                      disabled={!directory.data || linked(current?.id)?.approved === true}
+                    />
+                    <label>
+                      Payable account
+                      <input
+                        readOnly
+                        value={
+                          payable
+                            ? payable.code + ' · ' + payable.name
+                            : directory.isFetching
+                              ? 'Loading…'
+                              : 'No active payable account'
+                        }
+                      />
+                    </label>
+                    {((!supplierId && !linked(current?.id)?.approved) || accountId) && (
+                      <AccountPicker
+                        title={
+                          supplierId || linked(current?.id)?.approved
+                            ? 'Reference account'
+                            : 'Account'
+                        }
+                        value={accountId}
+                        onChange={setAccountId}
+                      />
+                    )}
+                    {choices.error && <Failure error={choices.error} />}
+                    {linked(current?.id)?.approved ? (
+                      <p className="muted">Supplier set by the posting policy.</p>
+                    ) : (
+                      supplierId && (
+                        <p className="muted">
+                          Direct posting requires this supplier in the active sale policy.
+                        </p>
+                      )
+                    )}
+                  </>
                 )}
                 <label className="master-check">
                   <input name="active" type="checkbox" defaultChecked={current?.active ?? true} />{' '}
@@ -369,6 +444,7 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
               ...(kind === 'route' ? ['Sector'] : []),
               ...listFields.map(([, title]) => title),
               ...(kind === 'sector' ? ['Flight type'] : []),
+              ...(kind === 'source' ? ['Supplier', 'Payable account', 'Source mapping'] : []),
               'Status',
               'Actions',
             ]}
@@ -382,6 +458,25 @@ export function TicketMasterCatalog({ kind }: { kind: TicketMasterKind }) {
                   <td key={key}>{row.details?.[key] ?? '—'}</td>
                 ))}
                 {kind === 'sector' && <td>{row.details?.flightType ?? '—'}</td>}
+                {kind === 'source' && (
+                  <>
+                    <td>{linked(row.id)?.supplierName ?? '—'}</td>
+                    <td>{linked(row.id) && payable ? payable.code + ' · ' + payable.name : '—'}</td>
+                    <td>
+                      {directory.isPending
+                        ? 'Loading…'
+                        : directory.error
+                          ? 'Unavailable'
+                          : !linked(row.id)
+                            ? 'Unlinked'
+                            : !linked(row.id)?.active
+                              ? 'Inactive'
+                              : linked(row.id)?.approved && payable
+                                ? 'Approved'
+                                : 'Setup needed'}
+                    </td>
+                  </>
+                )}
                 <td>{row.active === false ? 'Inactive' : 'Active'}</td>
                 <td>
                   {manage && allowsSection(caps.sectionAccess, '/master-entry/' + kind, 'edit') && (

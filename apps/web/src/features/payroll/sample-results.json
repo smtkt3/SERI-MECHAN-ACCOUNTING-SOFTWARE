@@ -1,0 +1,426 @@
+{
+  "MY": [
+    {
+      "net": "4700",
+      "gross": "5700",
+      "people": [
+        {
+          "net": "2750.0000",
+          "code": "DEMO-01",
+          "name": "Alex Sample",
+          "basic": "3000.0000",
+          "bonus": "100.0000",
+          "gross": "3300.0000",
+          "deducted": "150.0000",
+          "employer": "140.0000",
+          "overtime": "0.0000",
+          "allowance": "200.0000",
+          "recovered": "400.0000"
+        },
+        {
+          "net": "1950.0000",
+          "code": "DEMO-02",
+          "name": "Sam Example",
+          "basic": "2320.0000",
+          "bonus": "0.0000",
+          "gross": "2400.0000",
+          "deducted": "150.0000",
+          "employer": "140.0000",
+          "overtime": "80.0000",
+          "allowance": "0.0000",
+          "recovered": "300.0000"
+        }
+      ],
+      "period": "2026-09",
+      "edition": "MY",
+      "payments": [
+        {
+          "code": "EIS",
+          "amount": "20.0000"
+        },
+        {
+          "code": "EPF",
+          "amount": "420.0000"
+        },
+        {
+          "code": "HRD",
+          "amount": "20.0000"
+        },
+        {
+          "code": "PCB",
+          "amount": "70.0000"
+        },
+        {
+          "code": "SALARY",
+          "amount": "4700.0000"
+        },
+        {
+          "code": "SOCSO",
+          "amount": "50.0000"
+        }
+      ],
+      "recovery": "700",
+      "outstanding": "800",
+      "ledger": {
+        "salary": "5700.0000",
+        "contributions": "280.0000",
+        "liquid": "-6780.0000",
+        "outstanding": "800.0000",
+        "dr": "12960.0000",
+        "cr": "12960.0000",
+        "paid": "6880.0000",
+        "received": "100.0000",
+        "wagesDue": "0.0000",
+        "statutoryDue": "0.0000"
+      }
+    },
+    {
+      "net": "4900",
+      "gross": "5600",
+      "people": [
+        {
+          "net": "2650.0000",
+          "code": "DEMO-01",
+          "name": "Alex Sample",
+          "basic": "3000.0000",
+          "bonus": "0.0000",
+          "gross": "3200.0000",
+          "deducted": "150.0000",
+          "employer": "140.0000",
+          "overtime": "0.0000",
+          "allowance": "200.0000",
+          "recovered": "400.0000"
+        },
+        {
+          "net": "2250.0000",
+          "code": "DEMO-02",
+          "name": "Sam Example",
+          "basic": "2400.0000",
+          "bonus": "0.0000",
+          "gross": "2400.0000",
+          "deducted": "150.0000",
+          "employer": "140.0000",
+          "overtime": "0.0000",
+          "allowance": "0.0000",
+          "recovered": "0.0000"
+        }
+      ],
+      "period": "2026-10",
+      "edition": "MY",
+      "payments": [
+        {
+          "code": "EIS",
+          "amount": "20.0000"
+        },
+        {
+          "code": "EPF",
+          "amount": "420.0000"
+        },
+        {
+          "code": "HRD",
+          "amount": "20.0000"
+        },
+        {
+          "code": "PCB",
+          "amount": "70.0000"
+        },
+        {
+          "code": "SALARY",
+          "amount": "4900.0000"
+        },
+        {
+          "code": "SOCSO",
+          "amount": "50.0000"
+        }
+      ],
+      "recovery": "400",
+      "outstanding": "400",
+      "ledger": {
+        "salary": "11300.0000",
+        "contributions": "560.0000",
+        "liquid": "-12260.0000",
+        "outstanding": "400.0000",
+        "dr": "24320.0000",
+        "cr": "24320.0000",
+        "paid": "12360.0000",
+        "received": "100.0000",
+        "wagesDue": "0.0000",
+        "statutoryDue": "0.0000"
+      }
+    },
+    {
+      "net": "4900",
+      "gross": "5600",
+      "people": [
+        {
+          "net": "2650.0000",
+          "code": "DEMO-01",
+          "name": "Alex Sample",
+          "basic": "3000.0000",
+          "bonus": "0.0000",
+          "gross": "3200.0000",
+          "deducted": "150.0000",
+          "employer": "140.0000",
+          "overtime": "0.0000",
+          "allowance": "200.0000",
+          "recovered": "400.0000"
+        },
+        {
+          "net": "2250.0000",
+          "code": "DEMO-02",
+          "name": "Sam Example",
+          "basic": "2400.0000",
+          "bonus": "0.0000",
+          "gross": "2400.0000",
+          "deducted": "150.0000",
+          "employer": "140.0000",
+          "overtime": "0.0000",
+          "allowance": "0.0000",
+          "recovered": "0.0000"
+        }
+      ],
+      "period": "2026-11",
+      "edition": "MY",
+      "payments": [
+        {
+          "code": "EIS",
+          "amount": "20.0000"
+        },
+        {
+          "code": "EPF",
+          "amount": "420.0000"
+        },
+        {
+          "code": "HRD",
+          "amount": "20.0000"
+        },
+        {
+          "code": "PCB",
+          "amount": "70.0000"
+        },
+        {
+          "code": "SALARY",
+          "amount": "4900.0000"
+        },
+        {
+          "code": "SOCSO",
+          "amount": "50.0000"
+        }
+      ],
+      "recovery": "400",
+      "outstanding": "0",
+      "ledger": {
+        "salary": "16900.0000",
+        "contributions": "840.0000",
+        "liquid": "-17740.0000",
+        "outstanding": "0.0000",
+        "dr": "35680.0000",
+        "cr": "35680.0000",
+        "paid": "17840.0000",
+        "received": "100.0000",
+        "wagesDue": "0.0000",
+        "statutoryDue": "0.0000"
+      }
+    }
+  ],
+  "BD": [
+    {
+      "net": "47000",
+      "gross": "57000",
+      "people": [
+        {
+          "net": "27500.0000",
+          "code": "DEMO-01",
+          "name": "Alex Sample",
+          "basic": "30000.0000",
+          "bonus": "1000.0000",
+          "gross": "33000.0000",
+          "deducted": "1500.0000",
+          "employer": "1400.0000",
+          "overtime": "0.0000",
+          "allowance": "2000.0000",
+          "recovered": "4000.0000"
+        },
+        {
+          "net": "19500.0000",
+          "code": "DEMO-02",
+          "name": "Sam Example",
+          "basic": "23200.0000",
+          "bonus": "0.0000",
+          "gross": "24000.0000",
+          "deducted": "1500.0000",
+          "employer": "1400.0000",
+          "overtime": "800.0000",
+          "allowance": "0.0000",
+          "recovered": "3000.0000"
+        }
+      ],
+      "period": "2026-09",
+      "edition": "BD",
+      "payments": [
+        {
+          "code": "GRATUITY",
+          "amount": "400.0000"
+        },
+        {
+          "code": "PF",
+          "amount": "4400.0000"
+        },
+        {
+          "code": "SALARY",
+          "amount": "47000.0000"
+        },
+        {
+          "code": "TDS",
+          "amount": "1000.0000"
+        }
+      ],
+      "recovery": "7000",
+      "outstanding": "8000",
+      "ledger": {
+        "salary": "57000.0000",
+        "contributions": "2800.0000",
+        "liquid": "-67800.0000",
+        "outstanding": "8000.0000",
+        "dr": "129600.0000",
+        "cr": "129600.0000",
+        "paid": "68800.0000",
+        "received": "1000.0000",
+        "wagesDue": "0.0000",
+        "statutoryDue": "0.0000"
+      }
+    },
+    {
+      "net": "49000",
+      "gross": "56000",
+      "people": [
+        {
+          "net": "26500.0000",
+          "code": "DEMO-01",
+          "name": "Alex Sample",
+          "basic": "30000.0000",
+          "bonus": "0.0000",
+          "gross": "32000.0000",
+          "deducted": "1500.0000",
+          "employer": "1400.0000",
+          "overtime": "0.0000",
+          "allowance": "2000.0000",
+          "recovered": "4000.0000"
+        },
+        {
+          "net": "22500.0000",
+          "code": "DEMO-02",
+          "name": "Sam Example",
+          "basic": "24000.0000",
+          "bonus": "0.0000",
+          "gross": "24000.0000",
+          "deducted": "1500.0000",
+          "employer": "1400.0000",
+          "overtime": "0.0000",
+          "allowance": "0.0000",
+          "recovered": "0.0000"
+        }
+      ],
+      "period": "2026-10",
+      "edition": "BD",
+      "payments": [
+        {
+          "code": "GRATUITY",
+          "amount": "400.0000"
+        },
+        {
+          "code": "PF",
+          "amount": "4400.0000"
+        },
+        {
+          "code": "SALARY",
+          "amount": "49000.0000"
+        },
+        {
+          "code": "TDS",
+          "amount": "1000.0000"
+        }
+      ],
+      "recovery": "4000",
+      "outstanding": "4000",
+      "ledger": {
+        "salary": "113000.0000",
+        "contributions": "5600.0000",
+        "liquid": "-122600.0000",
+        "outstanding": "4000.0000",
+        "dr": "243200.0000",
+        "cr": "243200.0000",
+        "paid": "123600.0000",
+        "received": "1000.0000",
+        "wagesDue": "0.0000",
+        "statutoryDue": "0.0000"
+      }
+    },
+    {
+      "net": "49000",
+      "gross": "56000",
+      "people": [
+        {
+          "net": "26500.0000",
+          "code": "DEMO-01",
+          "name": "Alex Sample",
+          "basic": "30000.0000",
+          "bonus": "0.0000",
+          "gross": "32000.0000",
+          "deducted": "1500.0000",
+          "employer": "1400.0000",
+          "overtime": "0.0000",
+          "allowance": "2000.0000",
+          "recovered": "4000.0000"
+        },
+        {
+          "net": "22500.0000",
+          "code": "DEMO-02",
+          "name": "Sam Example",
+          "basic": "24000.0000",
+          "bonus": "0.0000",
+          "gross": "24000.0000",
+          "deducted": "1500.0000",
+          "employer": "1400.0000",
+          "overtime": "0.0000",
+          "allowance": "0.0000",
+          "recovered": "0.0000"
+        }
+      ],
+      "period": "2026-11",
+      "edition": "BD",
+      "payments": [
+        {
+          "code": "GRATUITY",
+          "amount": "400.0000"
+        },
+        {
+          "code": "PF",
+          "amount": "4400.0000"
+        },
+        {
+          "code": "SALARY",
+          "amount": "49000.0000"
+        },
+        {
+          "code": "TDS",
+          "amount": "1000.0000"
+        }
+      ],
+      "recovery": "4000",
+      "outstanding": "0",
+      "ledger": {
+        "salary": "169000.0000",
+        "contributions": "8400.0000",
+        "liquid": "-177400.0000",
+        "outstanding": "0.0000",
+        "dr": "356800.0000",
+        "cr": "356800.0000",
+        "paid": "178400.0000",
+        "received": "1000.0000",
+        "wagesDue": "0.0000",
+        "statutoryDue": "0.0000"
+      }
+    }
+  ]
+}

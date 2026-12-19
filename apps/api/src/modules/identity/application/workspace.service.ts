@@ -1,9 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { IDENTITY_REPOSITORY, type IdentityRepositoryPort } from './identity-repository.port';
 import type { CurrentUserProfileDto } from '@erp/contracts';
 import type { AuthenticatedRequestContext } from '../../../core/tenancy/authenticated-context';
 
 @Injectable()
 export class WorkspaceService {
+  constructor(@Inject(IDENTITY_REPOSITORY) private readonly repo: IdentityRepositoryPort) {}
   getProfile(ctx: AuthenticatedRequestContext): CurrentUserProfileDto {
     return {
       id: ctx.userId,
@@ -61,6 +63,25 @@ export class WorkspaceService {
   getAuthorisedBranches(ctx: AuthenticatedRequestContext) {
     const tenantFilter = ctx.tenantId;
     const companyFilter = ctx.companyId;
+    if (ctx.branchView?.id)
+      return {
+        items: ctx.branchView.choices
+          .filter((b) => b.id === ctx.branchView?.id)
+          .map((b) => ({
+            ...b,
+            tenantId: ctx.tenantId,
+            companyId: ctx.companyId,
+            status: 'active',
+            membershipStatus: 'active',
+          })),
+      };
+    if (
+      ctx.scopeLevel === 'company' &&
+      !ctx.sectionAccess &&
+      ctx.effectivePermissions.has('platform.branch.read') &&
+      ctx.effectivePermissions.has('identity.role.assign')
+    )
+      return this.repo.companyBranchOptions(ctx);
     return {
       items: ctx.memberships.branchMemberships
         .filter(
@@ -93,6 +114,7 @@ export class WorkspaceService {
       },
       mfaLevel: ctx.mfaLevel,
       authenticator: ctx.workspaceAuthenticator,
+      branchView: ctx.branchView,
       sectionAccess: ctx.sectionAccess,
       roles: [...ctx.roleCodes],
       permissions: [...ctx.effectivePermissions].sort(),

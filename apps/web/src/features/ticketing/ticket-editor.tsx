@@ -84,6 +84,12 @@ interface EditorProps {
   base: string;
   kind: 'sale' | 'receipt';
   initial?: TicketDraft;
+  correction?: {
+    customer: string;
+    collected?: string | null;
+    canAdjustAmounts: boolean;
+    canAdjustCollection: boolean;
+  };
   savedPlan?: CollectionPlan;
   planRevision?: number;
   expectedOutstanding?: string;
@@ -178,6 +184,7 @@ export function TicketEditor({
   base,
   kind,
   initial,
+  correction,
   savedPlan: initialPlan,
   planRevision: initialRevision,
   expectedOutstanding: initialOutstanding,
@@ -199,6 +206,10 @@ export function TicketEditor({
     },
     [dirty],
   );
+  const [customerName, setCustomerName] = useState(correction?.customer ?? '');
+  const [reason, setReason] = useState('');
+  const [editingVersion] = useState(version);
+  const stale = Boolean(correction && editingVersion !== version);
   const [selectedPlan, setSelectedPlan] = useState<CollectionSource>();
   const savedPlan = selectedPlan?.plan ?? initialPlan;
   const planRevision = selectedPlan?.revision ?? initialRevision;
@@ -212,6 +223,11 @@ export function TicketEditor({
       (kind === 'sale'
         ? {
             kind,
+            branchId:
+              caps.branchView?.id ??
+              (caps.sectionAccess?.branchIds?.length === 1
+                ? caps.sectionAccess.branchIds[0]
+                : undefined),
             settlement: 'supplier_credit',
             customerId: '',
             supplierId: '',
@@ -243,7 +259,10 @@ export function TicketEditor({
   );
   const [plan, setPlan] = useState<CollectionPlan>(savedPlan ?? { payments: [] });
   const [planCustomer, setPlanCustomer] = useState(draft.customerId);
-  const planned = totalMoney(plan.payments.map((p) => p.amount));
+  const planned =
+    correction && !correction.canAdjustCollection && typeof correction.collected === 'string'
+      ? correction.collected
+      : totalMoney(plan.payments.map((p) => p.amount));
   function updatePlan(next: CollectionPlan) {
     if (!plan.payments.length) setPlanCustomer(draft.customerId);
     setPlan(next);
@@ -301,6 +320,7 @@ export function TicketEditor({
   const canPlanCollection =
     kind === 'sale' &&
     caps.permissions.includes('travel.ticketing.collect') &&
+    (!correction || correction.canAdjustCollection) &&
     !iurFileId &&
     !sabreObservationId;
   const touchTickets = useCallback(() => {
@@ -493,7 +513,7 @@ export function TicketEditor({
   }
   function reportIssues(issues: FormIssue[]) {
     const rest =
-      recordingReceipt && receiptForm.current
+      (correction || recordingReceipt) && receiptForm.current
         ? showFormIssues(receiptForm.current, issues)
         : issues;
     setValidation(rest.flatMap((issue) => (issue.message ? [issue.message] : [])));
@@ -503,13 +523,15 @@ export function TicketEditor({
     if (draft.kind === 'sale') {
       draft = {
         ...draft,
-        ...(captureCustomerPhone &&
+        ...(!correction &&
+          captureCustomerPhone &&
           draft.customerPhone === undefined &&
           customerRecordPhone && {
             customerPhone: customerRecordPhone,
           }),
-        issuedByStaff:
-          draft.issuedByStaff ?? (profile.displayName.trim().slice(0, 120) || undefined),
+        issuedByStaff: correction
+          ? draft.issuedByStaff
+          : (draft.issuedByStaff ?? (profile.displayName.trim().slice(0, 120) || undefined)),
         lines: draft.lines.map((row) => {
           const carrier = row.carrier || activeCarrier;
           return {
@@ -555,7 +577,7 @@ export function TicketEditor({
       draft.kind === 'sale'
         ? parseSaleDetails(draft, receiptOnly, createWalkInCustomer, recordingReceipt)
         : ticketDraftSchema.safeParse(draft);
-    if (!parsed.success && recordingReceipt) {
+    if (!parsed.success && (correction || recordingReceipt)) {
       reportIssues(
         parsed.error.issues.map((issue) => receiptSchemaIssue(issue.path, issue.message)),
       );
@@ -601,7 +623,11 @@ export function TicketEditor({
       }
     }
     if (parsed.data.kind === 'sale') {
-      if (plan.payments.length || plan.payer) {
+      if (correction && canPlanCollection && savedPlan?.payments.length && !plan.payments.length) {
+        setValidation(['Keep at least one payment on this receipt. Use Refund to return money.']);
+        return undefined;
+      }
+      if ((!correction || canPlanCollection) && (plan.payments.length || plan.payer)) {
         const result = collectionPlanSchema.safeParse(plan);
         if (
           !result.success ||
@@ -612,7 +638,7 @@ export function TicketEditor({
           )
         ) {
           if (canPlanCollection) openPaymentPlan();
-          if (recordingReceipt) {
+          if (correction || recordingReceipt) {
             const issues = result.success
               ? plan.payments.flatMap((row, index): FormIssue[] => [
                   ...(row.valueDate > draft.accountingDate
@@ -653,7 +679,7 @@ export function TicketEditor({
             totalMoney(parsed.data.lines.map((p) => p.sell)),
           )
         ) {
-          if (recordingReceipt && plan.payments.length === 1) {
+          if ((correction || recordingReceipt) && plan.payments.length === 1) {
             openPaymentPlan();
             reportIssues([
               {
@@ -701,7 +727,7 @@ export function TicketEditor({
     if (!checked) return;
     const createWalkInCustomer = checked.kind === 'sale' && !('customerId' in checked);
     const result = await command.run(
-      documentId ? 'revise' : 'create',
+      correction ? 'correct-receipt' : documentId ? 'revise' : 'create',
       iurFileId
         ? ticketPath + '/iur/' + iurFileId + '/draft'
         : sabreObservationId
@@ -712,14 +738,21 @@ export function TicketEditor({
         ...(createWalkInCustomer && { createWalkInCustomer: true }),
         ...(recordingReceipt && { recordReceipt: true }),
         ...(checked.kind === 'receipt' && directVoucher.active && { postVoucher: true }),
-        ...(kind === 'sale' && plan.payments.length && { collectionPlan: plan }),
+        ...(kind === 'sale' &&
+          (!correction || canPlanCollection) &&
+          plan.payments.length && { collectionPlan: plan }),
+        ...(correction && {
+          correctReceipt: true,
+          customerName: customerName.trim(),
+          reason: reason.trim(),
+        }),
         ...(kind === 'receipt' &&
           planRevision &&
           planItem && {
             planSource: { saleId: planItem, revision: planRevision, expectedOutstanding },
           }),
         ...(iurFileId && { originalIssueConfirmed: true }),
-        ...(documentId && { expectedVersion: version }),
+        ...(documentId && { expectedVersion: correction ? editingVersion : version }),
       },
       documentId ? 'PATCH' : 'POST',
       recordingReceipt && checked.kind === 'sale'
@@ -745,7 +778,8 @@ export function TicketEditor({
   function submitReceipt(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (draft.kind === 'receipt' && directVoucher.busy) return;
-    if (draft.kind === 'receipt' || recordingReceipt) {
+    if (correction && stale) return;
+    if (draft.kind === 'receipt' || recordingReceipt || correction) {
       void saveDraft(draft);
     } else if (validate(draft, true)) {
       setSettlementOpen(true);
@@ -767,8 +801,13 @@ export function TicketEditor({
       : draft.allocations.map((row) => row.amount),
   );
   const difference = formatFixedDecimal(subtractFinancialDecimals(sell, cost), 4);
-  const title =
-    draft.kind === 'sale' ? (documentId ? 'Edit sale receipt' : 'New Receipt') : 'Receipt Voucher';
+  const title = correction
+    ? 'Edit Receipt'
+    : draft.kind === 'sale'
+      ? documentId
+        ? 'Edit sale receipt'
+        : 'New Receipt'
+      : 'Receipt Voucher';
   const firstLine = draft.kind === 'sale' ? draft.lines[0] : undefined;
   const replacePlaceholder =
     draft.kind === 'sale' &&
@@ -786,7 +825,22 @@ export function TicketEditor({
   };
   const editorActions = (
     <>
-      {draft.kind === 'sale' && !recordingReceipt && (
+      {correction && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={command.working}
+          onClick={() => {
+            if (confirmWorkspaceNavigation()) {
+              dirty(false);
+              onSaved?.();
+            }
+          }}
+        >
+          Cancel
+        </Button>
+      )}
+      {draft.kind === 'sale' && !recordingReceipt && !correction && (
         <Button
           type="button"
           variant="outline"
@@ -800,23 +854,31 @@ export function TicketEditor({
       <Button
         type="submit"
         aria-keyshortcuts="Control+Enter Meta+Enter"
-        title={(recordingReceipt ? 'Submit' : directVoucher.label) + ' (Ctrl+Enter or Cmd+Enter)'}
+        title={
+          (correction ? 'Save Changes' : recordingReceipt ? 'Submit' : directVoucher.label) +
+          ' (Ctrl+Enter or Cmd+Enter)'
+        }
         disabled={
+          stale ||
           directVoucher.busy ||
           command.working ||
           Boolean(command.pending && !command.pending.absent)
         }
       >
         <Save size={16} />{' '}
-        {recordingReceipt
+        {correction
           ? command.working
-            ? 'Submitting…'
-            : 'Submit'
-          : command.working
-            ? directVoucher.active
-              ? 'Posting…'
-              : 'Saving draft…'
-            : directVoucher.label}
+            ? 'Saving…'
+            : 'Save Changes'
+          : recordingReceipt
+            ? command.working
+              ? 'Submitting…'
+              : 'Submit'
+            : command.working
+              ? directVoucher.active
+                ? 'Posting…'
+                : 'Saving draft…'
+              : directVoucher.label}
       </Button>
     </>
   );
@@ -825,7 +887,7 @@ export function TicketEditor({
       <input
         type="checkbox"
         checked={walkIn}
-        disabled={Boolean(iurFileId && initial?.customerId)}
+        disabled={Boolean(correction ?? (iurFileId && initial?.customerId))}
         onChange={(e) => {
           const selected = e.target.checked;
           setWalkIn(selected);
@@ -956,6 +1018,54 @@ export function TicketEditor({
         {draft.kind === 'sale' ? (
           <>
             <div className="ticket-sale-main">
+              {correction && (
+                <Panel title={'Correct ' + (documentNumber ?? 'receipt')}>
+                  <div className="receipt-edit-fields">
+                    <label>
+                      Billed customer name
+                      <input
+                        required
+                        maxLength={120}
+                        value={customerName}
+                        onChange={(e) => {
+                          setCustomerName(e.target.value);
+                          dirty(true);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Reason for correction
+                      <input
+                        required
+                        minLength={10}
+                        maxLength={300}
+                        value={reason}
+                        placeholder="What changed and why?"
+                        onChange={(e) => {
+                          setReason(e.target.value);
+                          dirty(true);
+                        }}
+                      />
+                    </label>
+                    <p className="muted">
+                      Names and phone apply to this receipt only.
+                      {correction.canAdjustAmounts &&
+                        ' Saving posts the difference and keeps the original journal.'}
+                      {correction.canAdjustAmounts &&
+                        !correction.canAdjustCollection &&
+                        ' Payment is read-only for this receipt.'}
+                      {!correction.canAdjustAmounts &&
+                        ' Financial fields are read-only for this receipt.'}
+                    </p>
+                    {stale && !command.working && (
+                      <p role="alert" className="field-error">
+                        This receipt changed. Close the editor and reopen it to review the latest
+                        version.
+                      </p>
+                    )}
+                  </div>
+                </Panel>
+              )}
               <Panel title="Receipt Details" icon={<ReceiptText size={18} aria-hidden />}>
                 <div className="receipt-detail-body">
                   <div className="receipt-section-row receipt-section-entry">
@@ -966,6 +1076,7 @@ export function TicketEditor({
                       <div className="receipt-group-fields receipt-branch-fields">
                         <SearchSelect
                           label="Issuing branch"
+                          disabled={Boolean(correction)}
                           validationField="branchId"
                           placeholder="Select branch"
                           searchHint="Branch name or code"
@@ -981,6 +1092,7 @@ export function TicketEditor({
                         />
                         <SearchSelect
                           label="Source *"
+                          disabled={Boolean(correction)}
                           ariaLabel="Source"
                           validationField="sourceId"
                           placeholder="Select source"
@@ -1123,7 +1235,12 @@ export function TicketEditor({
                                   : draft.businessDate,
                             });
                           },
-                          { date: true, caption: 'Entry date', field: 'accountingDate' },
+                          {
+                            date: true,
+                            readOnly: Boolean(correction),
+                            caption: 'Entry date',
+                            field: 'accountingDate',
+                          },
                         )}
                         <label>
                           Fiscal year
@@ -1165,7 +1282,7 @@ export function TicketEditor({
                           choices={all.data?.customers}
                           phoneMatches={matches}
                           canCreate={canCreateWalkIn}
-                          disabled={Boolean(iurFileId && initial?.customerId)}
+                          disabled={Boolean(correction ?? (iurFileId && initial?.customerId))}
                           onSelect={(party) => {
                             setPickedCustomer(party);
                             const selectedByPhone =
@@ -1336,7 +1453,7 @@ export function TicketEditor({
                 icon={<Ticket size={19} aria-hidden />}
                 aside={
                   <div className="ticket-header-actions">
-                    {!sabreObservationId && !iurFileId && (
+                    {!correction && !sabreObservationId && !iurFileId && (
                       <Button
                         type="button"
                         variant="outline"
@@ -1353,7 +1470,7 @@ export function TicketEditor({
                     <Button
                       type="button"
                       variant="outline"
-                      disabled={draft.lines.length >= 60}
+                      disabled={Boolean(correction) || draft.lines.length >= 60}
                       onClick={(event) => {
                         const trigger = event.currentTarget;
                         set({
@@ -1455,17 +1572,19 @@ export function TicketEditor({
                         index={index}
                         bdtPrice={bdtPrices[index]}
                         canEditPrefix={!iurFileId && !sabreObservationId}
+                        frozenPrices={Boolean(correction && !correction.canAdjustAmounts)}
                         canRemove={
-                          draft.lines.length > 1 ||
-                          Boolean(
-                            row.ticketNumber ||
-                            row.passenger ||
-                            row.sell ||
-                            row.cost ||
-                            row.supplierTax ||
-                            row.issuer ||
-                            row.flight,
-                          )
+                          !correction &&
+                          (draft.lines.length > 1 ||
+                            Boolean(
+                              row.ticketNumber ||
+                              row.passenger ||
+                              row.sell ||
+                              row.cost ||
+                              row.supplierTax ||
+                              row.issuer ||
+                              row.flight,
+                            ))
                         }
                         onChange={changeTicket}
                         onRemove={removeTicket}
@@ -1488,6 +1607,18 @@ export function TicketEditor({
                   </div>
                 </div>
                 <div className="ticket-sale-action">
+                  {correction?.canAdjustAmounts && initial?.kind === 'sale' && (
+                    <small className="muted" aria-live="polite">
+                      {draft.currency} · Sell {exact(totalMoney(initial.lines.map((p) => p.sell)))}{' '}
+                      → {exact(sell)} · Cost {exact(totalMoney(initial.lines.map((p) => p.cost)))} →{' '}
+                      {exact(cost)}
+                      {canPlanCollection &&
+                        ' · Collected ' +
+                          exact(correction.collected ?? '0') +
+                          ' → ' +
+                          exact(planned)}
+                    </small>
+                  )}
                   {recordingReceipt && canPlanCollection && (
                     <small className="muted" aria-live="polite">
                       {plan.payments.length
@@ -1500,6 +1631,7 @@ export function TicketEditor({
               </Panel>
             </div>
             <SaleEntryRail
+              frozenPrices={Boolean(correction && !correction.canAdjustAmounts)}
               draft={draft}
               planned={planned}
               totalBdt={totalBdt}
@@ -1557,6 +1689,7 @@ export function TicketEditor({
                   )}
                   <TenderRows
                     rows={plan.payments}
+                    preservePayment={Boolean(correction && savedPlan?.payments.length)}
                     salePlan
                     currency={draft.currency}
                     accountingDate={draft.accountingDate}

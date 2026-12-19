@@ -52,6 +52,7 @@ export type TicketWrite =
   | 'party-disable'
   | 'create'
   | 'revise'
+  | 'correct-receipt'
   | 'check'
   | 'submit'
   | 'approve'

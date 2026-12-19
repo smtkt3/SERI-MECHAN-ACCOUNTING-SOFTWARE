@@ -121,6 +121,16 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
         async (tx) => {
           const auth = getCurrentAuthenticatedContext();
           if (
+            auth?.branchView?.id &&
+            auth.tenantId === scope.tenantId &&
+            auth.companyId === scope.companyId &&
+            auth.userId === scope.actorId
+          ) {
+            await tx.$queryRaw(
+              Prisma.sql`SELECT set_config('app.operating_branch',${auth.branchView.id},true)`,
+            );
+          }
+          if (
             !options?.authenticatorPolicyUpdate &&
             auth?.workspaceAuthenticator?.mode === 'off' &&
             auth.mfaLevel === 'aal1' &&

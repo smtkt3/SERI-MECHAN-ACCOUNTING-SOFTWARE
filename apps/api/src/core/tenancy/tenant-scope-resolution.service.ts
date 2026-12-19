@@ -362,6 +362,7 @@ export class TenantScopeResolutionService {
         selectedTenantId,
         candidateCompanyId,
         requestedBranchId,
+        memberships.user.id,
       );
       if (!branchValid) {
         await this.securityAudit.recordStandalone({
@@ -573,14 +574,25 @@ export class TenantScopeResolutionService {
     tenantId: string,
     companyId: string,
     branchId: string,
+    userId: string,
   ): Promise<boolean> {
     const branch = await this.db.runInTenantTransaction(
       { tenantId, companyId, scopeLevel: 'company' },
-      (tx) =>
-        tx.branch.findFirst({
+      async (tx) => {
+        const assigned = await tx.branchMembership.findMany({
+          where: { tenantId, companyId, userId },
+          select: { branchId: true, status: true },
+        });
+        if (
+          assigned.length &&
+          !assigned.some((m) => m.branchId === branchId && m.status === 'active')
+        )
+          return null;
+        return tx.branch.findFirst({
           where: { id: branchId, tenantId, companyId, status: 'active' },
           select: { id: true },
-        }),
+        });
+      },
     );
     return branch !== null;
   }

@@ -397,7 +397,19 @@ export const ticketDocumentCreateSchema = z.union([
   recordSaleSchema,
   recordWalkInSaleSchema,
 ]);
-export const ticketReviseSchema = ticketCreateSchema.extend({ expectedVersion: version });
+export const receiptCorrectionSchema = z.strictObject({
+  ...operation,
+  correctReceipt: z.literal(true),
+  expectedVersion: version,
+  customerName: text(120),
+  reason: z.string().trim().min(10).max(300),
+  draft: ticketSaleDraftSchema,
+  collectionPlan: collectionPlanSchema.optional(),
+});
+export const ticketReviseSchema = z.union([
+  ticketCreateSchema.extend({ expectedVersion: version }),
+  receiptCorrectionSchema,
+]);
 export const ticketVersionSchema = z.strictObject({ ...operation, expectedVersion: version });
 export const ticketApprovalSchema = ticketVersionSchema.extend({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -516,6 +528,10 @@ export const ticketMasterCreateSchema = z
     active: z.boolean().optional(),
     details: masterDetailsSchema.optional(),
   })
+  .refine((entry) => !entry.details?.supplierId || entry.kind === 'source', {
+    path: ['details', 'supplierId'],
+    error: 'Select a supplier only for a purchase source.',
+  })
   .refine((entry) => entry.kind !== 'carrier' || entry.code !== undefined, {
     path: ['code'],
     error: 'Enter the airline code used on tickets.',
@@ -544,6 +560,7 @@ export const routineMasterSchema = ticketMasterCreateSchema
         taxAmount: true,
         taxPercent: true,
         accountId: true,
+        supplierId: true,
       })
       .optional(),
     id: id.optional(),
@@ -765,7 +782,30 @@ export interface CollectionSource {
   canOpenSource: boolean;
   plan: CollectionPlan | null;
 }
+export interface ReceiptEditInfo {
+  canEdit: boolean;
+  canAdjustAmounts: boolean;
+  canAdjustCollection: boolean;
+  collected?: string | null;
+  payments?: {
+    voucherId: string;
+    method: string;
+    account: string;
+    valueDate: string;
+    reference?: string | null;
+    amount: string;
+  }[];
+  changes: {
+    version: number;
+    time: string;
+    editor: string;
+    reason: string;
+    journalId?: string | null;
+    fields: { label: string; before: string | null; after: string | null }[];
+  }[];
+}
 export interface TicketDetail {
+  receiptEdit?: ReceiptEditInfo;
   accountLabels?: Record<string, string> | null;
   originalCollectionPlan?: CollectionPlan | null;
   collectionPlan?:
@@ -814,6 +854,15 @@ export interface TicketParty {
   applicableCredits: string;
 }
 export interface TicketLookups {
+  supplierAccount?: { id: string; code: string; name: string } | null;
+  supplierSources?: {
+    id: string;
+    name: string;
+    supplierId: string;
+    supplierName: string;
+    active: boolean;
+    approved: boolean;
+  }[];
   branches?: { id: string; code: string; name: string }[];
   currency: string;
   customers: TicketParty[];

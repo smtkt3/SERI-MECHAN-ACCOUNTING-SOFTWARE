@@ -1,6 +1,8 @@
 import type {
   AccessRevision,
   AccessUpdate,
+  BranchAccessUpdate,
+  BranchAccessDirectory,
   AssignRoleRequest,
   CompanyUserAccess,
   CreateRoleRequest,
@@ -108,6 +110,20 @@ export interface GlobalUserStatusResult {
 }
 
 export interface IdentityRepositoryPort {
+  companyBranchOptions(ctx: AuthenticatedRequestContext): Promise<{
+    items: {
+      tenantId: string;
+      companyId: string;
+      id: string;
+      code: string;
+      name: string;
+      status: string;
+    }[];
+  }>;
+  branchAccess(
+    ctx: AuthenticatedRequestContext,
+    input?: BranchAccessUpdate,
+  ): Promise<BranchAccessDirectory>;
   sectionAccess(
     ctx: AuthenticatedRequestContext,
     userId?: string,

@@ -9,6 +9,33 @@ import type {
 } from '../application/payroll.service';
 
 const failures: Record<string, [number, string]> = {
+  PAYROLL_ADVANCE_ACCOUNT: [
+    422,
+    'Map a staff advances account in Payroll Settings and choose an active cash or bank account.',
+  ],
+  PAYROLL_ADVANCE_SCHEDULE: [
+    422,
+    'Choose a recovery month on or after the advance and after any payroll already submitted.',
+  ],
+  PAYROLL_ADVANCE_BALANCE: [
+    409,
+    'This advance changed or the repayment exceeds its outstanding balance. Refresh and check the amount.',
+  ],
+  PAYROLL_ATTENDANCE: [422, 'Check employment dates, paid leave and unpaid days for this month.'],
+  PAYROLL_MONTH_TAKEN: [
+    409,
+    'There is already a submitted or posted payroll for an employee in this month. Open the existing run.',
+  ],
+  PAYROLL_PREVIEW_CHANGED: [
+    409,
+    'Calculate the payroll preview again. The amounts or inputs have changed.',
+  ],
+  PAYROLL_BRANCH_VIEW: [422, 'Use the branch view where this payroll was prepared.'],
+  PAYROLL_ADVANCE_MANUAL: [422, 'Use Salary Advance to schedule deductions.'],
+  PAYROLL_EMPLOYEE_BRANCH: [
+    422,
+    'Use the employee’s assigned branch. Resolve any outstanding advances before changing branches.',
+  ],
   PAYROLL_FORBIDDEN: [403, 'Your company role does not have access to this payroll action.'],
   MFA_ASSURANCE_REQUIRED: [
     403,

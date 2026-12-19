@@ -346,6 +346,11 @@ export class TicketingService {
       permission,
       action === 'approve' || action === 'post' || action.startsWith('party-'),
     );
+    if (action === 'correct-receipt') {
+      requireJournalCompany(ctx, 'travel.master.read');
+      requireJournalCompany(ctx, 'travel.ticketing.read', true);
+      if ('collectionPlan' in input) requireJournalCompany(ctx, 'travel.ticketing.collect');
+    }
     if (action === 'post') requireJournalCompany(ctx, 'accounting.journal.post', true);
     if (action === 'create' && 'postVoucher' in input && input.postVoucher === true) {
       requireJournalCompany(ctx, 'travel.ticketing.post', true);

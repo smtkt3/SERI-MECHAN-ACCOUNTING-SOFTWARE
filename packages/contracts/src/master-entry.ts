@@ -24,6 +24,7 @@ export const masterDetailsSchema = z.strictObject({
   taxPercent: percentage.optional(),
   flightType: z.enum(['domestic', 'international']).optional(),
   accountId: z.uuid().optional(),
+  supplierId: z.uuid().optional(),
 });
 export type MasterDetails = z.output<typeof masterDetailsSchema>;
 

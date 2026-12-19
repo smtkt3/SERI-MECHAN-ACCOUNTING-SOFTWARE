@@ -12,14 +12,31 @@
 
 .supplier-payment-form .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 12px;
   padding: 14px 16px;
 }
 
-.supplier-payment-form .panel > label {
-  margin: 12px 16px;
-  max-width: 28rem;
+.supplier-payment-form .supplier-payment-summary {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  border-top: 1px solid var(--border);
+}
+
+.supplier-payment-summary input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.supplier-payment-form .supplier-payment-summary input[readonly] {
+  color: var(--primary);
+  font-weight: 650;
+}
+
+@media (max-width: 900px) {
+  .supplier-payment-form .supplier-payment-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .choice-overlay {

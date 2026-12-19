@@ -98,6 +98,11 @@ const accessCatalogue: AccessSection[] = [
     ],
   ]),
   ...group('Master Entry', [
+    [
+      '/master-entry/branch',
+      'Branch Info',
+      'platform.branch.read identity.membership.manage identity.role.assign identity.user.read',
+    ],
     ['/master-entry/account', 'Account', 'accounting.account.read', form],
     ['/master-entry/agent', 'Agent Info', master, form],
     ['/master-entry/asset', 'Asset Info', ledger, form],
@@ -113,6 +118,7 @@ const accessCatalogue: AccessSection[] = [
     ['/master-entry/route', 'Route Info', master, form],
     ['/master-entry/sector', 'Sectors Info', master, form],
     ['/master-entry/source', 'Sources Info', master, form],
+    ['/master-entry/supplier', 'Supplier Info', master, form],
   ]),
   ...group('User Accessibility', [
     [
@@ -211,9 +217,68 @@ export interface AccessRevision extends AccessUpdate {
   userId: string;
   name: string;
 }
+export const branchAccessUpdateSchema = z.strictObject({
+  userId: z.uuid(),
+  version: z.number().int().nonnegative(),
+  branchIds: z
+    .array(z.uuid().transform((id) => id.toLowerCase()))
+    .max(200)
+    .refine((ids) => new Set(ids).size === ids.length, 'Choose each branch once.'),
+});
+export type BranchAccessUpdate = z.infer<typeof branchAccessUpdateSchema>;
+export interface BranchAccessDirectory {
+  branches: { id: string; name: string; code: string; status: string; version: number }[];
+  items: {
+    userId: string;
+    name: string;
+    protected: boolean;
+    branchIds: string[];
+    version: number;
+    branchRoleIds: string[];
+  }[];
+}
+
+export interface BranchView {
+  id: string | null;
+  companyWide: boolean;
+  choices: { id: string; code: string; name: string }[];
+}
 export interface SectionAccess extends AccessPolicy {
+  receiptCollection?: boolean;
+  branchKey?: string;
+  branchIds?: string[];
   version: number;
 }
+// Memberships are an upper bound on existing permissions. Staff with no
+// assignment history keep their current policy. Revocation never broadens it.
+export function limitToBranches(
+  policy: SectionAccess | undefined,
+  ids: string[] | null | undefined,
+): SectionAccess | undefined {
+  if (ids === null || ids === undefined) return policy;
+  const sections: AccessPolicy['sections'] = {};
+  for (const row of accessSections) {
+    if (!ids.length && row.path !== '/' && row.path !== '/settings#sign-in') continue;
+    if (policy && !sectionAvailable(policy, row.path)) continue;
+    const actions = policy ? policy.sections[row.path] : row.actions;
+    if (actions) sections[row.path] = [...actions];
+  }
+  return {
+    version: policy?.version ?? 0,
+    branchKey: ids.join(',') || 'blocked',
+    branchIds: ids,
+    sections,
+    scope: policy?.scope === 'own' || policy?.scope === 'assigned' ? policy.scope : 'branch',
+    expiresAt: policy?.expiresAt ?? null,
+    privateFields: policy?.privateFields ?? [...privacyKeys],
+    receiptCollection:
+      !policy ||
+      (['view', 'create', 'post'] as const).every((a) =>
+        allowsSection(policy, '/ticketing/new-receipt', a),
+      ),
+  };
+}
+
 export function emptyAccess(): AccessPolicy {
   return { sections: {}, privateFields: [], scope: 'company', expiresAt: null };
 }
@@ -232,6 +297,7 @@ export const sensitiveSections: Partial<Record<string, PrivacyKey[]>> = {
   '/agent-statement': ['customerBalance'],
   '/cash-customer': ['customerBalance'],
   '/source-statement': ['supplierBalance'],
+  '/master-entry/supplier': ['supplierBalance'],
   '/payment-vouchers/supplier': ['supplierBalance'],
   '/bank-review': ['bankBalance'],
   '/ledger': ['bankBalance', 'profit'],
@@ -244,9 +310,9 @@ export const sensitiveSections: Partial<Record<string, PrivacyKey[]>> = {
 };
 export function sectionAvailable(policy: AccessPolicy, path: string) {
   const row = index.get(path);
-  if (!row) return false;
+  if (!row || path === '/master-entry/branch') return false;
   if (
-    policy.scope !== 'company' &&
+    (policy.scope === 'own' || policy.scope === 'assigned') &&
     !['/', '/calendar', '/ticketing', '/settings#sign-in'].includes(path) &&
     !(
       policy.scope === 'own' &&
@@ -263,7 +329,6 @@ export function sectionAvailable(policy: AccessPolicy, path: string) {
     )
   )
     return false;
-  if (policy.scope === 'branch' && path === '/calendar') return false;
   if (row.requires.includes('travel.ticketing.cost') && !policy.privateFields.includes('cost'))
     return false;
   if ((sensitiveSections[path] ?? []).some((field) => !policy.privateFields.includes(field)))

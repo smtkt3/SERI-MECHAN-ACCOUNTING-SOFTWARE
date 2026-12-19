@@ -1,0 +1,138 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.layout > div,
+.layout > section {
+  min-width: 0;
+}
+.row,
+.links,
+.editor,
+.summary,
+.lock,
+.choices label,
+.roster button,
+.roster button span:last-child {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.row,
+.links,
+.editor,
+.staff {
+  padding: 16px;
+}
+.row + .row,
+.roster button {
+  border-top: 1px solid #dee6f2;
+}
+.row,
+.links,
+.editor {
+  flex-wrap: wrap;
+}
+.copy,
+.staff,
+.editor label,
+.choices {
+  display: grid;
+  gap: 10px;
+}
+.copy {
+  flex: 1 1 180px;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.copy span,
+.summary span,
+.choices small,
+.roster button span:last-child {
+  font-size: 12px;
+  color: #48617e;
+}
+.links {
+  gap: 18px;
+}
+.links a {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  font-weight: 600;
+  color: #1e58a2;
+}
+.editor {
+  align-items: end;
+  background: #f2f7fd;
+}
+.editor label {
+  flex: 1 1 155px;
+  gap: 6px;
+}
+.summary,
+.roster button {
+  justify-content: space-between;
+}
+.summary {
+  border-radius: 6px;
+  padding: 10px;
+  background: #eef5ff;
+}
+.choices {
+  margin: 0;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  gap: 6px;
+}
+.choices legend {
+  padding: 0 0 8px;
+  font-weight: 600;
+}
+.choices label {
+  cursor: pointer;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid #d6e1f0;
+}
+.choices label:has(:checked) {
+  background: #edf5ff;
+  border-color: #85ade8;
+}
+.choices label input[type='checkbox'] {
+  height: 16px;
+  width: 16px;
+  margin: 0;
+  flex: none;
+}
+.choices small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.roster {
+  max-height: 340px;
+  overflow-y: auto;
+}
+.roster button {
+  padding: 11px 16px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.roster button span:last-child {
+  gap: 5px;
+  text-align: right;
+}
+.roster button:hover,
+.roster button[aria-pressed='true'] {
+  background: #f0f6ff;
+}
+@media (max-width: 1050px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

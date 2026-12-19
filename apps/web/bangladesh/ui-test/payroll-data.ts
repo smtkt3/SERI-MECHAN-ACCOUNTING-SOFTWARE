@@ -231,7 +231,7 @@ export function payrollScreenData(path: string, tab = 'overview', day: string): 
     canPrepare: false,
     walkthrough: true,
   };
-  if (tab === 'overview') {
+  if (tab === 'overview' || tab === 'reports') {
     data.runs = [false, true].map((settled) => {
       const { slips: _employeeDetail, ...item } = samplePayroll(day, settled);
       return item;

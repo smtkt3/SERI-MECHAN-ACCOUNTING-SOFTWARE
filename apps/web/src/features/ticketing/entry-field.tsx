@@ -5,6 +5,7 @@ export function input(
   apply: (value: string) => void,
   options: {
     date?: boolean;
+    readOnly?: boolean;
     money?: boolean;
     ticketNumber?: boolean;
     caption?: string;
@@ -16,6 +17,7 @@ export function input(
       {options.caption ?? label}
       <DateInput
         aria-label={label}
+        readOnly={options.readOnly}
         data-validation-field={options.field}
         type={options.date ? 'date' : 'text'}
         inputMode={options.money ? 'decimal' : options.ticketNumber ? 'numeric' : undefined}

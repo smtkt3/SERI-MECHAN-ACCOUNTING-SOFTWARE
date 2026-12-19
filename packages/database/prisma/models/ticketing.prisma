@@ -298,6 +298,7 @@ model TicketRefundRevision {
 }
 
 model TicketDocument {
+  receiptEdits ReceiptEdit[]
   ticketChangeDrafts        TicketChangeDraft[]
   planSaleId String? @map("plan_sale_id") @db.Uuid
   planRevision Int? @map("plan_revision")
@@ -391,7 +392,56 @@ model TicketParty {
   @@schema("travel")
 }
 
+
+model LocalReceiptCorrection {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  dbName    String   @map("db_name")
+  enabledAt DateTime @default(now()) @map("enabled_at") @db.Timestamptz(6)
+  company   Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, companyId])
+  @@map("local_receipt_corrections")
+  @@schema("config")
+}
+
+model ReceiptEdit {
+  previousPlan     Json?    @map("previous_plan")
+  collectionPlan   Json?    @map("collection_plan")
+  saleAmount       Decimal? @map("sale_amount") @db.Decimal(20, 4)
+  supplierAmount   Decimal? @map("supplier_amount") @db.Decimal(20, 4)
+  collectionAmount Decimal? @map("collection_amount") @db.Decimal(20, 4)
+  journalId        String?  @map("journal_id") @db.Uuid
+  journal          JournalEntry? @relation(fields: [tenantId, companyId, journalId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  companyId        String   @map("company_id") @db.Uuid
+  documentId       String   @map("document_id") @db.Uuid
+  originalRevision Int      @map("original_revision")
+  version          Int
+  operationId      String   @map("operation_id") @db.Uuid
+  editorId         String   @map("editor_id") @db.Uuid
+  editorName       String   @map("editor_name")
+  reason           String
+  previousDraft    Json     @map("previous_draft")
+  draft            Json
+  previousName     String   @map("previous_name")
+  customerName     String   @map("customer_name")
+  fields           Json
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  document         TicketDocument @relation(fields: [tenantId, companyId, documentId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  original         TicketRevision @relation(fields: [tenantId, companyId, documentId, originalRevision], references: [tenantId, companyId, documentId, revision], onDelete: Restrict, onUpdate: Restrict)
+  editor           User @relation(fields: [editorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, companyId, documentId, version])
+  @@unique([tenantId, companyId, editorId, operationId])
+  @@unique([tenantId, companyId, journalId])
+  @@map("receipt_edits")
+  @@schema("travel")
+}
+
 model TicketRevision {
+  receiptEdits ReceiptEdit[]
   collectionPlan Json? @map("collection_plan")
   accountLabels Json? @map("account_labels")
   collectionVouchers TicketDocument[] @relation("CollectionPlanSource")

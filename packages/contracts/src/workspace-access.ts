@@ -38,6 +38,7 @@ export const workspaceWorkflows = [
   'route',
   'sector',
   'source',
+  'supplier',
   'source-statement',
   'tax-invoice',
   'accessibility',

@@ -9,9 +9,9 @@ import { showFormIssues, unmatchedSchemaMessage } from '@/shared/form-validation
 import { DecimalInput } from '@/shared/decimal-input';
 import { DateInput } from '@/shared/date-input';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import WorkspaceLink from '@/shared/workspace-link';
-import { useEffect, useState, type SubmitEvent } from 'react';
+import { useEffect, useId, useState, type SubmitEvent } from 'react';
 import { Button } from '@erp/ui/button';
 import {
   supplierPaymentDraftSchema,
@@ -26,7 +26,7 @@ import {
   formatFixedDecimal,
 } from '@erp/financial-math';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { accountingDay, localDay, exact } from '@/shared/format';
+import { accountingDay, localDay, exact, summaryMoney, visibleAmount } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, totalMoney, useTicketCommand } from './ticketing-data';
 
@@ -79,7 +79,7 @@ export function SupplierPaymentList({ base }: { base: string }) {
               <th>Supplier</th>
               <th>Accounting date</th>
               <th>Status</th>
-              <th>Posted outflow</th>
+              <th>Payment Amount</th>
             </tr>
           </thead>
           <tbody>
@@ -153,7 +153,18 @@ export function SupplierPaymentEditor({
   const today = localDay(timezone);
   const currency = company.baseCurrency;
   const original = initial?.payments[0];
-  const [supplier, setSupplier] = useState(initial?.supplierId ?? replacement?.supplierId ?? '');
+  const params = useSearchParams();
+  const [supplier, setSupplier] = useState(() => {
+    const linked = params.get('supplierId');
+    return (
+      initial?.supplierId ??
+      replacement?.supplierId ??
+      (linked && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(linked) ? linked : '')
+    );
+  });
+  const [supplierCode, setSupplierCode] = useState(() =>
+    (params.get('supplierCode') ?? '').slice(0, 40),
+  );
   const [supplierSearch, setSupplierSearch] = useState('');
   const [date, setDate] = useState(initial?.accountingDate ?? today);
   const [paymentDate, setPaymentDate] = useState(initial?.businessDate ?? today);
@@ -168,10 +179,23 @@ export function SupplierPaymentEditor({
   const [error, setError] = useState('');
   const supplierQuery = useDebouncedValue(supplierSearch.trim());
   const itemQuery = useDebouncedValue(search.trim());
-  const options = useCompanyQuery<TicketLookups>(
+  const options = useCompanyQuery<TicketLookups>(ticketPath + '/lookups', {});
+  const matches = useCompanyQuery<TicketLookups>(
     ticketPath + '/lookups',
-    supplierQuery ? { search: supplierQuery } : {},
+    { search: supplierQuery },
+    !!supplierQuery,
   );
+  const choices = supplierQuery ? matches : options;
+  const inList = options.data?.suppliers.find((p) => p.id === supplier);
+  // Search results may be outside the first 100 suppliers. Resolve the selected ID
+  // again on a balance refresh without narrowing the normal dropdown.
+  const lookup = useCompanyQuery<TicketLookups>(
+    ticketPath + '/lookups',
+    { search: supplierCode },
+    Boolean(supplier && supplierCode && options.data && !inList),
+  );
+  const selectedSupplier = inList ?? lookup.data?.suppliers.find((p) => p.id === supplier);
+  const payable = options.data?.supplierAccount;
   const items = useCompanyQuery<SupplierPayableItem[]>(
     ticketPath + '/supplier-items/' + supplier,
     { asOf: date, ...(itemQuery && { search: itemQuery }) },
@@ -195,6 +219,14 @@ export function SupplierPaymentEditor({
       return '—';
     }
   }
+  // Use the supplier's full current balance, independent of bill search and allocations.
+  const outstanding = selectedSupplier?.outstanding;
+  const projected =
+    typeof outstanding === 'string' && !amount.startsWith('-')
+      ? residual(outstanding, amount)
+      : '—';
+  const excess = projected.startsWith('-') ? summaryMoney(projected.slice(1), currency) : null;
+  const warningId = useId();
   const go = (id: string) => {
     dirty(false);
     if (id === documentId && onSaved) onSaved();
@@ -298,6 +330,7 @@ export function SupplierPaymentEditor({
         </Notice>
       )}
       {options.error && <Failure error={options.error} />}
+      {supplierQuery && matches.error && <Failure error={matches.error} />}
       <form
         onChangeCapture={() => {
           dirty(true);
@@ -317,15 +350,22 @@ export function SupplierPaymentEditor({
                 placeholder="Choose supplier"
                 searchHint="Supplier name or code"
                 value={supplier}
-                selectedLabel={supplier ? 'Selected supplier' : undefined}
-                options={(options.data?.suppliers ?? []).map(({ id, name, code }) => ({
-                  id,
-                  label: name,
-                  detail: code,
-                }))}
-                pending={options.isFetching || supplierSearch.trim() !== supplierQuery}
+                selectedLabel={
+                  selectedSupplier?.name ?? (supplier ? 'Selected supplier' : undefined)
+                }
+                options={(choices.data?.suppliers ?? [])
+                  .filter((p) => p.active || p.id === supplier)
+                  .map(({ id, name, code }) => ({
+                    id,
+                    label: name,
+                    detail: code,
+                  }))}
+                pending={choices.isFetching || supplierSearch.trim() !== supplierQuery}
                 onSearch={setSupplierSearch}
                 onSelect={(id) => {
+                  if (id === supplier) return;
+                  setSearch('');
+                  setSupplierCode(choices.data?.suppliers.find((p) => p.id === id)?.code ?? '');
                   setSupplier(id);
                   setAllocations({});
                 }}
@@ -338,6 +378,7 @@ export function SupplierPaymentEditor({
                   data-validation-field="accountingDate"
                   value={date}
                   onChange={(e) => {
+                    if (date !== e.target.value) setAllocations({});
                     setDate(e.target.value);
                   }}
                 />
@@ -384,17 +425,6 @@ export function SupplierPaymentEditor({
                   }}
                 />
               </label>
-              <label>
-                Payment outflow ({currency})
-                <DecimalInput
-                  required
-                  data-validation-field="payments.0.amount"
-                  value={amount}
-                  onChange={(e) => {
-                    setAmount(e.target.value);
-                  }}
-                />
-              </label>
               {date && date < today && (
                 <label>
                   Backdate reason
@@ -410,17 +440,91 @@ export function SupplierPaymentEditor({
                 </label>
               )}
             </div>
+            <div className="form-grid supplier-payment-summary">
+              <label>
+                Total outstanding ({currency})
+                <input
+                  readOnly
+                  value={
+                    typeof outstanding === 'string' ? summaryMoney(outstanding, currency) : '—'
+                  }
+                />
+              </label>
+              <div>
+                <label>
+                  Payment Amount ({currency})
+                  <DecimalInput
+                    required
+                    data-validation-field="payments.0.amount"
+                    value={amount}
+                    aria-invalid={excess ? true : undefined}
+                    aria-describedby={excess ? warningId : undefined}
+                    onChange={(e) => {
+                      setAmount(e.target.value);
+                    }}
+                  />
+                </label>
+                {excess && (
+                  <p className="field-error" role="alert" id={warningId}>
+                    Exceeds total outstanding by {currency} {excess}.
+                  </p>
+                )}
+              </div>
+              <label aria-live="polite">
+                Remaining balance ({currency})
+                <input
+                  readOnly
+                  value={projected === '—' || excess ? '—' : summaryMoney(projected, currency)}
+                />
+              </label>
+            </div>
+            {date && date !== today && supplier && (
+              <p className="muted">
+                Balances use today’s outstanding bills. The accounting date determines which bills
+                you can pay.
+              </p>
+            )}
           </Panel>
           <Panel title="Allocate to supplier items">
-            <label>
-              Find invoice or settlement reference
-              <input
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                }}
-              />
-            </label>
+            <div className="form-grid">
+              {supplier && (
+                <>
+                  <label>
+                    Payable account
+                    <input
+                      readOnly
+                      value={
+                        payable
+                          ? payable.code + ' · ' + payable.name
+                          : options.isFetching
+                            ? 'Loading…'
+                            : 'No active payable account'
+                      }
+                    />
+                  </label>
+                  <label>
+                    Overdue today ({currency})
+                    <input readOnly value={visibleAmount(selectedSupplier?.overdue)} />
+                  </label>
+                </>
+              )}
+              <label>
+                Find invoice or settlement reference
+                <input
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                  }}
+                />
+              </label>
+            </div>
+            {supplier && date && !items.isFetching && !items.error && items.data?.length === 0 && (
+              <p className="muted">
+                {itemQuery
+                  ? 'No unpaid bills match this search.'
+                  : 'No posted bills are available for allocation on this accounting date.'}
+              </p>
+            )}
             {items.error && <Failure error={items.error} />}
             <div
               className="table-region"
@@ -472,9 +576,6 @@ export function SupplierPaymentEditor({
                 </tbody>
               </table>
             </div>
-            {items.data?.length === 0 && (
-              <p>No available items match this supplier, date and search.</p>
-            )}
             <p>
               Allocated {allocated} · Unallocated {residual(amount, allocated)} {currency}
             </p>

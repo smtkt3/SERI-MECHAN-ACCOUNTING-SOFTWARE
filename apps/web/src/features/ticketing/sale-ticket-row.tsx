@@ -29,6 +29,7 @@ interface Props {
   bdtPrice?: string;
   index: number;
   canRemove: boolean;
+  frozenPrices?: boolean;
   canEditPrefix: boolean;
   onChange: (index: number, patch: Partial<Line>) => void;
   onPrint: (index: number) => void;
@@ -40,6 +41,7 @@ export const SaleTicketRow = memo(function SaleTicketRow({
   index,
   bdtPrice,
   canRemove,
+  frozenPrices,
   canEditPrefix,
   onChange,
   onPrint,
@@ -140,7 +142,12 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           (v) => {
             change({ cost: v });
           },
-          { money: true, caption: 'Cost', field: 'lines.' + String(index) + '.cost' },
+          {
+            money: true,
+            readOnly: frozenPrices,
+            caption: 'Cost',
+            field: 'lines.' + String(index) + '.cost',
+          },
         )}
       </div>
       <div role="cell">
@@ -150,7 +157,12 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           (v) => {
             change({ sell: v });
           },
-          { money: true, caption: 'Sell price', field: 'lines.' + String(index) + '.sell' },
+          {
+            money: true,
+            readOnly: frozenPrices,
+            caption: 'Sell price',
+            field: 'lines.' + String(index) + '.sell',
+          },
         )}
       </div>
       <div role="cell">

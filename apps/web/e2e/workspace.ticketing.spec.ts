@@ -2132,8 +2132,6 @@ test('password-only staff can add and edit all requested Master Entry records', 
     ];
     for (const { kind, title, code, name, fields } of catalogs) {
       const subject = kind.charAt(0).toUpperCase() + kind.slice(1);
-      if (kind === 'source')
-        await nav.locator('summary').getByText('Contacts', { exact: true }).click();
       await nav.getByRole('link', { name: title, exact: true }).click();
       await page.getByRole('button', { name: 'Add ' + kind, exact: true }).click();
       const save = page.getByRole('button', { name: 'Save ' + kind, exact: true });
@@ -2185,6 +2183,7 @@ test('password-only staff can add and edit all requested Master Entry records', 
       await expect(renamed.getByRole('button', { name: savedLabel, exact: true })).toBeVisible();
     }
 
+    await nav.locator('summary').getByText('Contacts', { exact: true }).click();
     await nav.getByRole('link', { name: 'Customer Info', exact: true }).click();
     await page.getByRole('button', { name: 'New customer', exact: true }).click();
     for (const label of [
@@ -2771,7 +2770,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
       'Accounting',
       ['Journal Voucher', 'Posted journals', 'General Ledger', 'Trial Balance', 'Month-end close'],
     ],
-    ['Contacts', ['Agent Info', 'Customer Info', 'Hotel Info', 'Sources Info']],
+    ['Contacts', ['Agent Info', 'Customer Info', 'Hotel Info']],
     [
       'Reports',
       [
@@ -2789,7 +2788,16 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     ],
     [
       'Master Entry',
-      ['Account', 'Asset Info', 'Carriers Info', 'Fiscal Year', 'Route Info', 'Sectors Info'],
+      [
+        'Account',
+        'Asset Info',
+        'Carriers Info',
+        'Fiscal Year',
+        'Route Info',
+        'Sectors Info',
+        'Sources Info',
+        'Supplier Info',
+      ],
     ],
     [
       'Settings',
@@ -2844,6 +2852,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await maker.page.getByLabel('Name', { exact: true }).fill('New Master Agent');
   await maker.page.getByRole('button', { name: 'Save changes' }).click();
   await expect(maker.page.getByRole('row').filter({ hasText: 'New Master Agent' })).toBeVisible();
+  await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
   await nav.getByRole('link', { name: 'Sources Info' }).click();
   await maker.page.getByRole('button', { name: 'Add source' }).click();
   await expect(maker.page.getByLabel('Source code')).not.toBeEditable();
@@ -2851,7 +2860,6 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await chooseOption(maker.page.getByRole('combobox', { name: 'Account', exact: true }), bank.id);
   await maker.page.getByRole('button', { name: 'Save source' }).click();
   await expect(maker.page.getByText('Synthetic issuing desk', { exact: true })).toBeVisible();
-  await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
   await nav.getByRole('link', { name: 'Sectors Info' }).click();
   await maker.page.getByRole('button', { name: 'Add sector' }).click();
   await expect(maker.page.getByLabel('Sector code')).not.toBeEditable();
@@ -3755,7 +3763,19 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
         .getByRole('combobox', { name: 'Funding account', exact: true })
         .selectOption(bank.id);
       await maker.page.getByLabel('Payment reference').fill('SYNTHETIC-PAY-' + day);
-      await maker.page.getByLabel('Payment outflow').fill(amount);
+      const payment = maker.page.getByLabel('Payment Amount');
+      const outstanding = maker.page.getByLabel('Total outstanding');
+      const remaining = maker.page.getByLabel('Remaining balance');
+      const before = day === '24' ? '1,000.00' : '600.00';
+      await expect(outstanding).toHaveValue(before);
+      await expect(remaining).toHaveValue(before);
+      await payment.fill('1000.0001');
+      await expect(maker.page.getByText(/Exceeds total outstanding by/)).toBeVisible();
+      await expect(remaining).toHaveValue('—');
+      await payment.fill(amount);
+      await expect(maker.page.getByText(/Exceeds total outstanding by/)).toHaveCount(0);
+      await expect(remaining).toHaveValue(day === '24' ? '600.00' : '0.00');
+      await expect(outstanding).toHaveValue(before);
       await maker.page.getByLabel(/^Allocate T[RS]-/).fill(amount);
       await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
       await finishUi(maker, checker, day === '24');
@@ -3895,7 +3915,7 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
         .selectOption(bank.id);
       await expect(maker.page.getByLabel('Payment reference')).toHaveValue(correctionNumber);
       const replacement = partial ? '100' : '400';
-      await maker.page.getByLabel('Payment outflow').fill(replacement);
+      await maker.page.getByLabel('Payment Amount').fill(replacement);
       await maker.page.getByLabel(/^Allocate T[RS]-/).fill(replacement);
       await maker.page.getByRole('button', { name: 'Save draft', exact: true }).click();
       const replacementUrl = await finishUi(maker, checker);
@@ -7669,7 +7689,7 @@ test('operational handoff through posted receipt and supplier payment screens', 
         .getByRole('combobox', { name: 'Funding account', exact: true })
         .selectOption(bank.id);
       await d.page.getByLabel('Payment reference').fill('HANDOFF-' + amount);
-      await d.page.getByLabel('Payment outflow').fill(amount);
+      await d.page.getByLabel('Payment Amount').fill(amount);
       await d.page.getByLabel(/^Allocate T[RS]-/).fill(amount);
       const id = await save(d);
       const payment = await value<TicketDetail>(await d.api(trade + '/documents/' + id));

@@ -51,14 +51,20 @@ export function PartyStatement({
   const [dates, setDates] = useState(initial.success ? { from, to } : { from: today, to: today });
   const [search, setSearch] = useState('');
   const searchTerm = useDebouncedValue(search.trim());
-  const [partyId, setPartyId] = useState('');
+  const linked = supplier ? params.get('supplierId') : null;
+  const initialParty =
+    linked && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(linked) ? linked : '';
+  const [partyId, setPartyId] = useState(initialParty);
   const [invalid, setInvalid] = useState(false);
-  const [selection, setSelection] = useState<{
-    id: string;
-    from: string;
-    to: string;
-    asOf: string;
-  }>();
+  const [selection, setSelection] = useState<
+    | {
+        id: string;
+        from: string;
+        to: string;
+        asOf: string;
+      }
+    | undefined
+  >(() => (initialParty && initial.success ? { id: initialParty, from, to, asOf: to } : undefined));
   const canLookup = caps.permissions.includes('travel.master.read');
   const lookups = useCompanyQuery<TicketLookups>(
     ticketing + '/lookups',

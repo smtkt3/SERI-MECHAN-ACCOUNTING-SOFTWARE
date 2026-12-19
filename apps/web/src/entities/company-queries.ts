@@ -20,9 +20,11 @@ export function entitlementKey(caps: Capabilities, includeAssurance = true) {
     caps.activeScope.tenantId,
     caps.activeScope.companyId,
     caps.activeScope.branchId,
+    caps.branchView?.id ?? null,
     includeAssurance ? caps.mfaLevel : null,
     includeAssurance ? caps.authenticator?.version : null,
     caps.sectionAccess?.version ?? null,
+    caps.sectionAccess?.branchKey ?? null,
     caps.sectionAccess?.expiresAt ?? null,
     [...caps.roles].sort(),
     [...caps.permissions].sort(),
@@ -118,6 +120,7 @@ const masterReads = {
   calendar: ['accounting/financial-years'],
   calendarBalances,
   voucherPosting: [
+    'business/payroll',
     'accounting/journal-workflows',
     'accounting/ledger',
     'accounting/accounts',
@@ -128,12 +131,19 @@ const masterReads = {
   ],
   currencies: ['accounting/currencies'],
   ticketPosting: [
+    'business/payroll',
     ...documents,
+    ticketing + 'compare',
+    ticketing + 'refunds',
+    ticketing + 'collection-source',
     lookups,
     ticketing + 'parties',
     ticketing + 'open-items',
     ticketing + 'supplier-items',
     ticketing + 'collection-sources',
+    'accounting/accounts',
+    'accounting/journal-workflows',
+    ticketing + 'vouchers',
     ticketing + 'statements',
     ticketing + 'reports',
     'accounting/ledger',
@@ -145,7 +155,12 @@ export type MasterChange = keyof typeof masterReads;
 
 export function postingChange(path: string, posted = false) {
   if (!posted && !path.endsWith('/post')) return undefined;
-  if (path === 'accounting/journal-workflows/direct') return 'voucherPosting';
+  if (
+    path === 'accounting/journal-workflows/direct' ||
+    path === 'business/payroll' ||
+    path.startsWith('business/payroll/')
+  )
+    return 'voucherPosting';
   return path === ticketingRoot || path.startsWith(ticketing)
     ? 'ticketPosting'
     : 'calendarBalances';
@@ -211,6 +226,8 @@ export function changedReads(path: string, posted = false): string[] {
     return [...new Set([family, ...(posting ? masterReads[posting] : documents)])];
   }
   if (posting) return [parts.slice(0, 2).join('/'), ...masterReads[posting]];
+  if (parts[0] === 'branches')
+    return ['users', 'me', 'travel/ticketing/lookups', 'security-audit-events'];
   if (parts[0] === 'role-assignments') return ['users', 'roles', 'security-audit-events'];
   const area = parts[0] ?? '';
   if (['roles', 'users', 'workspace-events', 'invitations'].includes(area)) {

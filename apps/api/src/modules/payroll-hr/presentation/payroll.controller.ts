@@ -2,6 +2,9 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/com
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   payrollEmployeeSchema,
+  payrollAdvanceSchema,
+  payrollAdvanceReleaseSchema,
+  payrollAttendanceSchema,
   payrollPathSchema,
   payrollPolicyApprovalSchema,
   payrollPolicySchema,
@@ -51,6 +54,75 @@ export class PayrollController {
   })
   detail(@CurrentAuth() ctx: AuthenticatedRequestContext, @Param(idPipe) { id }: { id: string }) {
     return this.payroll.execute(ctx, 'detail', id, {});
+  }
+
+  @Post('preview')
+  @HttpCode(200)
+  @RequirePermission('payroll.run.prepare')
+  @RequireMfa()
+  @ApiOperation({ summary: 'Calculate a payroll preview without posting or reserving a run' })
+  preview(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(payrollRunInputSchema))
+    input: z.infer<typeof payrollRunInputSchema>,
+  ) {
+    return this.payroll.execute(ctx, 'preview', null, input);
+  }
+
+  @Post('attendance')
+  @HttpCode(200)
+  @RequirePermission('payroll.run.prepare')
+  @RequireMfa()
+  @ApiOperation({ summary: 'Record monthly leave and overtime before payroll submission' })
+  attendance(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(payrollAttendanceSchema))
+    input: z.infer<typeof payrollAttendanceSchema>,
+  ) {
+    return this.payroll.execute(ctx, 'attendance', null, input);
+  }
+
+  @Post('advances')
+  @HttpCode(200)
+  @RequirePermission('payroll.run.prepare')
+  @RequireMfa()
+  @ApiOperation({
+    summary: 'Request an employee advance, early repayment or new recovery schedule',
+  })
+  advance(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(payrollAdvanceSchema)) input: z.infer<typeof payrollAdvanceSchema>,
+  ) {
+    return this.payroll.execute(ctx, 'advance', null, input);
+  }
+
+  @Post('advances/:id/review')
+  @HttpCode(200)
+  @RequirePermission('payroll.run.approve')
+  @RequireMfa()
+  @ApiOperation({ summary: 'Independently approve or reject an advance request' })
+  advanceReview(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) { id }: { id: string },
+    @Body(new ZodValidationPipe(payrollReviewSchema)) input: z.infer<typeof payrollReviewSchema>,
+  ) {
+    return this.payroll.execute(ctx, 'advance-review', id, input);
+  }
+
+  @Post('advances/:id/release')
+  @HttpCode(200)
+  @RequirePermission('payroll.run.release')
+  @RequireMfa()
+  @ApiOperation({
+    summary: 'Record confirmed cash or bank movement against an approved employee advance',
+  })
+  advanceRelease(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) { id }: { id: string },
+    @Body(new ZodValidationPipe(payrollAdvanceReleaseSchema))
+    input: z.infer<typeof payrollAdvanceReleaseSchema>,
+  ) {
+    return this.payroll.execute(ctx, 'advance-release', id, input);
   }
 
   @Post('employees')

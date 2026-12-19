@@ -74,6 +74,18 @@ export function TicketChangeDrafts({ saleId, sale }: { saleId: string; sale: Tic
     }
   }
 
+  if (!open && !drafts.error && !drafts.data?.items.length)
+    return canSave ? (
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        New change draft
+      </Button>
+    ) : null;
   return (
     <Panel
       title="Ticket changes"
@@ -96,7 +108,7 @@ export function TicketChangeDrafts({ saleId, sale }: { saleId: string; sale: Tic
         {verification.dialog}
         {drafts.error && <Failure error={drafts.error} retry={() => void drafts.refetch()} />}
         {drafts.isPending && <Notice title="Loading ticket change drafts" />}
-        {drafts.data?.items.length === 0 && !open && <p>No change drafts on this receipt.</p>}
+
         {open && (
           <form className="stack" onSubmit={(event) => void save(event)}>
             <fieldset disabled={pending} className="panel-body finance-review-filters">

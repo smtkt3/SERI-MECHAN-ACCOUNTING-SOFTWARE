@@ -51,7 +51,7 @@ const scopes = {
   company: 'Entire company',
   own: 'Own records',
   assigned: 'Assigned to user',
-  branch: 'Member branches',
+  branch: 'Assigned branches',
 };
 const groups = [...new Set(accessSections.map((row) => row.group))];
 interface History {
@@ -550,13 +550,11 @@ function Editor({
           {policy.expiresAt && (
             <small>All selected access stops at expiry. An administrator can renew it here.</small>
           )}
-          {policy.scope !== 'company' && (
-            <p className="muted">
-              Company-wide reports and pages without a matching record scope are hidden. Assigned
-              means the calendar assignee or the nominated receipt executor. Branch uses active
-              branch memberships.
-            </p>
-          )}
+          <p className="muted">
+            {policy.scope === 'assigned' || policy.scope === 'own'
+              ? 'Personal access limits records to the preparer or assigned staff member. Reports covering other staff are hidden.'
+              : 'Branch assignments apply to every selected section, including reports. Manage assignments in Master Entry → Branch Info.'}
+          </p>
           <div className="access-fields">
             <strong>Financial visibility</strong>
             <div>

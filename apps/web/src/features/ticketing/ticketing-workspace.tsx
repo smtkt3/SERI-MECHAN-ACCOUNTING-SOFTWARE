@@ -21,6 +21,7 @@ import {
   Printer,
   ReceiptText,
   RefreshCw,
+  PencilLine,
   ShieldCheck,
   Ticket,
   Undo2,
@@ -42,6 +43,7 @@ import { SupplierCorrectionEditor } from './supplier-correction';
 import { SupplierPaymentEditor } from './supplier-payment';
 import { TicketEditor } from './ticket-editor';
 import { useSaleTicketPrint } from './sale-ticket-print';
+import { ReceiptOverview, ReceiptPayments, ReceiptEdits } from './receipt-overview';
 import { SaleReceiptPostingDetails } from './sale-receipt-details';
 import { TicketChangeDrafts } from './ticket-change-drafts';
 import './sale-receipt-details.css';
@@ -389,6 +391,9 @@ function TicketDocumentPage({
     history,
   } = detail.data;
   const labels = detail.data.accountLabels;
+  const compact = doc.status === 'posted' && draft.kind === 'sale';
+  const correction = detail.data.receiptEdit;
+
   const owns = profile.id === doc.preparedBy;
   const section =
     doc.kind === 'sale'
@@ -439,6 +444,38 @@ function TicketDocumentPage({
   const parsed = recordedReceipt
     ? ticketSaleEditDraftSchema.safeParse(draft)
     : ticketDraftSchema.safeParse(draft);
+  const editPosted =
+    compact &&
+    correction?.canEdit &&
+    owns &&
+    draftAccess &&
+    mayPost &&
+    allowsSection(caps.sectionAccess, '/ticketing', 'edit') &&
+    parsed.success &&
+    parsed.data.kind === 'sale';
+  if (editing && editPosted && parsed.data.kind === 'sale') {
+    return (
+      <TicketEditor
+        base={base}
+        kind="sale"
+        initial={parsed.data}
+        savedPlan={plan ? { payer: plan.payer, payments: plan.payments } : undefined}
+        correction={{
+          customer: doc.customer,
+          collected: correction.collected,
+          canAdjustAmounts: correction.canAdjustAmounts,
+          canAdjustCollection: correction.canAdjustCollection,
+        }}
+        documentId={doc.id}
+        documentNumber={doc.documentNumber ?? undefined}
+        version={doc.version}
+        onSaved={() => {
+          setEditing(false);
+          void detail.refetch();
+        }}
+      />
+    );
+  }
   if (
     editing &&
     owns &&
@@ -520,6 +557,13 @@ function TicketDocumentPage({
       : draft.kind === 'supplier_correction'
         ? totalMoney(draft.allocations.map((a) => a.amount))
         : totalMoney(draft.payments.map((row) => row.amount));
+  const refundLink = canRefund && doc.status === 'posted' && (
+    <Button asChild variant="outline">
+      <WorkspaceLink href={ticketingHref(base, 'refund-new-' + id)}>
+        <Undo2 size={16} aria-hidden="true" /> Refund
+      </WorkspaceLink>
+    </Button>
+  );
   const documentActions = (
     <>
       {doc.kind === 'receipt' && caps.permissions.includes('travel.ticketing.collect') && (
@@ -529,9 +573,22 @@ function TicketDocumentPage({
           </WorkspaceLink>
         </Button>
       )}
-      <Button variant="outline" onClick={() => void detail.refetch()}>
-        <RefreshCw size={15} /> Refresh
-      </Button>
+      {editPosted && (
+        <Button
+          variant="outline"
+          disabled={unresolved}
+          onClick={() => {
+            setEditing(true);
+          }}
+        >
+          <PencilLine size={15} /> Edit Receipt
+        </Button>
+      )}
+      {!compact && (
+        <Button variant="outline" onClick={() => void detail.refetch()}>
+          <RefreshCw size={15} /> Refresh
+        </Button>
+      )}
       {(doc.kind === 'sale' || doc.status === 'posted') && (
         <Button variant={saleReceipt ? 'primary' : 'outline'} onClick={print}>
           <Printer size={15} />{' '}
@@ -542,39 +599,84 @@ function TicketDocumentPage({
               : 'Print'}
         </Button>
       )}
-      {doc.status === 'posted' &&
-        (doc.kind === 'sale' || doc.kind === 'receipt') &&
-        doc.journalId &&
-        caps.permissions.includes('accounting.ledger.read') && (
-          <Button
-            variant="outline"
-            onClick={() => {
-              flushSync(() => {
-                setStaffCopy(true);
-              });
-              try {
-                window.print();
-              } finally {
-                setStaffCopy(false);
-              }
-            }}
-          >
-            <Printer size={15} /> Print with journal reference
-          </Button>
-        )}
+      {compact && refundLink}
+      {compact && (
+        <Button
+          variant="outline"
+          title="Refresh receipt"
+          aria-label="Refresh"
+          onClick={() => void detail.refetch()}
+        >
+          <RefreshCw size={15} />
+        </Button>
+      )}
       {canCollect && (
         <Button
           onClick={() => {
             setVoucher(true);
           }}
         >
-          <Banknote size={15} /> Receipt voucher
+          <Banknote size={15} />
+          Receipt voucher
         </Button>
       )}
     </>
   );
+  const historyTable = (
+    <div className="table-region" tabIndex={0} aria-label="Ticketing action history">
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Action</th>
+            <th>Actor</th>
+          </tr>
+        </thead>
+        <tbody>
+          {history.map((entry, index) => (
+            <tr key={index}>
+              <td>{eventTime(entry.occurredAt, timezone)}</td>
+              <td>
+                <Status value={entry.action} />
+              </td>
+              <td>
+                {entry.actorName ??
+                  (entry.actorId === profile.id ? profile.displayName : 'Name unavailable')}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+  const journalPrint = doc.status === 'posted' &&
+    (doc.kind === 'sale' || doc.kind === 'receipt') &&
+    doc.journalId &&
+    caps.permissions.includes('accounting.ledger.read') && (
+      <Button
+        variant="outline"
+        onClick={() => {
+          flushSync(() => {
+            setStaffCopy(true);
+          });
+          try {
+            window.print();
+          } finally {
+            setStaffCopy(false);
+          }
+        }}
+      >
+        <Printer size={15} /> Print with journal reference
+      </Button>
+    );
   return (
-    <div className={'stack ticket-document' + (saleReceipt ? ' receipt-detail-page' : '')}>
+    <div
+      className={
+        'stack ticket-document' +
+        (saleReceipt ? ' receipt-detail-page' : '') +
+        (compact ? ' receipt-compact' : '')
+      }
+    >
       {ticketPrintCopy}
       {(draft.kind === 'sale' || draft.kind === 'receipt') && (
         <section className="customer-print-copy">
@@ -693,12 +795,33 @@ function TicketDocumentPage({
             <div className="receipt-detail-title">
               <h1>{doc.documentNumber ?? 'Ticket sale'}</h1>
               <Status value={documentStatus} />
+              {compact &&
+                typeof saleItem?.remaining === 'string' &&
+                typeof correction?.collected === 'string' && (
+                  <span
+                    className={
+                      'status ' +
+                      (!/[1-9]/.test(saleItem.remaining) ? 'fully-paid' : 'status-neutral')
+                    }
+                  >
+                    {!/[1-9]/.test(saleItem.remaining)
+                      ? totalMoney([correction.collected]) === totalMoney([saleTotal])
+                        ? 'Fully paid'
+                        : 'Settled'
+                      : /[1-9]/.test(correction.collected)
+                        ? 'Partially paid'
+                        : 'Unpaid'}
+                  </span>
+                )}
             </div>
             <p>
               {doc.customer} · {doc.currency} · Travel date {accountingDay(draft.travelDate)}
             </p>
           </div>
-          <div className="actions">{documentActions}</div>
+          <div className="actions">
+            {documentActions}
+            {!compact && journalPrint}
+          </div>
         </header>
       ) : (
         <PageHeading
@@ -717,6 +840,7 @@ function TicketDocumentPage({
             <>
               <Status value={documentStatus} />
               {documentActions}
+              {journalPrint}
             </>
           }
         />
@@ -739,44 +863,20 @@ function TicketDocumentPage({
           ))}
         </Panel>
       )}
-      {saleReceipt &&
-        doc.status === 'posted' &&
-        !plan &&
-        saleItem &&
-        doc.amount &&
-        !detail.data.paymentHistory?.length &&
-        totalMoney([saleItem.remaining]) === totalMoney([doc.amount]) && (
-          <section className="panel receipt-collection" role="status">
-            <h2>
-              <Coins size={22} aria-hidden="true" /> Sale posted
-            </h2>
-            <div className="receipt-collection-body">
-              <p>
-                No payment recorded · Balance {doc.currency} {exact(saleItem.remaining)}
-              </p>
-            </div>
-          </section>
-        )}
-      {plan && (
+      {plan && !postedLinkedVoucher && (
         <section className="panel receipt-collection" role="status">
           <h2>
-            <Coins size={22} aria-hidden="true" />{' '}
-            {postedLinkedVoucher ? 'Collection posted' : 'Intended Collection'}
+            <Coins size={22} aria-hidden="true" /> Intended Collection
           </h2>
           <div className="receipt-collection-body">
             <p>
               <strong>
-                {doc.currency}{' '}
-                {exact(
-                  postedLinkedVoucher?.amount ?? totalMoney(plan.payments.map((p) => p.amount)),
-                )}
+                {doc.currency} {exact(totalMoney(plan.payments.map((p) => p.amount)))}
               </strong>{' '}
               ·{' '}
               {plan.voucherId ? (
                 <WorkspaceLink href={ticketingHref(base, plan.voucherId)}>
-                  {postedLinkedVoucher
-                    ? 'View posted receipt voucher'
-                    : 'Open linked receipt voucher'}
+                  Open linked receipt voucher
                 </WorkspaceLink>
               ) : plan.hasActiveVoucher ? (
                 'A linked collection is already in progress.'
@@ -799,34 +899,17 @@ function TicketDocumentPage({
                 </WorkspaceLink>
               </p>
             ))}
-            {postedLinkedVoucher && saleItem && (
-              <p>
-                Balance {doc.currency} {exact(saleItem.remaining)}
+            {plan.payments.map((p, i) => (
+              <p key={i}>
+                {p.method} · {p.valueDate} · {exact(p.amount)} {p.reference ?? ''}
               </p>
-            )}
-            {!postedLinkedVoucher &&
-              plan.payments.map((p, i) => (
-                <p key={i}>
-                  {p.method} · {p.valueDate} · {exact(p.amount)} {p.reference ?? ''}
-                </p>
-              ))}
+            ))}
           </div>
         </section>
       )}
-      {Boolean(detail.data.paymentHistory?.length) && (
-        <Panel title="Posted collections">
-          {detail.data.paymentHistory?.map((p) => (
-            <p key={p.id}>
-              <WorkspaceLink href={ticketingHref(base, p.id)}>{p.reference}</WorkspaceLink> ·{' '}
-              {p.date} · {doc.currency} {exact(p.amount)}
-            </p>
-          ))}
-        </Panel>
-      )}
-      {doc.status === 'posted' && draft.kind === 'sale' && (
-        <TicketChangeDrafts key={doc.id} saleId={doc.id} sale={draft} />
-      )}
-      {saleReceipt ? (
+      {compact ? (
+        <ReceiptOverview base={base} detail={detail.data} sale={draft} />
+      ) : saleReceipt ? (
         <SaleReceiptPostingDetails base={base} detail={detail.data} selling={saleTotal} />
       ) : (
         <Panel title="Document and posting details">
@@ -848,7 +931,7 @@ function TicketDocumentPage({
                 {doc.kind === 'supplier_correction'
                   ? 'Accounting correction'
                   : doc.kind === 'supplier_payment'
-                    ? 'Payment outflow'
+                    ? 'Payment Amount'
                     : 'Received'}{' '}
                 · {doc.currency}
               </dt>
@@ -901,41 +984,43 @@ function TicketDocumentPage({
             icon={<Ticket size={20} aria-hidden="true" />}
             aside={
               <div className="receipt-issued-heading">
-                <div className="ticket-customer-strip">
-                  <span>
-                    PNR <b>{draft.pnr}</b>
-                  </span>
-                  <span>
-                    Route <b>{draft.route ?? draft.sector}</b>
-                  </span>
-                  <span>
-                    Sector <b>{draft.sector}</b>
-                  </span>
-                  <span>
-                    Purchase source <b>{draft.purchaseSource}</b>
-                  </span>
-                  {draft.settlementReference && (
+                {!compact && (
+                  <div className="ticket-customer-strip">
                     <span>
-                      Settlement reference <b>{draft.settlementReference}</b>
+                      PNR <b>{draft.pnr}</b>
                     </span>
-                  )}
-                  <span>
-                    Travel date <b>{accountingDay(draft.travelDate)}</b>
-                  </span>
-                  {draft.salesperson && (
                     <span>
-                      Salesperson <b>{draft.salesperson}</b>
+                      Route <b>{draft.route ?? draft.sector}</b>
                     </span>
-                  )}
-                  {draft.supplierId && caps.permissions.includes('travel.reporting.read') && (
-                    <WorkspaceLink
-                      className="text-link"
-                      href={base + '/ticket-dashboard/' + draft.supplierId}
-                    >
-                      Supplier statement
-                    </WorkspaceLink>
-                  )}
-                </div>
+                    <span>
+                      Sector <b>{draft.sector}</b>
+                    </span>
+                    <span>
+                      Purchase source <b>{draft.purchaseSource}</b>
+                    </span>
+                    {draft.settlementReference && (
+                      <span>
+                        Settlement reference <b>{draft.settlementReference}</b>
+                      </span>
+                    )}
+                    <span>
+                      Travel date <b>{accountingDay(draft.travelDate)}</b>
+                    </span>
+                    {draft.salesperson && (
+                      <span>
+                        Salesperson <b>{draft.salesperson}</b>
+                      </span>
+                    )}
+                    {draft.supplierId && caps.permissions.includes('travel.reporting.read') && (
+                      <WorkspaceLink
+                        className="text-link"
+                        href={base + '/ticket-dashboard/' + draft.supplierId}
+                      >
+                        Supplier statement
+                      </WorkspaceLink>
+                    )}
+                  </div>
+                )}
                 <span className="receipt-ticket-count">
                   <Ticket size={15} aria-hidden="true" />
                   {draft.lines.length} {draft.lines.length === 1 ? 'ticket' : 'tickets'}
@@ -1127,207 +1212,202 @@ function TicketDocumentPage({
           </div>
         </Panel>
       )}
+      {compact && (
+        <>
+          <ReceiptPayments base={base} detail={detail.data} />
+          <div className="receipt-secondary-actions">
+            <TicketChangeDrafts key={doc.id} saleId={doc.id} sale={draft} />
+            {journalPrint}
+          </div>
+        </>
+      )}
       <div className="stack ticket-document-bottom">
-        <Panel
-          title={saleReceipt ? 'Workflow Actions' : 'Workflow actions'}
-          icon={saleReceipt && <Zap size={20} aria-hidden="true" />}
-        >
-          <div className="ticket-action-row">
-            {owns && draftAccess && doc.status === 'draft' && (
-              <Button
-                variant={awaitingSettlement ? 'primary' : 'outline'}
-                onClick={() => {
-                  setEditing(true);
-                }}
-                disabled={unresolved}
-              >
-                {awaitingSettlement ? (
-                  <Plus size={17} aria-hidden="true" />
-                ) : (
-                  <FilePlus2 size={16} aria-hidden="true" />
-                )}{' '}
-                {awaitingSettlement
-                  ? 'Add settlement details'
-                  : recordedReceipt
-                    ? 'Edit receipt'
-                    : 'Edit draft'}
-              </Button>
-            )}
-            {mayPost && canCheck && !awaitingSettlement && (
-              <Button
-                variant="outline"
-                disabled={disabled('check')}
-                onClick={() => void send('check')}
-              >
-                Check
-              </Button>
-            )}
-            {mayPost && owns && draftAccess && doc.status === 'draft' && !awaitingSettlement && (
-              <Button disabled={disabled('submit')} onClick={() => void send('submit')}>
-                {recordedReceipt ? 'Send for accounting review' : 'Submit for approval'}
-              </Button>
-            )}
-            {approval && (doc.status === 'submitted' || doc.status === 'approved') && (
-              <Button asChild variant="outline">
-                <WorkspaceLink href={base + '/approvals/' + approval.id}>
-                  View approval request
-                </WorkspaceLink>
-              </Button>
-            )}
-            {!approval && mayPost && canApprove && choice && (
-              <>
-                <label>
-                  Nominated executor
-                  <select
-                    value={choice.value}
-                    onChange={(event) => {
-                      setExecutor(event.target.value as typeof executor);
-                    }}
-                  >
-                    {executorChoices.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+        {!compact && (
+          <Panel
+            title={saleReceipt ? 'Workflow Actions' : 'Workflow actions'}
+            icon={saleReceipt && <Zap size={20} aria-hidden="true" />}
+          >
+            <div className="ticket-action-row">
+              {owns && draftAccess && doc.status === 'draft' && (
                 <Button
-                  disabled={disabled('approve')}
-                  onClick={() =>
-                    void send('approve', { executor: choice.value, digest: doc.reviewDigest }, true)
-                  }
+                  variant={awaitingSettlement ? 'primary' : 'outline'}
+                  onClick={() => {
+                    setEditing(true);
+                  }}
+                  disabled={unresolved}
                 >
-                  <ShieldCheck size={15} />
-                  {aal2 ? 'Approve' : 'Verify to approve'}
+                  {awaitingSettlement ? (
+                    <Plus size={17} aria-hidden="true" />
+                  ) : (
+                    <FilePlus2 size={16} aria-hidden="true" />
+                  )}{' '}
+                  {awaitingSettlement
+                    ? 'Add settlement details'
+                    : recordedReceipt
+                      ? 'Edit receipt'
+                      : 'Edit draft'}
                 </Button>
-              </>
-            )}
-            {!approval && mayPost && canPost && (
-              <Button disabled={disabled('post')} onClick={() => void send('post', {}, true)}>
-                <CircleCheck size={15} />
-                {aal2 ? 'Finalise' : 'Verify to finalise'}
-              </Button>
-            )}
-            {(doc.kind === 'supplier_payment' || doc.kind === 'supplier_correction') &&
-              mayCancel &&
-              (owns || profile.id === doc.approvedBy) &&
-              ['submitted', 'approved'].includes(doc.status) && (
+              )}
+              {mayPost && canCheck && !awaitingSettlement && (
                 <Button
                   variant="outline"
-                  disabled={disabled('withdraw')}
-                  onClick={() => void send('withdraw', {}, doc.status === 'approved')}
+                  disabled={disabled('check')}
+                  onClick={() => void send('check')}
                 >
-                  Withdraw for revision
+                  Check
                 </Button>
               )}
-            {canRefund && doc.status === 'posted' && (
-              <Button asChild variant="outline">
-                <WorkspaceLink href={ticketingHref(base, 'refund-new-' + id)}>
+              {mayPost && owns && draftAccess && doc.status === 'draft' && !awaitingSettlement && (
+                <Button disabled={disabled('submit')} onClick={() => void send('submit')}>
+                  {recordedReceipt ? 'Send for accounting review' : 'Submit for approval'}
+                </Button>
+              )}
+              {approval && (doc.status === 'submitted' || doc.status === 'approved') && (
+                <Button asChild variant="outline">
+                  <WorkspaceLink href={base + '/approvals/' + approval.id}>
+                    View approval request
+                  </WorkspaceLink>
+                </Button>
+              )}
+              {!approval && mayPost && canApprove && choice && (
+                <>
+                  <label>
+                    Nominated executor
+                    <select
+                      value={choice.value}
+                      onChange={(event) => {
+                        setExecutor(event.target.value as typeof executor);
+                      }}
+                    >
+                      {executorChoices.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Button
+                    disabled={disabled('approve')}
+                    onClick={() =>
+                      void send(
+                        'approve',
+                        { executor: choice.value, digest: doc.reviewDigest },
+                        true,
+                      )
+                    }
+                  >
+                    <ShieldCheck size={15} />
+                    {aal2 ? 'Approve' : 'Verify to approve'}
+                  </Button>
+                </>
+              )}
+              {!approval && mayPost && canPost && (
+                <Button disabled={disabled('post')} onClick={() => void send('post', {}, true)}>
+                  <CircleCheck size={15} />
+                  {aal2 ? 'Finalise' : 'Verify to finalise'}
+                </Button>
+              )}
+              {(doc.kind === 'supplier_payment' || doc.kind === 'supplier_correction') &&
+                mayCancel &&
+                (owns || profile.id === doc.approvedBy) &&
+                ['submitted', 'approved'].includes(doc.status) && (
+                  <Button
+                    variant="outline"
+                    disabled={disabled('withdraw')}
+                    onClick={() => void send('withdraw', {}, doc.status === 'approved')}
+                  >
+                    Withdraw for revision
+                  </Button>
+                )}
+              {refundLink}
+              {pendingRefund && (
+                <Button
+                  variant="outline"
+                  aria-expanded={showRefundSteps}
+                  onClick={() => {
+                    setShowRefundSteps((shown) => !shown);
+                  }}
+                >
                   <Undo2 size={16} aria-hidden="true" /> Refund
+                </Button>
+              )}
+              {mayCancel && owns && ['draft', 'submitted', 'approved'].includes(doc.status) && (
+                <Button
+                  variant="outline"
+                  disabled={disabled('cancel')}
+                  onClick={() => {
+                    if (window.confirm('Cancel this ticketing document?'))
+                      void send('cancel', {}, doc.status === 'approved');
+                  }}
+                >
+                  {saleReceipt && <CircleX size={16} aria-hidden="true" />} Cancel document
+                </Button>
+              )}
+              {doc.kind === 'supplier_correction' &&
+                doc.status === 'posted' &&
+                caps.permissions.includes('travel.ticketing.pay') && (
+                  <Button asChild variant="outline">
+                    <WorkspaceLink href={base + '/payment-vouchers/supplier/replace-' + id}>
+                      Prepare replacement payment
+                    </WorkspaceLink>
+                  </Button>
+                )}
+              {doc.kind === 'supplier_payment' &&
+                doc.status === 'posted' &&
+                caps.permissions.includes('travel.ticketing.correct') &&
+                detail.data.correctable?.some((a) => /[1-9]/.test(a.available)) && (
+                  <Button asChild variant="outline">
+                    <WorkspaceLink href={base + '/payment-vouchers/supplier/correct-' + id}>
+                      Correct accounting entry
+                    </WorkspaceLink>
+                  </Button>
+                )}
+              {detail.data.corrections?.map((x) => (
+                <WorkspaceLink
+                  className="text-link"
+                  href={base + '/payment-vouchers/supplier/' + x.id}
+                  key={x.id}
+                >
+                  {x.number ?? 'Correction draft'} · {accountingDay(x.date)} · {x.status}
+                  {x.amount && ' · ' + exact(x.amount) + ' ' + doc.currency}
                 </WorkspaceLink>
-              </Button>
-            )}
-            {pendingRefund && (
-              <Button
-                variant="outline"
-                aria-expanded={showRefundSteps}
-                onClick={() => {
-                  setShowRefundSteps((shown) => !shown);
-                }}
-              >
-                <Undo2 size={16} aria-hidden="true" /> Refund
-              </Button>
-            )}
-            {mayCancel && owns && ['draft', 'submitted', 'approved'].includes(doc.status) && (
-              <Button
-                variant="outline"
-                disabled={disabled('cancel')}
-                onClick={() => {
-                  if (window.confirm('Cancel this ticketing document?'))
-                    void send('cancel', {}, doc.status === 'approved');
-                }}
-              >
-                {saleReceipt && <CircleX size={16} aria-hidden="true" />} Cancel document
-              </Button>
-            )}
-            {doc.kind === 'supplier_correction' &&
-              doc.status === 'posted' &&
-              caps.permissions.includes('travel.ticketing.pay') && (
-                <Button asChild variant="outline">
-                  <WorkspaceLink href={base + '/payment-vouchers/supplier/replace-' + id}>
-                    Prepare replacement payment
-                  </WorkspaceLink>
-                </Button>
+              ))}
+              {doc.status === 'posted' && !canRefund && (
+                <span className="muted">
+                  {doc.kind === 'supplier_payment'
+                    ? 'Posted supplier payment.'
+                    : 'Posted source document.'}
+                </span>
               )}
-            {doc.kind === 'supplier_payment' &&
-              doc.status === 'posted' &&
-              caps.permissions.includes('travel.ticketing.correct') &&
-              detail.data.correctable?.some((a) => /[1-9]/.test(a.available)) && (
-                <Button asChild variant="outline">
-                  <WorkspaceLink href={base + '/payment-vouchers/supplier/correct-' + id}>
-                    Correct accounting entry
-                  </WorkspaceLink>
-                </Button>
+              {pendingRefund && showRefundSteps && (
+                <p className="receipt-refund-steps" role="status">
+                  {awaitingSettlement
+                    ? 'Add settlement details and post this receipt before issuing a refund.'
+                    : 'Once this receipt is posted, select Refund to choose the tickets.'}
+                </p>
               )}
-            {detail.data.corrections?.map((x) => (
-              <WorkspaceLink
-                className="text-link"
-                href={base + '/payment-vouchers/supplier/' + x.id}
-                key={x.id}
-              >
-                {x.number ?? 'Correction draft'} · {accountingDay(x.date)} · {x.status}
-                {x.amount && ' · ' + exact(x.amount) + ' ' + doc.currency}
-              </WorkspaceLink>
-            ))}
-            {doc.status === 'posted' && !canRefund && (
-              <span className="muted">
-                {doc.kind === 'supplier_payment'
-                  ? 'Posted supplier payment.'
-                  : 'Posted source document.'}
-              </span>
-            )}
-            {pendingRefund && showRefundSteps && (
-              <p className="receipt-refund-steps" role="status">
-                {awaitingSettlement
-                  ? 'Add settlement details and post this receipt before issuing a refund.'
-                  : 'Once this receipt is posted, select Refund to choose the tickets.'}
-              </p>
-            )}
-            {doc.status === 'submitted' && owns && (
-              <span className="muted">A separate checker must review this revision.</span>
-            )}
-          </div>
-        </Panel>
-        <Panel
-          title={saleReceipt ? 'Action History' : 'Action history'}
-          icon={saleReceipt && <Clock3 size={20} aria-hidden="true" />}
-        >
-          <div className="table-region" tabIndex={0} aria-label="Ticketing action history">
-            <table>
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Action</th>
-                  <th>Actor</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((entry, index) => (
-                  <tr key={index}>
-                    <td>{eventTime(entry.occurredAt, timezone)}</td>
-                    <td>
-                      <Status value={entry.action} />
-                    </td>
-                    <td>
-                      {entry.actorName ??
-                        (entry.actorId === profile.id ? profile.displayName : 'Name unavailable')}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
+              {doc.status === 'submitted' && owns && (
+                <span className="muted">A separate checker must review this revision.</span>
+              )}
+            </div>
+          </Panel>
+        )}
+        {compact ? (
+          <details className="panel receipt-history">
+            <summary>
+              <Clock3 size={16} /> Action History · {history.length}
+            </summary>
+            <ReceiptEdits detail={detail.data} />
+            {historyTable}
+          </details>
+        ) : (
+          <Panel
+            title={saleReceipt ? 'Action History' : 'Action history'}
+            icon={saleReceipt && <Clock3 size={20} aria-hidden="true" />}
+          >
+            {historyTable}
+          </Panel>
+        )}
       </div>
       {voucher && saleItem && (
         <TicketEditor

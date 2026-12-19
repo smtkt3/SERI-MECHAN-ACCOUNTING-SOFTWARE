@@ -6,6 +6,7 @@ export { ApiError };
 export interface ApiScope {
   tenantId: string;
   companyId?: string;
+  viewBranch?: string;
 }
 export interface CompanyScope extends ApiScope {
   companyId: string;
@@ -74,6 +75,7 @@ export async function erp<T>(
   const query = new URLSearchParams(parameters);
   if (scope) {
     query.set('tenant', scope.tenantId);
+    if (scope.viewBranch) query.set('viewBranch', scope.viewBranch);
     if (scope.companyId) query.set('company', scope.companyId);
   }
   return workspaceRequest(generation, path, scope?.companyId, options, () =>

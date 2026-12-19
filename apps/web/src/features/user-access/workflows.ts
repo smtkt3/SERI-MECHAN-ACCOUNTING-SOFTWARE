@@ -116,6 +116,7 @@ export const workflows: Record<WorkspaceWorkflow, Workflow> = {
   },
   route: { title: 'Route Info', permissions: { ...master, cancel: masterWrite } },
   sector: { title: 'Sectors Info', permissions: { ...master, cancel: masterWrite } },
+  supplier: { title: 'Supplier Info', permissions: { ...master, cancel: masterWrite } },
   source: { title: 'Sources Info', permissions: { ...master, cancel: masterWrite } },
   'source-statement': { title: 'Source Statement', permissions: reports },
   'tax-invoice': { title: 'Tax Invoice', permissions: invoice },

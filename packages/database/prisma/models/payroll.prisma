@@ -1,4 +1,7 @@
 model PayrollEmployee {
+  claims PayrollClaim[]
+  attendance PayrollAttendance[]
+  advances PayrollAdvance[]
   id        String                   @id @default(uuid(7)) @db.Uuid
   tenantId  String                   @map("tenant_id") @db.Uuid
   companyId String                   @map("company_id") @db.Uuid
@@ -59,6 +62,9 @@ model PayrollPolicy {
 }
 
 model PayrollRun {
+  operatingBranchId String? @map("operating_branch_id") @db.Uuid
+  operatingBranch Branch? @relation(fields:[tenantId,companyId,operatingBranchId], references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"payroll_run_branch")
+  claims PayrollClaim[]
   id              String              @id @default(uuid(7)) @db.Uuid
   tenantId        String              @map("tenant_id") @db.Uuid
   companyId       String              @map("company_id") @db.Uuid
@@ -119,5 +125,91 @@ model PayrollAction {
 
   @@id([tenantId, companyId, actorId, operationId])
   @@map("payroll_actions")
+  @@schema("business")
+}
+
+model PayrollClaim {
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  periodStart DateTime @map("period_start") @db.Date
+  runId String @map("run_id") @db.Uuid
+  state String
+  employee PayrollEmployee @relation(fields:[tenantId,companyId,employeeId], references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  run PayrollRun @relation(fields:[tenantId,companyId,runId], references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  recoveries PayrollRecovery[]
+  @@id([tenantId,companyId,runId,employeeId])
+  @@map("payroll_claims")
+  @@schema("business")
+}
+
+model PayrollAttendance {
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  periodStart DateTime @map("period_start") @db.Date
+  version Int
+  unpaidDays Int @map("unpaid_days")
+  paidLeave Int @map("paid_leave")
+  overtime Decimal @db.Decimal(20,4)
+  reference String @db.VarChar(240)
+  actorId String @map("actor_id") @db.Uuid
+  recordedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("recorded_at") @db.Timestamptz(6)
+  employee PayrollEmployee @relation(fields:[tenantId,companyId,employeeId], references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  @@id([tenantId,companyId,employeeId,periodStart,version])
+  @@map("payroll_attendance")
+  @@schema("business")
+}
+
+model PayrollAdvance {
+  id String @id @default(uuid(7)) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  branchId String? @map("branch_id") @db.Uuid
+  advanceId String? @map("advance_id") @db.Uuid
+  kind String
+  state String @default("pending")
+  amount Decimal @db.Decimal(20,4)
+  movementDate DateTime @map("movement_date") @db.Date
+  firstMonth DateTime? @map("first_month") @db.Date
+  instalments Int?
+  accountId String? @map("account_id") @db.Uuid
+  assetId String @map("asset_id") @db.Uuid
+  reference String @db.VarChar(150)
+  note String? @db.VarChar(300)
+  digest String @db.VarChar(64)
+  preparedBy String @map("prepared_by") @db.Uuid
+  approvedBy String? @map("approved_by") @db.Uuid
+  releasedBy String? @map("released_by") @db.Uuid
+  journalId String? @map("journal_id") @db.Uuid
+  preparedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("prepared_at") @db.Timestamptz(6)
+  postedAt DateTime? @map("posted_at") @db.Timestamptz(6)
+  decisionReason String? @map("decision_reason") @db.VarChar(500)
+  employee PayrollEmployee @relation(fields:[tenantId,companyId,employeeId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  branch Branch? @relation(fields:[tenantId,companyId,branchId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  account Account? @relation("AdvanceFunding",fields:[tenantId,companyId,accountId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  asset Account @relation("AdvanceAsset",fields:[tenantId,companyId,assetId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  original PayrollAdvance? @relation("AdvanceHistory",fields:[tenantId,companyId,advanceId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  events PayrollAdvance[] @relation("AdvanceHistory")
+  recoveries PayrollRecovery[]
+  @@unique([tenantId,companyId,id])
+  @@index([tenantId,companyId,employeeId,advanceId,state],map:"payroll_advance_employee")
+  @@map("payroll_advances")
+  @@schema("business")
+}
+
+model PayrollRecovery {
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  advanceId String @map("advance_id") @db.Uuid
+  runId String @map("run_id") @db.Uuid
+  periodStart DateTime @map("period_start") @db.Date
+  amount Decimal @db.Decimal(20,4)
+  advance PayrollAdvance @relation(fields:[tenantId,companyId,advanceId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  claim PayrollClaim @relation(fields:[tenantId,companyId,runId,employeeId],references:[tenantId,companyId,runId,employeeId],onDelete:Restrict,onUpdate:NoAction)
+  @@id([tenantId,companyId,advanceId,periodStart])
+  @@map("payroll_recoveries")
   @@schema("business")
 }

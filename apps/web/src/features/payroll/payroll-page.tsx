@@ -1,11 +1,16 @@
 'use client';
 
-import { useRef, useState, type ReactNode, type SubmitEvent } from 'react';
-import type { z } from 'zod';
+import { useState, type ReactNode, type SubmitEvent } from 'react';
+import brand from '../reports/seri-mechan-travel.jpg';
+import Image from 'next/image';
+import { usePayrollMutation, type Preview } from './payroll-actions';
+import { Advances, Attendance, Figures } from './payroll-advances';
+import { SamplePayroll } from './sample-payroll';
+import { RunReports } from './payroll-reports';
 import { Banknote, Printer, Users } from 'lucide-react';
 import {
   payrollCountrySchemes,
-  transactionAssured,
+  allowsSection,
   payrollEmployeeSchema,
   payrollPolicyApprovalSchema,
   payrollPolicySchema,
@@ -25,8 +30,6 @@ import {
 import { Button } from '@erp/ui/button';
 import { addFinancialDecimals, multiplyFinancialDecimals } from '@erp/financial-math';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { Authenticator } from '@/features/auth/authenticator';
-import { erp } from '@/shared/api';
 import { accountingDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -93,6 +96,14 @@ function Payslip({
   ];
   return (
     <div className="panel-body stack payroll-slip" data-payroll-slip>
+      <Image
+        src={brand}
+        alt="Seri Mechan Travel"
+        className="pay-brand"
+        unoptimized
+        width={170}
+        height={30}
+      />
       <header className="payroll-slip-header">
         <div>
           <h3>
@@ -140,6 +151,12 @@ function Payslip({
       <p className="payroll-slip-employer">
         Employer contributions · {currency} {payrollAmount(slip.employerContributions)}
       </p>
+      {slip.recoveries?.map((r) => (
+        <p key={r.id}>
+          Advance {r.reference} · Recovered {payrollAmount(r.amount)} · Remaining{' '}
+          {payrollAmount(r.remaining)}
+        </p>
+      ))}
       <details data-payroll-private>
         <summary>Commission evidence · {slip.commissionSources.length} sources</summary>
         <dl className="payroll-evidence">
@@ -166,89 +183,11 @@ function Payslip({
   );
 }
 
-function usePayrollMutation(reload: () => Promise<unknown>) {
-  const { generation, scope, caps, refreshAfterChange, company } = useCompany();
-  const active = useRef(false);
-  const previous = useRef<{ fingerprint: string; operationId: string } | undefined>(undefined);
-  const [failure, setFailure] = useState<unknown>();
-  const [message, setMessage] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [verify, setVerify] = useState(false);
-  async function save<T>(
-    suffix: string,
-    schema: z.ZodType<T>,
-    input: object,
-    after?: (value: { id?: string }) => void,
-  ) {
-    if (active.current) return;
-    setFailure(undefined);
-    setMessage('');
-    const fingerprint = JSON.stringify([suffix, input]);
-    const operationId =
-      previous.current?.fingerprint === fingerprint
-        ? previous.current.operationId
-        : crypto.randomUUID();
-    previous.current = { fingerprint, operationId };
-    const checked = schema.safeParse({ ...input, operationId });
-    if (!checked.success) {
-      const issue = checked.error.issues[0];
-      setMessage([issue?.path.join(' · '), issue?.message].filter(Boolean).join(' — '));
-      return;
-    }
-    if (!transactionAssured(caps.mfaLevel, caps.authenticator)) {
-      setVerify(true);
-      return;
-    }
-    active.current = true;
-    setSaving(true);
-    try {
-      const result = await erp<{ id?: string }>(
-        generation,
-        path + suffix,
-        scope,
-        {},
-        {
-          method: 'POST',
-          body: checked.data as object,
-        },
-      );
-      previous.current = undefined;
-      await reload();
-      after?.(result);
-      setMessage('Saved.');
-    } catch (error) {
-      setFailure(error);
-    } finally {
-      setSaving(false);
-      active.current = false;
-    }
-  }
-  const feedback = (
-    <>
-      {message && <p role="status">{message}</p>}
-      {failure && <Failure error={failure} />}
-    </>
-  );
-  const verification = verify && (
-    <Authenticator
-      generation={generation}
-      onClose={() => {
-        setVerify(false);
-      }}
-      onVerified={async () => {
-        await refreshAfterChange(path, true);
-        setMessage('Identity verified. Review your changes and confirm the action again.');
-      }}
-    />
-  );
-  return { save, saving, feedback, verification, currency: company.baseCurrency };
-}
-
 function WorkspaceData({
   tab,
   children,
 }: {
-  tab: 'overview' | 'employees' | 'settings' | 'batch';
+  tab: 'overview' | 'employees' | 'settings' | 'batch' | 'advances';
   children: (data: PayrollWorkspace, reload: () => Promise<unknown>) => ReactNode;
 }) {
   const data = useCompanyQuery<PayrollWorkspace>(path, { tab });
@@ -263,12 +202,49 @@ function WorkspaceData({
   return <>{children(data.data, data.refetch)}</>;
 }
 
-export function PayrollPage({ base, id }: { base: string; id?: string }) {
-  const { company, caps } = useCompany();
+export function PayrollPage({
+  base,
+  id,
+  synthetic = false,
+}: {
+  base: string;
+  id?: string;
+  synthetic?: boolean;
+}) {
+  const { company, caps, scope } = useCompany();
+  const [sample, setSample] = useState(false);
   const canPrepare = caps.permissions.includes('payroll.run.prepare');
+  const showExample =
+    synthetic &&
+    canPrepare &&
+    !scope.viewBranch &&
+    !caps.sectionAccess?.branchIds &&
+    allowsSection(caps.sectionAccess, '/payroll') &&
+    allowsSection(caps.sectionAccess, '/settings#payroll') &&
+    (!id || ['reports', 'employees', 'settings', 'advances', 'payslips', 'payments'].includes(id));
+  if (showExample && sample)
+    return (
+      <SamplePayroll
+        initial={id}
+        close={() => {
+          setSample(false);
+        }}
+      />
+    );
   const home = base + '/payroll';
-  const title =
-    id === 'employees' ? 'Employees' : id === 'settings' ? 'Payroll Settings' : 'Payroll Runs';
+  const titles: Record<string, string> = {
+    employees: 'Employee Info',
+    settings: 'Payroll Settings',
+    new: 'Process Payroll',
+    attendance: 'Attendance & Leave',
+    advances: 'Salary Advance',
+    commission: 'Commission',
+    payments: 'Salary Payment',
+    payslips: 'Payslips',
+    reports: 'Payroll Reports',
+  };
+  const title = id ? (titles[id] ?? 'Payroll Run') : 'Payroll Dashboard';
+  const mayCreate = canPrepare && allowsSection(caps.sectionAccess, '/payroll', 'create');
   return (
     <section className="stack payroll-workspace">
       <PageHeading
@@ -276,14 +252,44 @@ export function PayrollPage({ base, id }: { base: string; id?: string }) {
         subtitle={company.legalName + ' · ' + company.baseCurrency}
         icon={<Users size={20} />}
         actions={
-          canPrepare && !id ? (
-            <WorkspaceLink href={home + '/new'} className="button-link">
-              New payroll run
-            </WorkspaceLink>
-          ) : undefined
+          showExample && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setSample(true);
+              }}
+            >
+              View sample payroll
+            </Button>
+          )
         }
       />
-      {id === 'employees' ? (
+      {id === 'advances' ? (
+        <WorkspaceData tab="advances">
+          {(data, reload) => <Advances data={data} reload={reload} base={base} />}
+        </WorkspaceData>
+      ) : id === 'attendance' ? (
+        <WorkspaceData tab="overview">{(data) => <Attendance data={data} />}</WorkspaceData>
+      ) : id && ['payments', 'reports', 'payslips', 'commission'].includes(id) ? (
+        <WorkspaceData tab="overview">
+          {(data) => (
+            <RunReports
+              view={id}
+              data={data}
+              base={base}
+              renderSlip={(run, slip) => (
+                <Payslip
+                  slip={slip}
+                  run={run}
+                  currency={company.baseCurrency}
+                  company={company.legalName}
+                />
+              )}
+            />
+          )}
+        </WorkspaceData>
+      ) : id === 'employees' ? (
         <WorkspaceData tab="employees">
           {(data, reload) => <Employees data={data} reload={reload} />}
         </WorkspaceData>
@@ -303,7 +309,62 @@ export function PayrollPage({ base, id }: { base: string; id?: string }) {
         <RunDetail id={id} />
       ) : (
         <WorkspaceData tab="overview">
-          {(data) => <PayrollOverview data={data} base={base} />}
+          {(data) => (
+            <>
+              {data.setup && (
+                <Panel
+                  title="Payroll readiness"
+                  aside={
+                    mayCreate && data.setup.approved && data.setup.employees > 0 ? (
+                      <WorkspaceLink href={home + '/new'} className="button-link">
+                        Process payroll
+                      </WorkspaceLink>
+                    ) : undefined
+                  }
+                >
+                  <div className="pay-ready">
+                    <div>
+                      <small>Payroll policy</small>
+                      <strong>
+                        {data.setup.approved
+                          ? 'Approved'
+                          : data.setup.draft
+                            ? 'Awaiting approval'
+                            : 'Set up required'}
+                      </strong>
+                    </div>
+                    <div>
+                      <small>Employees</small>
+                      <strong>{data.setup.employees} registered</strong>
+                    </div>
+                    <div>
+                      <small>Advance account</small>
+                      <strong>{data.setup.advanceAccount ? 'Mapped' : 'Not mapped'}</strong>
+                    </div>
+                    {allowsSection(caps.sectionAccess, '/calendar', 'create') && (
+                      <WorkspaceLink
+                        className="text-link"
+                        href={base + '/calendar?payrollReminder=1'}
+                      >
+                        Set payroll reminder
+                      </WorkspaceLink>
+                    )}
+                  </div>
+                </Panel>
+              )}
+              {data.summary && (
+                <Figures
+                  currency={data.currency}
+                  values={{
+                    'Salary payable': data.summary.salary,
+                    'Statutory dues': data.summary.statutory,
+                    'Advances outstanding': data.summary.advances,
+                  }}
+                />
+              )}
+              <PayrollOverview data={data} base={base} />
+            </>
+          )}
         </WorkspaceData>
       )}
     </section>
@@ -312,6 +373,13 @@ export function PayrollPage({ base, id }: { base: string; id?: string }) {
 
 function Employees({ data, reload }: { data: PayrollWorkspace; reload: () => Promise<unknown> }) {
   type Employee = Omit<PayrollEmployeeInput, 'operationId'>;
+  const advances = useCompanyQuery<PayrollWorkspace>(
+    path,
+    { tab: 'advances' },
+    !!data.employees?.length && !data.walkthrough,
+  );
+  const [search, setSearch] = useState('');
+  const { caps } = useCompany();
   const [editing, setEditing] = useState<Employee>();
   const mutation = usePayrollMutation(reload);
   const change = (values: Partial<Employee>) => {
@@ -325,8 +393,10 @@ function Employees({ data, reload }: { data: PayrollWorkspace; reload: () => Pro
       <Panel
         title="Employee register"
         aside={
-          data.canPrepare && (
+          data.canPrepare &&
+          allowsSection(caps.sectionAccess, '/payroll', 'create') && (
             <Button
+              disabled={!data.profiles?.length}
               onClick={() => {
                 setEditing({
                   expectedVersion: 0,
@@ -335,7 +405,7 @@ function Employees({ data, reload }: { data: PayrollWorkspace; reload: () => Pro
                   startDate: data.companyDay,
                   endDate: null,
                   effectiveFrom: data.companyDay,
-                  branchId: null,
+                  branchId: data.branchId ?? null,
                   operatorId: null,
                   profile: data.profiles?.[0]?.name ?? '',
                   basic: '0',
@@ -349,6 +419,23 @@ function Employees({ data, reload }: { data: PayrollWorkspace; reload: () => Pro
           )
         }
       >
+        {!data.profiles?.length && data.canPrepare && (
+          <Notice title="Set up a statutory group first">
+            Approve a payroll policy with the group that applies to these employees.
+          </Notice>
+        )}
+        {!!data.employees?.length && (
+          <div className="pay-filters">
+            <input
+              placeholder="Employee name or code"
+              aria-label="Find employee"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+              }}
+            />
+          </div>
+        )}
         {data.employees?.length ? (
           <div className="table-scroll">
             <table className="data-table">
@@ -365,38 +452,82 @@ function Employees({ data, reload }: { data: PayrollWorkspace; reload: () => Pro
                 </tr>
               </thead>
               <tbody>
-                {data.employees.map(({ version, ...employee }) => (
-                  <tr key={employee.id}>
-                    <th>{employee.code}</th>
-                    <td>{employee.name}</td>
-                    <td>
-                      {data.branches?.find((branch) => branch.id === employee.branchId)?.name ??
-                        'Company-wide'}
-                    </td>
-                    <td>{employee.profile}</td>
-                    <td>{accountingDay(employee.effectiveFrom)}</td>
-                    <td>
-                      {data.currency} {payrollAmount(employee.basic)}
-                    </td>
-                    <td>
-                      {employee.operatorId
-                        ? multiplyFinancialDecimals(employee.commissionRate, '100').toFixed() + '%'
-                        : '—'}
-                    </td>
-                    {data.canPrepare && (
-                      <td>
-                        <Button
-                          variant="outline"
-                          onClick={() => {
-                            setEditing({ ...employee, expectedVersion: version });
-                          }}
-                        >
-                          Edit
-                        </Button>
-                      </td>
-                    )}
-                  </tr>
-                ))}
+                {data.employees
+                  .filter((e) =>
+                    (e.name + ' ' + e.code).toLowerCase().includes(search.toLowerCase()),
+                  )
+                  .map(
+                    ({
+                      version,
+                      revisions,
+                      scheduled: _scheduled,
+                      eligibleDays: _days,
+                      attendance: _attendance,
+                      ...employee
+                    }) => (
+                      <tr key={employee.id}>
+                        <th>{employee.code}</th>
+                        <td>
+                          <details>
+                            <summary>{employee.name}</summary>
+                            <small>
+                              {employee.startDate} – {employee.endDate ?? 'Current'}
+                            </small>
+                            {advances.data?.advanceRows
+                              ?.filter(
+                                (a) =>
+                                  a.employeeId === employee.id &&
+                                  a.kind === 'issue' &&
+                                  a.state === 'posted',
+                              )
+                              .map((a) => (
+                                <p key={a.id}>
+                                  {a.reference} · Paid {payrollAmount(a.amount)} · Recovered{' '}
+                                  {payrollAmount(a.recovered)} · Outstanding{' '}
+                                  {payrollAmount(a.balance)}
+                                  {a.nextMonth
+                                    ? ' · Next ' + a.nextMonth + ' · ' + payrollAmount(a.nextAmount)
+                                    : ''}
+                                </p>
+                              ))}
+                            {revisions?.map((v) => (
+                              <p key={v.version}>
+                                {v.effectiveFrom} · {payrollAmount(v.basic)} +{' '}
+                                {payrollAmount(v.allowance)}
+                              </p>
+                            ))}
+                          </details>
+                        </td>
+                        <td>
+                          {data.branches?.find((branch) => branch.id === employee.branchId)?.name ??
+                            'Company-wide'}
+                        </td>
+                        <td>{employee.profile}</td>
+                        <td>{accountingDay(employee.effectiveFrom)}</td>
+                        <td>
+                          {data.currency} {payrollAmount(employee.basic)}
+                        </td>
+                        <td>
+                          {employee.operatorId
+                            ? multiplyFinancialDecimals(employee.commissionRate, '100').toFixed() +
+                              '%'
+                            : '—'}
+                        </td>
+                        {data.canPrepare && (
+                          <td>
+                            <Button
+                              variant="outline"
+                              onClick={() => {
+                                setEditing({ ...employee, expectedVersion: version });
+                              }}
+                            >
+                              Edit
+                            </Button>
+                          </td>
+                        )}
+                      </tr>
+                    ),
+                  )}
               </tbody>
             </table>
           </div>
@@ -418,14 +549,7 @@ function Employees({ data, reload }: { data: PayrollWorkspace; reload: () => Pro
           >
             <div className="form-grid">
               <Field label="Employee code">
-                <input
-                  required
-                  value={editing.code}
-                  readOnly={!!editing.id}
-                  onChange={(e) => {
-                    change({ code: e.target.value });
-                  }}
-                />
+                <input readOnly placeholder="Assigned on save" value={editing.code} />
               </Field>
               <Field label="Employee name">
                 <input
@@ -438,6 +562,7 @@ function Employees({ data, reload }: { data: PayrollWorkspace; reload: () => Pro
               </Field>
               <Field label="Branch">
                 <select
+                  disabled={!!editing.id || !!data.branchId}
                   value={editing.branchId ?? ''}
                   onChange={(e) => {
                     change({ branchId: e.target.value || null });
@@ -484,19 +609,20 @@ function Employees({ data, reload }: { data: PayrollWorkspace; reload: () => Pro
                 />
               </Field>
               <Field label="Statutory group">
-                <input
-                  list="payroll-profiles"
+                <select
                   required
                   value={editing.profile}
                   onChange={(e) => {
                     change({ profile: e.target.value });
                   }}
-                />
-                <datalist id="payroll-profiles">
-                  {profiles.map((item) => (
-                    <option key={item} value={item} />
+                >
+                  <option value="">Choose statutory group</option>
+                  {profiles.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
                   ))}
-                </datalist>
+                </select>
               </Field>
               <Field label={'Basic salary · ' + data.currency}>
                 <input
@@ -583,6 +709,7 @@ function NewRun({ base, data: workspace }: { base: string; data: PayrollWorkspac
   const [period, setPeriod] = useState(previousMonth.toISOString().slice(0, 7));
   const [adjustments, setAdjustments] = useState<Record<string, Partial<PayrollInputRow>>>({});
   const [created, setCreated] = useState('');
+  const [preview, setPreview] = useState<Preview>();
   const [date, setDate] = useState(workspace.companyDay);
   const lastDay = lastOfMonth(period);
   const completed = !!lastDay && lastDay <= workspace.companyDay;
@@ -596,6 +723,7 @@ function NewRun({ base, data: workspace }: { base: string; data: PayrollWorkspac
   const employees = data?.employees ?? [];
   const ready = !!data?.activePolicy && employees.length > 0 && !created;
   const adjust = (code: string, update: Partial<PayrollInputRow>) => {
+    setPreview(undefined);
     setAdjustments((rows) => ({
       ...rows,
       [code]: { ...rows[code], code, ...update },
@@ -609,12 +737,22 @@ function NewRun({ base, data: workspace }: { base: string; data: PayrollWorkspac
         onSubmit={(event) => {
           event.preventDefault();
           if (!ready) return;
+          if (!preview) {
+            void mutation.save<Preview>(
+              '/preview',
+              payrollRunInputSchema,
+              { period, accountingDate: date, adjustments: Object.values(adjustments) },
+              setPreview,
+            );
+            return;
+          }
           void mutation.save(
             '/runs',
             payrollRunInputSchema,
             {
               period,
               accountingDate: date,
+              previewDigest: preview.digest,
               adjustments: Object.values(adjustments),
             },
             (result) => {
@@ -628,8 +766,10 @@ function NewRun({ base, data: workspace }: { base: string; data: PayrollWorkspac
             <input
               type="month"
               required
+              disabled={mutation.saving}
               value={period}
               onChange={(e) => {
+                setPreview(undefined);
                 setPeriod(e.target.value);
                 setAdjustments({});
                 setCreated('');
@@ -642,8 +782,10 @@ function NewRun({ base, data: workspace }: { base: string; data: PayrollWorkspac
               required
               min={lastDay}
               max={workspace.companyDay}
+              disabled={mutation.saving}
               value={date}
               onChange={(e) => {
+                setPreview(undefined);
                 setDate(e.target.value);
               }}
             />
@@ -667,129 +809,222 @@ function NewRun({ base, data: workspace }: { base: string; data: PayrollWorkspac
             </WorkspaceLink>
           </Notice>
         )}
-        {data?.activePolicy &&
-          employees.map((employee) => {
-            const a = adjustments[employee.code];
-            const certified =
-              data.profiles
-                ?.find((item) => item.name === employee.profile)
-                ?.rules.filter((r) => r.method === 'certified') ?? [];
-            const setCertified = (
-              rule: PayrollRule,
-              key: 'employee' | 'employer' | 'reference',
-              value: string,
-            ) => {
-              const rows = a?.certified ?? [];
-              const current = rows.find((r) => r.code === rule.code) ?? {
-                code: rule.code,
-                employee: '0',
-                employer: '0',
-                reference: '',
+        {data?.activePolicy && !!employees.length && (
+          <div className="table-scroll">
+            <table className="data-table payroll-table">
+              <thead>
+                <tr>
+                  {[
+                    'Employee',
+                    'Days',
+                    'Basic',
+                    'Allowance',
+                    'Overtime',
+                    'Bonus',
+                    'Commission',
+                    'Staff deductions',
+                    'Advance',
+                    'Net pay',
+                  ].map((label) => (
+                    <th key={label}>{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {employees.map((e) => {
+                  const s = preview?.slips.find((slip) => slip.id === e.id);
+                  return (
+                    <tr key={e.id}>
+                      <th>
+                        {e.name}
+                        <small>{e.code}</small>
+                      </th>
+                      <td>
+                        {s?.payableDays ??
+                          adjustments[e.code]?.payableDays ??
+                          (e.eligibleDays ?? 0) - (e.attendance?.unpaidDays ?? 0)}
+                      </td>
+                      <td>{payrollAmount(s?.basic ?? e.basic)}</td>
+                      <td>{payrollAmount(s?.allowance ?? e.allowance)}</td>
+                      <td>
+                        {s
+                          ? payrollAmount(s.overtime)
+                          : (e.attendance?.overtime ?? adjustments[e.code]?.overtime ?? '0')}
+                      </td>
+                      <td>{s ? payrollAmount(s.bonus) : (adjustments[e.code]?.bonus ?? '0')}</td>
+                      <td>{s ? payrollAmount(s.commission) : '—'}</td>
+                      <td>{s ? payrollAmount(s.employeeContributions) : '—'}</td>
+                      <td>{payrollAmount(s?.advances ?? e.scheduled ?? '0')}</td>
+                      <td>
+                        <strong>{s ? payrollAmount(s.net) : '—'}</strong>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {preview ? (
+          <PayrollMetrics values={preview.totals} currency={workspace.currency} />
+        ) : data?.activePolicy && !!employees.length ? (
+          <small>
+            Basic salary and allowance are shown before proration. Calculate a preview to see exact
+            deductions and take-home pay.
+          </small>
+        ) : null}
+        <fieldset className="pay-adjust" disabled={mutation.saving || !!created}>
+          {data?.activePolicy &&
+            employees.map((employee) => {
+              const a = adjustments[employee.code];
+              const certified =
+                data.profiles
+                  ?.find((item) => item.name === employee.profile)
+                  ?.rules.filter((r) => r.method === 'certified') ?? [];
+              const setCertified = (
+                rule: PayrollRule,
+                key: 'employee' | 'employer' | 'reference',
+                value: string,
+              ) => {
+                const rows = a?.certified ?? [];
+                const current = rows.find((r) => r.code === rule.code) ?? {
+                  code: rule.code,
+                  employee: '0',
+                  employer: '0',
+                  reference: '',
+                };
+                adjust(employee.code, {
+                  certified: [
+                    ...rows.filter((r) => r.code !== rule.code),
+                    { ...current, [key]: value },
+                  ],
+                });
               };
-              adjust(employee.code, {
-                certified: [
-                  ...rows.filter((r) => r.code !== rule.code),
-                  { ...current, [key]: value },
-                ],
-              });
-            };
-            return (
-              <details key={employee.id} className="panel" open={certified.length > 0 || undefined}>
-                <summary className="panel-heading">
-                  {employee.code} · {employee.name}
-                </summary>
-                <div className="panel-body stack">
-                  <div className="form-grid">
-                    <Field label="Override payable days">
-                      <input
-                        type="number"
-                        min="0"
-                        max="31"
-                        placeholder="Employment days"
-                        value={a?.payableDays ?? ''}
-                        onChange={(e) => {
-                          adjust(employee.code, {
-                            payableDays: e.target.value === '' ? undefined : e.target.valueAsNumber,
-                          });
-                        }}
-                      />
-                    </Field>
-                    {(['overtime', 'bonus', 'advanceRecovery'] as const).map((key) => (
-                      <Field
-                        key={key}
-                        label={
-                          {
-                            overtime: 'Overtime',
-                            bonus: 'Bonus / festival allowance',
-                            advanceRecovery: 'Advance recovery',
-                          }[key]
-                        }
-                      >
+              return (
+                <details
+                  key={employee.id}
+                  className="panel"
+                  open={certified.length > 0 || undefined}
+                >
+                  <summary className="panel-heading">
+                    {employee.code} · {employee.name} · Adjustments{' '}
+                    {certified.length > 0 ? 'and certified amounts' : ''}
+                  </summary>
+                  <div className="panel-body stack">
+                    <div className="form-grid">
+                      {employee.attendance ? (
+                        <p>
+                          Attendance recorded · {employee.attendance.paidLeave} paid leave ·{' '}
+                          {employee.attendance.unpaidDays} unpaid days · Overtime{' '}
+                          {payrollAmount(employee.attendance.overtime)}
+                        </p>
+                      ) : (
+                        <Field label="Override payable days">
+                          <input
+                            type="number"
+                            min="0"
+                            max="31"
+                            placeholder="Employment days"
+                            value={a?.payableDays ?? ''}
+                            onChange={(e) => {
+                              adjust(employee.code, {
+                                payableDays:
+                                  e.target.value === '' ? undefined : e.target.valueAsNumber,
+                              });
+                            }}
+                          />
+                        </Field>
+                      )}
+                      {(['overtime', 'bonus'] as const)
+                        .filter((k) => k !== 'overtime' || !employee.attendance)
+                        .map((key) => (
+                          <Field
+                            key={key}
+                            label={
+                              {
+                                overtime: 'Overtime',
+                                bonus: 'Bonus / festival allowance',
+                              }[key]
+                            }
+                          >
+                            <input
+                              {...money}
+                              value={a?.[key] ?? '0'}
+                              onChange={(e) => {
+                                adjust(employee.code, { [key]: e.target.value });
+                              }}
+                            />
+                          </Field>
+                        ))}
+                      <Field label="Adjustment evidence">
                         <input
-                          {...money}
-                          value={a?.[key] ?? '0'}
+                          value={a?.reference ?? ''}
                           onChange={(e) => {
-                            adjust(employee.code, { [key]: e.target.value });
+                            adjust(employee.code, { reference: e.target.value || undefined });
                           }}
                         />
                       </Field>
-                    ))}
-                    <Field label="Adjustment evidence">
-                      <input
-                        value={a?.reference ?? ''}
-                        onChange={(e) => {
-                          adjust(employee.code, { reference: e.target.value || undefined });
-                        }}
-                      />
-                    </Field>
+                    </div>
+                    {certified.map((rule) => {
+                      const row = a?.certified?.find((r) => r.code === rule.code);
+                      return (
+                        <fieldset key={rule.code} className="form-grid">
+                          <legend>{payrollSchemeLabels[rule.code].label} · Certified amount</legend>
+                          <Field label="Employee deduction">
+                            <input
+                              {...money}
+                              value={row?.employee ?? ''}
+                              onChange={(e) => {
+                                setCertified(rule, 'employee', e.target.value);
+                              }}
+                            />
+                          </Field>
+                          <Field label="Employer contribution">
+                            <input
+                              {...money}
+                              value={row?.employer ?? ''}
+                              onChange={(e) => {
+                                setCertified(rule, 'employer', e.target.value);
+                              }}
+                            />
+                          </Field>
+                          <Field label="Calculation reference">
+                            <input
+                              value={row?.reference ?? ''}
+                              onChange={(e) => {
+                                setCertified(rule, 'reference', e.target.value);
+                              }}
+                            />
+                          </Field>
+                        </fieldset>
+                      );
+                    })}
                   </div>
-                  {certified.map((rule) => {
-                    const row = a?.certified?.find((r) => r.code === rule.code);
-                    return (
-                      <fieldset key={rule.code} className="form-grid">
-                        <legend>{payrollSchemeLabels[rule.code].label} · Certified amount</legend>
-                        <Field label="Employee deduction">
-                          <input
-                            {...money}
-                            value={row?.employee ?? ''}
-                            onChange={(e) => {
-                              setCertified(rule, 'employee', e.target.value);
-                            }}
-                          />
-                        </Field>
-                        <Field label="Employer contribution">
-                          <input
-                            {...money}
-                            value={row?.employer ?? ''}
-                            onChange={(e) => {
-                              setCertified(rule, 'employer', e.target.value);
-                            }}
-                          />
-                        </Field>
-                        <Field label="Calculation reference">
-                          <input
-                            value={row?.reference ?? ''}
-                            onChange={(e) => {
-                              setCertified(rule, 'reference', e.target.value);
-                            }}
-                          />
-                        </Field>
-                      </fieldset>
-                    );
-                  })}
-                </div>
-              </details>
-            );
-          })}
+                </details>
+              );
+            })}
+        </fieldset>
         {mutation.feedback}
         <div className="actions">
+          {preview && !created && (
+            <Button
+              variant="outline"
+              type="button"
+              disabled={mutation.saving}
+              onClick={() => {
+                setPreview(undefined);
+              }}
+            >
+              Recalculate
+            </Button>
+          )}
           {created ? (
             <WorkspaceLink className="text-link" href={base + '/payroll/' + created}>
               Open submitted payroll
             </WorkspaceLink>
           ) : (
             <Button type="submit" disabled={mutation.saving || !ready}>
-              Calculate and submit for approval
+              {preview ? 'Submit for approval' : 'Calculate preview'}
             </Button>
           )}
         </div>
@@ -877,6 +1112,7 @@ function RunDetail({ id }: { id: string }) {
                   <th className="payroll-number">Gross pay</th>
                   <th className="payroll-number">Commission</th>
                   <th className="payroll-number">Staff deductions</th>
+                  <th className="payroll-number">Advances</th>
                   <th className="payroll-number">Net pay</th>
                   <th>Details</th>
                 </tr>
@@ -891,6 +1127,7 @@ function RunDetail({ id }: { id: string }) {
                     <td className="payroll-number">{payrollAmount(slip.gross)}</td>
                     <td className="payroll-number">{payrollAmount(slip.commission)}</td>
                     <td className="payroll-number">{payrollAmount(slip.employeeContributions)}</td>
+                    <td className="payroll-number">{payrollAmount(slip.advances)}</td>
                     <td className="payroll-number">
                       <strong>{payrollAmount(slip.net)}</strong>
                     </td>
@@ -1332,9 +1569,10 @@ function PolicyForm({ data, reload }: { data: PayrollWorkspace; reload: () => Pr
                     ? (['schedule', 'certified', 'excluded'] as const)
                     : (['schedule', 'rate', 'certified', 'excluded'] as const);
               return (
-                <details key={rule.code} className="panel" open={!rule.reference || undefined}>
+                <details key={rule.code} className="panel">
                   <summary className="panel-heading">
-                    {statutory.label} · {rule.method}
+                    {statutory.label} · {rule.method} ·{' '}
+                    {rule.reference ? 'Configured' : 'Setup required'}
                   </summary>
                   <div className="panel-body stack">
                     <div className="form-grid">

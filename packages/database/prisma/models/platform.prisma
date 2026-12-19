@@ -70,6 +70,7 @@ model Tenant {
 }
 
 model Company {
+  localReceiptCorrection LocalReceiptCorrection?
   serviceTemplates             ServiceTemplate[]
   serviceCommands              ServiceCommand[]
   paymentApprovalVersions      PaymentApprovalVersion[]
@@ -158,7 +159,27 @@ model Company {
   @@schema("platform")
 }
 
+/// Database-maintained ownership of business records, independent of ledger history.
+model RecordBranch {
+  tenantId  String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  family    String
+  recordId  String @map("record_id") @db.Uuid
+  branchId  String @map("branch_id") @db.Uuid
+
+  branch Branch @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([tenantId, companyId, family, recordId])
+  @@index([tenantId, companyId, branchId, family, recordId], map: "record_branches_by_branch")
+  @@index([tenantId, companyId, recordId], map: "record_branches_parent")
+  @@map("record_branches")
+  @@schema("platform")
+}
+
 model Branch {
+  payrollRuns PayrollRun[]
+  payrollAdvances PayrollAdvance[]
+  recordBranches RecordBranch[]
   operationalExceptionCases ExceptionCase[]
   sabreObservations SabreObservation[]
   sabreEnsEvents     SabreEnsEvent[]

@@ -68,6 +68,11 @@ register('PATCH', 'directory', ticket, ['masters', 'parties/:id']);
 
 register('GET', 'payroll-read', payroll, ['', '/runs/:id']);
 register('POST', 'payroll-write', payroll, [
+  '/advances',
+  '/advances/:id/review',
+  '/advances/:id/release',
+  '/attendance',
+  '/preview',
   '/employees',
   '/settings',
   '/settings/approve',
@@ -230,12 +235,16 @@ register('GET', 'workspace-read', '', [
   'security-audit-events',
   'users',
   'users/section-history',
+  'users/branch-access',
   'users/:id/company-access',
   'users/:id/sections',
   'workspace-events',
 ]);
 register('POST', 'workspace-read', '', ['finance/cheques/search']);
 register('POST', 'workspace-write', '', [
+  'users/branch-access',
+  'branches',
+  'branches/:id/deactivate',
   'assets/register',
   'finance/cheques',
   'operations/calendar',
@@ -246,6 +255,7 @@ register('POST', 'workspace-write', '', [
   'workspace-events',
 ]);
 register('PATCH', 'workspace-write', '', [
+  'branches/:id',
   'operations/exceptions/:id',
   'operations/exceptions/policy',
   'workspace-events/:id',

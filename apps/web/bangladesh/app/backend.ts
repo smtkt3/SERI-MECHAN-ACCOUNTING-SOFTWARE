@@ -53,6 +53,7 @@ export async function request(
   method: 'GET' | 'POST' | 'PATCH' | 'PUT' = 'GET',
   body?: unknown,
   records: boolean | 'tenant-role' = false,
+  viewBranch?: string,
 ): Promise<unknown> {
   if (!(await isCurrentSession(session))) throw new ApiFailure(401, 'EXPIRED');
   if (records === 'tenant-role' && !dhakaStaffOperation(method, path, body))
@@ -65,6 +66,7 @@ export async function request(
     redirect: 'error',
     headers: {
       'x-private-relay': z.string().min(32).parse(process.env.BD_RELAY),
+      ...(records === true && viewBranch && { 'x-workspace-branch': z.uuid().parse(viewBranch) }),
       ...(records && { 'x-bd-mode': 'records' }),
       'x-correlation-id': randomUUID(),
       authorization: 'Bearer ' + session.token,
@@ -128,10 +130,28 @@ export async function workspace(generation?: string): Promise<Workspace | null> 
       }),
       companyLocale: companyLocaleSchema,
       authenticator: workspaceAuthenticatorStateSchema.optional(),
+      branchView: z
+        .object({
+          id: z.uuid().nullable(),
+          companyWide: z.boolean(),
+          choices: z.array(z.object({ id: z.uuid(), code: z.string(), name: z.string() })),
+        })
+        .optional(),
       sectionAccess: z
-        .object({ version: z.int().nonnegative() })
+        .object({
+          version: z.int().nonnegative(),
+          branchKey: z.string().optional(),
+          branchIds: z.array(z.uuid()).optional(),
+          receiptCollection: z.boolean().optional(),
+        })
         .loose()
-        .transform(({ version, ...policy }) => ({ version, ...accessPolicySchema.parse(policy) }))
+        .transform(({ version, branchKey, branchIds, receiptCollection, ...policy }) => ({
+          version,
+          branchKey,
+          branchIds,
+          receiptCollection,
+          ...accessPolicySchema.parse(policy),
+        }))
         .optional(),
     })
     .parse(permissions);

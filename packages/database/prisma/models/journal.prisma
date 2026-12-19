@@ -38,6 +38,7 @@ model PostingAuthorization {
 }
 
 model JournalEntry {
+  receiptEdit ReceiptEdit?
   refundRevisions TicketRefundRevision[]
   id                  String               @id @default(uuid(7)) @db.Uuid
   tenantId            String               @map("tenant_id") @db.Uuid

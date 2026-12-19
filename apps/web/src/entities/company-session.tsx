@@ -158,8 +158,9 @@ export function SectionBoundary({
       if (code === 'travel.ticketing.correct') return edit;
       if (code === 'travel.ticketing.collect' && section === '/ticketing')
         return (
-          allowsSection(policy, '/ticketing/new-receipt', 'create') &&
-          (detail || allowsSection(policy, '/ticketing/new-receipt', 'post'))
+          policy.receiptCollection ??
+          (allowsSection(policy, '/ticketing/new-receipt', 'create') &&
+            (detail || allowsSection(policy, '/ticketing/new-receipt', 'post')))
         );
       if (
         code === 'travel.ticketing.draft' ||

@@ -167,7 +167,12 @@ export function PayrollOverview({ data, base }: { data: PayrollWorkspace; base: 
           Read-only walkthrough · Sample staff, rates and amounts in BDT
         </p>
       )}
-      <Panel title={payrollMonth(current.period)} aside={<PayrollStatus run={current} />}>
+      <Panel
+        title={
+          payrollMonth(current.period) + ' · ' + (current.branch ?? 'Company') + ' · Latest run'
+        }
+        aside={<PayrollStatus run={current} />}
+      >
         <div className="panel-body">
           <PayrollMetrics values={current.totals} currency={data.currency} />
         </div>
@@ -197,7 +202,9 @@ export function PayrollOverview({ data, base }: { data: PayrollWorkspace; base: 
                 <tr key={run.id}>
                   <th scope="row">
                     {payrollMonth(run.period)}
-                    <small>Accounting date {accountingDay(run.date)}</small>
+                    <small>
+                      {run.branch ?? 'Company'} · {accountingDay(run.date)}
+                    </small>
                   </th>
                   <td>{run.employees}</td>
                   <td>

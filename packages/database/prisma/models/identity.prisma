@@ -143,6 +143,7 @@ model User {
   journalEntryPostedBy         JournalEntry[]            @relation("JournalEntry_postedBy")
   financialPostingEventActor   FinancialPostingEvent[]   @relation("FinancialPostingEvent_actor")
 
+  receiptEdits ReceiptEdit[]
   approvedTicketDocuments TicketDocument[]    @relation("ticket_documents_approved_byTousers")
   executedTicketDocuments TicketDocument[]    @relation("ticket_documents_executor_idTousers")
   preparedTicketDocuments TicketDocument[]    @relation("ticket_documents_prepared_byTousers")

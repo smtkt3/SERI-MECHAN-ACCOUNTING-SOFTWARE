@@ -8,6 +8,11 @@ export function ungroupDecimal(value: string) {
     : value;
 }
 
+// Balance fields can be withheld by section permissions.
+export function visibleAmount(value: string | null | undefined) {
+  return typeof value === 'string' ? exact(value) : '—';
+}
+
 export function exact(value: string) {
   const [integer, fractional] = value.split('.');
   return (

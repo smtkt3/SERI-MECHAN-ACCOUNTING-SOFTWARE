@@ -114,6 +114,10 @@ describe('Scoped accounting queries', () => {
       'finance/cheques',
       'business/payroll/settings/approve',
       'business/payroll/runs',
+      'business/payroll/advances',
+      'business/payroll/preview',
+      'business/payroll/attendance',
+      ...actions('business/payroll/advances', ['review', 'release']),
       ...actions('business/payroll/runs', ['review', 'release']),
     ];
     for (const path of paths) {

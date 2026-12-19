@@ -161,6 +161,31 @@ export function CompanyCalendar({ base }: { base: string }) {
     if (version && loadedVersion && version !== loadedVersion) void reload();
   }, [version, loadedVersion, reload]);
   const assignees = list.data?.assignees ?? [];
+  const payrollReminder = search.get('payrollReminder') === '1';
+  const reminderOpened = useRef(false);
+  const payrollUser = assignees.find((user) => user.id === workspace.profile.id)?.id;
+  useEffect(() => {
+    if (!payrollReminder || reminderOpened.current || readOnly || !payrollUser || draft) return;
+    reminderOpened.current = true;
+    const reminder: CalendarSave = {
+      operationId: crypto.randomUUID(),
+      kind: 'task',
+      title: 'Payroll payment',
+      notes: '',
+      dueDate: shiftDay(today, 1),
+      dueTime: null,
+      assigneeId: payrollUser,
+      billId: null,
+      accountId: null,
+      state: 'open',
+      remind: true,
+      reminderDays: [1],
+    };
+    setOriginal(reminder);
+    setDraft(reminder);
+    setChosenDate(reminder.dueDate);
+    setCursor(reminder.dueDate);
+  }, [payrollReminder, readOnly, payrollUser, today, draft]);
   const selectedAssignee = assignees.find(({ id }) => id === draft?.assigneeId);
   const missingAssigneeEmail = draft?.remind && selectedAssignee?.hasEmail === false;
   const editedEntry = draft?.id ? entries.find(({ id }) => id === draft.id) : undefined;

@@ -156,7 +156,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
         WHERE (j.tenant_id,j.company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
           AND (j.id=${id}::uuid OR lower(j.journal_number)=lower(${search}))
           AND (${scope.mayReadTicketCost} OR
-            j.source_module IS DISTINCT FROM 'travel_ticketing' OR coalesce(j.source_document_type NOT IN ('ticket_sale','supplier_payment','supplier_correction'),true))
+            j.source_module IS DISTINCT FROM 'travel_ticketing' OR coalesce(j.source_document_type NOT IN ('ticket_sale','supplier_payment','supplier_correction','receipt_adjustment'),true))
         ORDER BY j.accounting_date DESC,j.id DESC LIMIT 10`),
     );
   }
@@ -171,7 +171,9 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
         !scope.mayReadTicketCost &&
         journal.sourceModule === 'travel_ticketing' &&
         (journal.sourceDocumentType === 'ticket_sale' ||
-          ['supplier_payment', 'supplier_correction'].includes(journal.sourceDocumentType ?? ''))
+          ['supplier_payment', 'supplier_correction', 'receipt_adjustment'].includes(
+            journal.sourceDocumentType ?? '',
+          ))
       )
         throw ticketLedgerCostRestricted();
       const lines = await tx.$queryRaw<PostedJournalLine[]>(Prisma.sql`SELECT ${detail}
@@ -212,7 +214,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
             ON (j.tenant_id,j.company_id,j.id)=(l.tenant_id,l.company_id,l.journal_id)
           WHERE (l.tenant_id,l.company_id,l.account_id)=
             (${scope.tenantId}::uuid,${scope.companyId}::uuid,${account.id}::uuid)
-            AND j.source_module='travel_ticketing' AND j.source_document_type IN ('ticket_sale','supplier_payment','supplier_correction')
+            AND j.source_module='travel_ticketing' AND j.source_document_type IN ('ticket_sale','supplier_payment','supplier_correction','receipt_adjustment')
             AND j.accounting_date<=${query.to}::date
             AND (j.source_document_type IN ('supplier_payment','supplier_correction') OR l.account_classification='expense' OR l.subledger_type='ticket_supplier')
         ) AS present`);
@@ -312,7 +314,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
     const [sensitive] = await tx.$queryRaw<{ present: boolean }[]>(Prisma.sql`SELECT EXISTS (
       SELECT 1 FROM accounting.journal_entries j
       WHERE (j.tenant_id,j.company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)
-        AND j.source_module='travel_ticketing' AND j.source_document_type IN ('ticket_sale','supplier_payment','supplier_correction')
+        AND j.source_module='travel_ticketing' AND j.source_document_type IN ('ticket_sale','supplier_payment','supplier_correction','receipt_adjustment')
         AND j.accounting_date<=${to}::date
     ) AS present`);
     if (sensitive?.present) throw ticketLedgerCostRestricted();

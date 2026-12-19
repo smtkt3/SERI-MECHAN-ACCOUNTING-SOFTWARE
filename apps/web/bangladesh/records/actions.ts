@@ -28,7 +28,11 @@ export async function changeView(generation: string) {
 const input = z.strictObject({
   path: z.string().min(1).max(256),
   scope: z
-    .strictObject({ tenantId: z.literal(tenant), companyId: z.literal(company).optional() })
+    .strictObject({
+      tenantId: z.literal(tenant),
+      companyId: z.literal(company).optional(),
+      viewBranch: z.uuid().optional(),
+    })
     .optional(),
   method: z.enum(['GET', 'PATCH', 'POST', 'PUT']),
   parameters: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,40}$/), z.string().max(4096)),
@@ -76,6 +80,7 @@ export async function recordsRequest(generation: string, raw: unknown) {
       method,
       body,
       roleScope ? 'tenant-role' : true,
+      scope?.viewBranch,
     );
     if (path === 'users' && method === 'GET') {
       const users = z.looseObject({ items: z.array(UserSummaryDtoSchema) }).parse(data);

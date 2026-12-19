@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { CompanyDto } from '@erp/contracts';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -45,6 +45,12 @@ import { exceptionPermission } from '@/features/workspace/exception-shared';
 const RecordSearch = dynamic(() =>
   import('@/features/workspace/record-search').then((module) => module.RecordSearch),
 );
+function subscribeBranchView(listener: () => void) {
+  window.addEventListener('erp-branch-view', listener);
+  return () => {
+    window.removeEventListener('erp-branch-view', listener);
+  };
+}
 const remembered = (id: string) => 'erp-company-route-' + id;
 
 export function Workspace({
@@ -133,15 +139,36 @@ export function Workspace({
       router.replace(path);
     }
   }, [company, companies.data, fallback, hasRequestedCompany, profile.data, router]);
+  const branchStorage = 'erp-branch-' + generation + '-' + (companyId ?? '');
+  // The server cannot read the tab's current branch. Wait for the client
+  // snapshot before mounting report queries or displaying cached balances.
+  const viewBranch = useSyncExternalStore(
+    subscribeBranchView,
+    () => sessionStorage.getItem(branchStorage) ?? '',
+    () => undefined,
+  );
+  const selectBranch = (id: string) => {
+    if (id) sessionStorage.setItem(branchStorage, id);
+    else sessionStorage.removeItem(branchStorage);
+    window.dispatchEvent(new Event('erp-branch-view'));
+  };
   const scope = useMemo(
-    () => (company ? { tenantId: company.tenantId, companyId: company.id } : undefined),
-    [company],
+    () =>
+      company && viewBranch !== undefined
+        ? {
+            tenantId: company.tenantId,
+            companyId: company.id,
+            ...(viewBranch ? { viewBranch } : {}),
+          }
+        : undefined,
+    [company, viewBranch],
   );
   const caps = useQuery({
     queryKey: permissionKey(generation, profile.data?.id, scope),
     initialData:
       scope &&
       initial?.profile.id === profile.data?.id &&
+      !viewBranch &&
       initial?.capabilities?.activeScope.companyId === scope.companyId &&
       initial.capabilities.activeScope.tenantId === scope.tenantId
         ? initial.capabilities
@@ -234,7 +261,11 @@ export function Workspace({
         retry={() => {
           if (profile.error) void profile.refetch();
           if (companies.error) void companies.refetch();
-          if (caps.error && scope && profile.data) void caps.refetch();
+          if (caps.error && scope && profile.data) {
+            if (viewBranch) {
+              selectBranch('');
+            } else void caps.refetch();
+          }
         }}
       />
     );
@@ -245,8 +276,8 @@ export function Workspace({
       <>
         <PageHeading title="Workspace" subtitle="Your authorised legal companies" />
         <Notice title="Company access required" tone={hasRequestedCompany ? 'error' : 'info'}>
-          Choose a company with company-wide access. Contact your administrator if you only have
-          branch access.
+          Choose a company where you have an active role. Ask your administrator to check your role
+          and branch assignment if your company is missing.
         </Notice>
       </>
     );
@@ -338,7 +369,8 @@ export function Workspace({
           }}
         />
         <div className="sidebar-footer" title="Company-scoped workspace">
-          <ShieldCheck size={14} aria-hidden="true" /> <span>Company-scoped workspace</span>
+          <ShieldCheck size={14} aria-hidden="true" />{' '}
+          <span>{caps.data?.branchView?.id ? 'Branch workspace' : 'Company-scoped workspace'}</span>
         </div>
       </aside>
       {mobile && (
@@ -406,6 +438,34 @@ export function Workspace({
               </select>
             ) : (
               <span>Legal company</span>
+            )}
+            {eligibleScope && caps.data?.branchView && caps.data.branchView.choices.length > 0 && (
+              <select
+                aria-label="Branch view"
+                style={{ width: 'auto', maxWidth: 'min(172px,29vw)' }}
+                title={
+                  caps.data.branchView.choices.find((b) => b.id === caps.data.branchView?.id)
+                    ?.name ?? 'Consolidated reports and records'
+                }
+                value={caps.data.branchView.id ?? ''}
+                disabled={
+                  !caps.data.branchView.companyWide && caps.data.branchView.choices.length === 1
+                }
+                onChange={(event) => {
+                  if (!confirmWorkspaceNavigation()) return;
+                  const id = event.currentTarget.value;
+                  window.dispatchEvent(new Event('erp-workspace-leaving'));
+                  setSearchOpen(false);
+                  selectBranch(id);
+                }}
+              >
+                {caps.data.branchView.companyWide && <option value="">All branches</option>}
+                {caps.data.branchView.choices.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.code} · {b.name}
+                  </option>
+                ))}
+              </select>
             )}
             {synthetic && (
               <span className="env-pill">

@@ -90,11 +90,18 @@ export function financialStatementsQuery(
     ), cash_events AS MATERIALIZED (
       SELECT j.*, CASE
         WHEN counterparts=0 AND cash_amount=0 THEN 'transfer'
+        -- A payment reclassification can move between accounts in the same journal as a price correction.
+        WHEN source_module='travel_ticketing' AND source_type='receipt_adjustment'
+          THEN CASE WHEN cash_amount=0 THEN 'transfer' ELSE 'ticketCustomers' END
         WHEN mixed_cash OR cash_amount=0 THEN 'unclassified'
         WHEN source_module='travel_ticketing' AND source_type='receipt_voucher' AND cash_amount>0 THEN 'ticketCustomers'
         WHEN source_module='travel_ticketing' AND source_type='supplier_payment' AND cash_amount<0 THEN 'ticketSuppliers'
         WHEN source_module='travel_ticketing' AND source_type='ticket_refund' THEN 'ticketRefunds'
         WHEN mixed_counterparts THEN 'unclassified'
+        -- Salary releases and recoverable wage advances settle through control accounts.
+        -- Payroll accruals and deductions without a cash movement stay out of this report.
+        WHEN source_module='payroll' AND source_type IN ('payroll_settlement','payroll_advance')
+          THEN CASE WHEN cash_amount<0 THEN 'operatingPayments' ELSE 'operatingReceipts' END
         WHEN fixed_assets AND cash_amount<0 THEN 'assetPurchases'
         WHEN share_capital AND cash_amount>0 THEN 'shareIssues'
         WHEN category_count=1 AND category='tax_expense' THEN 'tax'

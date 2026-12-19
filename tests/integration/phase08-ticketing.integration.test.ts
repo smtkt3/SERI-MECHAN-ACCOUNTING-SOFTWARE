@@ -5646,9 +5646,27 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           kind: 'source',
           code: 'SOURCE',
           name: 'Scoped issuing desk',
+          details: { supplierId: supplier },
         }),
         201,
       ) as Result;
+      expect(ok(await maker(prefix + '/lookups?supplierDirectory=true'))).toMatchObject({
+        supplierAccount: { id: expect.any(String) },
+        supplierSources: expect.arrayContaining([
+          expect.objectContaining({ id: source.id, supplierId: supplier, approved: false }),
+        ]),
+      });
+      expectCode(
+        await maker(path, 'POST', {
+          ...op(),
+          kind: 'source',
+          code: 'INVALID-PARTY',
+          name: 'Customer link',
+          details: { supplierId: customer },
+        }),
+        422,
+        'TICKET_SUPPLIER_INELIGIBLE',
+      );
       const draft = {
         ...sale('0000098123456'),
         routeId: created.id,

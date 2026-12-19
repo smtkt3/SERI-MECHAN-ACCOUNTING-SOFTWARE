@@ -4,6 +4,7 @@ import type {
   ActiveDatabaseScopeTier,
   CompanyLocale,
   SectionAccess,
+  BranchView,
   AuthenticatedRequestContextContract,
   VerifiedJwtIdentity,
   WorkspaceAuthenticatorState,
@@ -79,6 +80,7 @@ export type ResolvedUserMemberships = z.infer<typeof ResolvedUserMembershipsSche
 
 export interface AuthenticatedRequestContext extends AuthenticatedRequestContextContract {
   readonly companyLocale?: CompanyLocale;
+  readonly branchView?: BranchView;
   readonly sectionAccess?: SectionAccess;
   readonly locale: string;
   readonly timezone: string;

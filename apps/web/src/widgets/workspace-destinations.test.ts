@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   accessSections,
   emptyAccess,
+  limitToBranches,
+  branchAccessUpdateSchema,
   payrollPermissions,
   privacyKeys,
   type SectionAccess,
@@ -41,6 +43,51 @@ function menu(options: Partial<NavigationRights> = {}) {
 }
 
 describe('workspace navigation', () => {
+  it.each([false, true])(
+    'allows reports under the assigned branch ceiling, BD=%s',
+    (bangladesh) => {
+      const company = menu({ bangladesh, records: true });
+      expect(
+        company.groups.find((g) => g.title === 'Master Entry')?.items.map((i) => i.path),
+      ).toContain('/master-entry/branch');
+      expect(company.paths).toContain('/trial-balance');
+      expect(limitToBranches(undefined, null)).toBeUndefined();
+      const staff = menu({ bangladesh, records: true, access: limitToBranches(undefined, ['hq']) });
+      expect(staff.paths).toContain('/ticketing');
+      expect(staff.paths).not.toContain('/master-entry/branch');
+      expect(staff.paths).toContain('/trial-balance');
+      expect(staff.paths).toContain('/cash-book');
+      expect(staff.paths).toContain('/calendar');
+      expect(menu({ access: limitToBranches(undefined, []) }).paths).not.toContain('/ticketing');
+    },
+  );
+
+  it('intersects existing record scope and field privacy without granting new actions', () => {
+    const original: SectionAccess = {
+      ...emptyAccess(),
+      scope: 'own',
+      version: 8,
+      sections: { '/ticketing': ['view'], '/cash-book': ['view'] },
+    };
+    const limited = limitToBranches(original, ['hq']);
+    expect(limited?.scope).toBe('own');
+    expect(limited?.privateFields).toEqual([]);
+    expect(limited?.sections).toEqual({ '/ticketing': ['view'] });
+    expect(limited?.receiptCollection).toBe(false);
+    expect(limitToBranches(original, null)).toBe(original);
+    const id = '01937000-0000-7000-8000-00000000000a';
+    expect(
+      branchAccessUpdateSchema.safeParse({
+        version: 1,
+        userId: id,
+        branchIds: [id, id.toUpperCase()],
+      }).success,
+    ).toBe(false);
+    expect(
+      branchAccessUpdateSchema.safeParse({ version: 1, userId: id, branchIds: [id], companyId: id })
+        .success,
+    ).toBe(false);
+  });
   it('keeps every active section and only one destination per page', () => {
     const { paths } = menu();
     const expected = accessSections.map(({ path }) => {
@@ -48,8 +95,38 @@ describe('workspace navigation', () => {
       if (path === '/settings#payroll') return '/payroll/settings';
       return path.replace('/settings#', '/settings/');
     });
-    expect(paths.sort()).toEqual([...expected, '/payroll/employees'].sort());
+    expect(paths.sort()).toEqual(
+      [
+        ...expected,
+        ...[
+          'employees',
+          'attendance',
+          'advances',
+          'commission',
+          'new',
+          'payments',
+          'payslips',
+          'reports',
+        ].map((id) => '/payroll/' + id),
+      ].sort(),
+    );
     expect(new Set(paths).size).toBe(paths.length);
+  });
+
+  it.each([
+    ['/master-entry/source', 'Sources Info'],
+    ['/master-entry/supplier', 'Supplier Info'],
+  ] as const)('shows %s only under Master Entry with its own section grant', (path, title) => {
+    const access: SectionAccess = {
+      ...emptyAccess(),
+      version: 1,
+      privateFields: path === '/master-entry/supplier' ? ['supplierBalance'] : [],
+      sections: { [path]: ['view'] },
+    };
+    const { groups, pages } = menu({ access });
+    expect(groups.map((group) => group.title)).toEqual(['Master Entry']);
+    expect(resolveShortcuts([path], pages)).toMatchObject([{ path, title }]);
+    expect(menu({ access, permissions: [] }).paths).not.toContain(path);
   });
 
   it('keeps the same business workflows in both editions with their own tax page', () => {

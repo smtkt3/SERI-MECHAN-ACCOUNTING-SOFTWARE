@@ -25,6 +25,7 @@ const ticketPriceSchema = ticketSaleDraftSchema.shape.lines.element.pick({
 export function SaleEntryRail({
   draft,
   planned,
+  frozenPrices,
   totalBdt,
   routePrices,
   receivingAccount,
@@ -36,6 +37,7 @@ export function SaleEntryRail({
 }: {
   draft: TicketSaleDraft;
   planned: string;
+  frozenPrices?: boolean;
   totalBdt?: string;
   routePrices?: Pick<MasterDetails, 'costPrice' | 'sellPrice' | 'taxAmount'>;
   receivingAccount?: ReactNode;
@@ -117,104 +119,106 @@ export function SaleEntryRail({
   }
   return (
     <aside className="ticket-sale-rail" aria-label="Sale totals and collection">
-      <Panel
-        title="Route cost &amp; sell calculator"
-        icon={<Calculator size={17} aria-hidden />}
-        aside={<span className="receipt-currency">{currency}</span>}
-      >
-        <div className="ticket-rail-fields">
-          {input('Fare', fare, setFare, { money: true })}
-          <div className="ticket-commission-field">
-            {input('Commission (%)', commission, setCommission, {
-              money: true,
-              caption: 'Commission',
-            })}
-            <span className="ticket-commission-unit" aria-hidden="true">
-              %
-            </span>
-          </div>
-          <label>
-            Net
-            <input aria-label="Net fare" readOnly value={quote?.net ?? ''} />
-          </label>
-          {input(
-            'Calculator included tax',
-            prices.supplierTax,
-            (supplierTax) => {
-              setPriceInputs((current) => ({ ...current, supplierTax }));
-            },
-            { money: true, caption: 'Tax' },
-          )}
-          <label>
-            Cost
-            <input
-              aria-label="Calculator supplier cost"
-              readOnly
-              value={quote?.cost ?? selectedTicket?.cost ?? ''}
-            />
-          </label>
-          {input(
-            'Calculator selling amount',
-            prices.sell,
-            (sell) => {
-              setPriceInputs((current) => ({ ...current, sell }));
-            },
-            { money: true, caption: 'Sell' },
-          )}
-        </div>
-        <div className="ticket-rail-actions">
-          {draft.lines.length > 1 && (
+      {!frozenPrices && (
+        <Panel
+          title="Route cost &amp; sell calculator"
+          icon={<Calculator size={17} aria-hidden />}
+          aside={<span className="receipt-currency">{currency}</span>}
+        >
+          <div className="ticket-rail-fields">
+            {input('Fare', fare, setFare, { money: true })}
+            <div className="ticket-commission-field">
+              {input('Commission (%)', commission, setCommission, {
+                money: true,
+                caption: 'Commission',
+              })}
+              <span className="ticket-commission-unit" aria-hidden="true">
+                %
+              </span>
+            </div>
             <label>
-              Apply to
-              <ReadableChoice>
-                <select
-                  aria-label="Calculator ticket line"
-                  value={draft.lines[Number(ticket)] ? ticket : '0'}
-                  onChange={(event) => {
-                    setTicket(event.target.value);
-                    setFare('');
-                    setCommission('');
-                    setPriceInputs({});
-                    setIssue('');
-                    setApplied('');
-                  }}
-                >
-                  {draft.lines.map((_, index) => (
-                    <option key={index} value={String(index)}>
-                      Ticket {index + 1}
-                    </option>
-                  ))}
-                </select>
-              </ReadableChoice>
+              Net
+              <input aria-label="Net fare" readOnly value={quote?.net ?? ''} />
             </label>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            aria-label="Apply to ticket"
-            className="ticket-price-apply"
-            onClick={applyPrices}
-          >
-            <Calculator size={14} aria-hidden /> Update cost and sell price
-          </Button>
-          {usableRouteQuote && (
+            {input(
+              'Calculator included tax',
+              prices.supplierTax,
+              (supplierTax) => {
+                setPriceInputs((current) => ({ ...current, supplierTax }));
+              },
+              { money: true, caption: 'Tax' },
+            )}
+            <label>
+              Cost
+              <input
+                aria-label="Calculator supplier cost"
+                readOnly
+                value={quote?.cost ?? selectedTicket?.cost ?? ''}
+              />
+            </label>
+            {input(
+              'Calculator selling amount',
+              prices.sell,
+              (sell) => {
+                setPriceInputs((current) => ({ ...current, sell }));
+              },
+              { money: true, caption: 'Sell' },
+            )}
+          </div>
+          <div className="ticket-rail-actions">
+            {draft.lines.length > 1 && (
+              <label>
+                Apply to
+                <ReadableChoice>
+                  <select
+                    aria-label="Calculator ticket line"
+                    value={draft.lines[Number(ticket)] ? ticket : '0'}
+                    onChange={(event) => {
+                      setTicket(event.target.value);
+                      setFare('');
+                      setCommission('');
+                      setPriceInputs({});
+                      setIssue('');
+                      setApplied('');
+                    }}
+                  >
+                    {draft.lines.map((_, index) => (
+                      <option key={index} value={String(index)}>
+                        Ticket {index + 1}
+                      </option>
+                    ))}
+                  </select>
+                </ReadableChoice>
+              </label>
+            )}
             <Button
               type="button"
               variant="outline"
-              onClick={() => {
-                setFare('');
-                setCommission('');
-                setPriceInputs({});
-                applyTicketPrices(usableRouteQuote);
-              }}
+              aria-label="Apply to ticket"
+              className="ticket-price-apply"
+              onClick={applyPrices}
             >
-              Use configured route prices
+              <Calculator size={14} aria-hidden /> Update cost and sell price
             </Button>
-          )}
-          {issue && <p role="alert">{issue}</p>}
-          {applied && <p role="status">{applied}</p>}
-        </div>
-      </Panel>
+            {usableRouteQuote && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setFare('');
+                  setCommission('');
+                  setPriceInputs({});
+                  applyTicketPrices(usableRouteQuote);
+                }}
+              >
+                Use configured route prices
+              </Button>
+            )}
+            {issue && <p role="alert">{issue}</p>}
+            {applied && <p role="status">{applied}</p>}
+          </div>
+        </Panel>
+      )}
       <Panel
         title="Subtotal"
         icon={<Layers size={18} aria-hidden />}

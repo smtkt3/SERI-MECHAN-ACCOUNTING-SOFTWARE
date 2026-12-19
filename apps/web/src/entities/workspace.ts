@@ -2,6 +2,7 @@ import type {
   CurrentUserProfileDto,
   CompanyLocale,
   SectionAccess,
+  BranchView,
   WorkspaceAuthenticatorState,
 } from '@erp/contracts';
 import type { CompanyScope } from '@/shared/api';
@@ -16,6 +17,7 @@ export interface Company {
 }
 export interface Capabilities {
   companyLocale?: CompanyLocale;
+  branchView?: BranchView;
   sectionAccess?: SectionAccess;
   activeScope: Profile['activeScope'];
   mfaLevel: Profile['mfaLevel'];

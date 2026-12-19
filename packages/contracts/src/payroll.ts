@@ -81,7 +81,7 @@ export const payrollEmployeeSchema = z
     code: z
       .string()
       .trim()
-      .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$/),
+      .regex(/^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,30})?$/),
     name: text(160),
     startDate: IsoDateStringSchema,
     endDate: IsoDateStringSchema.nullable(),
@@ -152,7 +152,10 @@ export const payrollInputRowSchema = z
     payableDays: z.number().int().min(0).max(31).optional(),
     overtime: amount.default('0'),
     bonus: amount.default('0'),
-    advanceRecovery: amount.default('0'),
+    advanceRecovery: z
+      .string()
+      .regex(/^0(?:\.0{1,4})?$/, 'Advances are calculated from posted payments.')
+      .default('0'),
     reference: text(240).optional(),
     certified: z.array(certifiedAmount).max(8).default([]),
   })
@@ -164,6 +167,10 @@ export const payrollRunInputSchema = z
     operationId: id,
     period: z.string().regex(/^[2-9][0-9]{3}-(0[1-9]|1[0-2])$/),
     accountingDate: IsoDateStringSchema,
+    previewDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     adjustments: z.array(payrollInputRowSchema).max(200),
   })
   .refine(
@@ -191,16 +198,59 @@ export const payrollSettlementSchema = z.strictObject({
   reference: text(150),
   backdateReason: text(500).min(10).optional(),
 });
+const payrollMonthSchema = z.string().regex(/^[2-9][0-9]{3}-(0[1-9]|1[0-2])$/);
+const recoveryPlan = {
+  firstMonth: payrollMonthSchema,
+  instalments: z.number().int().min(1).max(120),
+};
+const movement = {
+  operationId: id,
+  employeeId: id,
+  amount: amount.refine((v) => /[1-9]/.test(v), 'Enter a positive amount.'),
+  accountId: id,
+  date: IsoDateStringSchema,
+  reference: text(150),
+  note: text(300).optional(),
+};
+export const payrollAdvanceSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ ...movement, kind: z.literal('issue'), ...recoveryPlan }),
+  z.strictObject({ ...movement, kind: z.literal('repay'), advanceId: id }),
+  z.strictObject({
+    operationId: id,
+    employeeId: id,
+    kind: z.literal('reschedule'),
+    advanceId: id,
+    note: text(300),
+    ...recoveryPlan,
+  }),
+]);
+export const payrollAdvanceReleaseSchema = z.strictObject({
+  operationId: id,
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  backdateReason: text(500).min(10).optional(),
+});
+export const payrollAttendanceSchema = z.strictObject({
+  operationId: id,
+  period: payrollMonthSchema,
+  employeeId: id,
+  expectedVersion: integer,
+  unpaidDays: z.number().int().min(0).max(31),
+  paidLeave: z.number().int().min(0).max(31),
+  overtime: amount,
+  reference: text(240),
+});
 export const payrollPathSchema = z.strictObject({ id });
 export const payrollViewSchema = z
   .strictObject({
-    tab: z.enum(['overview', 'employees', 'settings', 'batch']).default('overview'),
+    tab: z
+      .enum(['overview', 'employees', 'settings', 'batch', 'advances', 'reports'])
+      .default('overview'),
     period: z
       .string()
       .regex(/^[2-9][0-9]{3}-(0[1-9]|1[0-2])$/)
       .optional(),
   })
-  .refine(({ tab, period }) => tab === 'batch' || period === undefined, {
+  .refine(({ tab, period }) => tab === 'batch' || tab === 'reports' || period === undefined, {
     error: 'The payroll month applies only to payroll preparation.',
   });
 export const payrollPermissions = [
@@ -231,6 +281,9 @@ export interface PayrollTotals {
 }
 
 export interface PayrollSlip extends PayrollTotals {
+  recoveries?: { id: string; amount: string; reference: string; remaining: string }[];
+  paidLeave?: number;
+  unpaidDays?: number;
   id: string;
   code: string;
   name: string;
@@ -247,6 +300,8 @@ export interface PayrollSlip extends PayrollTotals {
 }
 
 export interface PayrollRun {
+  people?: Pick<PayrollSlip, 'name' | 'code' | 'commission' | 'advances' | 'gross' | 'net'>[];
+  branch?: string | null;
   id: string;
   period: string;
   date: string;
@@ -271,7 +326,39 @@ export interface PayrollRun {
   dues?: { code: PayrollScheme | 'SALARY'; amount: string }[];
   reason?: string | null;
 }
+export interface PayrollAdvance {
+  id: string;
+  employeeId: string;
+  employee: string;
+  branch: string | null;
+  kind: 'issue' | 'repay' | 'reschedule';
+  state: 'pending' | 'approved' | 'posted' | 'rejected';
+  amount: string;
+  date: string;
+  reference: string;
+  note?: string;
+  account: string;
+  advanceId: string | null;
+  firstMonth: string | null;
+  instalments: number | null;
+  balance: string;
+  recovered: string;
+  nextAmount: string;
+  nextMonth: string | null;
+  journalId: string | null;
+  digest: string;
+  canReview: boolean;
+  canRelease: boolean;
+  history: { period: string; amount: string; runId: string }[];
+}
 export interface PayrollWorkspace {
+  summary?: { salary: string; statutory: string; advances: string };
+  advanceRows?: PayrollAdvance[];
+  advanceAccount?: string | null;
+  branchId?: string | null;
+  canReview?: boolean;
+  canRelease?: boolean;
+  setup?: { employees: number; approved: boolean; draft: boolean; advanceAccount: boolean };
   country: PayrollCountry | null;
   currency: string;
   companyDay: string;
@@ -280,6 +367,16 @@ export interface PayrollWorkspace {
   staff?: { id: string; name: string }[];
   branches?: { id: string; name: string }[];
   employees?: (Omit<PayrollEmployeeInput, 'operationId' | 'expectedVersion'> & {
+    attendance?: {
+      unpaidDays: number;
+      paidLeave: number;
+      overtime: string;
+      version: number;
+      reference: string;
+    } | null;
+    scheduled?: string;
+    eligibleDays?: number;
+    revisions?: { effectiveFrom: string; basic: string; allowance: string; version: number }[];
     id: string;
     version: number;
   })[];

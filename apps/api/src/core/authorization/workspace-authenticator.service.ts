@@ -6,6 +6,8 @@ import { verifyCompanyLocale } from '../tenancy/company-edition';
 import {
   workspaceAuthenticatorStateSchema,
   accessPolicySchema,
+  limitToBranches,
+  type BranchView,
   type UpdateWorkspaceAuthenticator,
 } from '@erp/contracts';
 import { Prisma } from '@erp/database';
@@ -25,7 +27,7 @@ export class WorkspaceAuthenticatorService {
     private readonly config: ApiConfigService,
   ) {}
 
-  async resolve(ctx: AuthenticatedRequestContext) {
+  async resolve(ctx: AuthenticatedRequestContext, requested?: string) {
     if (!ctx.tenantId || !ctx.scopeLevel)
       return {
         companyLocale: undefined,
@@ -62,10 +64,14 @@ export class WorkspaceAuthenticatorService {
             access: string;
             state: unknown;
             policy: unknown;
+            branches: string[] | null;
+            choices: BranchView['choices'];
             version: number;
           }[]
         >(
-          Prisma.sql`SELECT current_database() AS database, ${locale} AS locale, ${cutoff} AS cutoff, ${access} AS access, platform.workspace_authenticator_state() AS state, profile.policy, profile.version
+          Prisma.sql`SELECT current_database() AS database, ${locale} AS locale, ${cutoff} AS cutoff, ${access} AS access, platform.workspace_authenticator_state() AS state, profile.policy, profile.version, platform.staff_branch_ids() AS branches,
+          coalesce((SELECT jsonb_agg(jsonb_build_object('id',b.id,'code',b.code,'name',b.name) ORDER BY b.code)
+            FROM platform.branches b WHERE b.tenant_id=${ctx.tenantId}::uuid AND b.company_id=${ctx.companyId}::uuid AND b.status='active'),'[]'::jsonb) AS choices
           FROM (SELECT 1) x LEFT JOIN LATERAL (
             SELECT policy,version FROM platform.company_access_revisions
             WHERE tenant_id=${ctx.tenantId}::uuid AND company_id=${ctx.companyId}::uuid AND user_id=${ctx.userId}::uuid
@@ -86,7 +92,26 @@ export class WorkspaceAuthenticatorService {
               row?.database === 'seri_bd_development' &&
               ctx.tenantId === developmentDhaka.tenantId &&
               ctx.companyId === developmentDhaka.companyId));
+        const isCompany = ctx.scopeLevel === 'company';
+        const policy = row?.policy
+          ? { ...accessPolicySchema.parse(row.policy), version: row.version }
+          : undefined;
+        const assigned = isCompany
+          ? (row?.branches ?? (policy?.scope === 'branch' ? [] : null))
+          : null;
+        const choices = (row?.choices ?? []).filter((b) => !assigned || assigned.includes(b.id));
+        const selected = requested ?? (assigned ? choices[0]?.id : undefined);
+        if (requested && (!isCompany || !choices.some((b) => b.id === requested)))
+          throw new DomainRuleViolationError({
+            statusCode: 403,
+            slug: 'branch-access-denied',
+            code: 'BRANCH_ACCESS_DENIED',
+            message: 'Choose an active branch assigned to your account.',
+          });
         return {
+          branchView: isCompany
+            ? { id: selected ?? null, companyWide: assigned === null, choices }
+            : undefined,
           companyLocale: checkEdition
             ? (verifyCompanyLocale(checkEdition, row?.locale) ?? undefined)
             : undefined,
@@ -98,9 +123,10 @@ export class WorkspaceAuthenticatorService {
                 localTransactionTest: localTransactionTest ? (true as const) : undefined,
               }
             : undefined,
-          sectionAccess: row?.policy
-            ? { ...accessPolicySchema.parse(row.policy), version: row.version }
-            : undefined,
+          sectionAccess: limitToBranches(
+            policy,
+            assigned ? (selected ? [selected] : []) : undefined,
+          ),
         };
       },
     );

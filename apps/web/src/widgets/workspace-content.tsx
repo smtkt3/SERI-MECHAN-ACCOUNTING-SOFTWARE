@@ -178,6 +178,14 @@ const TicketMasterCatalog = dynamic(
   () => import('@/features/ticketing/ticket-masters').then((module) => module.TicketMasterCatalog),
   { loading: LoadingScreen },
 );
+const BranchInfo = dynamic(
+  () => import('@/features/master-entry/branch-info').then((m) => m.BranchInfo),
+  { loading: LoadingScreen },
+);
+const BranchHome = dynamic(
+  () => import('@/features/master-entry/branch-info').then((m) => m.BranchHome),
+  { loading: LoadingScreen },
+);
 const MasterAccounts = dynamic(
   () => import('@/features/master-entry/account-fiscal').then((module) => module.MasterAccounts),
   { loading: LoadingScreen },
@@ -379,9 +387,11 @@ function CompanyScreen({
     case 'payroll': {
       const { canOpenPayroll, canConfigurePayroll } = payrollAccess(permissions);
       const allowed =
-        id === 'employees' || id === 'settings' ? canConfigurePayroll : canOpenPayroll;
+        id && ['employees', 'settings', 'attendance', 'commission', 'payslips', 'new'].includes(id)
+          ? canConfigurePayroll
+          : canOpenPayroll;
       return allowed ? (
-        <PayrollPage base={base} id={id} />
+        <PayrollPage base={base} id={id} synthetic={synthetic} />
       ) : (
         <Notice title="Payroll access required" />
       );
@@ -395,6 +405,7 @@ function CompanyScreen({
         </Notice>
       );
     case '':
+      if (caps.sectionAccess?.branchIds?.length === 0) return <BranchHome base={base} />;
       return permissions.includes('travel.reporting.read') &&
         allowsSection(caps.sectionAccess, '/ticket-dashboard') ? (
         <TicketReports base={base} />
@@ -567,8 +578,10 @@ function CompanyScreen({
       if (id === 'history') return <AccessTools history />;
       return <Notice title="Choose a page from User Accessibility" />;
     case 'master-entry': {
+      if (id === 'branch') return <BranchInfo base={base} />;
       if (id === 'account') return <MasterAccounts />;
       if (id === 'agent') return <TicketParties key="agents" base={base} agentsOnly />;
+      if (id === 'supplier') return <TicketParties key="suppliers" base={base} suppliersOnly />;
       if (id === 'customer') return <TicketParties key="customers" base={base} customersOnly />;
       if (id === 'asset') return <MasterAssetRegister />;
       if (id === 'fiscal-year') return <MasterFiscalYear />;

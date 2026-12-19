@@ -84,6 +84,7 @@ const scopedReads = new Set([
   exceptionExport,
   'users',
   'users/section-history',
+  'users/branch-access',
   'roles',
   'permissions',
   'invitations',
@@ -175,11 +176,15 @@ const canRead = (path: string) =>
 const canPost = (path: string) =>
   [
     payroll + '/settings',
+    payroll + '/advances',
+    payroll + '/attendance',
+    payroll + '/preview',
     payroll + '/settings/approve',
     payroll + '/employees',
     payroll + '/runs',
   ].includes(path) ||
   matches(payroll + '/runs', '/(?:review|release)').test(path) ||
+  matches(payroll + '/advances', '/(?:review|release)').test(path) ||
   path === paymentApprovals + '/settings' ||
   matches(paymentApprovals, '/decision').test(path) ||
   [services + '/template', services + '/invoice', services + '/activity'].includes(path) ||
@@ -204,6 +209,9 @@ const canPost = (path: string) =>
   path === operationsExceptions + '/scan' ||
   matches('users', '/password-reset').test(path) ||
   matches('users', '/sections').test(path) ||
+  path === 'users/branch-access' ||
+  path === 'branches' ||
+  matches('branches', '/deactivate').test(path) ||
   path === 'invitations' ||
   path === 'role-assignments' ||
   matches('invitations', '/cancel').test(path) ||
@@ -240,6 +248,7 @@ const canPost = (path: string) =>
   matches(accounts, '/deactivate').test(path) ||
   matches(ticketing + '/parties', '/disable').test(path);
 const canPatch = (path: string) =>
+  matches('branches').test(path) ||
   path === 'workspace-authenticator' ||
   path === portalSettings ||
   path === 'integrations/bsp/settings' ||
@@ -274,6 +283,7 @@ const queryKeys = new Set([
   'classification',
   'reportingSubcategory',
   'includeInactive',
+  'supplierDirectory',
   'after',
   'linked',
   'action',
@@ -312,6 +322,14 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
   const source = new URL(request.url);
   const tenant = source.searchParams.get('tenant');
   const company = source.searchParams.get('company');
+  const branch = source.searchParams.get('viewBranch');
+  if (
+    branch !== null &&
+    (!company ||
+      !scopeSchema.safeParse(branch).success ||
+      source.searchParams.getAll('viewBranch').length !== 1)
+  )
+    return problem(403, 'BRANCH_ACCESS_DENIED');
   const scoped = tenant !== null || company !== null;
   const read = request.method === 'GET';
   const tenantRoleOperation =
@@ -385,7 +403,7 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
                                 ? accountQueryKeys
                                 : queryKeys;
     for (const [key, value] of source.searchParams) {
-      if (key === 'tenant' || key === 'company') continue;
+      if (key === 'tenant' || key === 'company' || key === 'viewBranch') continue;
       if (
         !read ||
         !permittedQuery.has(key) ||
@@ -404,6 +422,7 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       accept: 'application/json, application/problem+json',
     });
     if (tenant) headers.set('x-tenant-id', tenant);
+    if (branch) headers.set('x-workspace-branch', branch);
     if (company) headers.set('x-company-id', company);
     let body: string | undefined;
     if (!read) {

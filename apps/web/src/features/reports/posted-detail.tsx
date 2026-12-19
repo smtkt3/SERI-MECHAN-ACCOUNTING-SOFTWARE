@@ -63,8 +63,11 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
     caps.permissions.includes('travel.ticketing.read') &&
     (supplierSource
       ? caps.permissions.includes('travel.ticketing.cost')
-      : ['ticket_sale', 'receipt_voucher'].includes(journal.sourceDocumentType ?? ''));
+      : ['ticket_sale', 'receipt_voucher', 'receipt_adjustment'].includes(
+          journal.sourceDocumentType ?? '',
+        ));
   const canReverse =
+    journal.sourceDocumentType !== 'receipt_adjustment' &&
     !journal.reversesId &&
     !data.reversedById &&
     caps.permissions.includes('accounting.journal.create') &&
