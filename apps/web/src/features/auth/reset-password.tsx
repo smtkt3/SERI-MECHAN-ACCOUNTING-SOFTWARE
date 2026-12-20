@@ -3,6 +3,7 @@ import { useEffect, useState, type SubmitEvent } from 'react';
 import { Button } from '@erp/ui/button';
 import { Failure, Notice } from '@/shared/ui';
 import { session } from '@/shared/api';
+import { PasswordHelp, type RecoveryResult } from './password-help';
 
 export function ResetPassword({ minimumLength }: { minimumLength: number }) {
   // Hash-only navigation reuses the document. Discard the previous proof and
@@ -21,6 +22,7 @@ export function ResetPassword({ minimumLength }: { minimumLength: number }) {
 }
 
 function PasswordCallback({ minimumLength }: { minimumLength: number }) {
+  const [recovery, setRecovery] = useState('');
   const [emailChange, setEmailChange] = useState(false);
   const [invited, setInvited] = useState(false);
   const [proof, setProof] = useState<
@@ -37,6 +39,7 @@ function PasswordCallback({ minimumLength }: { minimumLength: number }) {
     const tokenHash = params.get('token_hash'),
       accessToken = params.get('access_token');
     const type = params.get('type');
+    if (type === 'security' && hash.get('token_hash')) setRecovery(hash.get('token_hash') ?? '');
     if (
       type === 'email_change' ||
       (window.location.origin === 'http://127.0.0.1:54877' && !type && hash.has('message'))
@@ -80,6 +83,12 @@ function PasswordCallback({ minimumLength }: { minimumLength: number }) {
       setBusy(false);
     }
   }
+  if (recovery)
+    return (
+      <main className="sign-in">
+        <PasswordHelp proof={recovery} send={(body) => session<RecoveryResult>('', body)} />
+      </main>
+    );
   if (emailChange)
     return (
       <main className="sign-in">

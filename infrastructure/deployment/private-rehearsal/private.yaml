@@ -2,15 +2,15 @@
 services:
   database:
     ports: !override []
-    restart: "no"
+    restart: unless-stopped
     command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
   gateway:
-    restart: "no"
+    restart: unless-stopped
   identity:
-    restart: "no"
+    restart: unless-stopped
   api:
     image: seritrip-private-api:${PRIVATE_APP_VERSION:-e61b04f}
-    restart: "no"
+    restart: unless-stopped
     volumes: !override
       - ${HQ_CA_FILE:?}:/opt/erp/ca.crt:ro
     environment:

@@ -33,6 +33,7 @@ const PaymentApprovalRules = dynamic(() =>
     (module) => module.PaymentApprovalRules,
   ),
 );
+const AccountSecurity = dynamic(() => import('./account-security').then((m) => m.AccountSecurity));
 const StaffSettings = dynamic(() =>
   import('./staff-settings').then((module) => module.StaffSettings),
 );
@@ -229,7 +230,7 @@ function AccountSettings({ base, onVerify }: { base: string; onVerify: () => voi
   const { caps, profile } = useCompany();
   const has = (permission: string) => caps.permissions.includes(permission);
   return (
-    <div id="sign-in">
+    <div id="sign-in" className="stack">
       <Panel title="Your account">
         <div className="panel-body stack">
           <div>
@@ -260,6 +261,7 @@ function AccountSettings({ base, onVerify }: { base: string; onVerify: () => voi
           </div>
         )}
       </Panel>
+      <AccountSecurity />
     </div>
   );
 }

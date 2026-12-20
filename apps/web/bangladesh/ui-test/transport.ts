@@ -1,6 +1,6 @@
 import { ApiError } from '../../src/shared/api-error';
 import { workspaceRequest } from '../../src/shared/workspace-request';
-import { enter, exitTest, sessionGeneration } from './identity';
+import { accessAccount, enter, exitTest, sessionGeneration } from './identity';
 import { scenario, testCompany } from './scenario';
 import { screenData } from './screen-data';
 import { recordsChallenge, recordsRequest } from '../records/actions';
@@ -79,6 +79,23 @@ export async function erp<T>(
 export async function session<T>(generation: string, body?: object, signal?: AbortSignal) {
   signal?.throwIfAborted();
   if (!body) return { generation: await sessionGeneration() } as T;
+  if (
+    'action' in body &&
+    [
+      'requestRecovery',
+      'finishRecovery',
+      'securityOverview',
+      'logoutEverywhere',
+      'changeMyPassword',
+      'recover',
+    ].includes(String(body.action))
+  ) {
+    const res = await accessAccount(generation, body);
+    if (!res) throw new ApiError(401, 'SESSION_CHANGED');
+    if (body.action === 'recover' && 'error' in res)
+      throw new ApiError(422, 'PASSWORD_LINK_INVALID');
+    return res as T;
+  }
   if (
     'action' in body &&
     body.action === 'signin' &&

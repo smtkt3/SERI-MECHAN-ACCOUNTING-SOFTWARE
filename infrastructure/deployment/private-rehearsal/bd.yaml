@@ -1,5 +1,6 @@
 services:
   web:
+    restart: unless-stopped
     image: seritrip-private-bangladesh:${PRIVATE_APP_VERSION:-e61b04f}-marked
     pull_policy: never
     network_mode: service:database

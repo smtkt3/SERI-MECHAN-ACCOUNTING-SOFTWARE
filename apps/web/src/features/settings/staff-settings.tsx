@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { OffsetPaginatedResult, UserSummaryDto } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { isBangladesh } from '@/shared/edition';
@@ -8,6 +8,10 @@ import { Failure, Notice, Panel } from '@/shared/ui';
 import { AccessPages, AccessTable, useAccessAction } from '@/features/user-access/controls';
 
 export function StaffSettings() {
+  const [privateBD, setPrivateBD] = useState(false);
+  useEffect(() => {
+    setPrivateBD(isBangladesh && window.location.origin === 'https://bd-staging.seritrip.com');
+  }, []);
   const [page, setPage] = useState(1);
   const query = useCompanyQuery<
     OffsetPaginatedResult<UserSummaryDto & { username: string | null }>
@@ -46,7 +50,7 @@ export function StaffSettings() {
                       {person.status === 'active' ? person.tenantMembershipStatus : person.status}
                     </td>
                     <td>
-                      {isBangladesh ? (
+                      {isBangladesh && !privateBD ? (
                         <span className="muted">Email reset unavailable locally</span>
                       ) : (
                         <Button

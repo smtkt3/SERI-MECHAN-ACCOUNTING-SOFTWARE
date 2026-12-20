@@ -62,7 +62,17 @@ export async function recordsRequest(generation: string, raw: unknown) {
     if (!parsed.success) throw new ApiFailure(403, 'COMPANY_SCOPE_REQUIRED');
     const { path, scope, method, parameters, body } = parsed.data;
     const roleScope = scope !== undefined && scope.companyId === undefined;
-    const staff = scope && dhakaStaffOperation(method, path, body, scope.companyId);
+    const reset =
+      process.env.ERP_ACCESS_MAIL === 'BD' &&
+      method === 'POST' &&
+      scope?.companyId === company &&
+      /^users\/[a-f0-9-]{36}\/password-reset$/.test(path) &&
+      z.uuid().safeParse(path.split('/')[1]).success &&
+      z.strictObject({ origin: z.literal('https://bd-staging.seritrip.com') }).safeParse(body)
+        .success;
+    const staff = reset
+      ? 'reset'
+      : scope && dhakaStaffOperation(method, path, body, scope.companyId);
     const operation = roleScope
       ? staff
       : (staff ?? dhakaRecordOperation(method, path, company, body));
@@ -78,7 +88,7 @@ export async function recordsRequest(generation: string, raw: unknown) {
       session,
       query ? path + '?' + query : path,
       method,
-      body,
+      reset ? { origin: 'http://127.0.0.1:4868' } : body,
       roleScope ? 'tenant-role' : true,
       scope?.viewBranch,
     );

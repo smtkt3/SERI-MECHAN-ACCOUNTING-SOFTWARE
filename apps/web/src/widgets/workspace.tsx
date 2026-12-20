@@ -529,7 +529,15 @@ export function Workspace({
                 <span className="initial" aria-hidden="true">
                   {profile.data.displayName.slice(0, 1)}
                 </span>
-                <span>{profile.data.displayName}</span>
+                {navigation.groups.some((g) =>
+                  g.items.some((i) => i.path === '/settings/sign-in'),
+                ) ? (
+                  <WorkspaceLink href={base + '/settings/sign-in'} title="Account & Security">
+                    {profile.data.displayName}
+                  </WorkspaceLink>
+                ) : (
+                  <span>{profile.data.displayName}</span>
+                )}
               </>
             )}
             {eligibleScope && (

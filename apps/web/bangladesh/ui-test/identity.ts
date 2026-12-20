@@ -1,9 +1,49 @@
 'use server';
 import { setClientDemo } from '../../src/shared/server/client-demo';
 import { checkLocal, workspace } from '../app/backend';
-import { signIn, logout, currentSession, isCurrentSession } from '../../src/shared/server/session';
+import {
+  accountAction,
+  accountActions,
+  completeRecovery,
+  signIn,
+  logout,
+  currentSession,
+  isCurrentSession,
+} from '../../src/shared/server/session';
 import { displayGeneration, showCompanyRecords } from '../records/mode';
 import { staffDomain, staffUsername } from '../records/usernames';
+import { z } from 'zod';
+export async function accessAccount(generation: string, raw: unknown) {
+  await checkLocal(true);
+  const invite = z
+    .strictObject({
+      action: z.literal('recover'),
+      invite: z.literal(true),
+      tokenHash: z.string().min(20).max(512),
+      password: z.string().min(12).max(128),
+    })
+    .safeParse(raw);
+  if (invite.success) {
+    const issue = await completeRecovery(invite.data);
+    return issue ? { error: 'Invitation invalid or expired.' } : { updated: true };
+  }
+  const command = accountActions.safeParse(raw);
+  if (!command.success) return null;
+  const input = command.data;
+  if (input.action === 'requestRecovery') {
+    const login = staffUsername(input.login);
+    return accountAction(input, null, login ? login + staffDomain : null);
+  }
+  if (input.action === 'finishRecovery') return accountAction(input, null);
+  const current = await currentSession();
+  if (
+    !current ||
+    generation !== (await displayGeneration(current.generation)) ||
+    !(await isCurrentSession(current))
+  )
+    return null;
+  return accountAction(input, current.generation);
+}
 // Authentication is the only private service used by the isolated UI.
 export async function enter(login: string, password: string) {
   await checkLocal(true);

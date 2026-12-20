@@ -30,21 +30,31 @@ export class SubscriptionRepository implements SubscriptionPort {
           key: process.env.ERP_SUBSCRIBER_RESEND_KEY,
         })
       : undefined;
-  readonly delivery = localSupabaseSubscribers
-    ? { mode: 'supabase' as const, signIn: 'http://127.0.0.1:54877/sign-in' as const }
-    : this.settings
-      ? { mode: 'resend' as const, signIn: this.settings.origin + '/sign-in' }
-      : hostedSubscribers
-        ? {
-            mode: 'pending' as const,
-            signIn: (process.env.ERP_SUBSCRIBER_ORIGIN ?? '') + '/sign-in',
-          }
-        : {
-            mode: 'local' as const,
-            signIn: editionRehearsal
-              ? 'https://localhost:54897/sign-in'
-              : 'https://localhost:54877/sign-in',
-          };
+  private readonly privateMail =
+    process.env.ERP_STAGING_INVITES === 'MY' &&
+    !!process.env.ERP_MAIL_AUTH &&
+    !hostedSubscribers &&
+    !localSupabaseSubscribers &&
+    !editionRehearsal &&
+    process.env.SUPABASE_URL === 'https://127.0.0.1:54877' &&
+    process.env.CORS_ALLOWED_ORIGINS === 'https://my-staging.seritrip.com';
+  readonly delivery = this.privateMail
+    ? { mode: 'resend' as const, signIn: 'https://my-staging.seritrip.com/sign-in' }
+    : localSupabaseSubscribers
+      ? { mode: 'supabase' as const, signIn: 'http://127.0.0.1:54877/sign-in' as const }
+      : this.settings
+        ? { mode: 'resend' as const, signIn: this.settings.origin + '/sign-in' }
+        : hostedSubscribers
+          ? {
+              mode: 'pending' as const,
+              signIn: (process.env.ERP_SUBSCRIBER_ORIGIN ?? '') + '/sign-in',
+            }
+          : {
+              mode: 'local' as const,
+              signIn: editionRehearsal
+                ? 'https://localhost:54897/sign-in'
+                : 'https://localhost:54877/sign-in',
+            };
   constructor(
     private readonly db: DatabaseLifecycleService,
     private readonly config: ApiConfigService,
@@ -127,8 +137,32 @@ export class SubscriptionRepository implements SubscriptionPort {
     return sendSupabaseInvite(key, email);
   }
   send(message: Parameters<typeof deliverInvitation>[1]) {
+    if (this.privateMail) return this.sendStaging(message);
     if (!this.settings) subscriptionError('Email delivery is not configured.', 503);
     return deliverInvitation(this.settings, message);
+  }
+  private async sendStaging(message: Parameters<typeof deliverInvitation>[1]) {
+    try {
+      const result = await fetch('http://seritrip-private-edge-gate-1:8108/MY/invite', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer ' + process.env.ERP_MAIL_AUTH,
+        },
+        body: JSON.stringify(message),
+        redirect: 'error',
+        signal: AbortSignal.timeout(6500),
+      });
+      if (result.status === 403) return { status: 'failed' as const, reason: 'team-only' as const };
+      if (
+        result.ok &&
+        z.object({ accepted: z.literal(true) }).safeParse(await result.json()).success
+      )
+        return { status: 'accepted' as const, recipient: message.recipient };
+    } catch {
+      /* Unknown submission. Do not repeat. */
+    }
+    return { status: 'unknown' as const };
   }
   async execute(
     ctx: AuthenticatedRequestContext,

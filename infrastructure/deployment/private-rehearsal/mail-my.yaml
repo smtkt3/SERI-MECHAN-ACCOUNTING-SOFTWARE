@@ -1,0 +1,10 @@
+services:
+  api:
+    environment:
+      ERP_STAGING_INVITES: MY
+      ERP_MAIL_AUTH: ${STAGE_AUTH_KEY:?}
+  console:
+    environment:
+      ERP_ACCESS_MAIL: ADMIN
+      ERP_MAIL_AUTH: ${STAGE_OWNER_KEY:?}
+      ERP_RECOVERY_OWNER: ${STAGE_MY_OWNER:?}

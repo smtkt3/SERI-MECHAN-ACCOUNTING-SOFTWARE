@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { problem, protectsMutation, requestJson } from '@/shared/server/http';
 import {
   currentSession,
+  accountActions,
+  accountAction,
   isCurrentSession,
   signIn,
   completeRecovery,
@@ -59,7 +61,21 @@ async function getSession() {
 
 async function sessionAction(request: Request) {
   if (!protectsMutation(request)) return problem(403, 'REQUEST_ORIGIN_DENIED');
-  const input = action.safeParse(await requestJson(request));
+  const raw = await requestJson(request);
+  const account = accountActions.safeParse(raw);
+  if (account.success) {
+    try {
+      const result = await accountAction(
+        account.data,
+        request.headers.get('x-workspace-session'),
+        account.data.action === 'requestRecovery' ? resolveLogin(account.data.login) : null,
+      );
+      return result ? Response.json(result) : problem(401, 'SESSION_CHANGED');
+    } catch (error) {
+      return problem(503, 'AUTH_UNAVAILABLE', error);
+    }
+  }
+  const input = action.safeParse(raw);
   if (!input.success) return problem(400, 'VALIDATION_ERROR');
   try {
     const value = input.data;

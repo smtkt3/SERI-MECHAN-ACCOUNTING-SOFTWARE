@@ -1,0 +1,30 @@
+.account-secret-grid,
+.account-device-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+}
+.account-device-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+.account-secret-grid label {
+  display: grid;
+  gap: 6px;
+}
+.account-device {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-bottom: 1px solid #cad7e5;
+}
+.account-device time,
+.account-device-grid small {
+  color: var(--muted-foreground, #52687b);
+  font-size: 12px;
+}
+.account-device-grid small {
+  display: block;
+  margin-top: 10px;
+}

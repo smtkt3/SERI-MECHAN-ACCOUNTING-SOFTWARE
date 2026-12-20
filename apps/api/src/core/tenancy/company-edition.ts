@@ -126,9 +126,17 @@ export function dhakaStaffDecision(
     query?: unknown;
   },
   localCapture: boolean,
+  stagingRecovery = false,
 ): 'allow' | 'deny' | 'step-up' {
   const { headers, route, method, params, body, query } = request;
   const tenantScope = ctx.scopeLevel === 'tenant';
+  const reset =
+    stagingRecovery &&
+    !tenantScope &&
+    route === '/api/v1/users/:id/password-reset' &&
+    method === 'POST' &&
+    id.safeParse(params?.id).success &&
+    z.strictObject({ origin: z.literal('http://127.0.0.1:4868') }).safeParse(body).success;
   if (
     !route.startsWith('/api/v1/') ||
     ctx.tenantId !== developmentDhaka.tenantId ||
@@ -140,7 +148,7 @@ export function dhakaStaffDecision(
     (query !== undefined && !z.strictObject({}).safeParse(query).success) ||
     (tenantScope
       ? headers[COMPANY_ID_HEADER] !== undefined || ctx.companyId !== null
-      : !localCapture ||
+      : (!localCapture && !reset) ||
         ctx.scopeLevel !== 'company' ||
         ctx.companyId !== developmentDhaka.companyId ||
         headers[COMPANY_ID_HEADER] !== ctx.companyId)
@@ -149,12 +157,9 @@ export function dhakaStaffDecision(
   const path = route
     .slice('/api/v1/'.length)
     .replace(':id', id.safeParse(params?.id).data ?? ':invalid');
-  const operation = dhakaStaffOperation(
-    method,
-    path,
-    body,
-    tenantScope ? undefined : developmentDhaka.companyId,
-  );
+  const operation = reset
+    ? 'reset'
+    : dhakaStaffOperation(method, path, body, tenantScope ? undefined : developmentDhaka.companyId);
   if (!operation) return 'deny';
   if (operation === 'permissions')
     return ctx.effectivePermissions.has('identity.role.create') ||
@@ -164,6 +169,7 @@ export function dhakaStaffDecision(
   const required = {
     create: 'identity.role.create',
     update: 'identity.role.update',
+    reset: 'identity.user.invite',
     invite: 'identity.user.invite',
     cancel: 'identity.invitation.cancel',
   } as const;

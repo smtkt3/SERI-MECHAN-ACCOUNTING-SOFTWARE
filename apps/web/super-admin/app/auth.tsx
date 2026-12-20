@@ -11,6 +11,7 @@ import {
   Plane,
 } from 'lucide-react';
 import { control, problem } from './control';
+import { PasswordHelp, type RecoveryResult } from '../../src/features/auth/password-help';
 
 export function Brand({
   business = false,
@@ -296,6 +297,9 @@ export function Auth({
                     </label>
                   )}
                 </>
+              )}
+              {!challenge && !activate && (
+                <PasswordHelp owner send={(body) => control<RecoveryResult>(body)} />
               )}
               {error && <div role="alert">{error}</div>}
               <button disabled={busy} className="btn primary">

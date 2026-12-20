@@ -1,6 +1,7 @@
 name: seritrip-private-edge
 services:
   gate:
+    restart: unless-stopped
     image: seritrip-private-api:e61b04f
     pull_policy: never
     user: erp
@@ -22,7 +23,8 @@ services:
       interval: 10s
       timeout: 4s
       retries: 4
-  tunnel:
+  tunnel: &connector
+    restart: unless-stopped
     profiles: ["connect"]
     image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
     network_mode: service:gate
@@ -32,10 +34,13 @@ services:
     cap_drop: [ALL]
     read_only: true
     security_opt: [no-new-privileges:true]
-    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "run", "--token-file", "/run/secrets/tunnel"]
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20241", "--protocol", "http2", "run", "--token-file", "/run/secrets/tunnel"]
     volumes:
       - ./connector-resolv.conf:/etc/resolv.conf:ro
     secrets: [tunnel]
+  standby:
+    <<: *connector
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20242", "--protocol", "http2", "run", "--token-file", "/run/secrets/tunnel"]
 secrets:
   tunnel:
     file: ${PRIVATE_TUNNEL_FILE:-./unconfigured}

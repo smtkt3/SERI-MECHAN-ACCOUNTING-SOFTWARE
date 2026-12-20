@@ -1,0 +1,456 @@
+// Isolated rehearsal. Only the connector gateway can reach the internet.
+// This private listener has no tunnel route, host port, DB credentials or Auth admin key.
+import Fastify from 'fastify';
+import { randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+const roots = {
+  MY: 'https://my-staging.seritrip.com',
+  BD: 'https://bd-staging.seritrip.com',
+  ADMIN: 'https://admin.seritrip.com',
+};
+const ownerAlias = 'super-admin@platform.serimechan.localhost';
+const bdAlias = 'bd-admin@bd.serimechan.localhost';
+const digest = (s) => createHash('sha256').update(s).digest('hex');
+const equal = (a, b) =>
+  typeof a === 'string' &&
+  typeof b === 'string' &&
+  !!a &&
+  timingSafeEqual(Buffer.from(digest(a)), Buffer.from(digest(b)));
+const nonce = () => randomBytes(32).toString('base64url');
+export function validSignature(headers, payload, key, now = Date.now()) {
+  const id = headers['webhook-id'] ?? headers['svix-id'],
+    ts = headers['webhook-timestamp'] ?? headers['svix-timestamp'];
+  const sig = headers['webhook-signature'] ?? headers['svix-signature'];
+  if (
+    !key ||
+    typeof sig !== 'string' ||
+    typeof id !== 'string' ||
+    !/^\d{10}$/.test(ts) ||
+    Math.abs(now / 1000 - Number(ts)) > 300
+  )
+    return false;
+  const mac = createHmac('sha256', Buffer.from(key.replace(/^(?:v1,)?whsec_/, ''), 'base64'))
+    .update(id + '.' + ts + '.' + payload)
+    .digest('base64');
+  return sig.split(' ').some((v) => equal(v, 'v1,' + mac));
+}
+const titles = {
+  invite: 'Activate your account',
+  recovery: 'Reset your password',
+  password_changed: 'Password changed',
+  new_device: 'New sign-in',
+  suspended: 'Account suspended',
+  resumed: 'Account restored',
+  email_changed: 'Sign-in address changed',
+  outage: 'Staging connection interrupted',
+  restored: 'Staging connection restored',
+};
+const escape = (s) =>
+  s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+export function renderMail(site, kind, token, login) {
+  const portal = { MY: 'Malaysia', BD: 'Bangladesh', ADMIN: 'Super Admin' }[site];
+  if (!portal || !Object.hasOwn(titles, kind)) throw Error('Unknown mail type');
+  const title = titles[kind];
+  const link = token
+    ? roots[site] +
+      (site === 'ADMIN' ? '/' : '/reset-password') +
+      '#type=' +
+      (site === 'ADMIN' ? 'recovery' : 'security') +
+      '&token_hash=' +
+      token
+    : undefined;
+  const detail =
+    kind === 'invite'
+      ? 'Your administrator invited you to the ' +
+        portal +
+        ' workspace. Set your own password to begin.'
+      : kind === 'recovery'
+        ? 'We received a request to reset your ' +
+          portal +
+          ' password. If this was you, continue below.'
+        : kind === 'outage'
+          ? 'An external availability check failed repeatedly. Check the staging PC and tunnel.'
+          : kind === 'restored'
+            ? 'The external staging checks have recovered.'
+            : 'This security event occurred on your ' +
+              portal +
+              ' account. Contact your administrator if you did not expect it.';
+  const hint = link
+    ? 'This link works once and expires within 30 minutes. If you did not request it, you can ignore this message.'
+    : 'We will never ask for your password by email.';
+  const user = kind === 'invite' && login ? 'Username · ' + login : '';
+  return {
+    subject: '[Staging] ' + title + ' · Seri Mechan ' + portal,
+    text: [title, detail, user, link, hint].filter(Boolean).join('\n\n'),
+    html:
+      '<div style="background:#eff4fa;padding:28px 10px;font:15px/1.6 Arial;color:#152e46"><div style="max-width:560px;margin:auto;border-radius:14px;overflow:hidden;background:white"><div style="background:#102942;color:white;padding:22px 30px"><b style="font-size:21px">Seri Mechan</b><br><span style="color:#82ebd1;font-size:12px;letter-spacing:1px">' +
+      portal +
+      ' · PRIVATE STAGING</span></div><div style="padding:26px 30px"><h1 style="font-size:24px;margin:0">' +
+      title +
+      '</h1><p>' +
+      detail +
+      '</p>' +
+      (user ? '<p><b>' + escape(user) + '</b></p>' : '') +
+      (link
+        ? '<p style="margin:26px 0"><a href="' +
+          escape(link) +
+          '" style="background:#086d60;padding:14px 20px;display:inline-block;border-radius:8px;font-weight:bold;color:white;text-decoration:none">' +
+          title +
+          ' &rarr;</a></p>'
+        : '') +
+      '<p style="border-top:1px solid #dbe4f0;padding-top:16px;font-size:13px;color:#465972">' +
+      hint +
+      '</p></div></div></div>',
+  };
+}
+export function createMail(settings, send = fetch) {
+  const { keys, inbox, provider } = settings;
+  if (
+    !inbox ||
+    !provider ||
+    !keys?.MY ||
+    !keys.BD ||
+    !keys.ADMIN ||
+    new Set(Object.values(keys)).size !== 3
+  )
+    throw Error('Private mail profile incomplete');
+  const api = Fastify({ logger: false, bodyLimit: 65536, requestTimeout: 10000 });
+  api.removeAllContentTypeParsers();
+  api.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, raw, done) =>
+    done(null, raw),
+  );
+  const history = [],
+    tickets = new Map(),
+    seen = new Map(),
+    recipients = new Map();
+  const expire = () => {
+    const now = Date.now();
+    for (const [id, v] of seen) if (v <= now) seen.delete(id);
+    for (const [key, item] of tickets)
+      if (item.until <= now) {
+        tickets.delete(key);
+        item.event.action = 'Expired';
+      }
+  };
+  const timer = setInterval(expire, 30000);
+  timer.unref();
+  api.addHook('onClose', async () => clearInterval(timer));
+  const record = (site, kind) => {
+    const event = {
+      id: nonce(),
+      site,
+      kind: titleFor(kind),
+      at: new Date().toISOString(),
+      state: 'Pending',
+      action: '',
+    };
+    history.unshift(event);
+    history.length = Math.min(100, history.length);
+    return event;
+  };
+  const titleFor = (kind) => titles[kind];
+  async function deliver(
+    site,
+    kind,
+    subject,
+    proof,
+    reference,
+    login,
+    until = Date.now() + 1800000,
+  ) {
+    expire();
+    const now = Date.now();
+    if (
+      !Object.hasOwn(roots, site) ||
+      !Object.hasOwn(titles, kind) ||
+      !reference ||
+      seen.has(reference)
+    )
+      return false;
+    if (history.filter((row) => Date.parse(row.at) > now - 3600000).length >= 36) return false;
+    seen.set(reference, now + 3600000);
+    const event = record(site, kind);
+    const key = proof ? nonce() : null;
+    if (key) {
+      for (const [k, item] of tickets)
+        if (item.subject === subject && item.site === site && item.kind === kind) {
+          tickets.delete(k);
+          item.event.action = 'Replaced';
+        }
+      tickets.set(digest(key), { site, kind, subject, proof, login, until, event });
+      event.action = 'Awaiting use';
+    }
+    try {
+      const response = await send('https://api.resend.com/emails', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(4000),
+        headers: {
+          authorization: 'Bearer ' + provider,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': 'staging/' + digest(reference),
+        },
+        body: JSON.stringify({
+          from: 'Seri Mechan <accounts@notify.seritrip.com>',
+          to: [inbox],
+          ...renderMail(site, kind, key, login),
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (response.ok && typeof body?.id === 'string') {
+        event.state = 'Sent';
+        event.providerId = body.id;
+        return true;
+      }
+      event.state = response.status >= 500 ? 'Unknown' : 'Failed';
+    } catch {
+      event.state = 'Unknown';
+    }
+    if (key && event.state === 'Failed') {
+      tickets.delete(digest(key));
+      event.action = '';
+    }
+    return false;
+  }
+  function processEvent(headers, raw) {
+    if (!validSignature(headers, raw, settings.webhook)) return false;
+    let event;
+    try {
+      event = JSON.parse(raw);
+    } catch {
+      return false;
+    }
+    const message = history.find(
+      (row) => row.providerId && row.providerId === event?.data?.email_id,
+    );
+    const status = {
+      'email.delivered': 'Delivered',
+      'email.bounced': 'Bounced',
+      'email.failed': 'Failed',
+      'email.delivery_delayed': 'Delayed',
+      'email.complained': 'Complaint',
+    }[event?.type];
+    if (
+      message &&
+      status &&
+      (!message.eventTime || Date.parse(event.created_at) > message.eventTime)
+    ) {
+      message.state = status;
+      message.eventTime = Date.parse(event.created_at);
+    }
+    return true;
+  }
+  api.post('/:site/:action', async (req, reply) => {
+    expire();
+    const { site, action } = req.params;
+    if (!Object.hasOwn(keys, site)) return reply.code(403).send({});
+    const raw = req.body;
+    if (typeof raw !== 'string' || raw.length > 65536) return reply.code(400).send({});
+    let input;
+    try {
+      input = JSON.parse(raw);
+    } catch {
+      return reply.code(400).send({});
+    }
+    const reject = () => reply.code(403).send({});
+    if (action === 'hook') {
+      if (site === 'ADMIN' || !validSignature(req.headers, raw, keys[site])) return reject();
+      const email = input?.user?.email?.toLowerCase();
+      const kind = input?.email_data?.email_action_type,
+        proof = input?.email_data?.token_hash;
+      if (!email || !['invite', 'recovery', 'password_changed'].includes(kind)) return reject();
+      const target = site === 'MY' && email === ownerAlias ? 'ADMIN' : site;
+      const owner = target === 'ADMIN' || (site === 'BD' && email === bdAlias);
+      if (kind === 'invite' && owner) return reject();
+      if (kind === 'recovery' && !input.user.email_confirmed_at && !input.user.confirmed_at)
+        return reject();
+      if (!owner && !equal(email, inbox) && !equal(recipients.get(digest(email)), input.user.id))
+        return reject();
+      if (kind !== 'password_changed' && !/^[A-Za-z0-9_-]{20,512}$/.test(proof ?? ''))
+        return reject();
+      const ref = req.headers['webhook-id'];
+      if (seen.has(ref)) return {};
+      const ok = await deliver(
+        target,
+        kind,
+        input.user.id,
+        kind === 'password_changed' ? null : proof,
+        ref,
+        email.split('@')[0],
+      );
+      return ok ? {} : reply.code(502).send({});
+    }
+    if (!equal(req.headers.authorization, 'Bearer ' + keys[site])) return reject();
+    if (action === 'invite' && site === 'MY') {
+      if (
+        !equal(input.recipient?.toLowerCase(), inbox) ||
+        !/^[-a-z0-9]{3,40}-admin$/.test(input.login) ||
+        !/^[-a-zA-Z0-9_]{20,512}$/.test(input.token) ||
+        !input.requestId
+      )
+        return reject();
+      const ok = await deliver(
+        site,
+        'invite',
+        input.login,
+        input.token,
+        input.requestId,
+        input.login,
+      );
+      return { accepted: ok };
+    }
+    if (action === 'redeem') {
+      const key = digest(String(input.token));
+      const item = tickets.get(key);
+      if (!item || item.site !== site || item.event.state === 'Pending') return reject();
+      tickets.delete(key);
+      item.event.action = 'Link opened';
+      return { proof: item.proof, kind: item.kind, id: item.event.id, login: item.login };
+    }
+    if (action === 'complete') {
+      const event = history.find(
+        (e) => e.id === input.id && e.site === site && e.action === 'Link opened',
+      );
+      if (!event) return reject();
+      event.action = event.kind === titles.invite ? 'Activated' : 'Password changed';
+      if (
+        site === 'MY' &&
+        event.action === 'Activated' &&
+        /^[a-z0-9-]{3,40}-admin@subscriber\.serimechan\.localhost$/.test(input.email)
+      )
+        recipients.set(digest(input.email), input.subject);
+      await deliver(site, 'password_changed', input.subject, null, 'done-' + event.id);
+      return {};
+    }
+    if (action === 'notice') {
+      if (
+        !['password_changed', 'new_device'].includes(input.kind) ||
+        !input.subject ||
+        !input.email
+      )
+        return reject();
+      const owner =
+        (site === 'ADMIN' && input.email === ownerAlias) ||
+        (site === 'BD' && input.email === bdAlias);
+      if (
+        !owner &&
+        !equal(input.email, inbox) &&
+        !equal(recipients.get(digest(input.email)), input.subject)
+      )
+        return reject();
+      const reference =
+        site + '/' + input.kind + '/' + input.subject + '/' + Math.floor(Date.now() / 60000);
+      return { accepted: await deliver(site, input.kind, input.subject, null, reference) };
+    }
+    if (action === 'status' && site === 'ADMIN')
+      return {
+        events: history.map(({ id, site, kind, at, state, action }) => ({
+          id,
+          site,
+          kind,
+          at,
+          state,
+          action,
+        })),
+        verifiedEvents: !!settings.webhook,
+        health: settings.health ?? [],
+      };
+    if (action === 'revoke' && site === 'ADMIN') {
+      for (const [key, item] of tickets)
+        if (item.event.id === input.id) {
+          tickets.delete(key);
+          item.event.action = 'Revoked';
+          return { ok: true };
+        }
+    }
+    if (action === 'resend' && site === 'ADMIN') {
+      for (const item of tickets.values())
+        if (
+          item.event.id === input.id &&
+          item.event.state !== 'Unknown' &&
+          Date.now() - Date.parse(item.event.at) > 60000
+        )
+          return {
+            ok: await deliver(
+              item.site,
+              item.kind,
+              item.subject,
+              item.proof,
+              nonce(),
+              item.login,
+              item.until,
+            ),
+          };
+    }
+    return reject();
+  });
+  return { api, processEvent, deliver };
+}
+export async function startMail() {
+  const config = JSON.parse(readFileSync('/run/secrets/staging-mail', 'utf8'));
+  if (!equal(config.inbox, process.env.OWNER_EMAIL?.trim().toLowerCase()))
+    throw Error('Staging owner mismatch');
+  const relay = createMail(config);
+  let failures = 0,
+    notified = false;
+  const probe = async (name, url, redirect = false) => {
+    let ok = false;
+    try {
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(8000),
+        redirect: 'manual',
+        cache: 'no-store',
+      });
+      ok = redirect
+        ? [301, 302, 303, 307, 308].includes(response.status) &&
+          /^https:\/\/gentle-recipe-d528\.cloudflareaccess\.com\//.test(
+            response.headers.get('location') ?? '',
+          )
+        : response.status === 200;
+      await response.body?.cancel();
+    } catch {
+      /* No response content, URLs or identity parameters in logs. */
+    }
+    return { name, ok, at: new Date().toISOString() };
+  };
+  const check = async () => {
+    config.health = await Promise.all([
+      probe('MY login', roots.MY + '/sign-in'),
+      probe('BD login', roots.BD + '/sign-in'),
+      probe('Admin Access', roots.ADMIN + '/', true),
+      probe('MY API and database', 'http://seritrip-private-my-database-1:54880/api/private-mail'),
+      probe('BD API and database', 'http://seritrip-private-bd-database-1:4868/api/private-mail'),
+      probe('Tunnel 1', 'http://127.0.0.1:20241/ready'),
+      probe('Tunnel 2', 'http://127.0.0.1:20242/ready'),
+    ]);
+    failures = config.health.every((h) => h.ok) ? 0 : failures + 1;
+    if (failures >= 3 && !notified) {
+      notified = await relay.deliver(
+        'ADMIN',
+        'outage',
+        null,
+        null,
+        'outage-' + Math.floor(Date.now() / 3600000),
+      );
+    } else if (!failures && notified) {
+      notified = false;
+      await relay.deliver(
+        'ADMIN',
+        'restored',
+        null,
+        null,
+        'restored-' + Math.floor(Date.now() / 3600000),
+      );
+    }
+  };
+  const timer = setInterval(() => void check().catch(() => {}), 60000);
+  timer.unref();
+  relay.api.addHook('onClose', async () => clearInterval(timer));
+  void check().catch(() => {});
+  await relay.api.listen({ host: '0.0.0.0', port: 8108 });
+  return relay;
+}

@@ -38,7 +38,11 @@ const categories = [
 ] as const;
 type Category = (typeof categories)[number];
 const entries: Record<string, [Category, LucideIcon, string]> = {
-  '/settings/sign-in': ['People and access', KeyRound, 'Profile, sign-in and authenticator'],
+  '/settings/sign-in': [
+    'People and access',
+    KeyRound,
+    'Password, devices, sign-ins and authenticator',
+  ],
   '/settings/staff': ['People and access', UsersRound, 'Staff directory and password resets'],
   '/settings/client-demo': [
     'People and access',

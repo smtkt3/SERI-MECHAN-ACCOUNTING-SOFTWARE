@@ -20,6 +20,7 @@ COPY --from=pruner /repo/turbo.json ./turbo.json
 RUN pnpm --filter '@erp/web^...' build
 ARG PORTAL
 COPY --from=staging overlay.mjs /repo/overlay.mjs
+COPY --from=staging private-hook.ts /repo/private-hook.ts
 RUN node overlay.mjs "$PORTAL"
 RUN if [ "$PORTAL" = "web" ]; then pnpm --filter @erp/web build; else \
     cd apps/web/$PORTAL && \

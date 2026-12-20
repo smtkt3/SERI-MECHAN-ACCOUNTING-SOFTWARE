@@ -62,6 +62,7 @@ import {
   isAgencyCustomPlan,
 } from './utils';
 import { control, problem } from './control';
+import { StagingActivity } from './staging-activity';
 
 const customQuoteEmail =
   'mailto:info@serimechan.com?subject=' +
@@ -712,6 +713,9 @@ export default function Home() {
             )}
           </header>
           {error && <div role="alert">{error}</div>}
+          {section === 'Email Centre' && data.delivery?.mode === 'resend' && !delegated && (
+            <StagingActivity />
+          )}
           {section === 'Email Centre' &&
             (displayed.current !== browseKey ? (
               !error && <p role="status">Checking email activity…</p>

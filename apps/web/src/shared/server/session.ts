@@ -2,7 +2,15 @@ import { isBangladesh } from '../edition';
 import 'server-only';
 import { AuthDependencyFailure } from './request-trace';
 import { randomBytes } from 'node:crypto';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
+import { z } from 'zod';
+import {
+  finishRecovery,
+  privateMail,
+  forgotRequest,
+  requestRecovery,
+  resetRequest,
+} from './account-recovery';
 import { createClient } from '@supabase/supabase-js';
 import { passwordMinimumLength, webSettings } from './settings';
 import {
@@ -13,6 +21,7 @@ import {
 } from './redis-sessions';
 
 interface Entry extends SessionRecord {
+  device?: string;
   sharedHandle?: string;
   queue: Promise<void>;
   verifying?: { queue: Promise<void>; result: Promise<ActiveSession | null> };
@@ -117,6 +126,7 @@ async function exclusive<T>(
 export async function completeRecovery(
   input: ({ tokenHash: string; invite?: true } | { accessToken: string }) & { password: string },
 ) {
+  if (process.env.ERP_ACCESS_MAIL) return 'PASSWORD_LINK_INVALID';
   if (Array.from(input.password).length < passwordMinimumLength()) return 'PASSWORD_TOO_SHORT';
   const settings = webSettings();
   const store = sessionStore();
@@ -124,7 +134,11 @@ export async function completeRecovery(
   let subject: string | undefined;
   if ('tokenHash' in input) {
     const invited = input.invite === true;
-    if (invited && process.env.ERP_WEB_USERNAME_DOMAIN !== 'subscriber.serimechan.localhost')
+    if (
+      invited &&
+      !isBangladesh &&
+      process.env.ERP_WEB_USERNAME_DOMAIN !== 'subscriber.serimechan.localhost'
+    )
       return 'PASSWORD_LINK_INVALID';
     const verified = await authClient().auth.verifyOtp({
       token_hash: input.tokenHash,
@@ -132,7 +146,10 @@ export async function completeRecovery(
     });
     if (
       verified.error ||
-      (invited && !verified.data.user?.email?.endsWith('-admin@subscriber.serimechan.localhost'))
+      (invited &&
+        !verified.data.user?.email?.endsWith(
+          isBangladesh ? '@bd.serimechan.localhost' : '-admin@subscriber.serimechan.localhost',
+        ))
     )
       return 'PASSWORD_LINK_INVALID';
     token = verified.data.session?.access_token;
@@ -153,6 +170,7 @@ export async function completeRecovery(
     if (!claims.amr?.some((factor) => factor.method === 'otp' || factor.method === 'recovery'))
       return 'PASSWORD_LINK_INVALID';
   }
+
   if (store) {
     if (!subject) return 'PASSWORD_LINK_INVALID';
     await store.revokeSubject(subject);
@@ -213,7 +231,9 @@ export async function signIn(email: string, password: string) {
   const old = jar.get(name())?.value;
   const handle = random();
   const generation = random();
+  const device = deviceName((await headers()).get('user-agent') ?? '');
   const entry: Entry = {
+    ...(!store && { device }),
     auth: data.session,
     subject: identity.data.user.id,
     generation,
@@ -233,6 +253,14 @@ export async function signIn(email: string, password: string) {
     if (sessions.size >= sessionLimit) throw new AuthDependencyFailure('capacity');
     sessions.set(handle, entry);
   }
+  if (!activity.get(entry.subject)?.some((v) => v.device === device)) {
+    void privateMail(isBangladesh ? 'BD' : 'MY', 'notice', {
+      kind: 'new_device',
+      subject: entry.subject,
+      email: identity.data.user.email,
+    }).catch(() => null);
+  }
+  signedIn(entry.subject, { at: now, device });
   jar.set(name(), handle, cookieOptions());
   return { generation };
 }
@@ -303,6 +331,139 @@ function verifyEntry(handle: string, entry: Entry) {
   );
 }
 
+export const accountActions = z.discriminatedUnion('action', [
+  forgotRequest,
+  resetRequest,
+  z.strictObject({ action: z.literal('securityOverview') }),
+  z.strictObject({ action: z.literal('logoutEverywhere') }),
+  z.strictObject({
+    action: z.literal('changeMyPassword'),
+    current: z.string().min(1).max(1000),
+    password: z.string().min(12).max(128),
+  }),
+]);
+type Visit = { device: string; at: number };
+const activity = ((
+  globalThis as typeof globalThis & { erpActivity?: Map<string, Visit[]> }
+).erpActivity ??= new Map<string, Visit[]>());
+function deviceName(agent: string) {
+  const browser = /Edg\//.test(agent)
+    ? 'Edge'
+    : /Firefox\//.test(agent)
+      ? 'Firefox'
+      : /Chrome\//.test(agent)
+        ? 'Chrome'
+        : /Safari\//.test(agent)
+          ? 'Safari'
+          : 'Browser';
+  const os = /Android/.test(agent)
+    ? 'Android'
+    : /iPhone|iPad/.test(agent)
+      ? 'iOS'
+      : /Windows/.test(agent)
+        ? 'Windows'
+        : /Mac/.test(agent)
+          ? 'macOS'
+          : /Linux/.test(agent)
+            ? 'Linux'
+            : '';
+  return browser + (os ? ' · ' + os : '');
+}
+function signedIn(subject: string, visit: Visit) {
+  if (!activity.has(subject) && activity.size >= sessionLimit) {
+    const first = activity.keys().next().value;
+    if (first) activity.delete(first);
+  }
+  activity.set(subject, [visit, ...(activity.get(subject) ?? [])].slice(0, 12));
+}
+async function revokeAccount(subject: string) {
+  for (const [handle, entry] of sessions) if (entry.subject === subject) sessions.delete(handle);
+  await sessionStore()?.revokeSubject(subject);
+}
+export async function accountAction(
+  body: z.infer<typeof accountActions>,
+  generation: string | null,
+  login: string | null = null,
+) {
+  const portal = isBangladesh ? 'BD' : 'MY';
+  if (body.action === 'requestRecovery')
+    return requestRecovery(portal, authClient().auth, body.login, login);
+  if (body.action === 'finishRecovery')
+    return finishRecovery(portal, authClient().auth, body, revokeAccount);
+  const active = await currentSession();
+  if (!active || active.generation !== generation || !(await isCurrentSession(active))) return null;
+  const subject = active.entry.subject;
+  if (body.action === 'securityOverview') {
+    const devices = [...sessions.entries()]
+      .filter(([, entry]) => entry.subject === subject && entry.end > Date.now())
+      .map(([k, entry]) => ({
+        device: entry.device ?? 'Browser',
+        at: entry.end - lifetime * 1000,
+        current: k === active.handle,
+      }));
+    return { devices, history: activity.get(subject) ?? [], distributed: !!sessionStore() };
+  }
+  const auth = authClient().auth;
+  if (body.action === 'changeMyPassword') {
+    if (
+      body.current === body.password ||
+      Array.from(body.password).length < Math.max(12, passwordMinimumLength())
+    )
+      return {
+        error:
+          'Choose a different password with at least ' +
+          Math.max(12, passwordMinimumLength()) +
+          ' characters.',
+      };
+    const identity = await auth.getUser(active.token);
+    if (identity.error || identity.data.user.id !== subject || !identity.data.user.email)
+      return null;
+    const fresh = await auth.signInWithPassword({
+      email: identity.data.user.email,
+      password: body.current,
+    });
+    if (fresh.error || fresh.data.user.id !== subject)
+      return { error: 'Check your current password.' };
+    try {
+      if (!(await isCurrentSession(active))) return null;
+      const settings = webSettings();
+      const changed = await fetch(new URL('/auth/v1/user', settings.auth), {
+        method: 'PUT',
+        redirect: 'error',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8000),
+        headers: {
+          apikey: settings.key,
+          authorization: 'Bearer ' + active.token,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ password: body.password, current_password: body.current }),
+      });
+      if (!changed.ok)
+        return {
+          error:
+            changed.status === 403
+              ? 'Verify your authenticator and try again.'
+              : 'Password declined. Check your current password and choose a different new password.',
+        };
+      if (((await changed.json()) as { id?: string }).id !== subject)
+        throw Error('Identity mismatch');
+      void privateMail(portal, 'notice', {
+        kind: 'password_changed',
+        subject,
+        email: identity.data.user.email,
+      }).catch(() => null);
+    } finally {
+      await auth.signOut({ scope: 'local' }).catch(() => undefined);
+    }
+  }
+  await revokeAccount(subject);
+  (await cookies()).set(name(), '', { ...cookieOptions(), maxAge: 0 });
+  const result = await authClient()
+    .auth.admin.signOut(active.token, 'global')
+    .catch(() => null);
+  return { signedOut: true, revocationPending: !result || !!result.error };
+}
 export async function logout(generation: string | null) {
   const jar = await cookies();
   const handle = jar.get(name())?.value;

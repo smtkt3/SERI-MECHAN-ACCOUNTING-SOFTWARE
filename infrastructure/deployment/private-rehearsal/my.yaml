@@ -1,11 +1,12 @@
 services:
   web:
     image: seritrip-private-web:${PRIVATE_APP_VERSION:-e61b04f}-marked
-    restart: "no"
+    restart: unless-stopped
     environment:
       HOSTNAME: 0.0.0.0
       ERP_WEB_ORIGIN: https://my-staging.seritrip.com
   console:
+    restart: unless-stopped
     image: seritrip-private-super-admin:${PRIVATE_APP_VERSION:-e61b04f}-marked
     pull_policy: never
     network_mode: service:database

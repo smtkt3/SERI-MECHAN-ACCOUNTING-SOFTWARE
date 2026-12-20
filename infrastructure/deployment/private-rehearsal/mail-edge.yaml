@@ -1,0 +1,11 @@
+services:
+  gate:
+    environment:
+      STAGING_MAIL_ENABLED: "1"
+    volumes:
+      - ./staging-mail.mjs:/app/staging-mail.mjs:ro
+    secrets:
+      - staging-mail
+secrets:
+  staging-mail:
+    environment: STAGING_MAIL_PROFILE

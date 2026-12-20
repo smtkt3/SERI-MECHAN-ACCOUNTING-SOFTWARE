@@ -230,6 +230,7 @@ export function navigationDestinations({
     if (bangladesh && records) {
       if (path === '/ledger' && !permissions.includes('accounting.account.read')) return [];
     }
+    if (path === '/settings/sign-in') return [{ ...item, title: 'Account & Security' }];
     if (path === '/settings') return [{ ...item, title: 'Overview' }];
     if (path === '/ticketing/new-receipt' && !allowsSection(access, path, 'create'))
       return [{ ...item, path: '/ticketing/receipt-vouchers' }];

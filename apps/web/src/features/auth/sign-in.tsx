@@ -8,6 +8,7 @@ import './country-login.css';
 import { ArrowRight, BookOpenCheck, Eye, EyeOff, Plane, ShieldCheck } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import { session } from '@/shared/api';
+import { PasswordHelp, type RecoveryResult } from './password-help';
 import { Failure, Notice } from '@/shared/ui';
 
 const credentials = z.object({
@@ -22,8 +23,10 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
   const [error, setError] = useState<unknown>();
   const [show, setShow] = useState(false);
   const market = isBangladesh ? 'Bangladesh' : 'Malaysia';
+  const [security, setSecurity] = useState('');
   const [ready, setReady] = useState(false);
   useEffect(() => {
+    setSecurity(new URLSearchParams(window.location.search).get('security') ?? '');
     setReady(true);
   }, []);
   const submit = handleSubmit(async (values) => {
@@ -128,6 +131,11 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
           <small>{market} workspace</small>
           <h1>Sign in</h1>
           <p>Enter your Seri Mechan account details.</p>
+          {security === 'changed' && <p role="status">Password updated. Sign in again.</p>}
+          {security === 'ended' && <p role="status">Signed out on all devices.</p>}
+          {security === 'check' && (
+            <p role="status">Signed out here. Other device sign-out is unconfirmed.</p>
+          )}
           {expired && <Notice title="Sign in again to continue" tone="warning" />}
           {Boolean(error) && <Failure error={error} />}
           <label>
@@ -172,6 +180,7 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
               {formState.errors.password.message}
             </span>
           )}
+          <PasswordHelp send={(body) => session<RecoveryResult>('', body)} />
           <Button type="submit" disabled={!ready || formState.isSubmitting}>
             {formState.isSubmitting ? 'Signing in…' : 'Sign in'}
             <ArrowRight size={16} />

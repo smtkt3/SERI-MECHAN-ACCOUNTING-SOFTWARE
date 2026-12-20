@@ -1,0 +1,20 @@
+services:
+  identity:
+    environment:
+      GOTRUE_HOOK_SEND_EMAIL_ENABLED: "true"
+      GOTRUE_HOOK_SEND_EMAIL_URI: "http://127.0.0.1:8108/MY/hook"
+      GOTRUE_HOOK_SEND_EMAIL_SECRETS: ${HOOK:?}
+      GOTRUE_MAILER_OTP_EXP: 1800
+  check:
+    network_mode: service:database
+    image: seritrip-private-api:f9b17162c8ae4774953fc774578b2215d838e898
+    depends_on: [identity]
+    entrypoint: [node,/app/test-mail.mjs]
+    environment:
+      HQ_SERVICE_KEY: ${HQ_SERVICE_KEY:?}
+      HQ_PUBLISHABLE: ${HQ_PUBLISHABLE:?}
+      DISPOSABLE_IDENTITY: 'yes'
+      HOOK: ${HOOK:?}
+    volumes:
+      - ${RELAY_FILE}:/app/staging-mail.mjs:ro
+      - ${CHECK_FILE}:/app/test-mail.mjs:ro

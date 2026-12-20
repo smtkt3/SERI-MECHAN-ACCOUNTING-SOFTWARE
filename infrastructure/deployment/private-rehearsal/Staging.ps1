@@ -85,6 +85,18 @@ if($Action -eq 'Upgrade'){
     Assert-PrivateExit
   }
 }
+$mailFile=Join-Path $homeStage 'connector\mail.dpapi'
+if ($Action -ne 'Prepare' -and (Test-Path -LiteralPath $mailFile)) {
+  $profileData=([pscredential]::new('local',(Get-Content -LiteralPath $mailFile -Raw|ConvertTo-SecureString))).GetNetworkCredential().Password | ConvertFrom-Json
+  $env:STAGE_PORTAL=$country.ToUpperInvariant()
+  $env:STAGE_AUTH_KEY=$profileData.keys.$country
+  $env:STAGE_HOOK_URL=if($bd){'http://127.0.0.1:4868/api/private-mail'}else{'http://127.0.0.1:54880/api/private-mail'}
+  $env:STAGE_REDIRECTS=if($bd){'http://localhost:4868/reset-password,http://127.0.0.1:4868/reset-password,https://bd-staging.seritrip.com/reset-password'}else{'https://my-staging.seritrip.com/reset-password,https://admin.seritrip.com/'}
+  $env:STAGE_BD_OWNER=if($bd){$profileData.inbox}else{$null}
+  if(!$bd){$env:STAGE_OWNER_KEY=$profileData.keys.ADMIN; $env:STAGE_MY_OWNER=$profileData.inbox}
+  $compose+=@('-f',"$PSScriptRoot\mail.yaml",'-f',"$PSScriptRoot\mail-$country.yaml")
+  if($Action -eq 'Upgrade'){$targets+=@('identity')}
+}
 $cfg = Get-PrivateCredential
 foreach ($item in $cfg.PSObject.Properties){[Environment]::SetEnvironmentVariable($item.Name,$item.Value,'Process')}
 if ($bd) { $env:BD_RELAY=$cfg.HQ_PREPARER_PASSWORD }

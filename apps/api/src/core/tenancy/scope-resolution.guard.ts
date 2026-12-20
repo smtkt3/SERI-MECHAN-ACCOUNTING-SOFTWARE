@@ -103,9 +103,14 @@ export class ScopeResolutionGuard implements CanActivate {
         return this.workspaceAuthenticator.denyEditionAccess(authContext);
       const workspace = process.env.ERP_BD_LOCAL_WORKSPACE === '1';
       const route = requestRoute(request);
+      const recovery =
+        process.env.ERP_STAGING_RECOVERY === 'BD' &&
+        route === '/api/v1/users/:id/password-reset' &&
+        request.method === 'POST';
       const staff =
         workspace &&
-        (authContext.scopeLevel === 'tenant' ||
+        (recovery ||
+          authContext.scopeLevel === 'tenant' ||
           (request.method === 'POST' && route.startsWith('/api/v1/invitations')));
       const decision = staff
         ? dhakaStaffDecision(
@@ -119,6 +124,7 @@ export class ScopeResolutionGuard implements CanActivate {
               route,
             },
             this.config.invitationDeliveryMode === 'local_capture',
+            recovery,
           )
         : dhakaRecordsDecision(
             authContext,

@@ -132,6 +132,16 @@ export function createGate(
       'strict-transport-security': 'max-age=86400',
     });
     const host = req.headers.host;
+    if (
+      settings.mail &&
+      host === 'my-staging.seritrip.com' &&
+      req.method === 'POST' &&
+      req.raw.url === '/api/email-events' &&
+      !req.headers.origin &&
+      !req.headers.cookie &&
+      req.headers['svix-id']
+    )
+      return;
     const route = sites.get(host);
     const token = req.headers['cf-access-jwt-assertion'];
     const origin = 'https://' + host;
@@ -216,6 +226,11 @@ export function createGate(
       return reply.code(403).send('Private staging');
     }
   });
+  if (settings.mail)
+    gate.post('/api/email-events', { bodyLimit: 65536 }, async (req, reply) => {
+      const valid = settings.mail.processEvent(req.headers, req.body?.toString() ?? '');
+      return reply.code(valid ? 204 : 403).send();
+    });
   gate.route({
     method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
     url: '/*',
@@ -280,5 +295,9 @@ export function createGate(
   return gate;
 }
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await createGate(process.env).listen({ host: '127.0.0.1', port: 8080 });
+  const mail =
+    process.env.STAGING_MAIL_ENABLED === '1'
+      ? await (await import('./staging-mail.mjs')).startMail()
+      : undefined;
+  await createGate({ ...process.env, mail }).listen({ host: '127.0.0.1', port: 8080 });
 }

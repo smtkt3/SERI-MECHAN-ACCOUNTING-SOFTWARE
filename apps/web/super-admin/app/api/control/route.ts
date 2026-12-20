@@ -12,6 +12,13 @@ import {
 import { connection } from './connection';
 import { readMonitor } from './read-monitor';
 
+import {
+  privateMail,
+  forgotRequest,
+  resetRequest,
+  requestRecovery,
+  finishRecovery,
+} from '../../../../src/shared/server/account-recovery';
 const code = z.string().regex(/^\d{6}$/);
 const securityRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('securityStatus') }),
@@ -29,6 +36,14 @@ const securityRequest = z.discriminatedUnion('action', [
 const input = (rehearsal: boolean) =>
   z.discriminatedUnion('action', [
     ...securityRequest.options,
+    z.strictObject({ action: z.literal('mailStatus') }),
+    z.strictObject({
+      action: z.literal('mailAction'),
+      operation: z.enum(['revoke', 'resend']),
+      id: z.string().regex(/^[\w-]{43}$/),
+    }),
+    forgotRequest,
+    resetRequest,
     z.strictObject({
       action: z.literal('monitor'),
       page: z.int().min(1).max(100000).default(1),
@@ -212,6 +227,11 @@ async function secure(current: Session, body: z.infer<typeof securityRequest>, k
       if (changed.error)
         return fail('Password was declined. Check the password and use a fresh code.');
       record('Password changed', current.subject);
+      void privateMail('ADMIN', 'notice', {
+        kind: 'password_changed',
+        subject: current.subject,
+        email,
+      }).catch(() => null);
       const global = await auth.signOut({ scope: 'global' }).catch(() => null);
       expireOthers(current.subject);
       return respond(
@@ -282,12 +302,23 @@ async function handle(req: NextRequest) {
       '',
     );
   }
-  if (['login', 'verify', 'activate'].includes(body.action)) {
+  if (['login', 'verify', 'activate', 'finishRecovery', 'requestRecovery'].includes(body.action)) {
     if (failures.length >= 15) return fail('Please wait one minute before trying again.', 429);
     failures.push(now);
   }
+  if (body.action === 'requestRecovery')
+    return respond(requestRecovery('ADMIN', client().auth, body.login));
+  if (body.action === 'finishRecovery')
+    return respond(
+      await finishRecovery('ADMIN', client().auth, body, async (subject) => {
+        for (const [key, entry] of sessions)
+          if (entry.subject === subject) closeSession(key, entry, 'Password reset');
+        record('Password reset', subject);
+      }),
+    );
   if (body.action === 'activate') {
-    if (profile.hosted) return fail('Use the activation link from your email.');
+    if (profile.hosted || process.env.ERP_ACCESS_MAIL)
+      return fail('Use the activation link from your email.');
     const auth = client().auth;
     const verified = await auth.verifyOtp({ type: 'invite', token_hash: body.token });
     if (verified.error || !verified.data.user?.email?.endsWith('@subscriber.serimechan.localhost'))
@@ -396,6 +427,12 @@ async function handle(req: NextRequest) {
       if (!sessions.delete(id)) return invalid();
       const key = randomBytes(32).toString('base64url');
       record('Signed in with MFA', current.subject);
+      if (!current.delegate)
+        void privateMail('ADMIN', 'notice', {
+          kind: 'new_device',
+          subject: current.subject,
+          email: checked.data.user?.email,
+        }).catch(() => null);
       sessions.set(key, {
         ...current,
         last: now,
@@ -417,6 +454,30 @@ async function handle(req: NextRequest) {
   if (!data.session || sessions.get(id) !== current) return invalid();
   const priorActivity = current.last;
   if (body.action !== 'monitor' || !body.passive) current.last = now;
+  if (body.action === 'mailStatus' || body.action === 'mailAction') {
+    if (
+      current.delegate ||
+      process.env.ERP_ACCESS_MAIL !== 'ADMIN' ||
+      profile.site !== 'https://127.0.0.1:54877'
+    )
+      return fail('Staging owner only.', 403);
+    const check = await fetch(profile.site + '/api/v1/subscriptions', {
+      headers: { Authorization: 'Bearer ' + data.session.access_token },
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    });
+    await check.body?.cancel();
+    if (!check.ok || sessions.get(id) !== current) return fail('Operator access required.', 403);
+    const result = await (
+      body.action === 'mailStatus'
+        ? privateMail('ADMIN', 'status', {})
+        : privateMail('ADMIN', body.operation, { id: body.id })
+    ).catch(() => null);
+    return result
+      ? respond(result)
+      : fail('Mail service unavailable or link no longer active. Refresh and try again.', 409);
+  }
   const security = securityRequest.safeParse(body);
   if (
     security.success ||
