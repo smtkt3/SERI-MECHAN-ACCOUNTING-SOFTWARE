@@ -18,6 +18,7 @@ export function BranchInfo({ base }: { base: string }) {
   const { company, caps } = useCompany();
   const query = useCompanyQuery<BranchAccessDirectory>(directory);
   const action = useAccessAction();
+  const [filter, setFilter] = useState('');
   const [edit, setEdit] = useState<Branch | 'new'>();
   const [deactivate, setDeactivate] = useState<Branch>();
   const [member, setMember] = useState<Member>();
@@ -27,6 +28,10 @@ export function BranchInfo({ base }: { base: string }) {
   const [reason, setReason] = useState('');
   const items = query.data?.items ?? [];
   const branches = query.data?.branches ?? [];
+  const match = filter.trim().toLowerCase();
+  const visible = branches.filter(
+    (b) => !match || (b.code + ' ' + b.name).toLowerCase().includes(match),
+  );
   const active = branches.filter((b) => b.status === 'active');
   const can = (p: string) => caps.permissions.includes(p);
   function reset() {
@@ -78,6 +83,7 @@ export function BranchInfo({ base }: { base: string }) {
           : undefined;
     if (!result) return;
     reset();
+    setFilter('');
     choose('');
     await query.refetch();
     action.setNotice(deactivate ? 'Branch deactivated.' : 'Branch saved.');
@@ -195,7 +201,23 @@ export function BranchInfo({ base }: { base: string }) {
                 {!branches.length && (
                   <p className="ticket-inset muted">Add a branch to start assigning staff.</p>
                 )}
-                {branches.map((b) => {
+                {branches.length > 0 && (
+                  <label className="ticket-inset stack">
+                    Search branches
+                    <input
+                      type="search"
+                      placeholder="Branch name or code"
+                      value={filter}
+                      onChange={(e) => setFilter(e.target.value)}
+                    />
+                  </label>
+                )}
+                {branches.length > 0 && visible.length === 0 && (
+                  <p className="ticket-inset muted" role="status">
+                    No matching branches.
+                  </p>
+                )}
+                {visible.map((b) => {
                   const count = items.filter((m) => m.branchIds.includes(b.id)).length;
                   return (
                     <div className={styles.row} key={b.id}>

@@ -45,7 +45,7 @@ export class UsersController {
   }
 
   @Get('branch-access')
-  @RequirePermission('identity.role.assign')
+  @RequirePermission('platform.branch.read')
   @RequireMinScope('company')
   @ApiOperation({
     summary: 'List company branches and the branch limits for each active staff member',

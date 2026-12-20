@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, erp, type ApiScope } from '@/shared/api';
+import { hasEndedWorkspaceSession } from '@/shared/end-workspace-session';
 import { registerWorkspaceDirtyCheck } from '@/shared/dirty-navigation';
 import {
   changedReads,
@@ -81,7 +82,7 @@ export function CompanySession({
   useEffect(() => {
     const unregister = registerWorkspaceDirtyCheck(() => unsaved.current);
     const leave = (event: BeforeUnloadEvent) => {
-      if (unsaved.current) event.preventDefault();
+      if (unsaved.current && !hasEndedWorkspaceSession()) event.preventDefault();
     };
     window.addEventListener('beforeunload', leave);
     return () => {

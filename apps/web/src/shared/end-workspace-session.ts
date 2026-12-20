@@ -3,6 +3,11 @@ import type { QueryClient } from '@tanstack/react-query';
 import { ApiError, session } from '@/shared/api';
 
 let ending = false;
+let ended = false;
+
+export function hasEndedWorkspaceSession() {
+  return ended;
+}
 
 export function isEndingWorkspaceSession() {
   return ending;
@@ -44,6 +49,8 @@ export async function endWorkspaceSession(
     }
     throw error;
   }
+  // Only suppress the unload prompt once the server confirms the session ended.
+  ended = true;
   query.clear();
   if ('BroadcastChannel' in window) {
     const channel = new BroadcastChannel('erp-session');

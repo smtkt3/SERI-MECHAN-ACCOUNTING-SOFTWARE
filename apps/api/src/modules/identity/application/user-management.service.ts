@@ -131,7 +131,9 @@ export class UserManagementService {
     this.authz.assertAuthorized(ctx, {
       permission: 'identity.membership.manage',
       minScope: 'company',
+      // Preserve the directory's administrator permissions. Only an assignment is a mutation.
       isWrite: !!input,
+      requireMfa: !!input,
     });
     this.authz.assertAuthorized(ctx, { permission: 'platform.branch.read', minScope: 'company' });
     return this.repo.branchAccess(ctx, input);

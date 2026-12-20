@@ -12,10 +12,13 @@ export function registerWorkspaceDirtyCheck(check: () => boolean) {
   };
 }
 
+export function hasUnsavedChanges() {
+  return [...checks].some((check) => check());
+}
+
 export function confirmWorkspaceNavigation() {
   return (
-    ![...checks].some((check) => check()) ||
-    window.confirm('Leave this page and discard your unsaved changes?')
+    !hasUnsavedChanges() || window.confirm('Leave this page and discard your unsaved changes?')
   );
 }
 

@@ -38,7 +38,7 @@ import { SaveNotice } from './save-notice';
 import dynamic from 'next/dynamic';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import WorkspaceLink from '@/shared/workspace-link';
-import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
+import { confirmWorkspaceNavigation, hasUnsavedChanges } from '@/shared/dirty-navigation';
 import { searchPermissions } from '@/features/workspace/permissions';
 import { ExceptionNotifications } from '@/features/workspace/exception-notifications';
 import { ApprovalNotifications } from '@/features/finance-review/approval-notifications';
@@ -103,6 +103,15 @@ export function Workspace({
     };
   }, [mobile]);
   const [searchOpen, setSearchOpen] = useState(false);
+  const discardDialog = useRef<HTMLDialogElement>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
   const [signoutError, setSignoutError] = useState<unknown>();
   const profile = useQuery({
     queryKey: ['profile', generation],
@@ -246,11 +255,19 @@ export function Workspace({
       window.removeEventListener('keydown', shortcut);
     };
   }, [canSearch]);
-  async function logout() {
-    if (!confirmWorkspaceNavigation()) return;
+  async function logout(discard = false) {
+    if (signingOut) return;
+    if (!discard && hasUnsavedChanges()) {
+      discardDialog.current?.showModal();
+      return;
+    }
+    discardDialog.current?.close();
+    setSignoutError(undefined);
+    setSigningOut(true);
     try {
       await endWorkspaceSession(generation, 'logout', query);
     } catch (issue) {
+      setSigningOut(false);
       setSignoutError(issue);
     }
   }
@@ -523,12 +540,34 @@ export function Workspace({
                 companyId={company.id}
               />
             )}
-            <Button variant="outline" aria-label="Sign out" onClick={() => void logout()}>
+            <Button
+              variant="outline"
+              aria-label="Sign out"
+              disabled={signingOut}
+              onClick={() => void logout()}
+            >
               <LogOut size={15} aria-hidden="true" />
-              <span>Sign out</span>
+              <span>{signingOut ? 'Signing out…' : 'Sign out'}</span>
             </Button>
           </div>
         </header>
+        <dialog
+          ref={discardDialog}
+          className="native-dialog"
+          aria-labelledby="discard-title"
+          aria-describedby="discard-body"
+        >
+          <div className="panel-body stack">
+            <h2 id="discard-title">You have unsaved changes</h2>
+            <p id="discard-body">Signing out will discard your unsaved changes on this page.</p>
+            <div className="actions">
+              <Button variant="outline" onClick={() => discardDialog.current?.close()}>
+                Stay on page
+              </Button>
+              <Button onClick={() => void logout(true)}>Discard and sign out</Button>
+            </div>
+          </div>
+        </dialog>
         <main
           className="content"
           onInputCapture={formatEntry}

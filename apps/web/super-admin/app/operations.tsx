@@ -24,6 +24,7 @@ import type { EditorState } from './editor';
 export const views: Record<string, SubscriberBrowse['view']> = {
   Overview: 'overview',
   'Admin Management': 'settings',
+  'Email Centre': 'delivery',
   Settings: 'settings',
   Subscriptions: 'subscriptions',
   Payments: 'billing',
@@ -38,6 +39,7 @@ export const subtitles: Record<string, string> = {
   Security: 'Manage business administrator access and verified recovery.',
   Support: 'Track service requests and publish notices to individual businesses.',
   Reports: 'Subscription performance in MYR · Kuala Lumpur time.',
+  'Email Centre': 'Review business account emails, provider responses and issues.',
   'Admin Management': 'Manage dedicated console roles separately from agency staff.',
   Settings: 'Manage agency defaults, your admin team and platform operations.',
   Editions: 'Accounting systems available to new businesses.',

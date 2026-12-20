@@ -1,3 +1,4 @@
+import { UserManagementService } from '../src/modules/identity/application/user-management.service';
 import type { ExecutionContext } from '@nestjs/common';
 import { lastValueFrom, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
@@ -89,5 +90,50 @@ describe('staff branch ceiling', () => {
     await expect(
       fixture([]).invoke('travel/ticketing/sales-register', 'POST'),
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+});
+
+describe('Branch Info directory assurance', () => {
+  it('retains all four permission checks and distinguishes reading from assigning', async () => {
+    const read = vi.fn().mockResolvedValue([]);
+    const authorize = vi.fn();
+    const service = new UserManagementService(
+      { branchAccess: read } as unknown as ConstructorParameters<typeof UserManagementService>[0],
+      { assertAuthorized: authorize } as unknown as ConstructorParameters<
+        typeof UserManagementService
+      >[1],
+      {} as never,
+      {} as never,
+    );
+    const ctx = { scopeLevel: 'company', roleCodes: [] } as unknown as Parameters<
+      typeof service.branchAccess
+    >[0];
+    await service.branchAccess(ctx);
+    expect(authorize.mock.calls.map((call) => call[1].permission)).toEqual([
+      'identity.role.assign',
+      'identity.user.read',
+      'identity.membership.manage',
+      'platform.branch.read',
+    ]);
+    for (const permission of ['identity.role.assign', 'identity.membership.manage']) {
+      expect(authorize).toHaveBeenCalledWith(
+        ctx,
+        expect.objectContaining({ permission, requireMfa: false, isWrite: false }),
+      );
+    }
+    authorize.mockClear();
+    await service.branchAccess(ctx, { userId: recordId, branchIds: [branchId] } as NonNullable<
+      Parameters<typeof service.branchAccess>[1]
+    >);
+    for (const permission of ['identity.role.assign', 'identity.membership.manage']) {
+      expect(authorize).toHaveBeenCalledWith(
+        ctx,
+        expect.objectContaining({ permission, requireMfa: true, isWrite: true }),
+      );
+    }
+    await expect(service.branchAccess({ ...ctx, scopeLevel: 'branch' })).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

@@ -43,6 +43,7 @@ import {
   LifeBuoy,
   Settings2,
   BookOpenCheck,
+  Mail,
 } from 'lucide-react';
 import type { SubscriptionOverview, Subscriber } from '@erp/contracts';
 type Overview = SubscriptionOverview & { testUntil?: string };
@@ -85,6 +86,7 @@ const sections = [
   'Reports',
   'Activity',
   'Admin Management',
+  'Email Centre',
   'Settings',
 ] as const;
 const icons = [
@@ -100,6 +102,7 @@ const icons = [
   ChartNoAxesCombined,
   History,
   ShieldCheck,
+  Mail,
   Settings2,
 ];
 type Section = (typeof sections)[number];
@@ -462,7 +465,7 @@ export default function Home() {
   const security = section === 'Security',
     usage = section === 'Usage & storage';
   const eventsPage = section === 'Activity' || section === 'Support';
-  const count = eventsPage ? summary?.events : summary?.matched;
+  const count = eventsPage || section === 'Email Centre' ? summary?.events : summary?.matched;
   const pages = Math.max(1, Math.ceil((count ?? 0) / 20));
   const navigate = (name: string, f?: string) => {
     const match = sections.find((x) => x === name);
@@ -709,6 +712,56 @@ export default function Home() {
             )}
           </header>
           {error && <div role="alert">{error}</div>}
+          {section === 'Email Centre' &&
+            (displayed.current !== browseKey ? (
+              !error && <p role="status">Checking email activity…</p>
+            ) : (
+              <section className="card list">
+                <header>
+                  <h3>Invitations and password recovery</h3>
+                  <span className="tag">
+                    {
+                      {
+                        local: 'Local only',
+                        pending: 'Sender pending',
+                        resend: 'Resend',
+                        supabase: 'Supabase Auth',
+                      }[data.delivery?.mode ?? 'pending']
+                    }
+                  </span>
+                </header>
+                <div className="history">
+                  <div>
+                    <b>{data.summary?.mailIssues ?? 0} businesses with delivery issues</b>
+                    <p>
+                      {data.delivery?.mode === 'local'
+                        ? 'Setup links stay in this installation. No external email is sent.'
+                        : 'Provider acceptance confirms submission. Check delivery before resending an invitation.'}
+                    </p>
+                  </div>
+                  <button className="btn" onClick={() => go('Security', 'Mail issues')}>
+                    Review issues
+                  </button>
+                  <button className="btn" onClick={() => go('Admin Management')}>
+                    Admin Management
+                  </button>
+                </div>
+                {data.events
+                  .filter((e) => /^(invite|reset)(Accepted|Failed|Unknown)?$/.test(e.action))
+                  .map((e) => (
+                    <div key={e.id} className="history">
+                      <b>{e.label}</b>
+                      <span className="tag">{labels[e.action] ?? e.action}</span>
+                      <small>
+                        {new Date(e.at).toLocaleString('en-GB', { timeZone: prefs.general.zone })}
+                      </small>
+                    </div>
+                  ))}
+                {!data.events.some((e) =>
+                  /^(invite|reset)(Accepted|Failed|Unknown)?$/.test(e.action),
+                ) && <div className="empty">No invitation or recovery activity on this page.</div>}
+              </section>
+            ))}
           {section === 'Admin Management' && <AdminManagement enabled={ownerDesktop} />}
           {section === 'Settings' && (
             <Settings
@@ -1197,6 +1250,7 @@ export default function Home() {
               'Security',
               'Usage & storage',
               'Activity',
+              'Email Centre',
               'Support',
             ].includes(section) &&
             (pages > 1 || page > 1) && (
