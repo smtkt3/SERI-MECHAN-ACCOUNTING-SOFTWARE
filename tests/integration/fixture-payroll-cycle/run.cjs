@@ -15,6 +15,7 @@ const toTest = (q) =>
     const v = q.values[i - 1];
     if (v === null) return 'NULL';
     if (typeof v === 'boolean' || typeof v === 'number') return String(v);
+    if (['current', 'operatingPayments', 'cash'].includes(v)) return "'" + v + "'";
     if (!['t', 'co', 'today', 'start'].includes(v)) throw Error('Unexpected query parameter');
     return ":'" + v + "'";
   });
@@ -25,6 +26,22 @@ const sql = Object.fromEntries(
   ]),
 );
 sql.fin = toTest(financialStatementsQuery(scope, period));
+sql.flowDetail = toTest(
+  financialStatementsQuery(scope, {
+    ...period,
+    detail: 'cash',
+    line: 'operatingPayments',
+    period: 'current',
+  }),
+);
+sql.cashDetail = toTest(
+  financialStatementsQuery(scope, {
+    ...period,
+    detail: 'position',
+    line: 'cash',
+    period: 'current',
+  }),
+);
 // Collect the Prisma trial balance statement only. Execute it with the runtime role on real PostgreSQL below.
 const repo = new PrismaGeneralLedgerRepository({});
 const end = Error('capture SQL');
@@ -51,11 +68,13 @@ function run() {
     cash: sql['cash-book'],
     rp: sql['receipts-and-payments'],
     fin: sql.fin,
+    cashDetail: sql.cashDetail,
+    flowDetail: sql.flowDetail,
     tb: sql.tb,
   };
   const report = read('reports.sql')
     .trim()
-    .replace(/@(pl|bs|cash|rp|fin|tb)\b/g, (_, key) => views[key]);
+    .replace(/@(pl|bs|cashDetail|flowDetail|cash|rp|fin|tb)\b/g, (_, key) => views[key]);
   const measure = read('verify.sql').replace('@report', () => report);
   const input =
     "SET test.payroll_disposable='yes';\n" +

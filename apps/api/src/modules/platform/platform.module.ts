@@ -6,7 +6,7 @@ import { OrganisationManagementService } from './application/organisation-manage
 import { PLATFORM_REPOSITORY } from './application/platform-repository.port';
 import { PrismaPlatformRepository } from './infrastructure/prisma-platform.repository';
 import { BranchesController } from './presentation/branches.controller';
-import { CompaniesController } from './presentation/companies.controller';
+import { CompaniesController, WorkspaceUsageController } from './presentation/companies.controller';
 import { DepartmentsController } from './presentation/departments.controller';
 import { TenantsController } from './presentation/tenants.controller';
 
@@ -15,6 +15,7 @@ import { subscriptionsEnabled as subscriptions } from '../../config/subscription
   controllers: [
     TenantsController,
     CompaniesController,
+    WorkspaceUsageController,
     BranchesController,
     DepartmentsController,
     ...(subscriptions ? [SubscriptionController] : []),

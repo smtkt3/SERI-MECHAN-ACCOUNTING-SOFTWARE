@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { parse } from 'papaparse';
 import { Button } from '@erp/ui/button';
+import { normalizeBusinessInput } from '@/shared/business-input';
 import { ticketSaleDraftSchema, type TicketSaleDraft } from '@erp/contracts';
 import { parseFinancialDecimal } from '@erp/financial-math';
 
@@ -71,6 +72,9 @@ export function PasteTickets({
           continue;
         }
         const candidate = Object.fromEntries(fields.map((key, i) => [key, cells[i]?.trim() ?? '']));
+        candidate.passenger = normalizeBusinessInput('Passenger', candidate.passenger ?? '', true);
+        if (candidate.ticketNumber && /^[0-9 -]+$/.test(candidate.ticketNumber))
+          candidate.ticketNumber = candidate.ticketNumber.replace(/[ -]/g, '');
         candidate.category = (candidate.category ?? '').toLowerCase();
         if (!candidate.flight) delete candidate.flight;
         for (const key of ['sell', 'cost', 'supplierTax'] as const) {

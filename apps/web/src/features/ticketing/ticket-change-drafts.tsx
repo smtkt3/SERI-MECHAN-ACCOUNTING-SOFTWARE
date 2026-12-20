@@ -144,13 +144,7 @@ export function TicketChangeDrafts({ saleId, sale }: { saleId: string; sale: Tic
               {kind !== 'void' && (
                 <label>
                   {kind === 'emd' ? 'EMD number' : 'Replacement ticket'}
-                  <input
-                    name="linkedTicket"
-                    required
-                    inputMode="numeric"
-                    pattern="[0-9]{8,18}"
-                    maxLength={18}
-                  />
+                  <input name="linkedTicket" required inputMode="numeric" pattern="[0-9]{8,13}" />
                 </label>
               )}
               <label>

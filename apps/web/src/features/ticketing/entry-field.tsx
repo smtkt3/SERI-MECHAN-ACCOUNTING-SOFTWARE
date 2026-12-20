@@ -21,11 +21,17 @@ export function input(
         data-validation-field={options.field}
         type={options.date ? 'date' : 'text'}
         inputMode={options.money ? 'decimal' : options.ticketNumber ? 'numeric' : undefined}
-        pattern={options.ticketNumber ? '[0-9]{8,18}' : undefined}
-        maxLength={options.ticketNumber ? 18 : undefined}
+        pattern={
+          options.ticketNumber
+            ? '[0-9]{8,13}'
+            : options.field === 'pnr'
+              ? '[A-Za-z0-9]{1,6}'
+              : undefined
+        }
         value={value}
         onChange={(event) => {
-          apply(event.target.value);
+          const raw = event.target.value;
+          apply(options.ticketNumber && /^[0-9 -]+$/.test(raw) ? raw.replace(/[ -]/g, '') : raw);
         }}
       />
     </label>

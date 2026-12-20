@@ -1714,7 +1714,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       supplierId,
       purchaseSource: 'Isolated booking desk',
       settlementReference: 'SUP-' + number,
-      pnr: 'DEMO-EVIDENCE',
+      pnr: 'DEMOEV',
       sector: 'KUL-PEN',
       travelDate: date('28'),
       currency: fixtureCurrency,
@@ -4773,7 +4773,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     expectCode(
       await maker(prefix + '/documents', 'POST', {
         ...payload,
-        draft: { ...filing, pnr: 'CHANGED' },
+        draft: { ...filing, pnr: 'CHANGD' },
       }),
       409,
       'TICKET_OPERATION_MISMATCH',

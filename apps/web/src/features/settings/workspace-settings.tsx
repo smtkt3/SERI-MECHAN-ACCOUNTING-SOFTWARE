@@ -15,6 +15,7 @@ import { workspaceAssuranceSatisfied } from '@/entities/workspace';
 import { permissionKey } from '@/entities/company-queries';
 import { portalSettingsPath, useCompanyPortalSettings } from '@/entities/company-portal-settings';
 import { settingsAccess } from '@/features/workspace/permissions';
+import { UsagePanel } from './usage-panel';
 import { isBangladesh } from '@/shared/edition';
 import { ApiError, erp } from '@/shared/api';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
@@ -328,7 +329,13 @@ export function WorkspaceSettings({
   return (
     <div className="stack workspace-settings">
       {page.path === '/settings' ? (
-        <SettingsDirectory base={base} company={company.legalName} items={items} />
+        <>
+          <SettingsDirectory base={base} company={company.legalName} items={items} />
+          {caps.permissions.includes('platform.company.update') &&
+            !caps.branchView?.id &&
+            caps.sectionAccess?.branchIds === undefined &&
+            caps.sectionAccess?.scope !== 'branch' && <UsagePanel key={company.id} />}
+        </>
       ) : (
         <>
           <PageHeading

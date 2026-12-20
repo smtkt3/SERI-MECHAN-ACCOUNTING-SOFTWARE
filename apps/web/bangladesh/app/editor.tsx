@@ -1,3 +1,4 @@
+import { formatEntry } from '@/shared/business-input';
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, CheckCircle2, Save, Info } from 'lucide-react';
@@ -213,6 +214,7 @@ export function Editor({
     confirm(false);
   }
   function set(name: string, value: string) {
+    if (name === 'PNR') value = value.trim().toUpperCase();
     resetHints();
     const next = { ...fields, [name]: value };
     if (lookup && (name === 'Receipt' || (name === 'Ticket no.' && view === 'refund'))) {
@@ -285,8 +287,12 @@ export function Editor({
     }
     if (sale || view === 'refund') {
       const numbers = (sale ? lines : [fields]).map((l) => l['Ticket no.']?.trim() ?? '');
-      if (numbers.some((n) => !/^\d{8,18}$/.test(n))) {
-        warn('Enter 8 to 18 digits for each ticket number.');
+      if (sale && !/^[A-Za-z0-9]{1,6}$/.test(fields.PNR?.trim() ?? '')) {
+        warn('Enter a PNR with 1 to 6 letters or digits.');
+        return;
+      }
+      if (numbers.some((n) => !/^\d{8,13}$/.test(n))) {
+        warn('Enter 8 to 13 digits for each ticket number.');
         return;
       }
       if (
@@ -374,6 +380,8 @@ export function Editor({
   const entries = drafts.filter((d) => d.view === view);
   return (
     <form
+      onInputCapture={formatEntry}
+      onBlurCapture={formatEntry}
       className={'bdEditor' + (sale ? ' bdSale' : '')}
       autoComplete="off"
       method="post"

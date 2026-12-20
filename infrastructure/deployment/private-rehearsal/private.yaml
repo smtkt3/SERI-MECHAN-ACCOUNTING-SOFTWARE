@@ -1,0 +1,24 @@
+# Overlay only on the disposable subscriber or BD compose project.
+services:
+  database:
+    ports: !override []
+    restart: "no"
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
+  gateway:
+    restart: "no"
+  identity:
+    restart: "no"
+  api:
+    image: seritrip-private-api:${PRIVATE_APP_VERSION:-e61b04f}
+    restart: "no"
+    volumes: !override
+      - ${HQ_CA_FILE:?}:/opt/erp/ca.crt:ro
+    environment:
+      SWAGGER_ENABLED: "false"
+      TRUST_PROXY: "false"
+      LOG_PRETTY: "false"
+      INVITATION_DELIVERY_MODE: supabase_admin
+      MFA_ENFORCEMENT_MODE: enforced
+networks:
+  default:
+    internal: true

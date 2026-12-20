@@ -18,6 +18,16 @@ export const financialStatementsQuerySchema = z
     from: IsoDateStringSchema,
     to: IsoDateStringSchema,
     compareTo: IsoDateStringSchema.optional(),
+    detail: z.enum(['position', 'cash']).optional(),
+    line: z.string().trim().min(1).max(120).optional(),
+    period: z.enum(['current', 'comparative']).optional(),
+    page: z
+      .string()
+      .regex(/^[1-9][0-9]{0,5}$/)
+      .optional(),
+  })
+  .refine((q) => (q.detail ? !!q.line && !!q.period : !q.line && !q.period && !q.page), {
+    error: 'Choose a statement line and period.',
   })
   .refine(({ from, to, compareTo }) => from <= to && (!compareTo || compareTo <= to), {
     error: 'Choose dates in reporting order.',
@@ -77,6 +87,11 @@ export interface FinancialStatementsReport extends ReportContext {
   comparative: StatementPeriod;
   position: StatementPositionLine[];
   cashAccounts: StatementCashAccount[];
+  activity?: {
+    count: number;
+    total: string;
+    rows: { id: string; number: string; date: string; source: string; amount: string }[];
+  } | null;
   exceptions: { id: string; number: string; date: string; amount: string }[];
 }
 

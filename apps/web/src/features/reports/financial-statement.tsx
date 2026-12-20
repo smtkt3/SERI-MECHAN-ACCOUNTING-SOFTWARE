@@ -2,10 +2,11 @@
 import { isBangladesh } from '@/shared/edition';
 
 import { useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { ChartNoAxesCombined, Printer, Scale } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import {
+  allowsSection,
   financialStatementsQuerySchema,
   type FinancialStatementsReport,
   type StatementCashLine,
@@ -27,7 +28,12 @@ interface Amounts {
   current: string;
   comparative: string;
 }
-type Row = Amounts & { label: string; code?: string; emphasis?: 'subtotal' | 'total' };
+type Row = Amounts & {
+  drill?: string;
+  label: string;
+  code?: string;
+  emphasis?: 'subtotal' | 'total';
+};
 
 const titles = { position: 'Statement of Financial Position', cash: 'Statement of Cash Flows' };
 const cashGroups: { title: string; lines: [StatementCashLine, string][] }[] = [
@@ -69,9 +75,17 @@ function amountRows(report: FinancialStatementsReport, kind: Kind) {
       const accounts = categories(names);
       const rows: Row[] = accounts
         .filter((line) => line.category !== 'cash')
-        .map((line) => ({ ...line, label: line.name }));
+        .map((line) => ({
+          ...line,
+          drill: line.code ? 'account:' + line.code : 'earnings',
+          label: line.name,
+        }));
       if (names.includes('cash')) {
-        rows.unshift({ ...total(categories(['cash'])), label: 'Cash and bank balances' });
+        rows.unshift({
+          ...total(categories(['cash'])),
+          drill: 'cash',
+          label: 'Cash and bank balances',
+        });
       }
       return { title, rows, amount: total(accounts) };
     };
@@ -111,7 +125,7 @@ function amountRows(report: FinancialStatementsReport, kind: Kind) {
     comparative: report.comparative.movements[line] ?? zero.comparative,
   });
   const groups = cashGroups.map(({ title, lines }) => {
-    const rows = lines.map(([key, label]) => ({ label, ...move(key) }));
+    const rows = lines.map(([key, label]) => ({ label, drill: key, ...move(key) }));
     return {
       title,
       rows: [
@@ -135,8 +149,17 @@ function amountRows(report: FinancialStatementsReport, kind: Kind) {
   return {
     groups,
     totals: [
-      ...(unresolved ? [{ label: 'Cash movements awaiting classification', ...unclassified }] : []),
+      ...(unresolved
+        ? [
+            {
+              drill: 'unclassified',
+              label: 'Cash movements awaiting classification',
+              ...unclassified,
+            },
+          ]
+        : []),
       {
+        drill: 'net',
         label: 'Net movement in cash and bank balances',
         ...total([classified, unclassified]),
         emphasis: 'subtotal' as const,
@@ -377,19 +400,61 @@ function StatementDocument({
     position
       ? accountingDay(period.positionDate)
       : accountingDay(period.from) + ' to ' + accountingDay(period.to);
+  const { caps } = useCompany();
+  const [selection, select] = useState<{ key: string; period: 'current' | 'comparative' }>();
+  const cell = (line: Row, period: 'current' | 'comparative') => {
+    const key = line.drill;
+    const value = money(line[period]);
+    if (!key || !allowsSection(caps.sectionAccess, '/posted')) return value;
+    const active = selection?.key === key && selection.period === period;
+    return (
+      <button
+        type="button"
+        className="statement-amount"
+        aria-expanded={active}
+        aria-label={line.label + ' · ' + dateRange(report[period]) + ' · ' + value}
+        onClick={() => select(active ? undefined : { key, period })}
+      >
+        {value}
+      </button>
+    );
+  };
   const rows = (lines: Row[]) =>
     lines.map((line) => (
-      <tr
-        key={line.code ? line.code + line.label : line.label}
-        className={line.emphasis ? 'statement-' + line.emphasis : undefined}
-      >
-        <th scope="row">
-          {line.code && <span className="statement-code">{line.code}</span>}
-          {line.label}
-        </th>
-        <td>{currentHistory ? money(line.current) : '—'}</td>
-        <td>{priorHistory ? money(line.comparative) : '—'}</td>
-      </tr>
+      <Fragment key={line.code ? line.code + line.label : line.label}>
+        <tr className={line.emphasis ? 'statement-' + line.emphasis : undefined}>
+          <th scope="row">
+            {line.code && <span className="statement-code">{line.code}</span>}
+            {line.label}
+          </th>
+          <td>{currentHistory ? cell(line, 'current') : '—'}</td>
+          <td>{priorHistory ? cell(line, 'comparative') : '—'}</td>
+        </tr>
+        {selection && selection.key === line.drill && (
+          <tr className="statement-drill">
+            <td colSpan={3}>
+              <Activity
+                key={[
+                  selection.key,
+                  selection.period,
+                  report.from,
+                  report.to,
+                  comparative.positionDate,
+                  report.ledgerVersion,
+                ].join(':')}
+                base={base}
+                report={report}
+                detail={kind}
+                line={selection.key}
+                period={selection.period}
+                title={line.label + ' · ' + dateRange(report[selection.period])}
+                expected={line[selection.period]}
+                close={() => select(undefined)}
+              />
+            </td>
+          </tr>
+        )}
+      </Fragment>
     ));
 
   return (
@@ -527,5 +592,86 @@ function StatementDocument({
         </section>
       )}
     </article>
+  );
+}
+
+function Activity({
+  base,
+  report,
+  detail,
+  line,
+  period,
+  title,
+  expected,
+  close,
+}: {
+  base: string;
+  report: FinancialStatementsReport;
+  detail: Kind;
+  line: string;
+  period: 'current' | 'comparative';
+  title: string;
+  expected: string;
+  close: () => void;
+}) {
+  const [page, setPage] = useState(1);
+  const query = useCompanyQuery<FinancialStatementsReport>(ledgerPath + '/financial-statements', {
+    from: report.from,
+    to: report.to,
+    compareTo: report.comparative.positionDate,
+    detail,
+    line,
+    period,
+    page: String(page),
+  });
+  const data = query.data?.activity;
+  if (query.isError || query.isPending)
+    return <ReportStatus error={query.error} loading={query.isPending} />;
+  if (
+    !data ||
+    query.data.ledgerVersion !== report.ledgerVersion ||
+    !parseFinancialDecimal(data.total).equals(expected)
+  )
+    return (
+      <Notice title="Refresh the report before viewing transactions" tone="warning">
+        The detail and summary could not be reconciled.
+      </Notice>
+    );
+  const pages = Math.max(1, Math.ceil(data.count / 50));
+  return (
+    <section aria-label={title}>
+      <div>
+        <strong>{title}</strong>
+        <button type="button" className="text-link" onClick={close}>
+          Close
+        </button>
+      </div>
+      <div>
+        <span>
+          {data.count} journals · {report.baseCurrency} {money(data.total)}
+        </span>
+        {pages > 1 && (
+          <span>
+            <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>
+              Previous
+            </button>{' '}
+            {page} / {pages}{' '}
+            <button type="button" disabled={page === pages} onClick={() => setPage(page + 1)}>
+              Next
+            </button>
+          </span>
+        )}
+      </div>
+      {data.rows.map((item) => (
+        <div key={item.id}>
+          <time dateTime={item.date}>{accountingDay(item.date)}</time>
+          <WorkspaceLink className="text-link" href={base + '/posted/' + item.id}>
+            {item.number}
+          </WorkspaceLink>
+          <span>{item.source.replaceAll('_', ' ')}</span>
+          <strong>{money(item.amount)}</strong>
+        </div>
+      ))}
+    </section>
   );
 }

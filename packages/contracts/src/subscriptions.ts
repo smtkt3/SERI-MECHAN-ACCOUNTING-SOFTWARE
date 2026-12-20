@@ -209,6 +209,18 @@ export const platformDefaults: PlatformPreferences = {
 const optionalEmail = z.union([z.email().max(254), z.literal('')]).optional();
 const storageMiB = z.int().min(1).max(1048576).nullable().optional();
 const count = z.int().nonnegative();
+export const workspaceUsageSchema = z.strictObject({
+  staff: count,
+  branches: count,
+  files: count,
+  fileBytes: count,
+  reservedBytes: count,
+  rowBytes: count,
+  tickets: count,
+  journals: count,
+  measuredAt: z.string().min(1),
+});
+export type WorkspaceUsage = z.output<typeof workspaceUsageSchema>;
 export const subscriberBrowseSchema = z.strictObject({
   page: z.int().min(1).max(1000000),
   search: z.string().trim().max(100),

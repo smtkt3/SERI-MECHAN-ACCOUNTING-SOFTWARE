@@ -217,6 +217,7 @@ register('PATCH', 'workspace-write', accounting, [
 register('PUT', 'workspace-write', accounting, ['currencies']);
 
 register('GET', 'workspace-read', '', [
+  'workspace/usage',
   'assets/register',
   'assets/register/operations/:id',
   'departments',

@@ -42,24 +42,29 @@ export function invitationMessage(
       'Sign in: ' + signIn,
       expiry,
     ].join('\n\n'),
-    html:
-      '<div style="max-width:520px;font-family:Arial,sans-serif;color:#142f4d;line-height:1.6;margin:auto;padding:24px">' +
-      '<strong style="color:#137263">SERI MECHAN · MALAYSIA</strong><h1 style="font-size:24px">Welcome to Seri Mechan Accounting</h1>' +
-      '<p>Your business workspace is ready. Set your own password to sign in.</p>' +
-      '<p>Administrator username<br><strong>' +
-      username +
-      '</strong></p>' +
-      '<p><a style="display:inline-block;padding:12px 20px;background:#175bc7;color:white;text-decoration:none;border-radius:8px" href="' +
-      activation.replaceAll('&', '&amp;') +
-      '">Set your password</a></p>' +
-      '<p>Save your sign-in address<br><a href="' +
-      signIn +
-      '">' +
-      signIn +
-      '</a></p>' +
-      '<p style="font-size:13px;color:#52647a">' +
-      expiry +
-      '</p></div>',
+    html: [
+      '<!doctype html><html lang="en"><body style="margin:0;background:#f0f5fb">',
+      '<div style="display:none;max-height:0;overflow:hidden">Your workspace is ready. Set a password to activate your administrator account.</div>',
+      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f0f5fb;font-family:Arial,sans-serif;color:#122b47;line-height:1.55"><tr><td align="center" style="padding:28px 12px">',
+      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:white;border-radius:16px;border:1px solid #d9e6f3">',
+      '<tr><td style="padding:26px 30px;background:#102747;color:white;border-radius:16px 16px 0 0"><strong style="font-size:21px">Seri Mechan</strong><br><span style="font-size:11px;letter-spacing:2px;color:#90d8ff">ACCOUNTING &nbsp; / &nbsp; MALAYSIA</span></td></tr>',
+      '<tr><td style="padding:30px"><h1 style="font-size:25px;line-height:1.25;margin:0 0 12px">Your workspace is ready</h1>',
+      '<p style="margin:0 0 22px">Welcome to Seri Mechan Accounting. Set a password to activate your administrator account.</p>',
+      '<div style="background:#eff6ff;border-left:3px solid #2161be;padding:16px 18px;margin-bottom:22px"><small>Administrator username</small><br><strong style="font-size:18px;overflow-wrap:anywhere">' +
+        username +
+        '</strong></div>',
+      '<a style="display:inline-block;background:#175bc7;color:white;text-decoration:none;padding:14px 24px;font-weight:bold;border-radius:8px" href="' +
+        activation.replaceAll('&', '&amp;') +
+        '">Set your password &rarr;</a>',
+      '<p style="font-size:13px;color:#506680;margin:16px 0 24px">' + expiry + '</p>',
+      '<p style="border-top:1px solid #dce6ef;padding-top:20px;font-size:14px;margin:0">After activation, bookmark your sign-in page<br><a style="color:#1457ad;overflow-wrap:anywhere" href="' +
+        signIn +
+        '">' +
+        signIn +
+        '</a></p></td></tr></table>',
+      '<p style="font-size:12px;color:#52647a">Keep your setup link private. We will never ask for your password by email.</p>',
+      '</td></tr></table></body></html>',
+    ].join(''),
   };
 }
 export async function deliverInvitation(

@@ -113,10 +113,12 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
     const requested = {
       ...defaults,
       ...Object.fromEntries(
-        ['from', 'to', 'status', 'customerId', 'partyKind', 'receiptNumber'].flatMap((key) => {
-          const value = params.get(key);
-          return value ? [[key, value]] : [];
-        }),
+        ['from', 'to', 'status', 'customerId', 'partyKind', 'receiptNumber', 'ticket'].flatMap(
+          (key) => {
+            const value = params.get(key);
+            return value ? [[key, value]] : [];
+          },
+        ),
       ),
     };
     return ticketSaleRegisterQuerySchema.safeParse(requested).success ? requested : defaults;

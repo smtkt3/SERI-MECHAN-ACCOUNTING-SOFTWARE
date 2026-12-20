@@ -1,0 +1,205 @@
+main.sign-in.country-login {
+  --accent: #90d8ff;
+  --shade: #102747;
+  --sea: #1459a1;
+  display: grid;
+  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+  gap: 0;
+  background: white;
+  padding: 0;
+  max-width: none;
+  width: 100%;
+  min-height: 100dvh;
+  margin: 0;
+  align-items: stretch;
+  justify-items: stretch;
+}
+main.country-login[data-region='BD'] {
+  --accent: #73edcd;
+  --shade: #082531;
+  --sea: #086f6c;
+}
+.country-art {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  color: white;
+  background: radial-gradient(ellipse at 90% 105%, var(--sea), transparent 75%), var(--shade);
+  padding: clamp(32px, 5vw, 88px);
+}
+.country-art .signin-brand {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  margin: 0;
+  color: white;
+  position: relative;
+  z-index: 1;
+}
+.country-art .signin-brand .brand-icon,
+.country-login .country-mark {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  background: var(--accent);
+  color: var(--shade);
+  border-radius: 13px;
+}
+.country-art .signin-brand strong {
+  color: white;
+  font-size: 20px;
+  display: block;
+}
+.country-art .signin-brand span {
+  font-size: 12px;
+  color: var(--accent);
+  display: block;
+  margin-top: 3px;
+}
+.country-copy {
+  margin: auto 0;
+  padding: 65px 0 clamp(140px, 17vw, 340px);
+  position: relative;
+  z-index: 1;
+}
+.country-copy span,
+.country-entry small {
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  font-size: 11px;
+  font-weight: 700;
+}
+.country-copy h2 {
+  color: white;
+  font-size: clamp(34px, 3.65vw, 72px);
+  line-height: 1.09;
+  letter-spacing: -0.05em;
+  margin: 22px 0;
+}
+.country-copy em {
+  font-style: normal;
+  color: var(--accent);
+}
+.country-copy p {
+  color: #e0ebfa;
+  font-size: clamp(16px, 1.2vw, 20px);
+  line-height: 1.6;
+  max-width: 36ch;
+}
+.flight-art {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 100%;
+  color: var(--accent);
+  pointer-events: none;
+}
+.flight-art text {
+  fill: white;
+  font: 600 13px system-ui;
+  letter-spacing: 2px;
+}
+.country-entry {
+  display: grid;
+  place-items: center;
+  padding: clamp(24px, 5vw, 86px);
+}
+.country-login .country-mark {
+  background: var(--selected);
+  color: var(--primary);
+  margin-bottom: 18px;
+}
+.country-entry small {
+  color: var(--primary-dark);
+}
+.country-entry form.signin-form.panel {
+  width: min(100%, 410px);
+  max-width: none;
+  display: block;
+  border: 0;
+  padding: 0;
+  background: white;
+  box-shadow: none;
+}
+.country-entry form h1 {
+  font-size: 34px;
+  letter-spacing: -0.04em;
+  margin: 8px 0;
+  color: var(--ink);
+}
+.country-entry form > p {
+  margin: 0 0 28px;
+  color: var(--muted);
+}
+.country-entry form label {
+  display: block;
+  margin: 18px 0 5px;
+  font-weight: 600;
+}
+.country-entry form input,
+.country-entry form button[type='submit'] {
+  display: block;
+  width: 100%;
+  height: 48px;
+  margin-top: 8px;
+  border-radius: 8px;
+  font-size: 15px;
+}
+.country-entry form button[type='submit'] {
+  margin-top: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: var(--primary);
+  color: white;
+}
+.country-entry form button[type='submit']:hover {
+  background: var(--primary-dark);
+}
+.country-password {
+  position: relative;
+  display: block;
+}
+.country-entry .country-password input {
+  padding-right: 48px;
+}
+.country-entry .country-password button {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  padding: 0;
+  color: var(--muted);
+  border: 0;
+  cursor: pointer;
+}
+@media (max-width: 760px) {
+  main.sign-in.country-login {
+    grid-template-columns: 100%;
+    grid-template-rows: auto 1fr;
+  }
+  .country-art {
+    padding: 22px 26px;
+  }
+  .country-copy {
+    display: none;
+  }
+  .flight-art {
+    width: 200px;
+    left: auto;
+    right: -70px;
+  }
+  .country-entry {
+    align-content: start;
+    padding-block: 48px;
+  }
+}

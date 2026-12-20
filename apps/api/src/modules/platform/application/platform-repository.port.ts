@@ -1,4 +1,5 @@
 import type {
+  WorkspaceUsage,
   BranchDto,
   CompanyDto,
   CreateBranchRequest,
@@ -17,6 +18,7 @@ import type { AuthenticatedRequestContext } from '../../../core/tenancy/authenti
 export const PLATFORM_REPOSITORY = Symbol('PLATFORM_REPOSITORY');
 
 export interface PlatformRepositoryPort {
+  usage(ctx: AuthenticatedRequestContext): Promise<WorkspaceUsage>;
   getCurrentTenant(ctx: AuthenticatedRequestContext): Promise<TenantSummaryDto | null>;
 
   listCompanies(

@@ -1037,3 +1037,88 @@ export function PersonalSecurity() {
     </div>
   );
 }
+
+export function AdminManagement({ enabled }: { enabled: boolean }) {
+  const [role, select] = useState<Member['role']>('Support executive');
+  const [name, rename] = useState('Sample administrator');
+  const [email, address] = useState('admin@example.invalid');
+  const [preview, show] = useState(false);
+  if (enabled)
+    return (
+      <section className="card pref-form">
+        <OperatorTools tab="team" />
+      </section>
+    );
+  return (
+    <section className="card pref-form">
+      <div className="op-line">
+        <div>
+          <b>Platform owner</b>
+          <small>Private console · Owner access only</small>
+        </div>
+        <span className="badge Scheduled">Preview only</span>
+      </div>
+      <p className="hint">
+        This installation cannot invite external administrators. Use sample details to preview a
+        role and its setup email. No account will be created or email sent.
+      </p>
+      <form
+        className="op-box"
+        onSubmit={(e) => {
+          e.preventDefault();
+          show(true);
+        }}
+      >
+        <div className="pref-grid">
+          <label>
+            Full name
+            <input required maxLength={120} value={name} onChange={(e) => rename(e.target.value)} />
+          </label>
+          <label>
+            Sample email
+            <input
+              type="email"
+              required
+              pattern=".+@example[.]invalid"
+              value={email}
+              onChange={(e) => address(e.target.value)}
+            />
+          </label>
+          <label>
+            Team role
+            <select value={role} onChange={(e) => select(e.target.value as Member['role'])}>
+              {operatorRoles.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <small>{roles[role]} No accounting or owner access.</small>
+        <button className="btn primary" type="submit">
+          <UserPlus />
+          Preview invitation
+        </button>
+      </form>
+      {preview && (
+        <article aria-label="Invitation preview" className="op-box">
+          <small>To {email} · Preview only</small>
+          <strong>SERI MECHAN · SUPER ADMIN</strong>
+          <h3>Welcome, {name}</h3>
+          <p>
+            Your role is {role}. {roles[role]}
+          </p>
+          <p>
+            Use your personal invitation to set your password, then enroll your authenticator before
+            signing in.
+          </p>
+          <button className="btn primary" disabled>
+            Set up administrator account
+          </button>
+          <small>
+            This link is for you only. Ignore this email if you did not expect an invitation.
+          </small>
+        </article>
+      )}
+    </section>
+  );
+}

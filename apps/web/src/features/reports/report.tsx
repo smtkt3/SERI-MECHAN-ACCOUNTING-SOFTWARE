@@ -325,6 +325,7 @@ export function Report({
           {kind === 'trial-balance' && 'totals' in data && !('account' in data) && (
             <>
               <TrialRows
+                base={base}
                 data={data as TrialBalanceReport}
                 grouped={applied.grouped}
                 scoped={Boolean(applied.subgroup)}
@@ -487,10 +488,12 @@ function AccountRows({ data, base }: { data: AccountLedgerReport; base: string }
 }
 
 function TrialRows({
+  base,
   data,
   grouped,
   scoped,
 }: {
+  base: string;
   data: TrialBalanceReport;
   grouped: boolean;
   scoped: boolean;
@@ -504,7 +507,16 @@ function TrialRows({
           item.name.replaceAll('_', ' ')
         ) : (
           <>
-            <span className="mono">{item.code}</span> · {item.name}
+            <WorkspaceLink
+              className="text-link"
+              href={
+                base +
+                '/general-statement?' +
+                new URLSearchParams({ accountId: item.id, from: data.from, to: data.to }).toString()
+              }
+            >
+              <span className="mono">{item.code}</span> · {item.name}
+            </WorkspaceLink>
             {item.status === 'active' ? '' : ' (inactive)'}
           </>
         ),

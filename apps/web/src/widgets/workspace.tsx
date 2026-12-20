@@ -1,4 +1,5 @@
 'use client';
+import { formatEntry } from '@/shared/business-input';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { CompanyDto } from '@erp/contracts';
 import { useQuery } from '@tanstack/react-query';
@@ -528,7 +529,12 @@ export function Workspace({
             </Button>
           </div>
         </header>
-        <main className="content" id="page-content">
+        <main
+          className="content"
+          onInputCapture={formatEntry}
+          onBlurCapture={formatEntry}
+          id="page-content"
+        >
           <div className="workspace-trail">
             <nav className="breadcrumbs" aria-label="Breadcrumb">
               <WorkspaceLink href={base}>Accounting</WorkspaceLink>

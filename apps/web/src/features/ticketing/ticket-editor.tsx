@@ -5,6 +5,7 @@ import { useDirectVoucher } from '@/entities/direct-voucher';
 
 import { SearchSelect } from '@/shared/search-select';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
+import { ApiError } from '@/shared/api';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useCallback, useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import {
@@ -207,6 +208,7 @@ export function TicketEditor({
     [dirty],
   );
   const [customerName, setCustomerName] = useState(correction?.customer ?? '');
+  const [duplicates, setDuplicates] = useState<string[]>([]);
   const [reason, setReason] = useState('');
   const [editingVersion] = useState(version);
   const stale = Boolean(correction && editingVersion !== version);
@@ -599,7 +601,7 @@ export function TicketEditor({
             if (name === 'carrier' || name === 'issuer')
               return ticket + 'Select the carrier in Receipt Details.';
             if (name === 'ticketNumber')
-              return ticket + 'Enter a ticket number with 8 to 18 digits.';
+              return ticket + 'Enter a ticket number with 8 to 13 digits.';
             return ticket + String(name) + ': ' + issue.message;
           }
           return issue.path.join(' / ') + ': ' + issue.message;
@@ -757,6 +759,8 @@ export function TicketEditor({
       documentId ? 'PATCH' : 'POST',
       recordingReceipt && checked.kind === 'sale'
         ? (error) => {
+            if (error instanceof ApiError && error.code === 'TICKET_DUPLICATE_OCCURRENCE')
+              setDuplicates([...new Set(checked.lines.map((l) => l.ticketNumber))]);
             const issue = receiptSaveIssue(
               error,
               checked,
@@ -777,6 +781,7 @@ export function TicketEditor({
   };
   function submitReceipt(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    setDuplicates([]);
     if (draft.kind === 'receipt' && directVoucher.busy) return;
     if (correction && stale) return;
     if (draft.kind === 'receipt' || recordingReceipt || correction) {
@@ -972,6 +977,23 @@ export function TicketEditor({
           go(outcome.id);
         }}
       />
+      {duplicates.length > 0 && draft.kind === 'sale' && (
+        <Notice title="Ticket already recorded" tone="warning">
+          Check receipt history in a new tab before submitting again.{' '}
+          {duplicates.map((ticket) => (
+            <WorkspaceLink
+              key={ticket}
+              className="text-link"
+              target="_blank"
+              rel="noopener noreferrer"
+              href={base + '/ticketing?ticket=' + encodeURIComponent(ticket)}
+            >
+              {' '}
+              {ticket}{' '}
+            </WorkspaceLink>
+          ))}
+        </Notice>
+      )}
       {all.error && <Failure error={all.error} />}
       {receiptOptions.error && (
         <div className="stack">

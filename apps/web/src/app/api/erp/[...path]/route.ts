@@ -65,6 +65,7 @@ const scopedReads = new Set([
   'operations/diagnostics',
   'me',
   'me/permissions',
+  'workspace/usage',
   'me/branches',
   'departments',
   'accounting/configuration/readiness',
@@ -369,39 +370,41 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
     const settings = webSettings();
     const destination = new URL('/api/v1/' + path, settings.api);
     const permittedQuery =
-      path === services
-        ? new Set(['view', 'templateId', 'documentId', 'search', 'from', 'to', 'cursor'])
-        : path === payroll
-          ? new Set(['tab', 'period'])
-          : path === calendar
-            ? new Set(['from', 'to', 'focus', 'billSearch', 'billFocus'])
-            : path === calendarAccounts
-              ? new Set(['search', 'selected'])
-              : path === calendarVersion
-                ? new Set<string>()
-                : path === ticketIssuance
-                  ? new Set(['date', 'branch'])
-                  : path === operationsExceptions || path === exceptionExport
-                    ? exceptionQueryKeys
-                    : path === receiptExchangeRates
-                      ? new Set([
-                          'sourceCurrencyCode',
-                          'targetCurrencyCode',
-                          'toDate',
-                          'page',
-                          'limit',
-                        ])
-                      : path === 'accounting/exchange-rates'
-                        ? exchangeRateQueryKeys
-                        : path === assets
-                          ? assetQueryKeys
-                          : advanceDrafts.test(path)
-                            ? advanceQueryKeys
-                            : bankReview.test(path)
-                              ? bankReviewQueryKeys
-                              : path === accounts
-                                ? accountQueryKeys
-                                : queryKeys;
+      path === 'accounting/ledger/financial-statements'
+        ? new Set(['from', 'to', 'compareTo', 'detail', 'line', 'period', 'page'])
+        : path === services
+          ? new Set(['view', 'templateId', 'documentId', 'search', 'from', 'to', 'cursor'])
+          : path === payroll
+            ? new Set(['tab', 'period'])
+            : path === calendar
+              ? new Set(['from', 'to', 'focus', 'billSearch', 'billFocus'])
+              : path === calendarAccounts
+                ? new Set(['search', 'selected'])
+                : path === calendarVersion
+                  ? new Set<string>()
+                  : path === ticketIssuance
+                    ? new Set(['date', 'branch'])
+                    : path === operationsExceptions || path === exceptionExport
+                      ? exceptionQueryKeys
+                      : path === receiptExchangeRates
+                        ? new Set([
+                            'sourceCurrencyCode',
+                            'targetCurrencyCode',
+                            'toDate',
+                            'page',
+                            'limit',
+                          ])
+                        : path === 'accounting/exchange-rates'
+                          ? exchangeRateQueryKeys
+                          : path === assets
+                            ? assetQueryKeys
+                            : advanceDrafts.test(path)
+                              ? advanceQueryKeys
+                              : bankReview.test(path)
+                                ? bankReviewQueryKeys
+                                : path === accounts
+                                  ? accountQueryKeys
+                                  : queryKeys;
     for (const [key, value] of source.searchParams) {
       if (key === 'tenant' || key === 'company' || key === 'viewBranch') continue;
       if (

@@ -3,6 +3,7 @@ import { IsoDateStringSchema } from './accounting';
 import { MonetaryAmountStringSchema, NonNegativeMonetaryAmountStringSchema } from './money';
 
 const ticketNumber = z.string().regex(/^\d{8,18}$/);
+const newTicket = z.string().regex(/^\d{8,13}$/);
 const ticketChangeShape = {
   originalTicket: ticketNumber,
   reference: z.string().trim().min(1).max(120),
@@ -19,10 +20,10 @@ export const TicketChangeInputSchema = z
     z.strictObject({
       ...ticketChangeShape,
       kind: z.literal('reissue'),
-      linkedTicket: ticketNumber,
+      linkedTicket: newTicket,
     }),
     z.strictObject({ ...ticketChangeShape, kind: z.literal('void'), linkedTicket: z.literal('') }),
-    z.strictObject({ ...ticketChangeShape, kind: z.literal('emd'), linkedTicket: ticketNumber }),
+    z.strictObject({ ...ticketChangeShape, kind: z.literal('emd'), linkedTicket: newTicket }),
   ])
   .superRefine((value, context) => {
     if (value.linkedTicket === value.originalTicket) {

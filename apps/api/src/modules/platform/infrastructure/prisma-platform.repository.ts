@@ -1,3 +1,4 @@
+import { workspaceUsageSchema } from '@erp/contracts';
 import { Injectable } from '@nestjs/common';
 import type {
   BranchDto,
@@ -125,6 +126,27 @@ export class PrismaPlatformRepository implements PlatformRepositoryPort {
     private readonly securityAudit: SecurityAuditWriterService,
   ) {}
 
+  async usage(ctx: AuthenticatedRequestContext) {
+    return this.db.runInTenantTransaction(toDatabaseTenantScope(ctx), async (tx) => {
+      const [usage] = await tx.$queryRaw<unknown[]>(Prisma.sql`
+        WITH scope AS (SELECT ${ctx.tenantId}::uuid AS tenant_id,${ctx.companyId}::uuid AS company_id),
+        staff AS (SELECT count(*) FILTER (WHERE m.status='active') AS active,sum(pg_column_size(m)) AS bytes FROM platform.company_memberships m JOIN scope USING(tenant_id,company_id)),
+        sites AS (SELECT count(*) FILTER (WHERE b.status='active') AS active,sum(pg_column_size(b)) AS bytes FROM platform.branches b JOIN scope USING(tenant_id,company_id)),
+        journals AS (SELECT count(*) FILTER (WHERE j.source_module='travel_ticketing') AS ticket_count,count(*) AS entries,sum(pg_column_size(j)) AS bytes FROM accounting.journal_entries j JOIN scope USING(tenant_id,company_id)),
+        lines AS (SELECT sum(pg_column_size(l)) AS bytes FROM accounting.journal_lines l JOIN scope USING(tenant_id,company_id)),
+        objects AS (SELECT digest,size FROM integration.bsp_raw_objects JOIN scope USING(tenant_id,company_id)),
+        pending AS (SELECT a.digest,max(a.size) AS bytes FROM integration.bsp_attempts a JOIN scope USING(tenant_id,company_id)
+          WHERE a.status='storage-pending' AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.digest=a.digest) GROUP BY a.digest)
+        SELECT staff.active::int AS staff, sites.active::int AS branches,journals.ticket_count::int AS tickets,journals.entries::int AS journals,
+        (coalesce(staff.bytes,0)+coalesce(sites.bytes,0)+coalesce(journals.bytes,0)+coalesce(lines.bytes,0))::float8 AS "rowBytes",
+        (SELECT count(*)::int FROM objects) AS files,
+        (SELECT coalesce(sum(size),0)::float8 FROM objects) AS "fileBytes",
+        (SELECT coalesce(sum(bytes),0)::float8 FROM pending) AS "reservedBytes",
+        statement_timestamp()::text AS "measuredAt"
+        FROM staff,sites,journals,lines`);
+      return workspaceUsageSchema.parse(usage);
+    });
+  }
   async getCurrentTenant(ctx: AuthenticatedRequestContext): Promise<TenantSummaryDto | null> {
     const scope = toDatabaseTenantScope(ctx);
     return this.db.runInTenantTransaction(scope, async (tx) => {

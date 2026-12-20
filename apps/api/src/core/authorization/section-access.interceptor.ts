@@ -234,6 +234,11 @@ export class SectionAccessInterceptor implements NestInterceptor {
       if (!read && draft.kind === 'sale' && draft.branchId !== selected) deny();
     }
 
+    if (read && path === 'workspace/usage') {
+      if (restricted) deny();
+      need('/settings');
+      return next.handle();
+    }
     if (path === 'accounting/service-vouchers' || path.startsWith('accounting/service-vouchers/')) {
       if (read && q.view === 'report') need('/service-reports');
       else if (read && (q.view === 'menu' || q.view === 'setup'))
@@ -314,8 +319,13 @@ export class SectionAccessInterceptor implements NestInterceptor {
         const view = value(q.view);
         if (!['cash-book', 'profit-loss', 'receipts-and-payments'].includes(view)) deny();
         need('/' + view);
-      } else if (id === 'financial-statements') any('/cash-flow', '/balance-sheet');
-      else if (id === 'trial-balance') need('/trial-balance');
+      } else if (id === 'financial-statements') {
+        any('/cash-flow', '/balance-sheet');
+        if (q.detail !== undefined) {
+          need(q.detail === 'cash' ? '/cash-flow' : '/balance-sheet');
+          need('/posted');
+        }
+      } else if (id === 'trial-balance') need('/trial-balance');
       else if (id === 'account') any('/ledger', '/general-statement');
       else if (id === 'journals') need('/posted');
       else deny();

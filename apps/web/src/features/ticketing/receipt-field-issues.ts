@@ -12,7 +12,7 @@ const fields = {
   customerId: 'Select the billed customer.',
   customerPhone: 'Enter a customer phone number with 7 to 15 digits.',
   sector: 'Enter the sector.',
-  pnr: 'Enter the PNR.',
+  pnr: 'Enter a PNR with 1 to 6 letters or digits.',
 } as Record<string, string>;
 
 export function receiptSchemaIssue(path: readonly PropertyKey[], message: string): FormIssue {
@@ -23,7 +23,7 @@ export function receiptSchemaIssue(path: readonly PropertyKey[], message: string
       case 'issuer':
         return { field: 'carrier', message: 'Select the ticket carrier.' };
       case 'ticketNumber':
-        return { field: path, message: 'Enter a ticket number with 8 to 18 digits.' };
+        return { field: path, message: 'Enter a ticket number with 8 to 13 digits.' };
       case 'passenger':
         return { field: path, message: 'Enter the passenger name.' };
       case 'cost':

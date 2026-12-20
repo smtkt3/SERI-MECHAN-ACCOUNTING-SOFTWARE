@@ -6,6 +6,31 @@ export function financialStatementsQuery(
   scope: ResolvedCompanyAccountingContext,
   query: FinancialStatementsQuery,
 ) {
+  // Drill and totals share one ledger snapshot, including reversals and cash classification.
+  const filter =
+    query.detail === 'cash'
+      ? Prisma.sql`SELECT e.id,e.accounting_date,e.journal_number,e.source_type,e.cash_amount AS amount
+      FROM cash_events e JOIN dates d ON d.slot=${query.period}
+      WHERE e.accounting_date BETWEEN d.first_day AND d.last_day AND e.flow<>'transfer'
+      AND (${query.line}='net' OR e.flow=${query.line})`
+      : Prisma.sql`SELECT e.id,e.accounting_date,e.journal_number,e.source_type,
+      sum(CASE WHEN l.classification='asset' THEN l.amount ELSE -l.amount END) AS amount
+      FROM ledger l JOIN entries e ON l.journal_id=e.id JOIN dates d ON d.slot=${query.period}
+      WHERE e.accounting_date<=d.position_day AND (CASE
+        WHEN ${query.line}='cash' THEN l.is_cash
+        WHEN ${query.line}='earnings' THEN l.classification IN ('income','expense')
+        ELSE 'account:'||l.code=${query.line} AND l.classification IN ('asset','liability','equity') END)
+      GROUP BY e.id,e.accounting_date,e.journal_number,e.source_type`;
+  const detail = query.detail
+    ? Prisma.sql`(
+    WITH movements AS MATERIALIZED (${filter})
+    SELECT jsonb_build_object('count',count(*),'total',coalesce(sum(amount),0)::text,
+    'rows',coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.date DESC,p.number,p.id) FROM (
+      SELECT id,accounting_date AS date,journal_number AS number,coalesce(source_type,'journal') AS source,amount::text AS amount
+      FROM movements ORDER BY accounting_date DESC,journal_number,id LIMIT 50 OFFSET ${(parseInt(query.page ?? '1', 10) - 1) * 50}
+    ) p),'[]'::jsonb)) FROM movements
+  )`
+    : Prisma.sql`NULL::jsonb`;
   return Prisma.sql`
     WITH input AS (
       SELECT ${scope.tenantId}::uuid AS tenant_id, ${scope.companyId}::uuid AS company_id,
@@ -147,7 +172,7 @@ export function financialStatementsQuery(
         FROM position WHERE category='cash'
       ) p
     )
-    SELECT c.legal_name AS "legalName", c.registration_number AS "registrationNumber",
+    SELECT ${detail} AS activity, c.legal_name AS "legalName", c.registration_number AS "registrationNumber",
       (SELECT p.accounting_framework::text FROM config.accounting_policy_versions p CROSS JOIN input i
         WHERE (p.tenant_id,p.company_id)=(i.tenant_id,i.company_id)
           AND p.status IN ('approved','superseded') AND p.approved_at IS NOT NULL

@@ -221,7 +221,11 @@ export const ticketSaleDraftSchema = z.strictObject({
   route: text(80).optional(),
   purchaseSource: text(80),
   settlementReference: text(100),
-  pnr: text(35),
+  pnr: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9]{1,6}$/, 'Enter up to six letters or digits.')
+    .toUpperCase(),
   sector: text(80),
   travelDate: day,
   salesperson: text(120).optional(),
@@ -246,7 +250,7 @@ export const ticketSaleDraftSchema = z.strictObject({
         ticketNumber: z
           .string()
           .trim()
-          .regex(/^[0-9]{8,18}$/),
+          .regex(/^[0-9]{8,13}$/, 'Enter 8 to 13 digits.'),
         sell: positive,
         cost: positive,
         supplierTax: money,

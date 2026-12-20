@@ -27,6 +27,29 @@ export class OrganisationManagementService {
     private readonly authz: AuthorizationPolicyService,
   ) {}
 
+  usage(ctx: AuthenticatedRequestContext) {
+    this.authz.assertAuthorized(ctx, {
+      permission: 'platform.company.update',
+      minScope: 'company',
+      isWrite: false,
+    });
+    if (
+      ctx.scopeLevel !== 'company' ||
+      !ctx.companyId ||
+      !ctx.tenantId ||
+      ctx.branchView?.id ||
+      ctx.branchId ||
+      ctx.sectionAccess?.branchIds !== undefined ||
+      ctx.sectionAccess?.scope === 'branch'
+    )
+      throw new DomainRuleViolationError({
+        statusCode: 403,
+        slug: 'company-usage-denied',
+        code: 'COMPANY_USAGE_DENIED',
+        message: 'Company-wide access is required.',
+      });
+    return this.repo.usage(ctx);
+  }
   listAuthorisedTenants(ctx: AuthenticatedRequestContext): readonly {
     id: string;
     code: string;

@@ -2,6 +2,7 @@
 import { operatorDefaults, platformDefaults } from '@erp/contracts';
 import { evaluate } from './monitoring';
 import { OperatorTools, type Monitor } from './operator-tools';
+import { AdminManagement } from './operator-tools';
 import { Settings, Alerts } from './settings';
 import { Statement } from './statement';
 import { useState, useEffect, useRef } from 'react';
@@ -83,6 +84,7 @@ const sections = [
   'Support',
   'Reports',
   'Activity',
+  'Admin Management',
   'Settings',
 ] as const;
 const icons = [
@@ -97,6 +99,7 @@ const icons = [
   LifeBuoy,
   ChartNoAxesCombined,
   History,
+  ShieldCheck,
   Settings2,
 ];
 type Section = (typeof sections)[number];
@@ -706,6 +709,7 @@ export default function Home() {
             )}
           </header>
           {error && <div role="alert">{error}</div>}
+          {section === 'Admin Management' && <AdminManagement enabled={ownerDesktop} />}
           {section === 'Settings' && (
             <Settings
               data={data}

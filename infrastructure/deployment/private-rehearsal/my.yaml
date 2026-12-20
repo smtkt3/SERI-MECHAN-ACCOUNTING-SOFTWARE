@@ -1,0 +1,19 @@
+services:
+  web:
+    image: seritrip-private-web:${PRIVATE_APP_VERSION:-e61b04f}-marked
+    restart: "no"
+    environment:
+      HOSTNAME: 0.0.0.0
+      ERP_WEB_ORIGIN: https://my-staging.seritrip.com
+  console:
+    image: seritrip-private-super-admin:${PRIVATE_APP_VERSION:-e61b04f}-marked
+    pull_policy: never
+    network_mode: service:database
+    depends_on: [api, gateway]
+    environment:
+      PORT: "4867"
+      HOSTNAME: 0.0.0.0
+      PLATFORM_PUBLIC_KEY: ${HQ_PUBLISHABLE:?}
+      NODE_EXTRA_CA_CERTS: /opt/erp/ca.crt
+    volumes:
+      - ${HQ_CA_FILE:?}:/opt/erp/ca.crt:ro

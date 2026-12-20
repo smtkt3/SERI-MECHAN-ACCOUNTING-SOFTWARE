@@ -35,6 +35,22 @@ import {
 } from '../../../core/tenancy/authenticated-context';
 import { OrganisationManagementService } from '../application/organisation-management.service';
 
+@ApiTags('Workspace')
+@ApiBearerAuth('supabase-jwt')
+@Controller({ path: 'workspace', version: '1' })
+export class WorkspaceUsageController {
+  constructor(private readonly orgService: OrganisationManagementService) {}
+  @Get('usage')
+  @RequirePermission('platform.company.update')
+  @RequireMinScope('company')
+  @ApiOperation({
+    summary: 'Company administrator usage, reserved file bytes and estimated size of core records',
+  })
+  usage(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.orgService.usage(ctx);
+  }
+}
+
 @ApiTags('Legal Companies')
 @ApiBearerAuth('supabase-jwt')
 @Controller({ path: 'companies', version: '1' })

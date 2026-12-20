@@ -15,7 +15,9 @@ const passengerPrefixes = ['Mr.', 'Mrs.', 'Ms.', 'Miss', 'Master', 'Dr.'] as con
 
 function passengerParts(value: string) {
   const prefix = passengerPrefixes.find(
-    (title) => value === title || value.startsWith(title + ' '),
+    (title) =>
+      value.toUpperCase() === title.toUpperCase() ||
+      value.toUpperCase().startsWith(title.toUpperCase() + ' '),
   );
   return { prefix: prefix ?? '', name: prefix ? value.slice(prefix.length).trimStart() : value };
 }
