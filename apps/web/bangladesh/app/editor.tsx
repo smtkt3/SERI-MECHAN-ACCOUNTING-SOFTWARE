@@ -1,4 +1,4 @@
-import { formatEntry } from '@/shared/business-input';
+import { formatEntry } from '../../src/shared/business-input';
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, CheckCircle2, Save, Info } from 'lucide-react';

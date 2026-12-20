@@ -665,6 +665,18 @@ export const forms: Record<string, Sheet> = {
       note,
     ),
   ),
+  branch: sheet('Name', section('Branch details', code, name, text('Address'), active)),
+  supplier: sheet(
+    'Name',
+    section(
+      'Supplier details',
+      code,
+      name,
+      text('Payable account', true),
+      text('Booking source'),
+      active,
+    ),
+  ),
   source: sheet('Name', section('Booking source', code, name, account, text('Supplier'), active)),
   'bank-review': {
     ...sheet(
