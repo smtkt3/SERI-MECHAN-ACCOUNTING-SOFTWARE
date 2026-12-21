@@ -921,12 +921,31 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         422,
         'PAYROLL_CERTIFIED_AMOUNT_REQUIRED',
       );
-      const submitted = ok(await maker(root + '/runs', 'POST', input)) as { id: string };
+      const beforePreview = accountingCounts();
+      const preview = ok(await maker(root + '/preview', 'POST', { ...input, ...op() })) as Pick<
+        PayrollRun,
+        'digest' | 'totals'
+      >;
+      expect(preview.digest).toBeTruthy();
+      const confirmed = { ...input, previewDigest: preview.digest };
+      expectCode(
+        await maker(root + '/runs', 'POST', {
+          ...confirmed,
+          ...op(),
+          adjustments: input.adjustments.map((adjustment) => ({ ...adjustment, bonus: '101' })),
+        }),
+        409,
+        'PAYROLL_PREVIEW_CHANGED',
+      );
+      expect(sql('SELECT count(*) FROM business.payroll_runs')).toBe('0');
+      expect(accountingCounts()).toBe(beforePreview);
+      const submitted = ok(await maker(root + '/runs', 'POST', confirmed)) as { id: string };
       const detail = root + '/runs/' + submitted.id;
       expect(
         sql("SELECT count(*) FROM accounting.journal_entries WHERE source_module='payroll'"),
       ).toBe('0');
       const review = ok(await checker(detail)) as PayrollRun;
+      expect(review.totals).toEqual(preview.totals);
       expect(review).toMatchObject({
         state: 'pending',
         canReview: true,
@@ -2136,6 +2155,41 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           payable: { numerical: 'matched', book: '40.0000', difference: zero },
         },
       });
+      // Use the same six posted journals for the exports, the dashboard and both drill-downs.
+      const range = 'from=' + date('01') + '&to=' + day;
+      await reconcileAgeing(day, summary);
+      const statements = await reconcileClosingReports(date('01'), day, {
+        cash: '10.0000',
+        bank: '30.0000',
+        total: '40.0000',
+        profit: zero,
+      });
+      expect(statements.current).toMatchObject({
+        movements: { ticketCustomers: '150.0000', ticketRefunds: '-110.0000' },
+        unclassifiedCount: 0,
+      });
+      for (const [detail, line, amounts] of [
+        ['cash', 'ticketCustomers', ['50.0000', '100.0000']],
+        ['cash', 'ticketRefunds', ['-15.0000', '-95.0000']],
+        ['position', 'account:2111', ['70.0000', '70.0000', '-45.0000', '-55.0000']],
+      ] as const) {
+        const query = new URLSearchParams({ detail, line, period: 'current' });
+        const { activity } = ok(
+          await checker('accounting/ledger/financial-statements?' + range + '&' + query.toString()),
+        ) as FinancialStatementsReport;
+        expect(activity?.count).toBe(amounts.length);
+        expect(activity?.rows.map((row) => row.amount).sort()).toEqual([...amounts].sort());
+        expect(activity?.total).toBe(
+          amounts.reduce((sum, amount) => sum.plus(amount), parseFinancialDecimal('0')).toFixed(4),
+        );
+      }
+      expect(await reconciledPartyExport(customer, date('01'), day, false)).toMatchObject({
+        closing: zero,
+      });
+      expect(await reconciledPartyExport(supplier, date('01'), day, true)).toMatchObject({
+        closing: '40.0000',
+      });
+      expect(accountingCounts()).toBe(counts);
       // A genuine unmatched journal remains visible. A separate accounting
       // date lets us verify that it never contaminates the earlier snapshot.
       const unrelated = ok(
@@ -6307,6 +6361,89 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     return a;
   }
 
+  async function reconcileAgeing(day: string, snapshot: TicketDashboard) {
+    const query = new URLSearchParams({ from: date('01'), to: day, asOf: day });
+    for (const side of ['receivable', 'payable'] as const) {
+      const report = ok(
+        await maker(prefix + '/reports/' + side + 's?' + query.toString()),
+      ) as TicketStatement;
+      const balance =
+        side === 'receivable' ? snapshot.customerReceivables : snapshot.outstandingPayables;
+      expect(report.nextCursor).toBeNull();
+      expect(report.sideCoverage).toEqual(snapshot.debtCoverage[side]);
+      expect(report.sideCoverage.numerical).toBe('matched');
+      const rows = report.items.reduce(
+        (sum, item) => sum.plus(item.balance),
+        parseFinancialDecimal('0'),
+      );
+      const ageing = Object.values(report.sideCoverage.ageing).reduce(
+        (sum, amount) => sum.plus(amount),
+        parseFinancialDecimal('0'),
+      );
+      expect(rows.eq(balance)).toBe(true);
+      expect(ageing.eq(balance)).toBe(true);
+    }
+  }
+
+  async function reconcileClosingReports(
+    from: string,
+    to: string,
+    expected: { cash: string; bank: string; total: string; profit: string },
+  ) {
+    const range = 'from=' + from + '&to=' + to;
+    const comparison = 'from=' + comparativeDate(from) + '&to=' + comparativeDate(to);
+    const path = 'accounting/ledger/';
+    const report = ok(
+      await checker(path + 'financial-statements?' + range),
+    ) as FinancialStatementsReport;
+    expect(report.current).toMatchObject({
+      positionDifference: '0.0000',
+      cashDifference: '0.0000',
+      cashPositionDifference: '0.0000',
+      cashClosing: expected.total,
+      cashPositionClosing: expected.total,
+      mixedCurrency: false,
+      negativeCash: false,
+    });
+    for (const [code, closing] of [
+      ['1011', expected.cash],
+      ['1111', expected.bank],
+    ]) {
+      expect(report.cashAccounts.find((account) => account.code === code)).toMatchObject({
+        closing,
+        positionClosing: closing,
+      });
+    }
+    expect(
+      report.position.find((row) => row.code === '' && row.category === 'retained_earnings')
+        ?.current,
+    ).toBe(expected.profit);
+    const book = verifyCashReport(await cashReportPages('cash-book', range), true);
+    const payments = verifyCashReport(
+      await cashReportPages('receipts-and-payments', range),
+      false,
+      book.report,
+    );
+    for (const snapshot of [book, payments]) {
+      expect(compareDecimals(snapshot.opening, '0')).toBe(0);
+      expect(snapshot.closing).toBe(expected.total);
+    }
+    const profitLoss = async (dates: string) =>
+      ok(
+        await checker(path + 'management?view=profit-loss&limit=1&' + dates),
+      ) as LedgerManagementReport;
+    const grouped = async (dates: string) =>
+      ok(await checker(path + 'trial-balance?grouped=true&limit=25&' + dates)) as Trial;
+    const income = verifyIncomeStatement(
+      await profitLoss(range),
+      await profitLoss(comparison),
+      await grouped(range),
+      await grouped(comparison),
+    );
+    expect(incomeStatementLines(income.current).at(-1)?.amount.toFixed(4)).toBe(expected.profit);
+    return report;
+  }
+
   async function cashReportPages(view: 'cash-book' | 'receipts-and-payments', range: string) {
     const pages: LedgerManagementReport[] = [];
     let cursor: string | null = null;
@@ -6399,8 +6536,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     const c = await prepare(draft);
     await authorise(c.id);
     const request = { ...op(), expectedVersion: 3 };
-    const noMfa = await session('preparer', false);
-    expect((await noMfa(document(c.id) + '/post', 'POST', request)).status).toBe(403);
+    await expectProtectedWriteDenied('preparer', document(c.id) + '/post', request);
     const restricted = await session('reader', false);
     expectCode(await restricted(document(c.id)), 404, 'TICKET_NOT_FOUND');
     const denied = await maker(document(c.id), 'GET', undefined, fixture.second);
@@ -9291,6 +9427,93 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           'SELECT count(*) FROM (SELECT journal_id FROM accounting.journal_lines GROUP BY journal_id HAVING sum(base_debit)<>sum(base_credit)) x',
         ),
       ).toBe('0');
+      // Collect the last 20 and settle the remaining 60 using two single-account
+      // supplier vouchers. Every repeat of the original command must be a replay.
+      const partial = await dashboard(day);
+      expect(partial).toMatchObject({
+        complete: true,
+        customerReceivables: '20.0000',
+        outstandingPayables: '60.0000',
+        cashBankBalance: '51.5100',
+      });
+      await reconcileAgeing(day, partial);
+      for (const [kind, method, amount] of [
+        ['receipt', 'bank', '20'],
+        ['supplier_payment', 'cash', '25'],
+        ['supplier_payment', 'bank', '35'],
+      ] as const) {
+        const isSupplier = kind === 'supplier_payment';
+        const input = {
+          ...op(),
+          postVoucher: true,
+          draft: {
+            kind,
+            businessDate: day,
+            accountingDate: day,
+            currency: fixtureCurrency,
+            ...(isSupplier ? { supplierId: vendor } : { customerId: direct }),
+            payments: [
+              {
+                method,
+                accountId: method === 'cash' ? cash : bank,
+                amount,
+                currency: fixtureCurrency,
+                valueDate: day,
+                reference: 'CLOSE-' + kind + '-' + method,
+              },
+            ],
+            allocations: [{ itemId: isSupplier ? payable : posted.id, amount }],
+          },
+        };
+        const send = () => maker(prefix + '/documents', 'POST', input);
+        const result = ok(await send(), 201) as Result;
+        expect(result.journalId).toBeTruthy();
+        expect(ok(await send(), 201)).toMatchObject({ id: result.id, journalId: result.journalId });
+      }
+      const closed = accountingCounts();
+      const final = await dashboard(day);
+      expect(final).toMatchObject({
+        complete: true,
+        cashBankBalance: '11.5100',
+        debtCoverage: { receivable: { numerical: 'matched' }, payable: { numerical: 'matched' } },
+      });
+      for (const remaining of [final.customerReceivables, final.outstandingPayables]) {
+        expect(compareDecimals(remaining, '0')).toBe(0);
+      }
+      expect(ok(await maker(document(posted.id)))).toMatchObject({
+        document: { outstanding: '0.0000' },
+      });
+      await reconcileAgeing(day, final);
+      const customerStatement = await reconciledPartyExport(direct, day, day, false);
+      const supplierStatement = await reconciledPartyExport(vendor, day, day, true);
+      for (const [statement, amount] of [
+        [customerStatement, '100.0000'],
+        [supplierStatement, '80.0000'],
+      ] as const) {
+        expect(statement).toMatchObject({ debit: amount, credit: amount, controlMatched: true });
+        expect(compareDecimals(statement.closing, '0')).toBe(0);
+      }
+      const statements = await reconcileClosingReports(day, day, {
+        cash: '3.4900',
+        bank: '8.0200',
+        total: '11.5100',
+        profit: '11.5100',
+      });
+      expect(statements.current.movements).toMatchObject({
+        ticketCustomers: '100.0000',
+        ticketSuppliers: '-80.0000',
+      });
+      // The receive voucher intentionally credits an expense. It must stay visible
+      // for classification rather than being silently treated as new sales revenue.
+      expect(statements.current.unclassifiedCount).toBe(1);
+      expect(statements.exceptions).toEqual([expect.objectContaining({ amount: '8.4900' })]);
+      expect(statements.current.movements.unclassified).toBe('8.4900');
+      expect(
+        sql(`SELECT count(*),bool_and(dr=cr),sum(dr),sum(cr)
+        FROM (SELECT journal_id,sum(base_debit) dr,sum(base_credit) cr
+          FROM accounting.journal_lines WHERE company_id='${fixture.company}' GROUP BY journal_id) totals`),
+      ).toBe('11|t|393.9600|393.9600');
+      expect(accountingCounts()).toBe(closed);
       sql(
         "INSERT INTO config.voucher_posting_rules(id,tenant_id,company_id,policy_version_id,effective_from,roles,kinds,accounts,authority_ref) SELECT accounting.journal_uuid_v7(),tenant_id,company_id,policy_version_id,effective_from,roles,'{}','{}','revoked' FROM config.voucher_posting_rules WHERE company_id='" +
           fixture.company +

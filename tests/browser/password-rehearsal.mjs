@@ -32,6 +32,14 @@ const groups = {
       'splits allocations across documents, serialises competing payments and keeps historical balances',
     ],
   },
+  corrections: {
+    tests: [
+      'bounds original allocations, validates every dated cutoff, and reconciles source corrections',
+      'corrects explicitly selected allocations, rejects stale full remaining and serialises competing corrections',
+      'revalidates correction approvals, dated replacement races and exact remaining capacity',
+      'reconciles both financial statements to posted journals and excludes internal transfers from cash flow',
+    ],
+  },
   receipts: {
     env: { ERP_TEST_CONFIRMED_TICKET_SALE: '1', ERP_TEST_CONFIRMED_TICKET_COLLECTION: '1' },
     tests: [
