@@ -2,10 +2,11 @@ services:
   gate:
     environment:
       STAGING_MAIL_ENABLED: "1"
+      STAGING_MAIL_WRAP: ${STAGING_MAIL_WRAP:?}
     volumes:
       - ./staging-mail.mjs:/app/staging-mail.mjs:ro
     secrets:
       - staging-mail
 secrets:
   staging-mail:
-    environment: STAGING_MAIL_PROFILE
+    file: ${STAGING_MAIL_FILE:?}

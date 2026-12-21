@@ -1,7 +1,7 @@
 // Isolated rehearsal. Only the connector gateway can reach the internet.
 // This private listener has no tunnel route, host port, DB credentials or Auth admin key.
 import Fastify from 'fastify';
-import { randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { randomBytes, createHash, createHmac, createDecipheriv, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 const roots = {
   MY: 'https://my-staging.seritrip.com',
@@ -390,8 +390,26 @@ export function createMail(settings, send = fetch) {
   });
   return { api, processEvent, deliver };
 }
+export function openProfile(sealed, wrappingKey) {
+  if (sealed.length <= 28 || sealed.length > 65536) throw Error('Invalid staging mail file');
+  const key = Buffer.from(wrappingKey ?? '', 'base64');
+  let plaintext;
+  try {
+    const cipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, 12));
+    cipher.setAuthTag(sealed.subarray(12, 28));
+    plaintext = cipher.update(sealed.subarray(28));
+    cipher.final();
+    return JSON.parse(plaintext.toString('utf8'));
+  } catch {
+    throw Error('Cannot open staging mail profile');
+  } finally {
+    key.fill(0);
+    plaintext?.fill(0);
+  }
+}
 export async function startMail() {
-  const config = JSON.parse(readFileSync('/run/secrets/staging-mail', 'utf8'));
+  const config = openProfile(readFileSync('/run/secrets/staging-mail'), process.env.STAGING_MAIL_WRAP);
+  delete process.env.STAGING_MAIL_WRAP;
   if (!equal(config.inbox, process.env.OWNER_EMAIL?.trim().toLowerCase()))
     throw Error('Staging owner mismatch');
   const relay = createMail(config);

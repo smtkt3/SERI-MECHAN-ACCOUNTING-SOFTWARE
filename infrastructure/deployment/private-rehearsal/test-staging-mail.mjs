@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
-import { createHmac, randomBytes } from 'node:crypto';
-import { createMail, validSignature } from './staging-mail.mjs';
+import { createCipheriv, createHmac, randomBytes } from 'node:crypto';
+import { createMail, openProfile, validSignature } from './staging-mail.mjs';
+const wrap = randomBytes(32);
+const nonce = randomBytes(12);
+const cipher = createCipheriv('aes-256-gcm', wrap, nonce);
+const payload = Buffer.concat([cipher.update('{"provider":"fixture"}'), cipher.final()]);
+const sealed = Buffer.concat([nonce, cipher.getAuthTag(), payload]);
+assert.deepEqual(openProfile(sealed, wrap.toString('base64')), { provider: 'fixture' });
+assert.throws(() => openProfile(sealed, randomBytes(32).toString('base64')));
+assert.throws(() => openProfile(Buffer.alloc(0), wrap.toString('base64')));
 const inbox = 'allowed@example.invalid';
 const secret = () => 'v1,whsec_' + randomBytes(32).toString('base64');
 const keys = { MY: secret(), BD: secret(), ADMIN: secret() };
