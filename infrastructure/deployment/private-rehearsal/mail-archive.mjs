@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { open, rename, unlink, chmod, mkdir } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { bindings, requests, runNotifications } from './notification-source.mjs';
 import Fastify from 'fastify';
 import { z } from 'zod';
 const require = createRequire(import.meta.url);
@@ -57,6 +58,7 @@ const query = z.strictObject({
   cursor: z.strictObject({ at: instant, id: z.uuid() }).optional(),
 });
 const schema = z.discriminatedUnion('op', [
+  ...requests,
   z.strictObject({
     op: z.literal('begin'),
     id: z.uuid(),
@@ -91,7 +93,9 @@ export function archive({
   inbox,
   backupDir,
   backupKey,
+  notifications,
 }) {
+  const registration = notifications ? bindings.parse(notifications) : null;
   if (
     !['MY', 'BD'].includes(country) ||
     !z.uuid().safeParse(installation).success ||
@@ -114,13 +118,13 @@ export function archive({
   pool.on('error', () => {});
   let backupAt = null,
     backupFailed = false;
-  async function tx(fn, read = false) {
+  async function tx(fn, read = false, preview = false) {
     const db = await pool.connect();
     try {
       await db.query(read ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
       await db.query("SELECT set_config('app.mail_installation',$1,true)", [installation]);
       const value = await fn(db);
-      await db.query('COMMIT');
+      await db.query(preview ? 'ROLLBACK' : 'COMMIT');
       return value;
     } catch (e) {
       await db.query('ROLLBACK').catch(() => {});
@@ -139,6 +143,8 @@ export function archive({
   }
   async function run(payload) {
     const v = schema.parse(payload);
+    if (v.op === 'notifications' || v.op === 'settle')
+      return runNotifications(tx, country, installation, registration, v);
     if (v.op === 'list') return tx((db) => list(db, v.query), true);
     return tx(async (db) => {
       if (v.op === 'ready') {

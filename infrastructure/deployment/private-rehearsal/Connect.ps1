@@ -12,6 +12,13 @@ try {
     $protected=Get-Content -LiteralPath $profile -Raw | ConvertTo-SecureString
     $mail=([pscredential]::new('private',$protected)).GetNetworkCredential().Password|ConvertFrom-Json
     $env:ARCHIVE_DIR=Join-Path $folder 'history'
+    $bindingFile=Join-Path $folder 'notifications.dpapi'
+    $registration=$null
+    if(Test-Path $bindingFile){
+      $registration=([pscredential]::new('notification',(Get-Content $bindingFile -Raw|ConvertTo-SecureString))).GetNetworkCredential().Password|ConvertFrom-Json
+      if(!$mail.webhook -or !$mail.inbox -or $registration.inbox -cne $mail.inbox -or !$registration.since){throw 'Staging notification scope changed'}
+      $mail|Add-Member -NotePropertyName notifications -NotePropertyValue $true
+    }
     foreach($site in 'MY','BD'){
       $credentials=Join-Path (Split-Path $folder) "$site/secrets.dpapi"
       $book=([pscredential]::new('db',(Get-Content -LiteralPath $credentials -Raw|ConvertTo-SecureString))).GetNetworkCredential().Password|ConvertFrom-Json
@@ -23,7 +30,12 @@ try {
       }
       $meta=([pscredential]::new('archive',(Get-Content -LiteralPath $keyFile -Raw|ConvertTo-SecureString))).GetNetworkCredential().Password|ConvertFrom-Json
       if(!$book.HQ_RUNTIME -or !$meta.installation -or !$meta.backupKey){throw 'Incomplete archive configuration'}
-      $config=@{installation=$meta.installation;backupKey=$meta.backupKey;backupDir='/backup';password=$book.HQ_RUNTIME;inbox=$mail.inbox}|ConvertTo-Json -Compress
+      $config=@{installation=$meta.installation;backupKey=$meta.backupKey;backupDir='/backup';password=$book.HQ_RUNTIME;inbox=$mail.inbox}
+      if($registration){
+        if(!$registration.$site){throw 'Missing staging notification owner binding'}
+        $config.notifications=@{since=$registration.since;owners=@($registration.$site)}
+      }
+      $config=$config|ConvertTo-Json -Compress -Depth 6
       [Environment]::SetEnvironmentVariable("ARCHIVE_$site",$config,'Process')
     }
     $prior=Join-Path $folder 'pre-archive.dpapi'

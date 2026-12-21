@@ -216,12 +216,13 @@ export function createMail(settings, send = fetch) {
     login,
     until = Date.now() + 1800000,
     parent,
+    notice,
   ) {
     await expire();
     const now = Date.now();
     if (
       !Object.hasOwn(roots, site) ||
-      !Object.hasOwn(titles, kind) ||
+      (!notice && !Object.hasOwn(titles, kind)) ||
       !reference ||
       seen.has(reference)
     )
@@ -229,10 +230,11 @@ export function createMail(settings, send = fetch) {
     if (history.filter((row) => Date.parse(row.at) > now - 3600000).length >= 36) return false;
     seen.set(reference, now + 3600000);
     const event = record(site, kind);
+    if (notice) event.kind = notice.title;
     const key = proof ? nonce() : null;
-    const content = renderMail(site, kind, key, login);
+    const content = notice?.content ?? renderMail(site, kind, key, login);
     event.subject = content.subject;
-    event.company = companyLabel(site, login);
+    event.company = notice?.company ?? companyLabel(site, login);
     event.parent = parent;
     if (key) event.action = 'Awaiting use';
     if (archive) {
@@ -307,6 +309,30 @@ export function createMail(settings, send = fetch) {
       }
     }
     return outcome === 'Sent';
+  }
+  // Share one paced queue across both countries, including the operator tests.
+  let nextSlot = 0;
+  async function sendReminder(site, job) {
+    if (
+      !settings.notifications ||
+      !settings.webhook ||
+      !archive ||
+      !equal(inbox, settings.allowedInbox) ||
+      !['MY', 'BD'].includes(site) ||
+      !job.ref?.startsWith('notification/' + site + '/') ||
+      !/^[A-Za-z0-9 -]{1,70}$/.test(job.company) ||
+      Object.hasOwn(job, 'recipient')
+    )
+      throw Error('Reminder disabled');
+    const { notification } = await import('./notification-email.mjs');
+    const at = Math.max(Date.now(), nextSlot);
+    nextSlot = at + 1100;
+    if (at > Date.now()) await new Promise((resolve) => setTimeout(resolve, at - Date.now()));
+    const notice = notification(site, job);
+    return deliver(site, job.kind, null, null, job.ref, undefined, undefined, undefined, {
+      ...notice,
+      company: job.company,
+    });
   }
   async function processEvent(headers, raw) {
     if (!validSignature(headers, raw, settings.webhook)) return false;
@@ -413,6 +439,28 @@ export function createMail(settings, send = fetch) {
       return ok ? {} : reply.code(502).send({});
     }
     if (!equal(req.headers.authorization, 'Bearer ' + keys[site])) return reject();
+    // Owner-only internal smoke test. No caller-controlled recipient, free text or URL.
+    if (site === 'ADMIN' && action === 'test-notification' && settings.notifications && archive) {
+      if (
+        !input ||
+        Object.keys(input).sort().join(',') !== 'kind,site' ||
+        !['MY', 'BD'].includes(input.site) ||
+        !['task', 'bill', 'term'].includes(input.kind) ||
+        (input.kind === 'term' && input.site !== 'MY')
+      )
+        return reject();
+      const state = await archive.notification(input.site, { op: 'notifications', preview: true });
+      if (!state.eligible || state.unavailable || (input.kind === 'term' && !state.subscriptions))
+        return reject();
+      return {
+        accepted: await sendReminder(input.site, {
+          kind: input.kind,
+          company: input.site + ' delivery test',
+          sample: true,
+          ref: 'notification/' + input.site + '/smoke-v1/' + input.kind,
+        }),
+      };
+    }
     // A country worker can register a submission it has already made. This route
     // cannot send email, change the recipient, or assert final delivery.
     if (action === 'record' && archive && site !== 'ADMIN') {
@@ -512,7 +560,11 @@ export function createMail(settings, send = fetch) {
         row.active = Array.from(tickets.values()).some(
           (t) => t.event.id === row.id && t.until > Date.now(),
         );
-      return { ...result, verifiedEvents: !!settings.webhook, health: settings.health ?? [] };
+      return {
+        ...result,
+        verifiedEvents: !!settings.webhook,
+        health: [...(settings.health ?? []), ...(settings.schedule ?? [])],
+      };
     }
     if (action === 'status' && site === 'ADMIN')
       return {
@@ -558,7 +610,7 @@ export function createMail(settings, send = fetch) {
     }
     return reject();
   });
-  return { api, processEvent, deliver };
+  return { api, processEvent, deliver, sendReminder };
 }
 export function openProfile(sealed, wrappingKey) {
   if (sealed.length <= 28 || sealed.length > 65536) throw Error('Invalid staging mail file');
@@ -585,10 +637,38 @@ export async function startMail() {
   delete process.env.STAGING_MAIL_WRAP;
   if (!equal(config.inbox, process.env.OWNER_EMAIL?.trim().toLowerCase()))
     throw Error('Staging owner mismatch');
+  config.allowedInbox = process.env.OWNER_EMAIL?.trim().toLowerCase();
   config.archive = mailHistory();
   await restoreHistory(config.archive, config.prior ?? []);
   delete config.prior;
   const relay = createMail(config);
+  if (config.notifications) {
+    const { notificationCycle } = await import('./notification-email.mjs');
+    config.schedule = [];
+    for (const site of ['MY', 'BD']) {
+      let stopped = false,
+        timer;
+      const tick = async () => {
+        let ok = false;
+        try {
+          ok = await notificationCycle(site, config.archive, relay.sendReminder);
+        } catch {
+          /* retry the country on next tick */
+        }
+        const name = site + ' reminders';
+        config.schedule = [
+          ...config.schedule.filter((x) => x.name !== name),
+          { name, ok, at: new Date().toISOString() },
+        ];
+        if (!stopped) timer = setTimeout(tick, 60000 - (Date.now() % 60000)).unref();
+      };
+      relay.api.addHook('onClose', async () => {
+        stopped = true;
+        clearTimeout(timer);
+      });
+      void tick();
+    }
+  }
   let failures = 0,
     notified = false;
   const probe = async (name, url, redirect = false) => {

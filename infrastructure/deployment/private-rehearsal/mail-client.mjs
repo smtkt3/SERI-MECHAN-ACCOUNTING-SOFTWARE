@@ -50,6 +50,11 @@ export function mailHistory(call = callStore) {
   const one = (site, input) => call(site === 'BD' ? 'BD' : 'MY', input);
   const both = (input) => Promise.all(sites.map((s) => call(s, input)));
   return {
+    notification(site, payload) {
+      if (!sites.includes(site) || !['notifications', 'settle'].includes(payload.op))
+        throw Error('Country notification scope');
+      return one(site, payload);
+    },
     async startup() {
       await both({ op: 'recover' });
     },

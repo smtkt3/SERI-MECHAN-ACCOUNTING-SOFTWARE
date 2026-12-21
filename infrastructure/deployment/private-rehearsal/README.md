@@ -1,6 +1,6 @@
 # Private SeriTrip rehearsal
 
-See [ADR-054](../../../docs/architecture/decisions/ADR-054-private-country-rehearsal.md). Use synthetic data only. No payments, customer imports, outgoing email, provider integrations or production databases. No automatic deployment. The PC and Docker must stay running for the websites to respond. The installed workspaces use separate services and volumes.
+See [ADR-054](../../../docs/architecture/decisions/ADR-054-private-country-rehearsal.md). Use synthetic data only. No real payments, customer imports or production databases. The only permitted external delivery is the [approved one-inbox staging mail](ACCOUNT-MAIL.md). No automatic deployment. The PC and Docker must stay running for the websites to respond. The installed workspaces use separate services and volumes.
 
 | Host                    | Private service           | Initial state                                                |
 | ----------------------- | ------------------------- | ------------------------------------------------------------ |

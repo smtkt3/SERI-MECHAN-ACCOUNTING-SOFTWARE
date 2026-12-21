@@ -24,6 +24,7 @@ services:
       MAIL_ARCHIVE_CONFIG: ${ARCHIVE_MY:?}
     volumes:
       - ./mail-archive.mjs:/app/mail-archive.mjs:ro
+      - ./notification-source.mjs:/app/notification-source.mjs:ro
       - ./mail-client.mjs:/app/mail-client.mjs:ro
       - ./mail-health.mjs:/app/mail-health.mjs:ro
       - archive-my:/home/erp
@@ -36,6 +37,7 @@ services:
       MAIL_ARCHIVE_CONFIG: ${ARCHIVE_BD:?}
     volumes:
       - ./mail-archive.mjs:/app/mail-archive.mjs:ro
+      - ./notification-source.mjs:/app/notification-source.mjs:ro
       - ./mail-client.mjs:/app/mail-client.mjs:ro
       - ./mail-health.mjs:/app/mail-health.mjs:ro
       - archive-bd:/home/erp
@@ -49,6 +51,7 @@ services:
       STAGING_MAIL_WRAP: ${STAGING_MAIL_WRAP:?}
     volumes:
       - ./staging-mail.mjs:/app/staging-mail.mjs:ro
+      - ./notification-email.mjs:/app/notification-email.mjs:ro
       - ./mail-client.mjs:/app/mail-client.mjs:ro
       - archive-my:/ipc/MY:ro
       - archive-bd:/ipc/BD:ro

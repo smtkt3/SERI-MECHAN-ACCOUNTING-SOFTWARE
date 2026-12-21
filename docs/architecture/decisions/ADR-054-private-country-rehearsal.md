@@ -12,6 +12,12 @@ The owner approved Phase 1 for local development first, then GitHub and Cloudfla
 
 Keep the owner portal behind Google Access on every path. Password recovery does not authorize a role change, clear a factor, reactivate a suspended account or transfer an account. Suppress account enumeration. Require short-lived one-time proofs, revoke sessions after success and log outcomes without credentials. Keep all privileged provider calls internal. Permit health probes, bounded connection recovery and a second instance of the existing tunnel connector, with no change to the access policy or database network. Preserve an offline rollback path.
 
+## Private Calendar and billing notifications
+
+The owner extended this test on 21 December 2026 to include Calendar, linked bills, payable accounts and existing subscription notices. Restrict every send to the one approved staging mailbox. Enrol only the designated synthetic MY subscriber owners and the BD test owner. Recheck active identity and membership, the company calendar permissions and the current subscription on each poll. This permission does not apply to other users, other addresses, real customer delivery or other environments.
+
+Keep country time zones, the existing Calendar leases, independent MY and BD archives and signed delivery updates. Use the private server-side adapters only. Do not copy Calendar notes, bill details or monetary amounts to the email service. Do not create a BD subscription or change a payment to exercise the feature. A test may use a fixed, clearly labelled message with no caller-supplied content. Enrolment is opt-in per staging installation. No public trigger or new provider key is required.
+
 ## Entry points
 
 Only the following three exact HTTPS hosts may use the dedicated named Cloudflare Tunnel. Keep private services, installed workspaces, API, Auth and database listeners out of ingress. Enforce host and origin, scope Secure and HttpOnly cookies to the issuing host, and disable caching. Continue to require the application's own login and authorization on each site. A browser session on one site never grants access to another.
