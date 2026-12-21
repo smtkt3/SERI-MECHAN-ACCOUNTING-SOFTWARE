@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { control, problem } from './control';
 type Status = {
   events: { id: string; site: string; kind: string; at: string; state: string; action: string }[];
@@ -11,27 +11,46 @@ export function StagingActivity() {
     [data, setData] = useState<Status>(),
     [issue, setIssue] = useState(''),
     [staging, setStaging] = useState(false);
-  async function refresh(operation?: 'resend' | 'revoke', id?: string) {
-    setIssue('');
+  const inFlight = useRef(false);
+  const [statusIssue, setStatusIssue] = useState('');
+  const refresh = useCallback(async (operation?: 'resend' | 'revoke', id?: string) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
       if (operation) {
+        setIssue('');
         const result = await control<{ ok: boolean }>({ action: 'mailAction', operation, id });
         if (!result.ok) setIssue('Delivery unconfirmed. Check the status before trying again.');
       }
-      setData(await control<Status>({ action: 'mailStatus' }));
+      const latest = await control<Status>({ action: 'mailStatus' });
+      setData(latest);
+      setStatusIssue('');
     } catch (e) {
-      setIssue(problem(e));
+      if (operation) setIssue(problem(e));
+      else {
+        setData(undefined);
+        setStatusIssue(problem(e));
+      }
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
-  }
-  useEffect(() => {
-    if (location.hostname === 'admin.seritrip.com') {
-      setStaging(true);
-      void refresh();
-    }
   }, []);
+  useEffect(() => {
+    if (location.hostname !== 'admin.seritrip.com') return;
+    setStaging(true);
+    const poll = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    poll();
+    const timer = window.setInterval(poll, 15000);
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', poll);
+    };
+  }, [refresh]);
   if (!staging) return null;
   return (
     <section className="card list">
@@ -42,6 +61,7 @@ export function StagingActivity() {
         </button>
       </header>
       {issue && <p role="alert">{issue}</p>}
+      {statusIssue && <p role="alert">{statusIssue}</p>}
       <div className="history">
         {data?.health?.map((h) => (
           <div key={h.name}>
@@ -55,7 +75,7 @@ export function StagingActivity() {
         <>
           <p>
             {data.verifiedEvents
-              ? 'Delivery updates verified by signature.'
+              ? 'Signed delivery updates refresh every 15 seconds.'
               : 'Sent means accepted by the provider. Check Resend for final delivery.'}{' '}
             Only the approved staging inbox receives mail. Activity covers the current service run.
           </p>
@@ -75,7 +95,9 @@ export function StagingActivity() {
                     <td>{e.site}</td>
                     <td>{e.kind}</td>
                     <td>
-                      <span className="tag">{e.state}</span>
+                      <span className="tag" role="status">
+                        {e.state}
+                      </span>
                     </td>
                     <td>{e.action || '—'}</td>
                     <td>

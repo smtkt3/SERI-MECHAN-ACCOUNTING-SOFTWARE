@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createGate } from './gateway.mjs';
 import { createCipheriv, createHmac, randomBytes } from 'node:crypto';
 import { createMail, openProfile, validSignature } from './staging-mail.mjs';
 const wrap = randomBytes(32);
@@ -81,14 +82,84 @@ try {
   assert.equal((await post('MY', 'status')).statusCode, 403);
   const event = JSON.stringify({
     type: 'email.delivered',
-    data: { email_id: 'id3' },
+    data: { email_id: 'id3', from: mail[2].from, to: [inbox] },
     created_at: new Date().toISOString(),
   });
   assert(!processEvent(sign(event, keys.BD), event));
-  assert(processEvent(sign(event, webhook), event));
+  const gate = createGate({
+    COUNTRY_LOGIN: 'application',
+    OWNER_EMAIL: inbox,
+    AUD_MY: 'a'.repeat(64),
+    AUD_BD: 'b'.repeat(64),
+    AUD_ADMIN: 'c'.repeat(64),
+    mail: { processEvent },
+  });
+  try {
+    const signed = sign(event, webhook);
+    const deliver = async (payload, overrides = {}) =>
+      (
+        await gate.inject({
+          method: 'POST',
+          url: '/api/email-events',
+          headers: {
+            host: 'my-staging.seritrip.com',
+            'content-type': 'application/json',
+            'svix-id': signed['webhook-id'],
+            'svix-signature': signed['webhook-signature'],
+            'svix-timestamp': signed['webhook-timestamp'],
+            ...overrides,
+          },
+          payload,
+        })
+      ).statusCode;
+    assert.equal(await deliver(event + ' '), 403);
+    assert.equal(await deliver(event, { 'svix-timestamp': '1000000000' }), 403);
+    assert.equal(await deliver(event, { host: 'bd-staging.seritrip.com' }), 403);
+    assert.equal(await deliver(event, { host: 'admin.seritrip.com' }), 403);
+    assert.equal(await deliver(event, { cookie: 'session=test' }), 403);
+    assert.equal(await deliver(event, { origin: 'https://my-staging.seritrip.com' }), 403);
+    assert.equal((await post('ADMIN', 'status')).json().events[0].state, 'Sent');
+    assert.equal(await deliver(event), 200);
+    assert.equal(await deliver(event), 200);
+  } finally {
+    await gate.close();
+  }
   const status = (await post('ADMIN', 'status')).json();
   assert(!JSON.stringify(status).includes(token));
   assert.equal(status.events[0].state, 'Delivered');
+  const state = async () => (await post('ADMIN', 'status')).json().events.map((row) => row.state);
+  const eventFor = (type, id, fields = {}, at = new Date().toISOString()) => {
+    const raw = JSON.stringify({
+      type,
+      data: { email_id: id, from: 'accounts@notify.seritrip.com', to: [inbox], ...fields },
+      created_at: at,
+    });
+    const headers = sign(raw, webhook);
+    return processEvent(
+      {
+        'svix-id': headers['webhook-id'],
+        'svix-signature': headers['webhook-signature'],
+        'svix-timestamp': headers['webhook-timestamp'],
+      },
+      raw,
+    );
+  };
+  for (const fields of [
+    { from: 'unrelated@example.invalid' },
+    { to: ['someone-else@example.invalid'] },
+    { to: [inbox, 'other@example.invalid'] },
+    { bcc: ['other@example.invalid'] },
+  ])
+    assert.equal(eventFor('email.bounced', 'id1', fields), true);
+  assert(eventFor('email.delivered', 'unrelated-id'));
+  assert(eventFor('email.failed', 'id1', {}, 'bad timestamp'));
+  assert(eventFor('email.sent', 'id1'));
+  assert.deepEqual(await state(), ['Delivered', 'Sent', 'Sent']);
+  assert(eventFor('email.bounced', 'id1'));
+  assert(eventFor('email.failed', 'id2'));
+  assert(eventFor('email.delivered', 'id1', {}, '2020-01-01T00:00:00Z'));
+  assert(processEvent(sign(event, webhook), event));
+  assert.deepEqual(await state(), ['Delivered', 'Failed', 'Bounced']);
   assert.equal((await post('ADMIN', 'revoke', { id: status.events[0].id })).json().ok, true);
   assert.equal((await post('MY', 'redeem', { token: key(mail[2]) })).statusCode, 403);
   process.stdout.write(

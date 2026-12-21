@@ -453,7 +453,8 @@ async function handle(req: NextRequest) {
   const { data } = await current.client.auth.getSession();
   if (!data.session || sessions.get(id) !== current) return invalid();
   const priorActivity = current.last;
-  if (body.action !== 'monitor' || !body.passive) current.last = now;
+  if (body.action !== 'mailStatus' && (body.action !== 'monitor' || !body.passive))
+    current.last = now;
   if (body.action === 'mailStatus' || body.action === 'mailAction') {
     if (
       current.delegate ||

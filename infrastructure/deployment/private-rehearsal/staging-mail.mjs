@@ -1,7 +1,13 @@
 // Isolated rehearsal. Only the connector gateway can reach the internet.
 // This private listener has no tunnel route, host port, DB credentials or Auth admin key.
 import Fastify from 'fastify';
-import { randomBytes, createHash, createHmac, createDecipheriv, timingSafeEqual } from 'node:crypto';
+import {
+  randomBytes,
+  createHash,
+  createHmac,
+  createDecipheriv,
+  timingSafeEqual,
+} from 'node:crypto';
 import { readFileSync } from 'node:fs';
 const roots = {
   MY: 'https://my-staging.seritrip.com',
@@ -9,6 +15,13 @@ const roots = {
   ADMIN: 'https://admin.seritrip.com',
 };
 const ownerAlias = 'super-admin@platform.serimechan.localhost';
+const sender = 'accounts@notify.seritrip.com';
+const senderHeader = 'Seri Mechan <' + sender + '>';
+const outcomes = new Map([
+  ['email.delivered', 'Delivered'],
+  ['email.bounced', 'Bounced'],
+  ['email.failed', 'Failed'],
+]);
 const bdAlias = 'bd-admin@bd.serimechan.localhost';
 const digest = (s) => createHash('sha256').update(s).digest('hex');
 const equal = (a, b) =>
@@ -195,7 +208,7 @@ export function createMail(settings, send = fetch) {
           'Idempotency-Key': 'staging/' + digest(reference),
         },
         body: JSON.stringify({
-          from: 'Seri Mechan <accounts@notify.seritrip.com>',
+          from: senderHeader,
           to: [inbox],
           ...renderMail(site, kind, key, login),
         }),
@@ -224,23 +237,32 @@ export function createMail(settings, send = fetch) {
     } catch {
       return false;
     }
-    const message = history.find(
-      (row) => row.providerId && row.providerId === event?.data?.email_id,
-    );
-    const status = {
-      'email.delivered': 'Delivered',
-      'email.bounced': 'Bounced',
-      'email.failed': 'Failed',
-      'email.delivery_delayed': 'Delayed',
-      'email.complained': 'Complaint',
-    }[event?.type];
+    // Acknowledge unrelated team events without retaining their data or logging them.
+    const status = outcomes.get(event?.type);
+    const data = event?.data;
     if (
-      message &&
-      status &&
-      (!message.eventTime || Date.parse(event.created_at) > message.eventTime)
-    ) {
+      !status ||
+      typeof data?.email_id !== 'string' ||
+      ![sender, senderHeader].includes(data.from) ||
+      !Array.isArray(data.to) ||
+      data.to.length !== 1 ||
+      typeof data.to[0] !== 'string' ||
+      !equal(data.to[0].toLowerCase(), inbox) ||
+      [data.cc, data.bcc].some(
+        (list) => list != null && (!Array.isArray(list) || list.length !== 0),
+      )
+    )
+      return true;
+    const timestamp = typeof event.created_at === 'string' ? Date.parse(event.created_at) : NaN;
+    if (!Number.isFinite(timestamp)) return true;
+    const message = history.find((row) => row.providerId === data.email_id);
+    if (!message) {
+      // If Resend beats its own send response, request a retry. Never buffer unknown payloads.
+      return history.some((row) => row.state === 'Pending') ? 'retry' : true;
+    }
+    if (message.eventTime === undefined || timestamp > message.eventTime) {
       message.state = status;
-      message.eventTime = Date.parse(event.created_at);
+      message.eventTime = timestamp;
     }
     return true;
   }
@@ -408,7 +430,10 @@ export function openProfile(sealed, wrappingKey) {
   }
 }
 export async function startMail() {
-  const config = openProfile(readFileSync('/run/secrets/staging-mail'), process.env.STAGING_MAIL_WRAP);
+  const config = openProfile(
+    readFileSync('/run/secrets/staging-mail'),
+    process.env.STAGING_MAIL_WRAP,
+  );
   delete process.env.STAGING_MAIL_WRAP;
   if (!equal(config.inbox, process.env.OWNER_EMAIL?.trim().toLowerCase()))
     throw Error('Staging owner mismatch');

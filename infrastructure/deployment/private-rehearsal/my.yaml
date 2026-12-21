@@ -7,7 +7,7 @@ services:
       ERP_WEB_ORIGIN: https://my-staging.seritrip.com
   console:
     restart: unless-stopped
-    image: seritrip-private-super-admin:${PRIVATE_APP_VERSION:-e61b04f}-marked
+    image: seritrip-private-super-admin:${PRIVATE_CONSOLE_VERSION:-${PRIVATE_APP_VERSION:-e61b04f}}-marked
     pull_policy: never
     network_mode: service:database
     depends_on: [api, gateway]

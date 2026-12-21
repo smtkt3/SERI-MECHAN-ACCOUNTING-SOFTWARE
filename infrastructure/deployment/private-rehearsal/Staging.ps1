@@ -1,7 +1,7 @@
 #requires -Version 7.2
 param(
   [Parameter(Mandatory)][ValidateSet('my','bd')][string] $Country,
-  [Parameter(Mandatory)][ValidateSet('Prepare','Start','Check','Pause','CopyPassword','Upgrade')][string] $Action,
+  [Parameter(Mandatory)][ValidateSet('Prepare','Start','Check','Pause','CopyPassword','Upgrade','UpgradeConsole')][string] $Action,
   [ValidatePattern('^(?:e61b04f|[0-9a-f]{40})$')][string] $Revision
 )
 $ErrorActionPreference = 'Stop'
@@ -75,7 +75,22 @@ $versionFile = Join-Path $private 'app.version'
 $previous = if(Test-Path $versionFile){(Get-Content -Raw -LiteralPath $versionFile).Trim()}else{'e61b04f'}
 if($previous -cnotmatch '^(?:e61b04f|[0-9a-f]{40})$'){throw 'Invalid installed tag'}
 $env:PRIVATE_APP_VERSION=$previous
+# A console-only rollout must never recreate either country's API, identity or database.
+$consoleVersionFile = Join-Path $private 'console.version'
+$priorConsole=$previous
+if(!$bd -and (Test-Path -LiteralPath $consoleVersionFile)){
+  $priorConsole=(Get-Content -Raw -LiteralPath $consoleVersionFile).Trim()
+  if($priorConsole -cnotmatch '^(?:e61b04f|[0-9a-f]{40})$'){throw 'Invalid console tag'}
+}
+$env:PRIVATE_CONSOLE_VERSION=$priorConsole
+if($Action -eq 'UpgradeConsole'){
+  if($bd -or !$Revision){throw 'Specify the MY console revision'}
+  docker image inspect "seritrip-private-super-admin:$Revision-marked" --format '{{.Id}}' |Out-Null
+  Assert-PrivateExit
+  $env:PRIVATE_CONSOLE_VERSION=$Revision
+}
 if($Action -eq 'Upgrade'){
+  $env:PRIVATE_CONSOLE_VERSION=$Revision
   if(!$Revision){throw 'Use the verified Git commit for the application release'}
   $env:PRIVATE_APP_VERSION=$Revision
   $targets=if($bd){ @('api','web') }else{@('api','web','console')}
@@ -155,13 +170,26 @@ if ($Action -eq 'Prepare'){
   }
   return
 }
+if($Action -eq 'UpgradeConsole'){
+  try{
+    Invoke-PrivateCompose up -d --no-deps --pull never --wait --wait-timeout 175 console
+    Set-Content -LiteralPath $consoleVersionFile -Value $Revision -NoNewline
+  }catch{
+    $env:PRIVATE_CONSOLE_VERSION=$priorConsole
+    Invoke-PrivateCompose up -d --no-deps --pull never --wait --wait-timeout 175 console
+    throw
+  }
+}
 if($Action -eq 'Upgrade'){
   try{
     Invoke-PrivateCompose up -d --no-deps --pull never --wait --wait-timeout 175 @targets
     Invoke-PrivateCompose exec -T api node -e 'fetch("http://127.0.0.1:54879/api/v1/health/ready").then(r=>{if(!r.ok)process.exit(1)})'
+    if(!$bd){Set-Content -LiteralPath $consoleVersionFile -Value $Revision -NoNewline}
     Set-Content -LiteralPath $versionFile -Value $Revision -NoNewline
   }catch{
     $env:PRIVATE_APP_VERSION=$previous
+    $env:PRIVATE_CONSOLE_VERSION=$priorConsole
+    if(!$bd){Set-Content -LiteralPath $consoleVersionFile -Value $priorConsole -NoNewline}
     Invoke-PrivateCompose up -d --no-deps --pull never --wait --wait-timeout 175 @targets
     throw
   }
