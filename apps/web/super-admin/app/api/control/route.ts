@@ -36,11 +36,27 @@ const securityRequest = z.discriminatedUnion('action', [
 const input = (rehearsal: boolean) =>
   z.discriminatedUnion('action', [
     ...securityRequest.options,
-    z.strictObject({ action: z.literal('mailStatus') }),
+    z.strictObject({
+      action: z.literal('mailStatus'),
+      query: z
+        .strictObject({
+          site: z.enum(['MY', 'BD', 'ADMIN']).optional(),
+          state: z
+            .enum(['Pending', 'Sent', 'Unknown', 'Failed', 'Delivered', 'Bounced'])
+            .optional(),
+          q: z.string().max(100).optional(),
+          company: z.string().max(80).optional(),
+          from: z.iso.date().optional(),
+          to: z.iso.date().optional(),
+          limit: z.union([z.literal(25), z.literal(50), z.literal(100)]).default(50),
+          cursor: z.strictObject({ at: z.iso.datetime(), id: z.uuid() }).optional(),
+        })
+        .optional(),
+    }),
     z.strictObject({
       action: z.literal('mailAction'),
       operation: z.enum(['revoke', 'resend']),
-      id: z.string().regex(/^[\w-]{43}$/),
+      id: z.uuid(),
     }),
     forgotRequest,
     resetRequest,
@@ -472,7 +488,7 @@ async function handle(req: NextRequest) {
     if (!check.ok || sessions.get(id) !== current) return fail('Operator access required.', 403);
     const result = await (
       body.action === 'mailStatus'
-        ? privateMail('ADMIN', 'status', {})
+        ? privateMail('ADMIN', 'status', body.query ?? {})
         : privateMail('ADMIN', body.operation, { id: body.id })
     ).catch(() => null);
     return result

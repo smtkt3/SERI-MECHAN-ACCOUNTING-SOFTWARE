@@ -1,5 +1,6 @@
 // Isolated rehearsal. Only the connector gateway can reach the internet.
 // This private listener has no tunnel route, host port, DB credentials or Auth admin key.
+import { dispatchId, mailHistory } from './mail-client.mjs';
 import Fastify from 'fastify';
 import {
   randomBytes,
@@ -120,6 +121,40 @@ export function renderMail(site, kind, token, login) {
       '</p></div></div></div>',
   };
 }
+function companyLabel(site, login) {
+  if (site === 'ADMIN') return 'Super Admin';
+  if (site === 'BD') return 'Bangladesh';
+  // Only a server-validated business code may be used as the label.
+  return /^[a-z0-9-]{3,40}-admin$/.test(login ?? '')
+    ? login.slice(0, -6).toUpperCase()
+    : 'Malaysia';
+}
+export async function restoreHistory(archive, rows) {
+  for (const r of rows) {
+    const kind = Object.keys(titles).find((k) => titles[k] === r.kind);
+    if (
+      !kind ||
+      !Object.hasOwn(roots, r.site) ||
+      !['Sent', 'Delivered', 'Bounced', 'Failed', 'Pending', 'Unknown'].includes(r.state)
+    )
+      throw Error('Unrecognised history');
+    await archive.begin(
+      {
+        id: dispatchId(),
+        site: r.site,
+        kind: r.kind,
+        at: r.at,
+        company: companyLabel(r.site),
+        subject: renderMail(r.site, kind).subject,
+        state: r.state,
+        action: r.action,
+        imported: true,
+      },
+      'old/' + r.site + '/' + r.id,
+    );
+  }
+  await archive.startup();
+}
 export function createMail(settings, send = fetch) {
   const { keys, inbox, provider } = settings;
   if (
@@ -136,25 +171,31 @@ export function createMail(settings, send = fetch) {
   api.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, raw, done) =>
     done(null, raw),
   );
+  const archive = settings.archive;
+  // The active window is for short-lived proofs, provider races and rate limiting only.
   const history = [],
     tickets = new Map(),
     seen = new Map(),
     recipients = new Map();
-  const expire = () => {
+  const mark = async (event, action) => {
+    if (archive) await archive.change(event, action);
+    event.action = action;
+  };
+  const expire = async () => {
     const now = Date.now();
     for (const [id, v] of seen) if (v <= now) seen.delete(id);
     for (const [key, item] of tickets)
       if (item.until <= now) {
+        await mark(item.event, 'Expired');
         tickets.delete(key);
-        item.event.action = 'Expired';
       }
   };
-  const timer = setInterval(expire, 30000);
+  const timer = setInterval(() => void expire().catch(() => {}), 30000);
   timer.unref();
   api.addHook('onClose', async () => clearInterval(timer));
   const record = (site, kind) => {
     const event = {
-      id: nonce(),
+      id: dispatchId(),
       site,
       kind: titleFor(kind),
       at: new Date().toISOString(),
@@ -162,7 +203,7 @@ export function createMail(settings, send = fetch) {
       action: '',
     };
     history.unshift(event);
-    history.length = Math.min(100, history.length);
+    if (history.length > 200) history.length = 200;
     return event;
   };
   const titleFor = (kind) => titles[kind];
@@ -174,8 +215,9 @@ export function createMail(settings, send = fetch) {
     reference,
     login,
     until = Date.now() + 1800000,
+    parent,
   ) {
-    expire();
+    await expire();
     const now = Date.now();
     if (
       !Object.hasOwn(roots, site) ||
@@ -188,11 +230,30 @@ export function createMail(settings, send = fetch) {
     seen.set(reference, now + 3600000);
     const event = record(site, kind);
     const key = proof ? nonce() : null;
+    const content = renderMail(site, kind, key, login);
+    event.subject = content.subject;
+    event.company = companyLabel(site, login);
+    event.parent = parent;
+    if (key) event.action = 'Awaiting use';
+    if (archive) {
+      let saved;
+      try {
+        saved = await archive.begin(event, reference);
+      } catch {
+        seen.delete(reference);
+        history.splice(history.indexOf(event), 1);
+        throw Error('Mail history unavailable');
+      }
+      if (!saved.ok) {
+        history.splice(history.indexOf(event), 1);
+        return false;
+      }
+    }
     if (key) {
       for (const [k, item] of tickets)
         if (item.subject === subject && item.site === site && item.kind === kind) {
+          await mark(item.event, 'Replaced');
           tickets.delete(k);
-          item.event.action = 'Replaced';
         }
       tickets.set(digest(key), { site, kind, subject, proof, login, until, event });
       event.action = 'Awaiting use';
@@ -210,26 +271,44 @@ export function createMail(settings, send = fetch) {
         body: JSON.stringify({
           from: senderHeader,
           to: [inbox],
-          ...renderMail(site, kind, key, login),
+          ...(archive ? { tags: [{ name: 'mail_id', value: event.id }] } : {}),
+          ...content,
         }),
       });
       const body = await response.json().catch(() => null);
-      if (response.ok && typeof body?.id === 'string') {
-        event.state = 'Sent';
+      if (response.ok && typeof body?.id === 'string' && /^[\w-]{1,180}$/.test(body.id)) {
         event.providerId = body.id;
-        return true;
-      }
-      event.state = response.status >= 500 ? 'Unknown' : 'Failed';
+        event.state = 'Sent';
+      } else event.state = response.status >= 500 || response.ok ? 'Unknown' : 'Failed';
     } catch {
       event.state = 'Unknown';
     }
     if (key && event.state === 'Failed') {
       tickets.delete(digest(key));
-      event.action = '';
+      await mark(event, 'Unavailable');
     }
-    return false;
+    const outcome = event.state;
+    const detail = event.providerId
+      ? { provider: event.providerId }
+      : { reason: outcome === 'Unknown' ? 'Confirmation unavailable' : 'Provider declined' };
+    if (archive) {
+      // Retry only the idempotent local acknowledgement. Never replay the email.
+      const persist = async () => archive.change(event, outcome, detail);
+      try {
+        await persist();
+      } catch {
+        const retry = setInterval(() => {
+          void persist()
+            .then(() => clearInterval(retry))
+            .catch(() => {});
+        }, 5000);
+        retry.unref();
+        return false;
+      }
+    }
+    return outcome === 'Sent';
   }
-  function processEvent(headers, raw) {
+  async function processEvent(headers, raw) {
     if (!validSignature(headers, raw, settings.webhook)) return false;
     let event;
     try {
@@ -256,6 +335,33 @@ export function createMail(settings, send = fetch) {
     const timestamp = typeof event.created_at === 'string' ? Date.parse(event.created_at) : NaN;
     if (!Number.isFinite(timestamp)) return true;
     const message = history.find((row) => row.providerId === data.email_id);
+    if (archive) {
+      const reason =
+        status === 'Bounced'
+          ? data.bounce?.type === 'Temporary'
+            ? 'Mailbox unavailable'
+            : 'Recipient rejected'
+          : status === 'Failed'
+            ? 'Delivery failed'
+            : undefined;
+      const sourceId =
+        typeof data.tags?.mail_id === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+          data.tags.mail_id,
+        )
+          ? data.tags.mail_id
+          : undefined;
+      const matched = await archive.webhook(
+        data.email_id,
+        status,
+        new Date(timestamp).toISOString(),
+        headers['svix-id'] ?? headers['webhook-id'],
+        reason,
+        sourceId,
+      );
+      if (!matched && (message || history.some((r) => r.state === 'Pending'))) return 'retry';
+      if (!message) return true;
+    }
     if (!message) {
       // If Resend beats its own send response, request a retry. Never buffer unknown payloads.
       return history.some((row) => row.state === 'Pending') ? 'retry' : true;
@@ -267,7 +373,7 @@ export function createMail(settings, send = fetch) {
     return true;
   }
   api.post('/:site/:action', async (req, reply) => {
-    expire();
+    await expire();
     const { site, action } = req.params;
     if (!Object.hasOwn(keys, site)) return reply.code(403).send({});
     const raw = req.body;
@@ -307,6 +413,38 @@ export function createMail(settings, send = fetch) {
       return ok ? {} : reply.code(502).send({});
     }
     if (!equal(req.headers.authorization, 'Bearer ' + keys[site])) return reject();
+    // A country worker can register a submission it has already made. This route
+    // cannot send email, change the recipient, or assert final delivery.
+    if (action === 'record' && archive && site !== 'ADMIN') {
+      const categories = {
+        calendar: 'Calendar reminder',
+        billing: 'Billing notification',
+        customer: 'Customer notification',
+      };
+      if (
+        !Object.hasOwn(categories, input?.kind) ||
+        !equal(input.recipient, inbox) ||
+        !/^[\w-]{1,180}$/.test(input.providerId ?? '') ||
+        !/^[A-Za-z0-9 -]{1,70}$/.test(input.company ?? '')
+      )
+        return reject();
+      const kind = categories[input.kind];
+      const row = {
+        site,
+        id: dispatchId(),
+        at: new Date().toISOString(),
+        company: input.company,
+        subject: kind,
+        kind,
+        state: 'Sent',
+      };
+      const result = await archive.begin(
+        row,
+        'worker/' + site + '/' + input.providerId,
+        input.providerId,
+      );
+      return { ok: result.ok || result.duplicate };
+    }
     if (action === 'invite' && site === 'MY') {
       if (
         !equal(input.recipient?.toLowerCase(), inbox) ||
@@ -330,7 +468,7 @@ export function createMail(settings, send = fetch) {
       const item = tickets.get(key);
       if (!item || item.site !== site || item.event.state === 'Pending') return reject();
       tickets.delete(key);
-      item.event.action = 'Link opened';
+      await mark(item.event, 'Link opened');
       return { proof: item.proof, kind: item.kind, id: item.event.id, login: item.login };
     }
     if (action === 'complete') {
@@ -338,7 +476,7 @@ export function createMail(settings, send = fetch) {
         (e) => e.id === input.id && e.site === site && e.action === 'Link opened',
       );
       if (!event) return reject();
-      event.action = event.kind === titles.invite ? 'Activated' : 'Password changed';
+      await mark(event, event.kind === titles.invite ? 'Activated' : 'Password changed');
       if (
         site === 'MY' &&
         event.action === 'Activated' &&
@@ -368,6 +506,14 @@ export function createMail(settings, send = fetch) {
         site + '/' + input.kind + '/' + input.subject + '/' + Math.floor(Date.now() / 60000);
       return { accepted: await deliver(site, input.kind, input.subject, null, reference) };
     }
+    if (action === 'status' && site === 'ADMIN' && archive) {
+      const result = await archive.list(input);
+      for (const row of result.events)
+        row.active = Array.from(tickets.values()).some(
+          (t) => t.event.id === row.id && t.until > Date.now(),
+        );
+      return { ...result, verifiedEvents: !!settings.webhook, health: settings.health ?? [] };
+    }
     if (action === 'status' && site === 'ADMIN')
       return {
         events: history.map(({ id, site, kind, at, state, action }) => ({
@@ -385,7 +531,7 @@ export function createMail(settings, send = fetch) {
       for (const [key, item] of tickets)
         if (item.event.id === input.id) {
           tickets.delete(key);
-          item.event.action = 'Revoked';
+          await mark(item.event, 'Revoked');
           return { ok: true };
         }
     }
@@ -393,7 +539,8 @@ export function createMail(settings, send = fetch) {
       for (const item of tickets.values())
         if (
           item.event.id === input.id &&
-          item.event.state !== 'Unknown' &&
+          ['Sent', 'Delivered'].includes(item.event.state) &&
+          item.until > Date.now() &&
           Date.now() - Date.parse(item.event.at) > 60000
         )
           return {
@@ -405,6 +552,7 @@ export function createMail(settings, send = fetch) {
               nonce(),
               item.login,
               item.until,
+              item.event.id,
             ),
           };
     }
@@ -437,6 +585,9 @@ export async function startMail() {
   delete process.env.STAGING_MAIL_WRAP;
   if (!equal(config.inbox, process.env.OWNER_EMAIL?.trim().toLowerCase()))
     throw Error('Staging owner mismatch');
+  config.archive = mailHistory();
+  await restoreHistory(config.archive, config.prior ?? []);
+  delete config.prior;
   const relay = createMail(config);
   let failures = 0,
     notified = false;

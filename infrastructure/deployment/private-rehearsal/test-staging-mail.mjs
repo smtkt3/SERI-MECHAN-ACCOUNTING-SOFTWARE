@@ -85,7 +85,7 @@ try {
     data: { email_id: 'id3', from: mail[2].from, to: [inbox] },
     created_at: new Date().toISOString(),
   });
-  assert(!processEvent(sign(event, keys.BD), event));
+  assert(!(await processEvent(sign(event, keys.BD), event)));
   const gate = createGate({
     COUNTRY_LOGIN: 'application',
     OWNER_EMAIL: inbox,
@@ -150,15 +150,15 @@ try {
     { to: [inbox, 'other@example.invalid'] },
     { bcc: ['other@example.invalid'] },
   ])
-    assert.equal(eventFor('email.bounced', 'id1', fields), true);
-  assert(eventFor('email.delivered', 'unrelated-id'));
-  assert(eventFor('email.failed', 'id1', {}, 'bad timestamp'));
-  assert(eventFor('email.sent', 'id1'));
+    assert.equal(await eventFor('email.bounced', 'id1', fields), true);
+  assert(await eventFor('email.delivered', 'unrelated-id'));
+  assert(await eventFor('email.failed', 'id1', {}, 'bad timestamp'));
+  assert(await eventFor('email.sent', 'id1'));
   assert.deepEqual(await state(), ['Delivered', 'Sent', 'Sent']);
-  assert(eventFor('email.bounced', 'id1'));
-  assert(eventFor('email.failed', 'id2'));
-  assert(eventFor('email.delivered', 'id1', {}, '2020-01-01T00:00:00Z'));
-  assert(processEvent(sign(event, webhook), event));
+  assert(await eventFor('email.bounced', 'id1'));
+  assert(await eventFor('email.failed', 'id2'));
+  assert(await eventFor('email.delivered', 'id1', {}, '2020-01-01T00:00:00Z'));
+  assert(await processEvent(sign(event, webhook), event));
   assert.deepEqual(await state(), ['Delivered', 'Failed', 'Bounced']);
   assert.equal((await post('ADMIN', 'revoke', { id: status.events[0].id })).json().ok, true);
   assert.equal((await post('MY', 'redeem', { token: key(mail[2]) })).statusCode, 403);

@@ -1,12 +1,62 @@
+# Archive workers share only their country's loopback. The edge connects via
+# owner-only local sockets. No DB URL, DB volume, or backup key reaches the edge.
+x-writer: &writer
+  image: seritrip-private-api:7459b98490b50bc39db8aadbaa5fb08cd69972bf
+  restart: unless-stopped
+  pull_policy: never
+  user: erp
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  command: ["node","/app/mail-archive.mjs"]
+  healthcheck:
+    test: [CMD, node, /app/mail-health.mjs]
+    interval: 12s
+    timeout: 6s
+    retries: 5
+    start_period: 15s
 services:
+  history-my:
+    <<: *writer
+    network_mode: "container:seritrip-private-my-database-1"
+    environment:
+      ARCHIVE_COUNTRY: MY
+      MAIL_ARCHIVE_CONFIG: ${ARCHIVE_MY:?}
+    volumes:
+      - ./mail-archive.mjs:/app/mail-archive.mjs:ro
+      - ./mail-client.mjs:/app/mail-client.mjs:ro
+      - ./mail-health.mjs:/app/mail-health.mjs:ro
+      - archive-my:/home/erp
+      - ${ARCHIVE_DIR:?}/MY:/backup
+  history-bd:
+    <<: *writer
+    network_mode: "container:seritrip-private-bd-database-1"
+    environment:
+      ARCHIVE_COUNTRY: BD
+      MAIL_ARCHIVE_CONFIG: ${ARCHIVE_BD:?}
+    volumes:
+      - ./mail-archive.mjs:/app/mail-archive.mjs:ro
+      - ./mail-client.mjs:/app/mail-client.mjs:ro
+      - ./mail-health.mjs:/app/mail-health.mjs:ro
+      - archive-bd:/home/erp
+      - ${ARCHIVE_DIR:?}/BD:/backup
   gate:
+    depends_on:
+      history-my: {condition: service_healthy}
+      history-bd: {condition: service_healthy}
     environment:
       STAGING_MAIL_ENABLED: "1"
       STAGING_MAIL_WRAP: ${STAGING_MAIL_WRAP:?}
     volumes:
       - ./staging-mail.mjs:/app/staging-mail.mjs:ro
+      - ./mail-client.mjs:/app/mail-client.mjs:ro
+      - archive-my:/ipc/MY:ro
+      - archive-bd:/ipc/BD:ro
     secrets:
       - staging-mail
+volumes:
+  archive-my:
+  archive-bd:
 secrets:
   staging-mail:
     file: ${STAGING_MAIL_FILE:?}

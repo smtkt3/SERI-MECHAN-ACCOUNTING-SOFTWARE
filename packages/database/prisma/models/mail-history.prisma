@@ -1,0 +1,40 @@
+// Platform operator metadata only. Business calendar deliveries retain their own company RLS.
+model MailDispatch {
+  id             String @id @default(uuid(7)) @db.Uuid
+  installation   String @db.Uuid
+  portal         String
+  referenceHash  String @map("reference_hash") @db.Char(64)
+  parentId       String? @map("parent_id") @db.Uuid
+  category       String @db.VarChar(40)
+  company        String @db.VarChar(80)
+  recipient      String @db.VarChar(320)
+  subject        String @db.VarChar(220)
+  sentAt         DateTime @map("sent_at") @db.Timestamptz(3)
+  createdAt      DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  parent         MailDispatch? @relation("MailThread",fields:[installation,parentId],references:[installation,id],onDelete:Restrict,onUpdate:Restrict,map:"dispatch_parent")
+  children       MailDispatch[] @relation("MailThread")
+  outcomes       MailOutcome[]
+  @@unique([installation,id])
+  @@unique([installation,referenceHash])
+  @@index([installation,sentAt(sort:Desc),id(sort:Desc)],map:"mail_dispatches_recent")
+  @@map("mail_dispatches")
+  @@schema("integration")
+}
+
+model MailOutcome {
+  id             String @id @default(uuid(7)) @db.Uuid
+  installation   String @db.Uuid
+  dispatchId     String @map("dispatch_id") @db.Uuid
+  eventKey       String @map("event_key") @db.Char(64)
+  providerId     String? @map("provider_id") @db.VarChar(180)
+  status         String
+  reason         String? @db.VarChar(120)
+  occurredAt     DateTime @map("occurred_at") @db.Timestamptz(3)
+  recordedAt     DateTime @default(dbgenerated("clock_timestamp()")) @map("recorded_at") @db.Timestamptz(3)
+  dispatch       MailDispatch @relation(fields:[installation,dispatchId],references:[installation,id],onDelete:Restrict,onUpdate:Restrict,map:"outcome_dispatch")
+  @@unique([installation,eventKey])
+  @@unique([installation,providerId],map:"mail_provider_match")
+  @@index([installation,dispatchId,occurredAt(sort:Desc),id(sort:Desc)],map:"mail_outcomes_recent")
+  @@map("mail_outcomes")
+  @@schema("integration")
+}

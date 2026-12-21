@@ -17,4 +17,5 @@ services:
       HOOK: ${HOOK:?}
     volumes:
       - ${RELAY_FILE}:/app/staging-mail.mjs:ro
+      - ${RELAY_CLIENT_FILE}:/app/mail-client.mjs:ro
       - ${CHECK_FILE}:/app/test-mail.mjs:ro

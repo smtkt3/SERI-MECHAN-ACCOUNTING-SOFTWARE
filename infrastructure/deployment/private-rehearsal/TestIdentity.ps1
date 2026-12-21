@@ -10,6 +10,7 @@ $file=Join-Path (Get-Location) 'infrastructure/deployment/edition-rehearsal/iden
 $extra="$out/isolated.yml"
 $env:HOOK='v1,whsec_'+[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $env:RELAY_FILE=(Resolve-Path "$path/staging-mail.mjs").Path
+$env:RELAY_CLIENT_FILE=Join-Path $PSScriptRoot 'mail-client.mjs'
 $env:CHECK_FILE=Join-Path $PSScriptRoot "test-staging-identity.mjs"
 $secrets=node infrastructure/deployment/local-hq/generate-secrets.cjs|ConvertFrom-Json
 foreach ($name in @('HQ_DB_BOOTSTRAP','HQ_MIGRATOR','HQ_RUNTIME','HQ_AUTH_DB','HQ_JWT_SECRET','HQ_JWT_KEYS','HQ_PUBLISHABLE','HQ_SERVICE_KEY')) {

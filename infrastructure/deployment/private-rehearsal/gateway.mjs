@@ -228,7 +228,7 @@ export function createGate(
   });
   if (settings.mail)
     gate.post('/api/email-events', { bodyLimit: 65536 }, async (req, reply) => {
-      const result = settings.mail.processEvent(req.headers, req.body?.toString() ?? '');
+      const result = await settings.mail.processEvent(req.headers, req.body?.toString() ?? '');
       if (result === 'retry') return reply.code(503).send();
       return reply.code(result === true ? 200 : 403).send();
     });

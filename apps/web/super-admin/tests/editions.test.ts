@@ -26,7 +26,10 @@ vi.mock('@supabase/supabase-js', () => ({
         signOut: async () => ({}),
         mfa: {
           listFactors: async () => ({ data: { totp: [{ id: 'synthetic-factor' }] } }),
-          challengeAndVerify: async () => ({ error: null }),
+          challengeAndVerify: async () => ({
+            data: { user: { email: 'operator@edition.example.invalid' } },
+            error: null,
+          }),
         },
         getSession: async () => ({ data: { session: { access_token: 'synthetic' } } }),
       },
@@ -169,6 +172,8 @@ describe('Super Admin edition rehearsal', () => {
       expect.objectContaining({ email: 'operator@edition.example.invalid' }),
     );
     expect((await post({ action: 'verify', code: '000000' })).status).toBe(200);
+    expect((await post({ action: 'mailStatus', query: { limit: 25 } })).status).toBe(403);
+    expect((await post({ action: 'mailStatus', query: { limit: 500 } })).status).toBe(400);
     expect((await post(create)).status).toBe(403);
     const network = vi.mocked(fetch);
     network.mockResolvedValueOnce(Response.json({ ...rehearsal, rehearsal: undefined }));
