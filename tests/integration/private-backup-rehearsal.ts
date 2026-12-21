@@ -101,7 +101,7 @@ function runIdentity() {
   return Object.fromEntries(names.map((name) => [name, checksum(readFileSync(resolve(name)))]));
 }
 
-function postgresCommand(id: string, args: string[], input?: Buffer) {
+export function postgresCommand(id: string, args: string[], input?: Buffer) {
   if (!/^[a-f0-9]{64}$/.test(id)) throw Error('Expected owned Testcontainers ID');
   // Custom dumps travel on stdout/stdin; Docker never writes a plaintext archive to a volume.
   return execFileSync('docker', ['exec', '-i', id, ...args], {

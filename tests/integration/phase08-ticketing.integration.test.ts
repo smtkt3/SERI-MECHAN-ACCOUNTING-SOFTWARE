@@ -34,6 +34,7 @@ import type {
   AccountDto as Account,
   AccountGroupDto as Group,
   AssetRegister,
+  BranchAccessDirectory,
   ExceptionDetail,
   ExceptionExport,
   ExceptionPage,
@@ -264,7 +265,11 @@ describe('Phase 08 ticket sources and open-item controls', () => {
   const reader: Request = async (...args) => (await session('reader', false))(...args);
   let issuingBranch: string | undefined;
   let customer: string, supplier: string, bank: string, cash: string, direct: string;
-  async function session(who: string, aal = !passwordTransactions): Promise<Request> {
+  async function session(
+    who: string,
+    aal = !passwordTransactions,
+    workspaceBranch?: string,
+  ): Promise<Request> {
     let credentials = ok(
       await json(fixture.auth, '/auth/v1/token?grant_type=password', 'POST', {
         email: who + '@workspace.example.invalid',
@@ -301,6 +306,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           authorization: 'Bearer ' + credentials.access_token,
           'x-tenant-id': fixture.tenant,
           'x-company-id': company,
+          ...(workspaceBranch && { 'x-workspace-branch': workspaceBranch }),
         });
         captureRequest(
           who,
@@ -9100,6 +9106,193 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     }
   });
 
+  it.runIf(currencyRehearsal && process.env.ERP_TEST_BRANCH_RECOVERY === '1')(
+    'isolates two populated branches through staff reassignment, restore and concurrent reporting',
+    async () => {
+      if (!issuingBranch || !child?.connected || passwordTransactions) {
+        throw new Error('Expected an owned, MFA-enabled country fixture');
+      }
+      // Use the installed demo's owner profile, with the authenticator enabled.
+      const owner = await session('administrator');
+      const colleague = await session('developer');
+      const staffId = (ok(await maker('me')) as { id: string }).id;
+      const directory = 'users/branch-access';
+      const readDirectory = async () => ok(await owner(directory)) as BranchAccessDirectory;
+      const primary = issuingBranch;
+      const alternate =
+        (await readDirectory()).branches.find((b) => b.status === 'active' && b.id !== primary)
+          ?.id ??
+        (
+          ok(
+            await owner('branches', 'POST', {
+              companyId: fixture.company,
+              code: 'QA-EAST',
+              name: 'Synthetic second office',
+            }),
+            201,
+          ) as Result
+        ).id;
+      expect(alternate).toBeTruthy();
+      const day = date('20');
+      const period = '?from=' + day + '&to=' + day;
+      const board = prefix + '/reports/dashboard' + period + '&asOf=' + day;
+      const register = prefix + '/sales-register';
+      const permissions = ok(await owner('me/permissions')) as {
+        permissions: string[];
+        mfaLevel: string;
+      };
+      expect(permissions.mfaLevel).toBe('aal2');
+      expect(permissions.permissions).toContain('travel.ticketing.supervise_sales');
+      const trialPath = 'accounting/ledger/trial-balance' + period;
+      const list = async (actor: Request) =>
+        ok(await actor(register, 'POST', { from: day, to: day })) as TicketSaleRegister;
+      const a = await post({
+        ...sale('0019100000011', day, customer, supplier, '100', '70'),
+        branchId: primary,
+      });
+      const b = await post({
+        ...sale('0019100000012', day, customer, supplier, '220', '160'),
+        branchId: alternate,
+      });
+      const all = async () => {
+        expect((await list(owner)).items.map((row) => row.id).sort()).toEqual([a.id, b.id].sort());
+        expect(ok(await owner(board))).toMatchObject({
+          sales: { count: 2, amount: '320.0000' },
+          customerReceivables: '320.0000',
+          outstandingPayables: '230.0000',
+        });
+        expect(ok(await owner(trialPath))).toMatchObject({
+          baseCurrency: fixtureCurrency,
+          totals: { periodDebit: '550.0000', periodCredit: '550.0000' },
+        });
+      };
+      // Finance access alone does not grant the sales of other preparers.
+      expect((await list(colleague)).items).toHaveLength(0);
+      await all();
+      const change = (version: number, branchIds: string[]) =>
+        owner(directory, 'POST', { userId: staffId, version, branchIds });
+      const assign = async (version: number, branchIds: string[]) => {
+        const saved = ok(await change(version, branchIds)) as BranchAccessDirectory;
+        const member = saved.items.find((row) => row.userId === staffId);
+        expect(member?.branchIds).toEqual(branchIds);
+        if (!member || member.version <= version) throw Error('Branch version did not advance');
+        return member.version;
+      };
+      const first = await assign(0, [primary]);
+      expectCode(await change(0, [alternate]), 409, 'ACCESS_VERSION_CONFLICT');
+      const peerBranch = await session('preparer', true, alternate);
+      expectCode(await peerBranch(board), 403, 'BRANCH_ACCESS_DENIED');
+      const checkStaff = async (
+        visible: string,
+        hidden: string,
+        amount: string,
+        cost: string,
+        turnover: string,
+      ) => {
+        expect((await list(maker)).items.map((row) => row.id)).toEqual([visible]);
+        expect(ok(await maker(document(visible)))).toMatchObject({ document: { id: visible } });
+        const denied = await maker(document(hidden));
+        expectCode(denied, 403, 'SECTION_ACCESS_DENIED');
+        for (const key of ['document', 'draft', 'lines', 'history'])
+          expect(denied.data).not.toHaveProperty(key);
+        expect(ok(await maker(board))).toMatchObject({
+          sales: { count: 1, amount },
+          customerReceivables: amount,
+          outstandingPayables: cost,
+        });
+        const tb = verifyTrialBalance([ok(await maker(trialPath)) as Trial], false);
+        expect(tb.totals).toMatchObject({ periodDebit: turnover, periodCredit: turnover });
+        expect(tb.items.find((row) => row.code === '4111')?.periodCredit).toBe(amount);
+      };
+      await checkStaff(a.id, b.id, '100.0000', '70.0000', '170.0000');
+      const original = accountingCounts();
+      // Reuse the same authenticated staff session throughout. A cached membership
+      // must never reveal the old branch after a supervisor changes the assignment.
+      const next = await assign(first, [alternate]);
+      await checkStaff(b.id, a.id, '220.0000', '160.0000', '380.0000');
+      await all();
+      const primaryView = await session('administrator', true, primary);
+      const samples = [
+        {
+          name: 'staff-dashboard',
+          run: async () => {
+            expect(ok(await maker(board))).toMatchObject({
+              sales: { count: 1, amount: '220.0000' },
+            });
+          },
+        },
+        {
+          name: 'owner-dashboard',
+          run: async () => {
+            expect(ok(await owner(board))).toMatchObject({
+              sales: { count: 2, amount: '320.0000' },
+            });
+          },
+        },
+        {
+          name: 'primary-register',
+          run: async () => {
+            expect((await list(primaryView)).items.map((row) => row.id)).toEqual([a.id]);
+          },
+        },
+        {
+          name: 'staff-trial',
+          run: async () => {
+            expect(ok(await maker(trialPath))).toMatchObject({
+              totals: { periodDebit: '380.0000', periodCredit: '380.0000' },
+            });
+          },
+        },
+      ].map((task) => ({ ...task, times: [] as number[] }));
+      await Promise.all(samples.map((task) => task.run()));
+      const started = performance.now();
+      for (let round = 0; round < 20; round++) {
+        await Promise.all(
+          samples.map(async (task) => {
+            const start = performance.now();
+            await task.run();
+            task.times.push(performance.now() - start);
+          }),
+        );
+      }
+      const elapsedMs = Math.round(performance.now() - started);
+      const timings = samples.map(({ name, times }) => {
+        times.sort((x, y) => x - y);
+        const percentile = (ratio: number) =>
+          Math.round(times[Math.ceil(times.length * ratio) - 1] ?? NaN);
+        return {
+          name,
+          n: times.length,
+          median: percentile(0.5),
+          p95: percentile(0.95),
+          max: percentile(1),
+        };
+      });
+      process.stdout.write(
+        'BRANCH_PERFORMANCE ' +
+          JSON.stringify({ currency: fixtureCurrency, elapsedMs, timings }) +
+          '\n',
+      );
+      expect(accountingCounts()).toBe(original);
+      const { checkCountryRecovery } = await import('./country-branch-recovery.js');
+      await checkCountryRecovery({
+        ...fixture,
+        staffId,
+        branch: alternate,
+        visible: b.id,
+        currency: fixtureCurrency,
+      });
+      await assign(next, []);
+      expectCode(await peerBranch(board), 403, 'BRANCH_ACCESS_DENIED');
+      const blocked = await maker(register, 'POST', { from: day, to: day });
+      if (blocked.status === 200) expect(blocked.data).toMatchObject({ items: [] });
+      else expect(blocked.status).toBe(403);
+      await all();
+      expect(accountingCounts()).toBe(original);
+    },
+    180_000,
+  );
+
   it('restricts a company member by section across the existing roles, reports and posting routes', async () => {
     const owner = await session('administrator');
     const target = (ok(await maker('me')) as { id: string }).id;
@@ -9107,7 +9300,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     const url = 'users/' + target + '/sections';
     const baseline = ok(await maker('me/permissions')) as { permissions: string[] };
     const workflows = 'accounting/journal-workflows';
-    const today = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");
+    const today = companyToday();
     const reports = 'accounting/ledger/financial-statements?from=' + today + '&to=' + today;
     const unfiltered = ok(await maker(reports)) as {
       current: { positionDifference: string; cashPositionDifference: string };
@@ -9128,14 +9321,14 @@ describe('Phase 08 ticket sources and open-item controls', () => {
                 accountId: bank,
                 direction: 'debit',
                 classification: 'asset',
-                currency: 'MYR',
+                currency: fixtureCurrency,
                 amount: '25.00',
               },
               {
                 accountId: cash,
                 direction: 'credit',
                 classification: 'asset',
-                currency: 'MYR',
+                currency: fixtureCurrency,
                 amount: '25.00',
               },
             ],
