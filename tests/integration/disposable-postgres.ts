@@ -117,6 +117,7 @@ async function observeConnection(
 
 export async function startDisposablePostgres(
   database: string,
+  testPassword = 'local_test_admin_only',
 ): Promise<StartedPostgreSqlContainer> {
   assertDisposableTestEnvironment(process.env);
   const useOwnedRelay =
@@ -130,7 +131,7 @@ export async function startDisposablePostgres(
       retries: 10,
     })
     .withUsername('postgres')
-    .withPassword('local_test_admin_only');
+    .withPassword(testPassword);
   // The next probe verifies a real routed PG connection after the container-native health check.
   if (useOwnedRelay) definition.withWaitStrategy(Wait.forHealthCheck());
   const started = performance.now();

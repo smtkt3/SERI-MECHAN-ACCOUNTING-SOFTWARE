@@ -2359,7 +2359,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         coupon: 'ALL',
         document: sold.id,
         date: date('10'),
-        currency: 'MYR',
+        currency: fixtureCurrency,
         amount: '1000.0000',
       };
       const initial = {
@@ -2374,7 +2374,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         revision: 1,
         count: 1,
         rows: [row],
-        totals: { MYR: row.amount },
+        totals: { [fixtureCurrency]: row.amount },
       };
       const original = Buffer.from(JSON.stringify(initial));
       const env = {
@@ -2560,14 +2560,38 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           legacyMode ||
           process.env.ERP_TEST_BSP_UPGRADE === '1' ||
           process.env.ERP_TEST_HANDOFF_UPGRADE === '1';
-        expect(sql('SELECT count(*) FROM public._prisma_migrations')).toBe(
-          historicBsp ? '41' : '50',
-        );
+        if (historicBsp) {
+          expect(sql('SELECT count(*) FROM public._prisma_migrations')).toBe('41');
+        } else {
+          const root = resolve('packages/database/prisma/migrations');
+          const current = readdirSync(root, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory())
+            .map(
+              ({ name }) =>
+                name +
+                ':' +
+                createHash('sha256')
+                  .update(readFileSync(resolve(root, name, 'migration.sql')))
+                  .digest('hex'),
+            )
+            .sort();
+          const applied = sql(
+            "SELECT migration_name || ':' || checksum FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name",
+          );
+          expect(sql('SELECT count(*) FROM public._prisma_migrations')).toBe(
+            String(current.length),
+          );
+          expect(applied.split(/\r?\n/)).toEqual(current);
+        }
         const dispositions: Record<string, { status: number; disposition: unknown }> = {};
         for (const [name, invalid, reason] of [
           ['COUNT', { count: 2 }, 'control-total'],
-          ['SUM', { totals: { MYR: '9999.0000' } }, 'control-total'],
-          ['EVENT', { rows: [row, row], count: 2, totals: { MYR: '2000.0000' } }, 'invalid-layout'],
+          ['SUM', { totals: { [fixtureCurrency]: '9999.0000' } }, 'control-total'],
+          [
+            'EVENT',
+            { rows: [row, row], count: 2, totals: { [fixtureCurrency]: '2000.0000' } },
+            'invalid-layout',
+          ],
           ['REVERSED', { periodFrom: date('28'), periodTo: date('01') }, 'invalid-layout'],
           ['LONG', { periodTo: '2090-02-01' }, 'invalid-layout'],
           ['ROW-DATE', { periodFrom: date('11') }, 'invalid-layout'],
@@ -2658,7 +2682,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
                 document: 'TWO-CLAIMS',
                 rows: claims,
                 count: 2,
-                totals: { MYR: '2000.0000' },
+                totals: { [fixtureCurrency]: '2000.0000' },
               }),
             ),
           ),
@@ -2674,7 +2698,11 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         ]);
 
         expect(collision.coverage).toMatchObject([
-          { events: ['CLAIM-A', 'CLAIM-B'], cost: '1000.0000', claims: { MYR: '2000.0000' } },
+          {
+            events: ['CLAIM-A', 'CLAIM-B'],
+            cost: '1000.0000',
+            claims: { [fixtureCurrency]: '2000.0000' },
+          },
         ]);
         expectCode(
           await checker(path + '/review', 'POST', {
@@ -2786,7 +2814,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           ...initial,
           revision: 2,
           rows: [{ ...row, amount: '1050.0000' }],
-          totals: { MYR: '1050.0000' },
+          totals: { [fixtureCurrency]: '1050.0000' },
         };
         server.put('statement.bsp', Buffer.from(JSON.stringify(changed)));
         await retry();
@@ -2817,7 +2845,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
             revision: second.id,
             snapshot: detail.snapshot,
             decision: 'flag',
-            reason: 'Investigate MYR 50 difference',
+            reason: 'Investigate ' + fixtureCurrency + ' 50 difference',
           }),
           201,
         );
@@ -2869,7 +2897,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           [
             'DATED',
             { ...row, event: 'WRONG-DATE', date: date('11') },
-            { MYR: row.amount },
+            { [fixtureCurrency]: row.amount },
             'date-difference',
           ],
           [
@@ -3102,7 +3130,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           ...initial,
           document: 'TWO-TICKETS',
           count: 2,
-          totals: { MYR: '2000.0000' },
+          totals: { [fixtureCurrency]: '2000.0000' },
           rows: [
             { ...row, event: 'TWO-FIRST' },
             { ...row, event: 'LATE-SALE', document: late.id, ticket: lateTicket },
@@ -3161,7 +3189,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
             ...initial,
             document: 'INBOX-STATEMENT',
             rows: [{ ...row, event: inboxEvent, amount: '1050.0000' }],
-            totals: { MYR: '1050.0000' },
+            totals: { [fixtureCurrency]: '1050.0000' },
           };
           const revision = async (number: number) =>
             until(async () =>
@@ -3217,7 +3245,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
                   document: 'CLAIM-PARITY',
                   rows: repeatedClaims.map((event) => ({ ...row, event })),
                   count: 2,
-                  totals: { MYR: '2000.0000' },
+                  totals: { [fixtureCurrency]: '2000.0000' },
                 }),
               ),
               'claim-parity.bsp',
@@ -3284,7 +3312,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           if (!entry) throw Error('Missing scoped BSP case');
           expect(entry).toMatchObject({
             amount: '50.0000',
-            currency: 'MYR',
+            currency: fixtureCurrency,
             sourceCondition: 'active',
           });
           expect(entry.sourceRevision).toContain(mismatchRevision.id);
@@ -3301,7 +3329,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
                   ...insight,
                   revision: 2,
                   rows: [{ ...row, event: inboxEvent }],
-                  totals: { MYR: row.amount },
+                  totals: { [fixtureCurrency]: row.amount },
                 }),
               ),
               'inbox-corrected.bsp',
@@ -3345,7 +3373,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
                   ...insight,
                   revision: 4,
                   rows: [{ ...row, event: 'REPLACEMENT-EVENT' }],
-                  totals: { MYR: row.amount },
+                  totals: { [fixtureCurrency]: row.amount },
                 }),
               ),
               'inbox-removed-event.bsp',
@@ -9105,6 +9133,158 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       );
     }
   });
+
+  // Run separately from the reassignment and section tests. The branch and
+  // company reports must stay distinct even when they reuse pooled connections.
+  const loadProfile = process.env.ERP_TEST_BRANCH_LOAD;
+  it.runIf(currencyRehearsal && loadProfile)(
+    'sustains scoped staff and consolidated dashboard traffic',
+    async () => {
+      if (
+        !issuingBranch ||
+        !child?.connected ||
+        passwordTransactions ||
+        (loadProfile !== 'baseline' && loadProfile !== 'sustained')
+      ) {
+        throw new Error('Expected an isolated dashboard rehearsal');
+      }
+      expect(
+        sql(
+          "SELECT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name='20261221122000_branch_lookup_plans' AND finished_at IS NOT NULL AND rolled_back_at IS NULL)",
+        ),
+      ).toBe(loadProfile === 'baseline' ? 'f' : 't');
+      const owner = await session('administrator');
+      const staffId = (ok(await maker('me')) as { id: string }).id;
+      const directory = 'users/branch-access';
+      const branches = (ok(await owner(directory)) as BranchAccessDirectory).branches;
+      const first = issuingBranch;
+      const second =
+        branches.find((b) => b.status === 'active' && b.id !== first)?.id ??
+        (
+          ok(
+            await owner('branches', 'POST', {
+              companyId: fixture.company,
+              code: 'QA-EAST',
+              name: 'Synthetic second office',
+            }),
+            201,
+          ) as Result
+        ).id;
+      expect(second).not.toBe(first);
+      const day = date('20');
+      const period = '?from=' + day + '&to=' + day;
+      const board = prefix + '/reports/dashboard' + period + '&asOf=' + day;
+      const tickets = [];
+      for (let i = 0; i < 20; i++) {
+        const local = i % 2 === 0;
+        const posted = await post({
+          ...sale(
+            '00191000000' + String(30 + i),
+            day,
+            customer,
+            supplier,
+            local ? '100' : '220',
+            local ? '70' : '160',
+          ),
+          branchId: local ? first : second,
+        });
+        if (local) tickets.push(posted.id);
+      }
+      const version = (
+        ok(
+          await owner(directory, 'POST', {
+            userId: staffId,
+            version: 0,
+            branchIds: [first],
+          }),
+        ) as BranchAccessDirectory
+      ).items.find((member) => member.userId === staffId)?.version;
+      if (!version) throw Error('Staff assignment failed');
+      const expected = tickets.sort();
+      const before = accountingCounts();
+      const probes = [
+        {
+          name: 'staff',
+          run: async () => {
+            expect(ok(await maker(board))).toMatchObject({
+              sales: { count: 10, amount: '1000.0000' },
+              customerReceivables: '1000.0000',
+              outstandingPayables: '700.0000',
+            });
+          },
+        },
+        {
+          name: 'owner',
+          run: async () => {
+            expect(ok(await owner(board))).toMatchObject({
+              sales: { count: 20, amount: '3200.0000' },
+              customerReceivables: '3200.0000',
+              outstandingPayables: '2300.0000',
+            });
+          },
+        },
+        {
+          name: 'register',
+          run: async () => {
+            const result = ok(
+              await maker(prefix + '/sales-register', 'POST', { from: day, to: day }),
+            ) as TicketSaleRegister;
+            expect(result.items.map((item) => item.id).sort()).toEqual(expected);
+          },
+        },
+        {
+          name: 'trial',
+          run: async () => {
+            expect(ok(await maker('accounting/ledger/trial-balance' + period))).toMatchObject({
+              baseCurrency: fixtureCurrency,
+              totals: { periodDebit: '1700.0000', periodCredit: '1700.0000' },
+            });
+          },
+        },
+      ].map((entry) => ({ ...entry, times: [] as number[] }));
+      for (let i = 0; i < 3; i++) await Promise.all(probes.map((p) => p.run()));
+      const start = performance.now();
+      // Four in flight, at most eight requests/s, below the fixture's API limit.
+      let rounds = 0;
+      do {
+        const tick = performance.now();
+        await Promise.all(
+          probes.map(async (probe) => {
+            const t = performance.now();
+            await probe.run();
+            probe.times.push(performance.now() - t);
+          }),
+        );
+        rounds++;
+        if (loadProfile === 'sustained') {
+          const delay = tick + 500 - performance.now();
+          if (delay > 0) await new Promise((done) => setTimeout(done, delay));
+        }
+      } while (loadProfile === 'baseline' ? rounds < 20 : performance.now() - start < 180_000);
+      const elapsedMs = Math.round(performance.now() - start);
+      const timings = probes.map(({ name, times }) => {
+        expect(times.length).toBe(rounds);
+        const sorted = times.toSorted((a, b) => a - b);
+        const ms = (ratio: number) => Math.round(sorted[Math.ceil(rounds * ratio) - 1] ?? NaN);
+        return { name, median: ms(0.5), p95: ms(0.95), p99: ms(0.99), max: ms(1) };
+      });
+      expect(accountingCounts()).toBe(before);
+      ok(await owner(directory, 'POST', { userId: staffId, version, branchIds: [second] }));
+      expect(ok(await maker(board))).toMatchObject({
+        sales: { count: 10, amount: '2200.0000' },
+        customerReceivables: '2200.0000',
+        outstandingPayables: '1600.0000',
+      });
+      await probes[1]?.run();
+      expect(accountingCounts()).toBe(before);
+      process.stdout.write(
+        'COUNTRY_LOAD ' +
+          JSON.stringify({ currency: fixtureCurrency, loadProfile, rounds, elapsedMs, timings }) +
+          '\n',
+      );
+    },
+    390_000,
+  );
 
   it.runIf(currencyRehearsal && process.env.ERP_TEST_BRANCH_RECOVERY === '1')(
     'isolates two populated branches through staff reassignment, restore and concurrent reporting',

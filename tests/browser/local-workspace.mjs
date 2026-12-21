@@ -663,6 +663,10 @@ try {
       correctionUpgrade ||
       supplierUpgrade ||
       process.env.ERP_TEST_TICKETING_UPGRADE === '1');
+  // The paired load test compares the same API and data against the last
+  // pre-optimisation schema. Only an owned disposable country run may opt in.
+  const loadBaseline = settlementCurrency && process.env.ERP_TEST_BRANCH_LOAD === 'baseline';
+  if (loadBaseline && rehearseUpgrade) throw Error('Choose one isolated migration rehearsal');
   let staged;
   const ddl = new URL(ownerUrl);
   if (fixtureDatabaseRelay) {
@@ -698,7 +702,7 @@ try {
     );
   try {
     let config = './prisma.config.ts';
-    if (rehearseUpgrade) {
+    if (rehearseUpgrade || loadBaseline) {
       const parent = resolve(tmpdir());
       staged = mkdtempSync(resolve(parent, 'erp-ticketing-pre-settings-'));
       if (dirname(staged) !== parent) throw Error('Invalid staged migration path');
@@ -706,7 +710,7 @@ try {
         target = resolve(staged, 'migrations');
       mkdirSync(target);
       copyFileSync(resolve(source, 'migration_lock.toml'), resolve(target, 'migration_lock.toml'));
-      const boundary = exceptionUpgrade
+      const priorBoundary = exceptionUpgrade
         ? '20261205020000_daily_ticket_issuance'
         : receiverUpgrade
           ? '20261203030000_operational_staff_handoff'
@@ -725,33 +729,31 @@ try {
                       : supplierUpgrade
                         ? '20261201113000_company_portal_settings'
                         : '20261201100000_workspace_event_catalog';
+      const boundary = loadBaseline ? '20261221050000_subscription_mail_window' : priorBoundary;
       const names = readdirSync(source, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && entry.name <= boundary)
         .map((entry) => entry.name)
         .sort();
-      if (
-        names.length !==
-          (exceptionUpgrade
-            ? 45
-            : receiverUpgrade
-              ? 42
-              : handoffUpgrade
-                ? 41
-                : preReview
-                  ? 39
-                  : bspUpgrade
-                    ? 38
-                    : debtUpgrade
-                      ? 37
-                      : cashUpgrade
-                        ? 36
-                        : correctionUpgrade
-                          ? 35
-                          : supplierUpgrade
-                            ? 34
-                            : 33) ||
-        names.at(-1) !== boundary
-      )
+      const priorCount = exceptionUpgrade
+        ? 45
+        : receiverUpgrade
+          ? 42
+          : handoffUpgrade
+            ? 41
+            : preReview
+              ? 39
+              : bspUpgrade
+                ? 38
+                : debtUpgrade
+                  ? 37
+                  : cashUpgrade
+                    ? 36
+                    : correctionUpgrade
+                      ? 35
+                      : supplierUpgrade
+                        ? 34
+                        : 33;
+      if (names.length !== (loadBaseline ? 113 : priorCount) || names.at(-1) !== boundary)
         throw Error('Historical boundary mismatch');
       for (const name of names)
         cpSync(resolve(source, name), resolve(target, name), { recursive: true });
@@ -769,7 +771,7 @@ try {
     traceStartup(startupStage, {
       database: 'erp_phase07_browser',
       role: 'erp_migrator',
-      mode: rehearseUpgrade ? 'historical' : 'current',
+      mode: rehearseUpgrade || loadBaseline ? 'historical' : 'current',
     });
     await deploy(config);
     if (rehearseUpgrade)
@@ -1148,7 +1150,7 @@ try {
       try {
         process.send({
           objects: privateStore.freeze(),
-          port: postgres.getMappedPort(5432),
+          port: Number(connection.port),
           profileKey,
         });
       } catch {

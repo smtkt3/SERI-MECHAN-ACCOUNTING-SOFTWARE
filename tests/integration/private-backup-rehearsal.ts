@@ -11,7 +11,7 @@ import type * as BspStorageModule from '../../apps/api/src/modules/integrations/
 import type * as ApiConfigModule from '../../apps/api/src/config/api-config.service';
 import type * as ProfileModule from '../../apps/api/src/modules/ticketing/infrastructure/party-profile-cipher';
 import { APPROVED_POSTGRES_SCHEMAS } from '@erp/database';
-import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { startDisposablePostgres } from './disposable-postgres';
 import { expect } from 'vitest';
 import {
   assertRestoredCatalog,
@@ -333,11 +333,10 @@ export async function restorePrivateArchive(name: string, captureMs?: number) {
   expect(() => unseal(sealed, randomBytes(32))).toThrow();
   const bundle = JSON.parse(unseal(sealed, files.key()).toString('utf8')) as RecoveryBundle;
   expect(bundle.format).toBe(1);
-  const destination = await new PostgreSqlContainer('postgres:17-alpine')
-    .withDatabase('erp_private_recovered')
-    .withUsername('postgres')
-    .withPassword(randomBytes(32).toString('hex'))
-    .start();
+  const destination = await startDisposablePostgres(
+    'erp_private_recovered',
+    randomBytes(32).toString('hex'),
+  );
   const target = new Pool({
     connectionString: destination.getConnectionUri(),
     max: 1,
@@ -383,6 +382,18 @@ export async function restorePrivateArchive(name: string, captureMs?: number) {
     const db = await target.connect();
     try {
       expect(await dataManifest(db)).toEqual(bundle.data);
+      const expected =
+        process.env.ERP_RECOVERY_EXPECTED_CURRENCY ?? process.env.ERP_TEST_CURRENCY_REHEARSAL;
+      const company = await db.query<{ currency: string; zone: string }>(
+        'SELECT base_currency AS currency, timezone AS zone FROM platform.companies WHERE tenant_id=$1 AND id=$2',
+        [bundle.fixture.tenant, bundle.fixture.company],
+      );
+      if (expected) {
+        expect(['BDT', 'MYR']).toContain(expected);
+        expect(company.rows).toEqual([
+          { currency: expected, zone: expected === 'BDT' ? 'Asia/Dhaka' : 'Asia/Kuala_Lumpur' },
+        ]);
+      }
       await assertRestoredCatalog(db, bundle.catalog, (await db.query(catalogSql, [schemas])).rows);
       await checkComparatorControls(db);
       const history = (
@@ -451,6 +462,7 @@ export async function restorePrivateArchive(name: string, captureMs?: number) {
       const result = {
         cutoff: bundle.cutoff.time,
         pgSnapshot: bundle.cutoff.id,
+        countryProfile: company.rows[0],
         captureMs: captureMs ?? null,
         restoreAndVerifyMs: Date.now() - recoveryStarted,
         archive: name,
@@ -497,6 +509,7 @@ export async function restorePrivateArchive(name: string, captureMs?: number) {
         'PRIVATE_RECOVERY ' +
           JSON.stringify({
             report: basename(report),
+            countryProfile: company.rows[0],
             cutoff: result.cutoff,
             archiveSha256: result.encryptedArchiveSha256,
             durationMs: result.restoreAndVerifyMs,
