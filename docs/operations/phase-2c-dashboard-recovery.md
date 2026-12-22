@@ -50,6 +50,10 @@ Both recoveries matched the source table digests, database definitions, migratio
 
 The first BD capture stopped on an obsolete fixed migration count. The updated verifier compares the full ordered migration list and its checksums with the repository. The corrected capture and its independent restore passed.
 
+## Follow-up on 22 December 2026
+
+Both downloaded dummy archives passed a second restore with a separate offline file. See [country recovery](country-recovery.md) for the new daily local database job, offline key handling and current restore procedures. The results and limitations below describe the original 21 December exercise.
+
 ## Limits and next steps
 
 - The load test exercised concurrent reads against two populated branches on a shared development PC. It did not exercise production volumes, concurrent writes, a remote network or a full working day. Retest on the chosen host with representative data before setting a response-time target.
@@ -65,7 +69,7 @@ Build the API, worker and packages first. Use local Docker in a clean environmen
 1. Set `ERP_TEST_CURRENCY_REHEARSAL` to the selected currency and `ERP_LOCAL_AUTHENTICATOR=1`. Run the first command below once with `ERP_TEST_BRANCH_LOAD=baseline`, then with `ERP_TEST_BRANCH_LOAD=sustained`. Require one passing case and the `COUNTRY_LOAD` result each time.
 2. Clear `ERP_TEST_BRANCH_LOAD`, set `ERP_TEST_BRANCH_RECOVERY=1` and rerun the first command with the filter `isolates two populated branches`. Check the branch timings and the separate PostgreSQL recovery result.
 3. In a fresh process set `ERP_TEST_CURRENCY_REHEARSAL` and `ERP_RECOVERY_EXPECTED_CURRENCY` to the same currency. Run the [private recovery procedure](../database/backup-and-recovery.md#7-coupled-private-evidence-and-erp-restore) with a new independent test key and empty directory for each country. Wait for the source to shut down. Only the encrypted archive belongs in approved private backup storage. Keep the key, local reports and application credentials separate.
-4. Retrieve the archive into an empty folder and verify the original checksum. Use that folder for `ERP_RECOVERY_EVIDENCE_DIR`. In a fresh process set the expected currency, independent key path and `ERP_RECOVERY_REPLAY_ARCHIVE` filename and run the second command. Require one passing case, `PRIVATE_RECOVERY` and a new verification report. Using the original directory only tests local replay.
+4. Retrieve the archive into an empty folder and verify the original checksum. Use that folder for `ERP_RECOVERY_EVIDENCE_DIR`. In a fresh process set the expected currency, independent key path and `ERP_RECOVERY_REPLAY_ARCHIVE` filename and run the second command. Require the archive replay and offline key validation to pass, plus `PRIVATE_RECOVERY` and a new verification report. Using the original directory only tests local replay.
 
 ```powershell
 corepack pnpm exec vitest run --config vitest.integration.config.mts tests/integration/phase08-ticketing.integration.test.ts --maxWorkers=1 -t 'sustains scoped staff'

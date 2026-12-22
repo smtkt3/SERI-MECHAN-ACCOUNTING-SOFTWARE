@@ -21,7 +21,46 @@ function isInside(root: string, candidate: string) {
   return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep));
 }
 
-export function privateRecoveryFiles() {
+// Only a replay may use the portable dummy kit. Bind each key to its exact
+// encrypted download and country. Never include malformed key data in errors.
+export function dummyReplayKey(bytes: Buffer, name: string, currency: string | undefined) {
+  try {
+    if (currency === 'BDT' || currency === 'MYR') {
+      const kit: unknown = JSON.parse(bytes.toString('utf8'));
+      if (
+        kit &&
+        typeof kit === 'object' &&
+        'format' in kit &&
+        kit.format === 'SERIMECHAN-D09-V1' &&
+        'archives' in kit &&
+        kit.archives &&
+        typeof kit.archives === 'object'
+      ) {
+        const item: unknown = Object.entries(kit.archives).find(([site]) => site === currency)?.[1];
+        if (
+          item &&
+          typeof item === 'object' &&
+          'file' in item &&
+          item.file === name &&
+          'keyBase64' in item &&
+          typeof item.keyBase64 === 'string' &&
+          /^[A-Za-z0-9+/]{43}=$/.test(item.keyBase64)
+        ) {
+          const key = Buffer.from(item.keyBase64, 'base64');
+          if (key.length === 32 && key.toString('base64') === item.keyBase64) return key;
+          key.fill(0);
+        }
+      }
+    }
+  } catch {
+    // JSON parser errors may include a fragment of the secret input.
+  } finally {
+    bytes.fill(0);
+  }
+  throw Error('Expected a matching offline key for this synthetic country archive');
+}
+
+export function privateRecoveryFiles(replayName?: string) {
   const dir = process.env.ERP_RECOVERY_EVIDENCE_DIR;
   const keyFile = process.env.ERP_RECOVERY_KEY_FILE;
   if (!dir || !keyFile || !isAbsolute(dir) || !isAbsolute(keyFile))
@@ -38,6 +77,8 @@ export function privateRecoveryFiles() {
     throw Error('Keep rehearsal key and encrypted archive separate and outside Git');
   const key = () => {
     const bytes = readFileSync(keyPath);
+    if (bytes.length !== 32 && replayName)
+      return dummyReplayKey(bytes, replayName, process.env.ERP_RECOVERY_EXPECTED_CURRENCY);
     if (bytes.length !== 32) throw Error('Recovery key must be a 32-byte test-only secret');
     return bytes;
   };

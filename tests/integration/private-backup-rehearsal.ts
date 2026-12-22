@@ -322,7 +322,9 @@ export async function rehearsePrivateRecovery(
 export async function restorePrivateArchive(name: string, captureMs?: number) {
   if (!/^private-recovery-[a-f0-9]{64}\.enc$/.test(name))
     throw Error('Expected a checksum-named local synthetic recovery archive');
-  const files = privateRecoveryFiles();
+  const files = privateRecoveryFiles(
+    process.env.ERP_RECOVERY_REPLAY_ARCHIVE === name ? name : undefined,
+  );
   const identity = runIdentity();
   const recoveryStarted = Date.now();
   const sealed = readFileSync(join(files.output, name));
