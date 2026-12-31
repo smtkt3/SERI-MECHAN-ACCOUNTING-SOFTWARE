@@ -7,7 +7,7 @@ import { allowsSection, accessSections } from '@erp/contracts';
 import { useCompany } from '@/entities/company-session';
 import { MoneyHistory } from '@/features/receive-money/money-history';
 import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import WorkspaceLink from '@/shared/workspace-link';
 import { PageHeading } from '@/shared/ui';
 import { navigationDestinations } from './workspace-destinations';
@@ -41,7 +41,7 @@ export function PayWorkspace({
     roles: caps.roles,
     access,
     bangladesh: isBangladesh,
-    records: generation.startsWith('records.'),
+    records: companyRecords(generation),
   }).groups.flatMap((g) => g.items);
   const visible = (p: string) => menu.some((i) => i.path === p);
   const can = (p: string) => {

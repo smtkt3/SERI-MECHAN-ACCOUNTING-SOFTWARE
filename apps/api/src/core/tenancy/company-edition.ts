@@ -6,6 +6,7 @@ import {
   controlAreaSchema,
   dhakaRecordOperation,
   dhakaStaffOperation,
+  privateOperator,
   type CompanyEdition,
 } from '@erp/contracts';
 import { z } from 'zod';
@@ -15,6 +16,72 @@ import type { AuthenticatedRequestContext, ResolvedUserMemberships } from './aut
 export function verifyCompanyLocale(expected: CompanyEdition, candidate: unknown) {
   const parsed = companyLocaleSchema.safeParse(candidate);
   return parsed.success && parsed.data.edition === expected ? parsed.data : null;
+}
+
+// MY and the dedicated operator share only an isolated project. A subscriber
+// login needs its own direct MY membership, never a platform role. Navigation
+// is allowed to check the sole active company before the UI has selected it.
+export function privateMalaysiaCompany(
+  ctx: Pick<
+    AuthenticatedRequestContext,
+    'tenantId' | 'companyId' | 'branchId' | 'scopeLevel' | 'isPlatformAdmin' | 'memberships'
+  > | null,
+  route: string,
+  method: string,
+) {
+  if (
+    !ctx ||
+    ctx.isPlatformAdmin ||
+    !ctx.tenantId ||
+    ctx.tenantId === privateOperator.tenant ||
+    ctx.branchId !== null ||
+    !route.startsWith('/api/v1/') ||
+    route.startsWith('/api/v1/subscriptions') ||
+    route.startsWith('/api/v1/invitations') ||
+    route.endsWith('/password-reset')
+  )
+    return;
+  const { user, tenantMemberships, companyMemberships, roleAssignments, branchMemberships } =
+    ctx.memberships;
+  const [tenant] = tenantMemberships;
+  const [company] = companyMemberships;
+  if (
+    user.isPlatformAdmin ||
+    user.status !== 'active' ||
+    user.identityStatus !== 'active' ||
+    tenantMemberships.length !== 1 ||
+    tenant?.tenantId !== ctx.tenantId ||
+    tenant.tenantStatus !== 'active' ||
+    tenant.membershipStatus !== 'active' ||
+    companyMemberships.length !== 1 ||
+    company?.tenantId !== ctx.tenantId ||
+    company.companyStatus !== 'active' ||
+    company.membershipStatus !== 'active' ||
+    company.baseCurrency !== 'MYR' ||
+    !roleAssignments.some(
+      (r) =>
+        r.status === 'active' &&
+        r.scopeLevel === 'company' &&
+        r.companyId === company.companyId &&
+        r.tenantId === ctx.tenantId,
+    ) ||
+    roleAssignments.some(
+      (r) =>
+        r.scopeLevel === 'platform' ||
+        r.tenantId !== ctx.tenantId ||
+        (r.companyId !== null && r.companyId !== company.companyId),
+    ) ||
+    branchMemberships.some((b) => b.tenantId !== ctx.tenantId || b.companyId !== company.companyId)
+  )
+    return;
+  if (
+    (ctx.scopeLevel === null || ctx.scopeLevel === 'tenant') &&
+    ctx.companyId === null &&
+    method === 'GET' &&
+    (route === '/api/v1/me' || route === '/api/v1/me/companies')
+  )
+    return company.companyId;
+  if (ctx.scopeLevel === 'company' && ctx.companyId === company.companyId) return company.companyId;
 }
 
 // ADR-042. This private API is for verifying live local membership and
@@ -187,6 +254,96 @@ const routeParameters = {
   action: z.enum(['check', 'submit', 'approve', 'post', 'cancel', 'withdraw']),
 };
 
+function recordPath(
+  route: string,
+  params: Partial<Record<keyof typeof routeParameters, unknown>> | undefined,
+) {
+  return route
+    .slice('/api/v1/'.length)
+    .replace(
+      /:(id|view|action|revision|reviewId|area)\b/g,
+      (_, key: keyof typeof routeParameters) =>
+        routeParameters[key].safeParse(params?.[key]).data ?? ':invalid',
+    );
+}
+
+// ADR-073. The standalone, company-only deployment reuses the approved
+// operation list but never the local relay's identity or assurance exceptions.
+// Even discovery must be made in the pinned company by a direct member.
+export function privateBangladeshDecision(
+  scope: { tenantId: string; companyId: string },
+  ctx: Pick<
+    AuthenticatedRequestContext,
+    | 'tenantId'
+    | 'companyId'
+    | 'branchId'
+    | 'scopeLevel'
+    | 'isPlatformAdmin'
+    | 'mfaLevel'
+    | 'memberships'
+  > | null,
+  request: {
+    headers: Record<string, string | string[] | undefined>;
+    route: string;
+    method: string;
+    params?: Parameters<typeof recordPath>[1];
+    body?: unknown;
+  },
+): 'allow' | 'deny' | 'step-up' {
+  const { headers, route, method, body } = request;
+  if (
+    !ctx ||
+    ctx.isPlatformAdmin ||
+    ctx.scopeLevel !== 'company' ||
+    ctx.branchId !== null ||
+    ctx.tenantId !== scope.tenantId ||
+    ctx.companyId !== scope.companyId ||
+    headers[TENANT_ID_HEADER] !== scope.tenantId ||
+    headers[COMPANY_ID_HEADER] !== scope.companyId ||
+    headers[BRANCH_ID_HEADER] !== undefined ||
+    headers['x-bd-mode'] !== undefined ||
+    !route.startsWith('/api/v1/')
+  )
+    return 'deny';
+  const { user, tenantMemberships, companyMemberships, branchMemberships, roleAssignments } =
+    ctx.memberships;
+  const [tenant] = tenantMemberships;
+  const [company] = companyMemberships;
+  if (
+    user.isPlatformAdmin ||
+    user.status !== 'active' ||
+    user.identityStatus !== 'active' ||
+    tenantMemberships.length !== 1 ||
+    tenant?.tenantId !== scope.tenantId ||
+    tenant.tenantStatus !== 'active' ||
+    tenant.membershipStatus !== 'active' ||
+    companyMemberships.length !== 1 ||
+    company?.tenantId !== scope.tenantId ||
+    company.companyId !== scope.companyId ||
+    company.companyStatus !== 'active' ||
+    company.membershipStatus !== 'active' ||
+    company.baseCurrency !== 'BDT' ||
+    branchMemberships.some(
+      (b) => b.tenantId !== scope.tenantId || b.companyId !== scope.companyId,
+    ) ||
+    roleAssignments.some(
+      (r) =>
+        r.scopeLevel === 'platform' ||
+        r.tenantId !== scope.tenantId ||
+        (r.companyId !== null && r.companyId !== scope.companyId),
+    )
+  )
+    return 'deny';
+  const path = recordPath(route, request.params);
+  if (
+    path === 'workspace-authenticator' ||
+    path.startsWith('integrations/') ||
+    !dhakaRecordOperation(method, path, scope.companyId, body)
+  )
+    return 'deny';
+  return ctx.mfaLevel === 'aal2' ? 'allow' : ctx.mfaLevel === 'aal1' ? 'step-up' : 'deny';
+}
+
 // Separate from the original walkthrough. Only a verified member of the one
 // local company can use this surface. All ordinary guards still apply.
 export function dhakaRecordsDecision(
@@ -206,13 +363,7 @@ export function dhakaRecordsDecision(
     !route.startsWith('/api/v1/')
   )
     return 'deny';
-  const path = route
-    .slice('/api/v1/'.length)
-    .replace(
-      /:(id|view|action|revision|reviewId|area)\b/g,
-      (_, key: keyof typeof routeParameters) =>
-        routeParameters[key].safeParse(params?.[key]).data ?? ':invalid',
-    );
+  const path = recordPath(route, params);
   const operation = dhakaRecordOperation(method, path, developmentDhaka.companyId, body);
   switch (operation) {
     case 'read':

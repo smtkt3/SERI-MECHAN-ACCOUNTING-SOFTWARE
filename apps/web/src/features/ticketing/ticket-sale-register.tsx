@@ -38,7 +38,7 @@ import { accountingDay, localDay } from '@/shared/format';
 import { ReceiptControlPanel } from './receipt-corrections';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { SabreReceiptInbox } from './sabre-receipt-inbox';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { IurInbox } from './sabre-iur';
 import { prepareReceiptPrint, receiptPrintLimit, type ReceiptPrintPosition } from './receipt-print';
 import {
@@ -735,7 +735,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
           </>
         }
       />
-      {(!isBangladesh || !generation.startsWith('records.')) && (
+      {(!isBangladesh || !companyRecords(generation)) && (
         <>
           <SabreReceiptInbox base={base} />
           <IurInbox base={base} />

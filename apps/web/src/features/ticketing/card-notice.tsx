@@ -4,7 +4,7 @@ import { parseFinancialDecimal as dec } from '@erp/financial-math';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import WorkspaceLink from '@/shared/workspace-link';
 import { accountingDay } from '@/shared/format';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { ticketPath } from './ticketing-data';
 import './cards.css';
 export function CardNotice({
@@ -19,7 +19,7 @@ export function CardNotice({
   const { caps, generation, company } = useCompany();
   const access = caps.sectionAccess;
   const allowed =
-    (!isBangladesh || generation.startsWith('records.')) &&
+    (!isBangladesh || companyRecords(generation)) &&
     caps.permissions.includes('accounting.ledger.read') &&
     caps.permissions.includes('travel.ticketing.collect') &&
     (!access ||

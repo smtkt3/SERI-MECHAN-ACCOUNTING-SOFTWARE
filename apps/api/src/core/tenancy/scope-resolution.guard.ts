@@ -1,9 +1,19 @@
 import { requestRoute } from '../../common/request-route';
-import { subscriptionsEnabled } from '../../config/subscription-mode';
-import { developmentDhaka, expectedEdition } from '../../config/company-edition';
+import {
+  privateMalaysia,
+  privateOperatorProfile,
+  subscriptionsEnabled,
+} from '../../config/subscription-mode';
+import { developmentDhaka, expectedEdition, privateBangladesh } from '../../config/company-edition';
 import { ApiConfigService } from '../../config/api-config.service';
 import { editionRehearsal } from '../../config/edition-rehearsal';
-import { allowsDhakaRead, dhakaRecordsDecision, dhakaStaffDecision } from './company-edition';
+import {
+  allowsDhakaRead,
+  dhakaRecordsDecision,
+  dhakaStaffDecision,
+  privateBangladeshDecision,
+  privateMalaysiaCompany,
+} from './company-edition';
 import { DomainRuleViolationError } from '../../common/errors/domain.exception';
 import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -58,7 +68,10 @@ export class ScopeResolutionGuard implements CanActivate {
     if (!request.verifiedJwt) {
       return false;
     }
-    if (editionRehearsal && requestRoute(request) !== '/api/v1/subscriptions') {
+    if (
+      (editionRehearsal || privateOperatorProfile) &&
+      requestRoute(request) !== '/api/v1/subscriptions'
+    ) {
       return this.workspaceAuthenticator.denyEditionAccess(null);
     }
 
@@ -95,7 +108,28 @@ export class ScopeResolutionGuard implements CanActivate {
   ): Promise<boolean> {
     let requiresDhakaStepUp = false;
     let verifyDhakaCompany = false;
-    if (
+    let subscriberCompany: string | undefined;
+    if (privateMalaysia) {
+      subscriberCompany = privateMalaysiaCompany(
+        authContext,
+        requestRoute(request),
+        request.method,
+      );
+      if (!subscriberCompany) return this.workspaceAuthenticator.denyEditionAccess(authContext);
+    } else if (privateBangladesh) {
+      const result = privateBangladeshDecision(privateBangladesh, authContext, {
+        headers: request.headers,
+        route: requestRoute(request),
+        method: request.method,
+        params: request.params as Parameters<typeof dhakaRecordsDecision>[3],
+        body: request.body,
+      });
+      if (result !== 'allow')
+        return this.workspaceAuthenticator.denyEditionAccess(
+          authContext,
+          result === 'step-up' ? 'step-up' : 'denied',
+        );
+    } else if (
       expectedEdition === 'BD' &&
       !allowsDhakaRead(
         authContext,
@@ -154,8 +188,12 @@ export class ScopeResolutionGuard implements CanActivate {
       // Verify the local edition under the separately checked direct company
       // membership. Keep the original tenant context for role authorisation.
       const policies = await this.workspaceAuthenticator.resolve(
-        verifyDhakaCompany
-          ? { ...authContext, scopeLevel: 'company', companyId: developmentDhaka.companyId }
+        verifyDhakaCompany || subscriberCompany
+          ? {
+              ...authContext,
+              scopeLevel: 'company',
+              companyId: subscriberCompany ?? developmentDhaka.companyId,
+            }
           : authContext,
         readHeader(request.headers, 'x-workspace-branch'),
       );
@@ -179,7 +217,7 @@ export class ScopeResolutionGuard implements CanActivate {
       }
       if (
         subscriptionsEnabled &&
-        authContext.scopeLevel &&
+        (authContext.scopeLevel || subscriberCompany) &&
         policies.subscriptionAccess !== 'active' &&
         !(policies.subscriptionAccess === 'read' && ['GET', 'HEAD'].includes(request.method))
       ) {

@@ -5,6 +5,8 @@ import { z } from 'zod';
 import {
   clientRequest,
   clientWorkspace,
+  privateOperator,
+  privateOperatorCommand,
   operatorPanelSchema,
   editionRehearsalOverviewSchema,
   editionRehearsalRequestSchema,
@@ -104,8 +106,12 @@ const input = (rehearsal: boolean) =>
   ]);
 const standardInput = input(false);
 const rehearsalInput = input(true);
-const cookie =
-  process.env.PLATFORM_LOCAL_EDITIONS === '1' ? 'sm_platform_rehearsal' : 'sm_platform_local';
+const native = process.env.ERP_PRIVATE_OPERATOR === '1';
+const cookie = native
+  ? 'sm_platform_staging'
+  : process.env.PLATFORM_LOCAL_EDITIONS === '1'
+    ? 'sm_platform_rehearsal'
+    : 'sm_platform_local';
 const testProfile = process.env.PLATFORM_TEST_PROFILE === '1';
 const testUntil = Date.parse(process.env.PLATFORM_TEST_UNTIL ?? '');
 const operator = testProfile
@@ -139,6 +145,7 @@ function respond(data: unknown, status = 200, key?: string) {
   if (key !== undefined)
     r.cookies.set(cookie, key, {
       httpOnly: true,
+      secure: native,
       sameSite: 'strict',
       path: '/api/control',
       maxAge: key ? 28800 : 0,
@@ -305,8 +312,11 @@ async function handle(req: NextRequest) {
   const host = req.headers.get('host');
   if (
     !host ||
-    !['localhost:4867', '127.0.0.1:4867'].includes(host) ||
-    req.headers.get('origin') !== 'http://' + host ||
+    (native
+      ? 'https://' + host !== privateOperator.origin ||
+        req.headers.get('origin') !== privateOperator.origin
+      : !['localhost:4867', '127.0.0.1:4867'].includes(host) ||
+        req.headers.get('origin') !== 'http://' + host) ||
     req.headers.get('x-platform-action') !== '1' ||
     !req.headers.get('content-type')?.startsWith('application/json')
   )
@@ -320,10 +330,19 @@ async function handle(req: NextRequest) {
   );
   if (!parsed.success) return fail('Check the fields and try again.');
   const body = parsed.data;
+  if (
+    native &&
+    !['login', 'verify', 'overview', 'sessionStatus', 'logout'].includes(body.action) &&
+    !(
+      body.action === 'commit' &&
+      privateOperatorCommand.safeParse(body.request.command.action).success
+    )
+  )
+    return fail('This action is unavailable in private operator staging.', 403);
   const now = Date.now();
   while ((failures[0] ?? now) < now - 60000) failures.shift();
   for (const [k, v] of sessions)
-    if (v.expires <= now || (desktop && v.verified && v.last + idle * 60000 <= now))
+    if (v.expires <= now || ((desktop || native) && v.verified && v.last + idle * 60000 <= now))
       closeSession(k, v, 'Session expired');
   const id = req.cookies.get(cookie)?.value ?? '';
   const current = sessions.get(id);
@@ -427,7 +446,7 @@ async function handle(req: NextRequest) {
       const setup = await supa.auth.mfa.enroll({
         factorType: 'totp',
         issuer: 'Seri Mechan Platform',
-        friendlyName: 'Local Super Admin',
+        friendlyName: native ? 'Private staging operator' : 'Local Super Admin',
       });
       if (setup.error) return fail('Unable to start authenticator setup. Try signing in again.');
       qr = setup.data.totp.qr_code;
@@ -467,10 +486,35 @@ async function handle(req: NextRequest) {
         record('Failed MFA verification', current.subject);
         return fail('Use the latest six-digit code.');
       }
+      if (native) {
+        // Do not promote the challenge cookie until Nest has verified the JWT,
+        // current membership, platform role and synthetic tenant with AAL2.
+        const session = await current.client.auth.getSession();
+        const token = session.data.session?.access_token;
+        const check =
+          token &&
+          checked.data.user.id === current.subject &&
+          checked.data.user.email === privateOperator.email
+            ? await fetch(privateOperator.api + '/api/v1/subscriptions', {
+                headers: {
+                  Authorization: 'Bearer ' + token,
+                  'x-tenant-id': privateOperator.tenant,
+                },
+                cache: 'no-store',
+                redirect: 'error',
+                signal: AbortSignal.timeout(8000),
+              }).catch(() => undefined)
+            : undefined;
+        await check?.body?.cancel();
+        if (!check?.ok || current.expires <= Date.now()) {
+          closeSession(id, current, 'Operator access denied');
+          return fail('Private staging operator access required.', 403);
+        }
+      }
       if (!sessions.delete(id)) return invalid();
       const key = randomBytes(32).toString('base64url');
       record('Signed in with MFA', current.subject);
-      if (!current.delegate)
+      if (!current.delegate && !native)
         void privateMail('ADMIN', 'notice', {
           kind: 'new_device',
           subject: current.subject,
@@ -714,6 +758,7 @@ async function handle(req: NextRequest) {
       headers: {
         Authorization: 'Bearer ' + data.session.access_token,
         ...(connection().rehearsal && { 'x-tenant-id': '019b4a00-0faa-7000-8000-000000000068' }),
+        ...(native && { 'x-tenant-id': privateOperator.tenant }),
         ...(payload ? { 'Content-Type': 'application/json' } : {}),
       },
       body: payload ? JSON.stringify(payload) : undefined,
@@ -784,8 +829,9 @@ async function handle(req: NextRequest) {
     const hosted = z
       .object({
         delivery: z.object({
-          mode:
-            profile.site === 'http://127.0.0.1:54877'
+          mode: native
+            ? z.literal('pending')
+            : profile.site === 'http://127.0.0.1:54877'
               ? z.literal('supabase')
               : z.enum(['resend', 'pending']),
           signIn: z.literal(profile.signIn),

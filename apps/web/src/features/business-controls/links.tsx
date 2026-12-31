@@ -1,7 +1,7 @@
 'use client';
 import { controlAreas, controlTitles, type ControlArea, type ControlResult } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { localDay } from '@/shared/format';
 import WorkspaceLink from '@/shared/workspace-link';
 import { Banknote, HandCoins, Boxes, ChartNoAxesCombined } from 'lucide-react';
@@ -38,7 +38,7 @@ function LinkItem({ base, area, inbox }: { base: string; area: ControlArea; inbo
 export function ControlLinks({ base, inbox = false }: { base: string; inbox?: boolean }) {
   const { caps, generation } = useCompany();
   const areas = controlAreas.filter((area) => allowed(caps, area));
-  if (!areas.length || (isBangladesh && !generation.startsWith('records.'))) return null;
+  if (!areas.length || (isBangladesh && !companyRecords(generation))) return null;
   return (
     <nav className="control-links" aria-label="Finance controls">
       {inbox && <strong>Needs review</strong>}

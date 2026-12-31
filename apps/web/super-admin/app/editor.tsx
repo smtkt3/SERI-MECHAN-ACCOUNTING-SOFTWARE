@@ -1,4 +1,4 @@
-import { platformDefaults, type ClientRequest } from '@erp/contracts';
+import { platformDefaults, privateOperator, type ClientRequest } from '@erp/contracts';
 import { ClientWorkspacePanel, ClientWorkspaceButton } from '../../src/shared/client-workspace';
 import { renderNote } from './settings';
 import { Resource } from './operations';
@@ -205,6 +205,7 @@ export function Editor({
       .slice(0, 40)
       .replace(/^-|-$/g, '');
   const previous = useRef<SubscriptionRequest | null>(null);
+  const privateStaging = data.delivery?.signIn === privateOperator.signIn;
   const nativeMail = data.delivery?.mode === 'supabase';
   const [login, setLogin] = useState((nativeMail ? b?.email : b?.login) ?? '');
   const [delivery, setDelivery] = useState<SubscriptionResult['invitation']>();
@@ -840,10 +841,12 @@ export function Editor({
                       {action('terms', 'Edit subscription')}
                       {b.usage?.staffPaused !== undefined && action('capacity', 'Manage capacity')}
                       {action('renew', 'Renew')}
-                      {!b.trial &&
+                      {!privateStaging &&
+                        !b.trial &&
                         money(b.due) !== 'RM 0.00' &&
                         action('payment', 'Record payment')}
-                      {!b.suspended &&
+                      {!privateStaging &&
+                        !b.suspended &&
                         action('invite', b.linked ? 'Reissue invitation' : 'Invite admin')}
                       {action(
                         b.suspended ? 'resume' : 'suspend',
@@ -871,7 +874,7 @@ export function Editor({
                           )}
                         </>
                       )}
-                      {!data.delivery?.mode || data.delivery.mode === 'local'
+                      {privateStaging || !data.delivery?.mode || data.delivery.mode === 'local'
                         ? null
                         : action('revoke', 'Require fresh sign-in')}
                     </div>

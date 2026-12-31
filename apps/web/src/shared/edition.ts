@@ -32,6 +32,11 @@ export const editions = {
 } as const satisfies Record<CompanyEdition, CompanyLocale & Record<string, string>>;
 
 export const isBangladesh = process.env.NEXT_PUBLIC_WORKSPACE_EDITION === 'BD';
+export const isPrivateBangladesh = isBangladesh && process.env.NEXT_PUBLIC_PRIVATE_BD === '1';
+// UI visibility only. Native staging has no local walkthrough or records relay.
+export function companyRecords(generation: string) {
+  return isPrivateBangladesh || generation.startsWith('records.');
+}
 export const edition = editions[isBangladesh ? 'BD' : 'MY'];
 
 export function localMinute(instant: string, region = edition) {

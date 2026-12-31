@@ -21,14 +21,22 @@ export const readWorkspaceSession = cache(
 export async function readWorkspaceStartup(
   session: NonNullable<Awaited<ReturnType<typeof currentSession>>>,
 ): Promise<WorkspaceStartup | undefined> {
-  const { api, synthetic } = webSettings();
+  const { api, synthetic, privateScope } = webSettings();
   const signal = AbortSignal.timeout(synthetic ? 6500 : 4000);
   const read = async <T>(path: string, company?: Company): Promise<T> => {
     const headers = new Headers({
       authorization: 'Bearer ' + session.token,
       'x-correlation-id': randomUUID(),
     });
-    if (company) {
+    if (privateScope) {
+      if (
+        company &&
+        (company.tenantId !== privateScope.tenantId || company.id !== privateScope.companyId)
+      )
+        throw new Error('Workspace scope mismatch');
+      headers.set('x-tenant-id', privateScope.tenantId);
+      headers.set('x-company-id', privateScope.companyId);
+    } else if (company) {
       headers.set('x-tenant-id', company.tenantId);
       headers.set('x-company-id', company.id);
     }

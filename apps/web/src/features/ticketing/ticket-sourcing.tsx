@@ -4,7 +4,7 @@ import type { TicketSourcingData } from '@erp/contracts';
 import { ArrowRight, ChartPie } from 'lucide-react';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { Failure } from '@/shared/ui';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { allowed } from '../business-controls/model';
 import { Distribution } from './supplier-distribution';
 
@@ -21,7 +21,7 @@ export function useSourcingAccess() {
       'accounting.account.read',
       'accounting.ledger.read',
     ].every((p) => caps.permissions.includes(p)) &&
-    (!isBangladesh || generation.startsWith('records.'))
+    (!isBangladesh || companyRecords(generation))
   );
 }
 export function SourcingShortcut({ open }: { open: () => void }) {

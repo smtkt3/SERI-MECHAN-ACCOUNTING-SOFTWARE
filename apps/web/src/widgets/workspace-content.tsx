@@ -13,7 +13,7 @@ import WorkspaceLink from '@/shared/workspace-link';
 import { inboxPermissions, payrollAccess } from '@/features/workspace/permissions';
 import { accessPath, allowsPage, allowsSection, accessSections } from '@erp/contracts';
 import { useUrlFragment } from '@/shared/use-url-fragment';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { legacySettingsPage, settingsHref, settingsSectionKey } from '@/shared/settings-routes';
 import { navigationDestinations } from './workspace-destinations';
 import { PayWorkspace } from './pay-workspace';
@@ -365,7 +365,7 @@ export function WorkspaceContent({
           !allowsSection(access, '/commission-tax')))
     )
       return <Notice title="Company reporting and ticket cost access required" />;
-    if (isBangladesh && !generation.startsWith('records.'))
+    if (isBangladesh && !companyRecords(generation))
       return <Notice title="Switch to Company records to view posted tickets" />;
     return <CommissionReportPage key={base} base={base} />;
   }
@@ -383,7 +383,7 @@ export function WorkspaceContent({
   if (route === 'mail' || (route === 'settings' && id === 'email')) {
     if (!permissions.includes('travel.reporting.read') || access)
       return <Notice title="Company reporting access required" />;
-    if (isBangladesh && !generation.startsWith('records.'))
+    if (isBangladesh && !companyRecords(generation))
       return <Notice title="Switch to Company records to use the test mailboxes" />;
     return (
       <MailCentre
@@ -403,7 +403,7 @@ export function WorkspaceContent({
         roles: caps.roles,
         access,
         bangladesh: isBangladesh,
-        records: generation.startsWith('records.'),
+        records: companyRecords(generation),
       }).groups.find((group) => group.title === 'Settings')?.items ?? [];
     const selected = items.find((item) => item.path === (id ? '/settings/' + id : '/settings'));
     if (!selected) return <Notice title="Access restricted" tone="error" />;
@@ -520,15 +520,15 @@ function CompanyScreen({
           key={base + ':' + (caps.branchView?.id ?? 'all')}
           synthetic={synthetic}
           base={base}
-          records={!isBangladesh || generation.startsWith('records.')}
+          records={!isBangladesh || companyRecords(generation)}
         />
       );
     case 'card-settlements':
-      if (isBangladesh && !generation.startsWith('records.'))
+      if (isBangladesh && !companyRecords(generation))
         return <Notice title="Switch to Company records to manage card settlements" />;
       return <CardSettlements base={base} />;
     case 'credits':
-      if (isBangladesh && !generation.startsWith('records.'))
+      if (isBangladesh && !companyRecords(generation))
         return <Notice title="Switch to Company records to manage customer and agent credits" />;
       return <PartyCredits base={base} />;
     case 'daily-cash':

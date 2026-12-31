@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@erp/database';
 import {
   clientWorkspace,
+  privateOperator,
   clientLookupResult,
   type ClientRequest,
   type SubscriptionRequest,
@@ -11,7 +12,11 @@ import { clientConnectors, checkClientConnector } from './client-connectors';
 import { z } from 'zod';
 import { DatabaseLifecycleService } from '../../../core/database/database-lifecycle.service';
 import { ApiConfigService } from '../../../config/api-config.service';
-import { hostedSubscribers, localSupabaseSubscribers } from '../../../config/subscription-mode';
+import {
+  hostedSubscribers,
+  localSupabaseSubscribers,
+  privateOperatorProfile,
+} from '../../../config/subscription-mode';
 import { editionRehearsal, rehearsalIdentity } from '../../../config/edition-rehearsal';
 import { sendSupabaseInvite } from './supabase-invitation';
 import { deliverInvitation, mailSettings } from './subscriber-email';
@@ -44,23 +49,25 @@ export class SubscriptionRepository implements SubscriptionPort {
     !editionRehearsal &&
     process.env.SUPABASE_URL === 'https://127.0.0.1:54877' &&
     process.env.CORS_ALLOWED_ORIGINS === 'https://my-staging.seritrip.com';
-  readonly delivery = this.privateMail
-    ? { mode: 'resend' as const, signIn: 'https://my-staging.seritrip.com/sign-in' }
-    : localSupabaseSubscribers
-      ? { mode: 'supabase' as const, signIn: 'http://127.0.0.1:54877/sign-in' as const }
-      : this.settings
-        ? { mode: 'resend' as const, signIn: this.settings.origin + '/sign-in' }
-        : hostedSubscribers
-          ? {
-              mode: 'pending' as const,
-              signIn: (process.env.ERP_SUBSCRIBER_ORIGIN ?? '') + '/sign-in',
-            }
-          : {
-              mode: 'local' as const,
-              signIn: editionRehearsal
-                ? 'https://localhost:54897/sign-in'
-                : 'https://localhost:54877/sign-in',
-            };
+  readonly delivery = privateOperatorProfile
+    ? { mode: 'pending' as const, signIn: privateOperator.signIn }
+    : this.privateMail
+      ? { mode: 'resend' as const, signIn: 'https://my-staging.seritrip.com/sign-in' }
+      : localSupabaseSubscribers
+        ? { mode: 'supabase' as const, signIn: 'http://127.0.0.1:54877/sign-in' as const }
+        : this.settings
+          ? { mode: 'resend' as const, signIn: this.settings.origin + '/sign-in' }
+          : hostedSubscribers
+            ? {
+                mode: 'pending' as const,
+                signIn: (process.env.ERP_SUBSCRIBER_ORIGIN ?? '') + '/sign-in',
+              }
+            : {
+                mode: 'local' as const,
+                signIn: editionRehearsal
+                  ? 'https://localhost:54897/sign-in'
+                  : 'https://localhost:54877/sign-in',
+              };
   constructor(
     private readonly db: DatabaseLifecycleService,
     private readonly config: ApiConfigService,

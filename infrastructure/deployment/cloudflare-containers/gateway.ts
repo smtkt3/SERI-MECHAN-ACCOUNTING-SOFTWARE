@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { site } from './profile.mjs';
+import { stagingSite } from './profile.mjs';
 
 const privateHeaders = {
   'Cache-Control': 'private, no-store',
@@ -12,9 +12,12 @@ interface Staging {
   ACCESS_ISSUER?: string;
   ACCESS_AUDIENCE?: string;
   RELEASE?: string;
-  MALAYSIA: {
-    getByName: (name: string) => { fetch: (request: Request) => Promise<Response> };
-  };
+  NATIVE_SITE?: string;
+  PRIVATE_APP?: Binding;
+  MALAYSIA?: Binding;
+}
+interface Binding {
+  getByName: (name: string) => { fetch: (request: Request) => Promise<Response> };
 }
 
 let keys: ReturnType<typeof createRemoteJWKSet> | undefined;
@@ -46,7 +49,7 @@ async function verify(request: Request, env: Staging): Promise<boolean> {
   return payload.type === 'app' && Boolean(payload.sub);
 }
 
-function permitted(request: Request) {
+function permitted(request: Request, site: string, operator: boolean) {
   const { origin, pathname } = new URL(request.url);
   const headers = request.headers;
   if (origin !== site || headers.has('upgrade') || headers.has('authorization')) return false;
@@ -57,6 +60,18 @@ function permitted(request: Request) {
       ![null, 'same-origin'].includes(headers.get('sec-fetch-site')))
   )
     return false;
+  if (operator) {
+    if (pathname === '/api/control')
+      return (
+        request.method === 'POST' &&
+        headers.get('x-platform-action') === '1' &&
+        /^application\/json(?:;|$)/i.test(headers.get('content-type') ?? '')
+      );
+    return (
+      read &&
+      (pathname === '/' || /^\/_next\/static\/(?:[a-zA-Z0-9()_~./[\]-]|%5[BbDd])+$/.test(pathname))
+    );
+  }
   if (pathname === '/client-demo') return read || request.method === 'POST';
   if (
     pathname === '/' ||
@@ -79,7 +94,7 @@ function permitted(request: Request) {
   return false;
 }
 
-function sanitize(request: Request) {
+function sanitize(request: Request, site: string, operator: boolean) {
   const headers = new Headers();
   for (const key of [
     'accept',
@@ -99,13 +114,22 @@ function sanitize(request: Request) {
     const value = request.headers.get(key);
     if (value) headers.set(key, value);
   }
+  if (operator) {
+    headers.delete('x-erp-action');
+    headers.delete('x-workspace-session');
+    if (request.method === 'POST') headers.set('x-platform-action', '1');
+  }
   const action = request.headers.get('next-action');
   if (action && new URL(request.url).pathname === '/client-demo')
     headers.set('next-action', action);
   const cookies = (request.headers.get('cookie') ?? '')
     .split(';')
     .map((c) => c.trim())
-    .filter((c) => /^(__Host-erp-workspace=[a-zA-Z0-9_-]+|erp-client-walkthrough=sample)$/.test(c));
+    .filter((c) =>
+      operator
+        ? /^sm_platform_staging=[a-zA-Z0-9_-]+$/.test(c)
+        : /^(__Host-erp-workspace=[a-zA-Z0-9_-]+|erp-client-walkthrough=sample)$/.test(c),
+    );
   if (cookies.length) headers.set('cookie', cookies.join('; '));
   headers.set('x-forwarded-host', new URL(site).host);
   headers.set('x-forwarded-proto', 'https');
@@ -114,13 +138,18 @@ function sanitize(request: Request) {
 }
 
 export async function handle(request: Request, env: Staging): Promise<Response> {
-  if (!permitted(request)) return deny(404);
+  const site = stagingSite(env.NATIVE_SITE);
+  const operator = env.NATIVE_SITE === 'ADMIN';
+  if (!site || !permitted(request, site, operator)) return deny(404);
   if (!env.RELEASE || !/^[a-f0-9]{64}$/.test(env.RELEASE)) return deny(503);
   if (!(await verify(request, env).catch(() => false))) return deny(403);
   try {
     // One object per reviewed image. No customer identifier or URL selects an instance.
-    const target = env.MALAYSIA.getByName('my-staging-' + env.RELEASE);
-    const upstream = await target.fetch(sanitize(request));
+    const app = env.NATIVE_SITE === undefined ? env.MALAYSIA : env.PRIVATE_APP;
+    if (!app) return deny(503);
+    const name = env.NATIVE_SITE === undefined ? 'my-staging' : 'private-' + env.NATIVE_SITE;
+    const target = app.getByName(name + '-' + env.RELEASE);
+    const upstream = await target.fetch(sanitize(request, site, operator));
     const response = new Response(upstream.body, upstream);
     const location = response.headers.get('location');
     if (location && new URL(location, site).origin !== site) return deny(502);

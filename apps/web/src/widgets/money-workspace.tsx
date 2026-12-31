@@ -8,7 +8,7 @@ import { MoneyHistory } from '@/features/receive-money/money-history';
 import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
 import WorkspaceLink from '@/shared/workspace-link';
 import { PageHeading } from '@/shared/ui';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import {
   ledgerEntry,
   ledgerHistory,
@@ -45,7 +45,7 @@ export function MoneyWorkspace({
     roles: caps.roles,
     access: caps.sectionAccess,
     bangladesh: isBangladesh,
-    records: generation.startsWith('records.'),
+    records: companyRecords(generation),
   };
   const menu = navigationDestinations(rights).groups.flatMap((g) => g.items);
   const visible = (p: string) => menu.some((i) => i.path === p);

@@ -1,5 +1,5 @@
 'use client';
-import { operatorDefaults, platformDefaults } from '@erp/contracts';
+import { operatorDefaults, platformDefaults, privateOperator } from '@erp/contracts';
 import { OwnerAssistant } from './owner-assistant';
 import { CountryInbox } from './country-inbox';
 import { evaluate } from './monitoring';
@@ -244,7 +244,8 @@ export default function Home() {
       icon.remove();
     };
   }, [data, prefs.general]);
-  const desktopSession = !!delegated || data?.delivery?.mode === 'supabase';
+  const privateStaging = data?.delivery?.signIn === privateOperator.signIn;
+  const desktopSession = privateStaging || !!delegated || data?.delivery?.mode === 'supabase';
   const targets = prefs.backups ?? operatorDefaults.backups;
   const ownerDesktop = data?.delivery?.mode === 'supabase' && !delegated;
   useEffect(() => {
@@ -561,6 +562,8 @@ export default function Home() {
         <small>WORKSPACE</small>
         <nav>
           {sections.map((tab, i) => {
+            if (privateStaging && ['Admin Management', 'Email Centre', 'Settings'].includes(tab))
+              return null;
             const Icon = icons[i] ?? LayoutGrid;
             return (
               <button
@@ -618,17 +621,19 @@ export default function Home() {
           <div className="right">
             <span>
               <Globe2 />
-              {data.rehearsal
-                ? 'Local rehearsal · MY + BD'
-                : data.testUntil
-                  ? 'Local test · Ends ' + day(data.testUntil)
-                  : data.delivery?.mode === 'supabase'
-                    ? 'Local app · Live Supabase'
-                    : data.delivery?.mode === 'resend'
-                      ? 'Hosted · Email invitations'
-                      : data.delivery?.mode === 'pending'
-                        ? 'Hosted · Email setup pending'
-                        : 'Malaysia · MYR'}
+              {privateStaging
+                ? 'Private staging · MY · Delivery off'
+                : data.rehearsal
+                  ? 'Local rehearsal · MY + BD'
+                  : data.testUntil
+                    ? 'Local test · Ends ' + day(data.testUntil)
+                    : data.delivery?.mode === 'supabase'
+                      ? 'Local app · Live Supabase'
+                      : data.delivery?.mode === 'resend'
+                        ? 'Hosted · Email invitations'
+                        : data.delivery?.mode === 'pending'
+                          ? 'Hosted · Email setup pending'
+                          : 'Malaysia · MYR'}
             </span>
             <button
               className="icon"
@@ -692,7 +697,9 @@ export default function Home() {
                       ? '  /  ' + day(data.dhakaToday, 'BD') + ' · Dhaka'
                       : '')
                   : section === 'Businesses'
-                    ? 'Manage agency profiles and administrator invitations.'
+                    ? privateStaging
+                      ? 'Manage synthetic agency profiles.'
+                      : 'Manage agency profiles and administrator invitations.'
                     : payments
                       ? 'Manual collections in Malaysian ringgit.'
                       : plans
@@ -703,7 +710,7 @@ export default function Home() {
                             'Manage plans, renewal dates and workspace access.')}
               </p>
             </div>
-            {(section === 'Businesses' || plans) && (
+            {((section === 'Businesses' && !privateStaging) || plans) && (
               <button
                 className="btn primary"
                 onClick={() => {
@@ -1054,7 +1061,8 @@ export default function Home() {
                               {b.pendingEmail ? 'Pending email' : b.linked ? 'Linked' : 'Unlinked'}
                             </td>
                             <td>
-                              {!b.suspended &&
+                              {!privateStaging &&
+                                !b.suspended &&
                                 (b.linked ? (
                                   data.delivery?.mode === 'supabase' &&
                                   (prefs.email.recovery ? (
@@ -1163,7 +1171,7 @@ export default function Home() {
                               >
                                 View statement
                               </button>
-                              {money(b.due) !== 'RM 0.00' && (
+                              {!privateStaging && money(b.due) !== 'RM 0.00' && (
                                 <button
                                   className="link"
                                   onClick={(e) => {

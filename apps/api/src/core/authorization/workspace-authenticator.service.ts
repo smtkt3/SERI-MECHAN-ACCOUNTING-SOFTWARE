@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { subscriptionsEnabled } from '../../config/subscription-mode';
+import { privateMalaysia, subscriptionsEnabled } from '../../config/subscription-mode';
 import { ApiConfigService } from '../../config/api-config.service';
 import { developmentDhaka, expectedEdition } from '../../config/company-edition';
 import { verifyCompanyLocale } from '../tenancy/company-edition';
@@ -53,9 +53,18 @@ export class WorkspaceAuthenticatorService {
         const cutoff = subscriptionsEnabled
           ? Prisma.sql`platform.subscription_cutoff()::text`
           : Prisma.sql`NULL::text`;
-        const access = subscriptionsEnabled
-          ? Prisma.sql`platform.subscription_access()`
-          : Prisma.sql`'active'`;
+        // Standalone installations deliberately get 'active' when no subscription
+        // exists. The private MY portal also needs a real matching subscription.
+        // The existing scoped portal function verifies the subject and company
+        // using INTO STRICT. Do not return its contact data to the application.
+        const access = privateMalaysia
+          ? Prisma.sql`(SELECT CASE WHEN s.state IN ('active','read') THEN
+              CASE WHEN platform.subscriber_portal(${ctx.externalSubject}::text) IS NOT NULL
+              THEN s.state ELSE 'blocked' END ELSE 'blocked' END
+              FROM (SELECT platform.subscription_access() AS state) s)`
+          : subscriptionsEnabled
+            ? Prisma.sql`platform.subscription_access()`
+            : Prisma.sql`'active'`;
         const [row] = await query<{
           database: string;
           locale: unknown;
@@ -75,7 +84,21 @@ export class WorkspaceAuthenticatorService {
             WHERE tenant_id=${ctx.tenantId}::uuid AND company_id=${ctx.companyId}::uuid AND user_id=${ctx.userId}::uuid
             ORDER BY version DESC LIMIT 1
           ) profile ON true`,
-        );
+        ).catch((error: unknown) => {
+          if (
+            privateMalaysia &&
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'P0002'
+          )
+            throw new DomainRuleViolationError({
+              statusCode: 403,
+              slug: 'subscription-inactive',
+              code: 'SUBSCRIPTION_INACTIVE',
+              message: 'A Malaysia subscription is required for this company.',
+            });
+          throw error;
+        });
         const localTransactionTest =
           !subscriptionsEnabled &&
           !ctx.isPlatformAdmin &&

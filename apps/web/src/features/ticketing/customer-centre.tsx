@@ -18,7 +18,7 @@ import { erp } from '@/shared/api';
 import { accountingDay, exact, localDay, visibleAmount } from '@/shared/format';
 import { PageHeading, Panel, Failure } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { PrintRegister } from '@/features/master-entry/controls';
 import { allowed } from '../business-controls/model';
 import { Detail } from '../business-controls/controls';
@@ -50,7 +50,7 @@ export function useCustomerAccess() {
     allowed(caps, 'collections') &&
     caps.permissions.includes('travel.master.read') &&
     allowsSection(caps.sectionAccess, directory, 'view') &&
-    (!isBangladesh || generation.startsWith('records.'))
+    (!isBangladesh || companyRecords(generation))
   );
 }
 export function useCustomerSales() {

@@ -302,3 +302,67 @@ describe('private container', () => {
     expect((await broken.fetch(request('/'))).status).toBe(503);
   });
 });
+
+describe('native owner-only staging', () => {
+  const tenant = '019b4a00-0faa-7000-8000-000000000001';
+  const company = '019b4a00-0faa-7000-8000-000000000002';
+  const bd = {
+    ...env,
+    NATIVE_SITE: 'BD',
+    ERP_PRIVATE_TENANT_ID: tenant,
+    ERP_PRIVATE_COMPANY_ID: company,
+  };
+  it('binds country, scope and private origin together and excludes operator secrets', () => {
+    const { api, web } = children(bd);
+    for (const child of [api, web])
+      expect(child).toMatchObject({
+        ERP_PRIVATE_STAGING: 'BD',
+        ERP_PRIVATE_TENANT_ID: tenant,
+        ERP_PRIVATE_COMPANY_ID: company,
+        SUPABASE_PROJECT_REF: project,
+        TZ: 'Asia/Dhaka',
+      });
+    expect(api.ERP_COMPANY_EDITION).toBe('BD');
+    expect(api.CORS_ALLOWED_ORIGINS).toBe('https://bd-private.seritrip.com');
+    expect(web.ERP_WEB_ORIGIN).toBe(api.CORS_ALLOWED_ORIGINS);
+    expect(children({ ...bd, NATIVE_SITE: 'MY' }).web.ERP_WEB_ORIGIN).toBe(
+      'https://my-private.seritrip.com',
+    );
+    expect(children({ ...bd, NATIVE_SITE: 'MY' }).api).not.toHaveProperty('ERP_PRIVATE_COMPANY_ID');
+    for (const change of [
+      { ERP_PRIVATE_TENANT_ID: company },
+      { ERP_PRIVATE_COMPANY_ID: undefined },
+      { NATIVE_SITE: 'ADMIN' },
+      { NATIVE_SITE: 'X' },
+    ])
+      expect(() => children({ ...bd, ...change })).toThrow();
+  });
+  it.each(['MY', 'BD', 'ADMIN'])('isolates %s before compute', async (kind) => {
+    const { opts, fetch, getByName } = binding();
+    const ctx = { ...opts, NATIVE_SITE: kind, PRIVATE_APP: { getByName } };
+    const origin = 'https://' + kind.toLowerCase() + '-private.seritrip.com';
+    const send = (path, tokenValue = assertion, init = {}) =>
+      handle(
+        new Request(origin + path, {
+          ...init,
+          headers: { 'cf-access-jwt-assertion': tokenValue, ...init.headers },
+        }),
+        ctx,
+      );
+    expect((await handle(request('/'), ctx)).status).toBe(404);
+    expect((await send('/', await token({ aud: ['1'.repeat(64)] }))).status).toBe(403);
+    expect((await send(kind === 'ADMIN' ? '/api/session' : '/api/control')).status).toBe(404);
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await send('/')).status).toBe(200);
+    expect(getByName).toHaveBeenCalledWith('private-' + kind + '-' + env.RELEASE);
+    if (kind === 'ADMIN') {
+      const post = { method: 'POST', headers: { origin, 'content-type': 'application/json' } };
+      expect((await send('/api/control', assertion, post)).status).toBe(404);
+      post.headers['x-platform-action'] = '1';
+      post.headers.cookie =
+        'sm_platform_staging=operator; __Host-erp-workspace=user; CF_Authorization=secret';
+      expect((await send('/api/control', assertion, post)).status).toBe(200);
+      expect(fetch.mock.calls[1][0].headers.get('cookie')).toBe('sm_platform_staging=operator');
+    }
+  });
+});

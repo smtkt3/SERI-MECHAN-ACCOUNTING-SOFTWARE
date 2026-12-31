@@ -20,7 +20,7 @@ import { permissionKey } from '@/entities/company-queries';
 import { portalSettingsPath, useCompanyPortalSettings } from '@/entities/company-portal-settings';
 import { settingsAccess } from '@/features/workspace/permissions';
 import { UsagePanel } from './usage-panel';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { ApiError, erp } from '@/shared/api';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -193,7 +193,7 @@ function MyInvoisSettings({ onVerify }: { onVerify: () => void }) {
 
 function SabreSettings() {
   const { caps, generation } = useCompany();
-  const externalFeeds = !isBangladesh || !generation.startsWith('records.');
+  const externalFeeds = !isBangladesh || !companyRecords(generation);
   const canReadSabre = externalFeeds && caps.permissions.includes('travel.ticketing.read');
   const sabre = useCompanyQuery<SabreConfigurationStatus>(
     'travel/ticketing/sabre/configuration',

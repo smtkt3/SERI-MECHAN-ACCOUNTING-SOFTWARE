@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { isBangladesh, edition } from '@/shared/edition';
+import { isBangladesh, isPrivateBangladesh, edition } from '@/shared/edition';
+import { Authenticator } from './authenticator';
 import './country-login.css';
 import { SignInIdentity } from '@/shared/company-identity';
 import { ArrowRight, Eye, EyeOff, Plane, ShieldCheck } from 'lucide-react';
@@ -32,6 +33,8 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
   // before the workspace arrives, so a second Enter can otherwise replace the session.
   const submitting = useRef(false);
   const [opening, setOpening] = useState('');
+  const [challenge, setChallenge] = useState('');
+  const verified = useRef(false);
   const [openLink, setOpenLink] = useState(false);
   useEffect(() => {
     if (!opening) return;
@@ -62,7 +65,7 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
     async (values) => {
       setError(undefined);
       try {
-        const result = await session('', { action: 'signin', ...values });
+        const result = await session<{ generation?: string }>('', { action: 'signin', ...values });
         try {
           if ('BroadcastChannel' in window) {
             const channel = new BroadcastChannel('erp-session');
@@ -79,6 +82,14 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
           : returnTo;
         resetField('password');
         setShow(false);
+        // ADR-073 requires AAL2 even for discovery. Reuse the normal factor
+        // challenge, including its existing enrollment path, before navigation.
+        if (isPrivateBangladesh) {
+          if (!result.generation) throw new Error('Missing verification session');
+          verified.current = false;
+          setChallenge(result.generation);
+          return;
+        }
         setOpening(destination);
         window.location.replace(destination);
       } catch (issue) {
@@ -95,6 +106,23 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
   );
   return (
     <main className="sign-in country-login" data-region={edition.edition}>
+      {challenge && (
+        <Authenticator
+          generation={challenge}
+          onVerified={() => {
+            verified.current = true;
+            setOpening(returnTo);
+            window.location.replace(returnTo);
+            return Promise.resolve();
+          }}
+          onClose={() => {
+            setChallenge('');
+            if (verified.current) return;
+            submitting.current = false;
+            void session(challenge, { action: 'logout' }).catch(() => undefined);
+          }}
+        />
+      )}
       <section className="country-art">
         <div className="signin-brand">
           <SignInIdentity />

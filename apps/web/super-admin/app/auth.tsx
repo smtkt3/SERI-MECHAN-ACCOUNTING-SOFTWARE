@@ -11,6 +11,7 @@ import {
   Plane,
 } from 'lucide-react';
 import { control, problem } from './control';
+import { privateOperator } from '@erp/contracts';
 import { PasswordHelp, type RecoveryResult } from '../../src/features/auth/password-help';
 
 export function Brand({
@@ -298,7 +299,7 @@ export function Auth({
                   )}
                 </>
               )}
-              {!challenge && !activate && (
+              {!challenge && !activate && signIn !== privateOperator.signIn && (
                 <PasswordHelp owner send={(body) => control<RecoveryResult>(body)} />
               )}
               {error && <div role="alert">{error}</div>}

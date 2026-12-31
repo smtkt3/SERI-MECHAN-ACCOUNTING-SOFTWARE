@@ -37,7 +37,7 @@ import { useCredits, CreditActivity, CreditNotice } from './party-credits';
 import { creditLink, positive } from './credit-impact';
 import { agentStatus, safePhone, utilization } from './agent-model';
 import { controlName } from './party-account';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import './agent-centre.css';
 const path = 'business/controls/collections';
 const sections = {
@@ -87,8 +87,7 @@ export function AgentCentre({
   const pending = useRef(false);
   const has = (perm: string) => caps.permissions.includes(perm);
   const view = (section: string) => allowsSection(caps.sectionAccess, section, 'view');
-  const companyView =
-    allowed(caps, 'collections') && (!isBangladesh || generation.startsWith('records.'));
+  const companyView = allowed(caps, 'collections') && (!isBangladesh || companyRecords(generation));
   const create =
     p.active &&
     has('travel.ticketing.draft') &&

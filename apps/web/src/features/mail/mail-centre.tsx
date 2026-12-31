@@ -37,7 +37,7 @@ import {
   type MailKind,
 } from '@erp/contracts';
 import { erp } from '@/shared/api';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import type { PartyProfileRecord, UserSummaryDto } from '@erp/contracts';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -852,7 +852,7 @@ export function EmailAction({
   if (
     !caps.permissions.includes('travel.reporting.read') ||
     caps.sectionAccess ||
-    (isBangladesh && !generation.startsWith('records.'))
+    (isBangladesh && !companyRecords(generation))
   )
     return null;
   return (

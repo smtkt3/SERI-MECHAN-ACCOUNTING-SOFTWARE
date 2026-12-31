@@ -1,6 +1,21 @@
-// Single staging target, separate from all approved local origins and future public sites.
+// The original (unbound) MY rehearsal still has its own host.
 export const site = 'https://my-staging.seritrip.com';
 
+export function stagingSite(kind) {
+  switch (kind) {
+    case undefined:
+      return site;
+    case 'MY':
+      return 'https://my-private.seritrip.com';
+    case 'BD':
+      return 'https://bd-private.seritrip.com';
+    case 'ADMIN':
+      return 'https://admin-private.seritrip.com';
+    default:
+      return '';
+  }
+}
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const reserved = new Set(['pnipvspmywinnbnwzhkf', 'pkfvrkrfwrmtxeeaxzsg', 'puwoukgphqxbwalfsseq']);
 export const stagingProject = (value) =>
   typeof value === 'string' && /^[a-z]{20}$/.test(value) && !reserved.has(value);
@@ -46,7 +61,22 @@ export function containerEnv(env) {
       !redis.hash &&
       /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(env.ERP_WEB_SESSION_ENCRYPTION_KEY)
     ) {
-      return Object.fromEntries(required.map((key) => [key, env[key]]));
+      const safe = Object.fromEntries(required.map((key) => [key, env[key]]));
+      if (env.NATIVE_SITE === undefined) return safe;
+      if (env.NATIVE_SITE === 'MY') return { ...safe, NATIVE_SITE: 'MY' };
+      if (
+        env.NATIVE_SITE === 'BD' &&
+        uuid.test(env.ERP_PRIVATE_TENANT_ID) &&
+        uuid.test(env.ERP_PRIVATE_COMPANY_ID) &&
+        env.ERP_PRIVATE_TENANT_ID !== env.ERP_PRIVATE_COMPANY_ID
+      ) {
+        return {
+          ...safe,
+          NATIVE_SITE: 'BD',
+          ERP_PRIVATE_TENANT_ID: env.ERP_PRIVATE_TENANT_ID,
+          ERP_PRIVATE_COMPANY_ID: env.ERP_PRIVATE_COMPANY_ID,
+        };
+      }
     }
   } catch {
     // Invalid configuration is never echoed to Cloudflare logs.
@@ -57,11 +87,22 @@ export function containerEnv(env) {
 export function children(input) {
   const env = containerEnv(input);
   const auth = 'https://' + env.STAGING_PROJECT + '.supabase.co';
-  const shared = { TZ: 'Asia/Kuala_Lumpur' };
+  const origin = stagingSite(env.NATIVE_SITE);
+  const bd = env.NATIVE_SITE === 'BD';
+  const shared = bd
+    ? {
+        TZ: 'Asia/Dhaka',
+        ERP_PRIVATE_STAGING: 'BD',
+        ERP_PRIVATE_TENANT_ID: env.ERP_PRIVATE_TENANT_ID,
+        ERP_PRIVATE_COMPANY_ID: env.ERP_PRIVATE_COMPANY_ID,
+        SUPABASE_PROJECT_REF: env.STAGING_PROJECT,
+      }
+    : { TZ: 'Asia/Kuala_Lumpur' };
   return {
     api: {
       ...shared,
-      ERP_COMPANY_EDITION: 'MY',
+      ERP_COMPANY_EDITION: bd ? 'BD' : 'MY',
+      ...(env.NATIVE_SITE === 'MY' ? { ERP_PRIVATE_STAGING: 'MY' } : {}),
       NODE_ENV: 'staging',
       HOST: '127.0.0.1',
       PORT: '3001',
@@ -74,7 +115,7 @@ export function children(input) {
       SUPABASE_AUTH_JWKS_URL: auth + '/auth/v1/.well-known/jwks.json',
       SUPABASE_PUBLISHABLE_KEY: env.SUPABASE_PUBLISHABLE_KEY,
       MASTER_ENTRY_PROFILE_KEY: env.MASTER_ENTRY_PROFILE_KEY,
-      CORS_ALLOWED_ORIGINS: site,
+      CORS_ALLOWED_ORIGINS: origin,
       MFA_ENFORCEMENT_MODE: 'enforced',
       INVITATION_DELIVERY_MODE: 'supabase_admin',
       TRUST_PROXY: 'false',
@@ -87,7 +128,7 @@ export function children(input) {
       HOSTNAME: '0.0.0.0',
       PORT: '3000',
       NEXT_TELEMETRY_DISABLED: '1',
-      ERP_WEB_ORIGIN: site,
+      ERP_WEB_ORIGIN: origin,
       ERP_WEB_AUTH_ORIGIN: auth,
       ERP_WEB_API_ORIGIN: 'http://127.0.0.1:3001',
       ERP_WEB_AUTH_PUBLISHABLE_KEY: env.SUPABASE_PUBLISHABLE_KEY,

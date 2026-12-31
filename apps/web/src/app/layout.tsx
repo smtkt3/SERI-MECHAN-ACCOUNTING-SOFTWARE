@@ -6,6 +6,7 @@ import './workspace-polish.css';
 import './workspace-appearance.css';
 import type { ReactNode } from 'react';
 import { FormValidation } from '@/shared/form-validation-mount';
+import { edition } from '@/shared/edition';
 
 export const metadata = {
   title: 'Seri Mechan Accounting',
@@ -13,7 +14,7 @@ export const metadata = {
 };
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en-MY">
+    <html lang={edition.locale}>
       <body>
         <FormValidation />
         {children}

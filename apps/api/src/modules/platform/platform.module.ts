@@ -10,7 +10,7 @@ import { CompaniesController, WorkspaceUsageController } from './presentation/co
 import { DepartmentsController } from './presentation/departments.controller';
 import { TenantsController } from './presentation/tenants.controller';
 
-import { subscriptionsEnabled as subscriptions } from '../../config/subscription-mode';
+import { subscriptionControllersEnabled as subscriptions } from '../../config/subscription-mode';
 @Module({
   controllers: [
     TenantsController,

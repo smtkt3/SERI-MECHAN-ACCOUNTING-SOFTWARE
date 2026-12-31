@@ -479,6 +479,38 @@ export const editionRehearsalRequestSchema = subscriptionRequestSchema.extend({
       }
     }),
 });
+// ADR-073. This is a synthetic installation, separate from the production
+// platform tenant, the desktop password test and the local edition rehearsal.
+export const privateOperator = {
+  tenant: '019b4a00-0faa-7000-8000-000000000073',
+  email: 'super-admin@platform.serimechan.localhost',
+  origin: 'https://admin-private.seritrip.com',
+  signIn: 'https://my-private.seritrip.com/sign-in',
+  api: 'http://127.0.0.1:3001',
+} as const;
+
+export const privateOperatorCommand = z.enum([
+  'browse',
+  'support',
+  'resolve',
+  'profile',
+  'terms',
+  'capacity',
+  'staffAccess',
+  'renew',
+  'suspend',
+  'resume',
+  'plan',
+]);
+
+export const privateOperatorProject = z
+  .string()
+  .regex(/^[a-z]{20}$/)
+  .refine(
+    (ref) =>
+      !['pnipvspmywinnbnwzhkf', 'pkfvrkrfwrmtxeeaxzsg', 'puwoukgphqxbwalfsseq'].includes(ref),
+  );
+
 export const subscriberDeliverySchema = z.union([
   z.object({
     mode: z.enum(['local', 'resend', 'pending']),

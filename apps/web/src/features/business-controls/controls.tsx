@@ -18,7 +18,7 @@ import { DecimalInput } from '@/shared/decimal-input';
 import { DateInput } from '@/shared/date-input';
 import WorkspaceLink from '@/shared/workspace-link';
 import { exact, localDay, accountingDay } from '@/shared/format';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import {
   allowed,
   alert,
@@ -118,7 +118,7 @@ export function Controls({
   const { caps, generation } = useCompany();
   const params = useSearchParams();
   if (!allowed(caps, area)) return <Notice title="Company access required" />;
-  if (isBangladesh && !generation.startsWith('records.'))
+  if (isBangladesh && !companyRecords(generation))
     return <Notice title="Switch to Company records for finance controls" />;
   return (
     <Register

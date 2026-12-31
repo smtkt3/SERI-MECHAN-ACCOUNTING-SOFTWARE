@@ -12,8 +12,11 @@ vi.mock('@/shared/server/session', () => ({
   currentSession: async () => ({ token: 'synthetic', generation: 'test' }),
   isCurrentSession: async () => true,
 }));
+const privateScope = vi.hoisted(() =>
+  vi.fn<() => { tenantId: string; companyId: string } | undefined>(),
+);
 vi.mock('@/shared/server/settings', () => ({
-  webSettings: () => ({ api: 'https://api.example.invalid' }),
+  webSettings: () => ({ api: 'https://api.example.invalid', privateScope: privateScope() }),
 }));
 vi.mock('@/shared/server/request-trace', () => ({
   traced: (_name: string, handler: unknown) => handler,
@@ -41,7 +44,33 @@ const get = (path: string, query: string) =>
   );
 
 describe('Scoped accounting queries', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    privateScope.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it('pins private discovery and rejects another company or a repeated scope before forwarding', async () => {
+    const send = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ items: [] }));
+    vi.stubGlobal('fetch', send);
+    privateScope.mockReturnValue({ tenantId: tenant, companyId: company });
+    const discover = await GET(
+      new Request('https://bd-private.seritrip.com/api/erp/me/companies', {
+        headers: { 'x-workspace-session': 'test' },
+      }),
+      { params: Promise.resolve({ path: ['me', 'companies'] }) },
+    );
+    expect(discover.status).toBe(200);
+    const headers = new Headers(send.mock.calls[0]?.[1]?.headers);
+    expect(headers.get('x-tenant-id')).toBe(tenant);
+    expect(headers.get('x-company-id')).toBe(company);
+    expect((await get(drafts, 'company=' + company)).status).toBe(403);
+    privateScope.mockReturnValue({
+      tenantId: tenant,
+      companyId: '019b4a00-0faa-7000-8001-000000000002',
+    });
+    expect((await get(drafts, '')).status).toBe(403);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 
   it('forwards the agent code on the exact scoped list route only', async () => {
     const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ items: [] }));

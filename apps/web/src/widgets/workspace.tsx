@@ -34,7 +34,7 @@ import { navigationDestinations, workspaceNavigationItem } from './workspace-des
 import { CompanyIdentity, Identity } from '@/shared/company-identity';
 import { ReportIdentity } from '@/shared/print-header';
 import { RecentPages, useRecentPages } from './recent-pages';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { settingsSectionKey } from '@/shared/settings-routes';
 import { WorkspaceAppearance } from './workspace-appearance';
 import { WorkspaceLoading } from '@/shared/workspace-loading';
@@ -254,7 +254,7 @@ export function Workspace({
     roles: caps.data?.roles ?? [],
     access,
     bangladesh: isBangladesh,
-    records: generation.startsWith('records.'),
+    records: companyRecords(generation),
   });
   const groupTitle = navigation.groups.find((group) =>
     group.items.some(
@@ -358,7 +358,7 @@ export function Workspace({
     !!caps.data &&
     !!scope &&
     permissions.includes('platform.company.read') &&
-    (!isBangladesh || generation.startsWith('records.'));
+    (!isBangladesh || companyRecords(generation));
   const shell = (
     <div
       className={'shell' + (collapsed ? ' rail-compact' : '')}
@@ -693,7 +693,7 @@ export function Workspace({
     >
       <SectionContext.Provider value={access}>
         {shell}
-        {(!isBangladesh || generation.startsWith('records.')) &&
+        {(!isBangladesh || companyRecords(generation)) &&
           permissions.includes('platform.company.read') &&
           !caps.data.roles.includes('external_auditor') &&
           allowsSection(access, '/chat') && (

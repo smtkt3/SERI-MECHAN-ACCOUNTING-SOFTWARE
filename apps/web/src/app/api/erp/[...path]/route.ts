@@ -410,6 +410,16 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
     if (request.headers.get('x-workspace-session') !== session.generation)
       return problem(401, 'SESSION_CHANGED');
     const settings = webSettings();
+    const binding = settings.privateScope;
+    if (
+      binding &&
+      scoped &&
+      (tenant !== binding.tenantId ||
+        company !== binding.companyId ||
+        source.searchParams.getAll('tenant').length !== 1 ||
+        source.searchParams.getAll('company').length !== 1)
+    )
+      return problem(403, 'COMPANY_SCOPE_REQUIRED');
     const destination = new URL('/api/v1/' + path, settings.api);
     const permittedQuery =
       path === 'business/controls/collections'
@@ -486,6 +496,10 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       authorization: 'Bearer ' + session.token,
       accept: 'application/json, application/problem+json',
     });
+    if (binding) {
+      headers.set('x-tenant-id', binding.tenantId);
+      headers.set('x-company-id', binding.companyId);
+    }
     if (tenant) headers.set('x-tenant-id', tenant);
     if (branch) headers.set('x-workspace-branch', branch);
     if (company) headers.set('x-company-id', company);

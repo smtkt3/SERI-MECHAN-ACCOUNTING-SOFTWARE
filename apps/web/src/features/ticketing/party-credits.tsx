@@ -9,7 +9,7 @@ import { Banknote, ArrowRightLeft, Printer, Plus, RefreshCw, Coins } from 'lucid
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { useApprovalInbox } from '@/features/finance-review/approval-notifications';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { PageHeading, Panel, Failure, Notice } from '@/shared/ui';
 import { DecimalInput } from '@/shared/decimal-input';
 import { exact, accountingDay } from '@/shared/format';
@@ -86,7 +86,7 @@ export function useCredits(enabled = true) {
     creditPath,
     {},
     enabled &&
-      (!isBangladesh || generation.startsWith('records.')) &&
+      (!isBangladesh || companyRecords(generation)) &&
       caps.permissions.includes('accounting.ledger.read') &&
       (caps.permissions.includes('travel.ticketing.collect') ||
         caps.permissions.includes('accounting.journal.approve')) &&

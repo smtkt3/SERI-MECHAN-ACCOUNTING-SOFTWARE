@@ -1,3 +1,5 @@
+> For current country and operator images follow [Native staging](NATIVE.md). The original MY-only unbound profile below is retained for regression testing.
+
 # Private Cloudflare Containers rehearsal
 
 **Private staging.** This profile is for one synthetic Malaysia test company at `https://my-staging.seritrip.com`. There are no routes, preview URLs or workers.dev publication in the template. Keep the existing [Tunnel deployment](../cloudflare-staging/README.md), HQ, local console and Bangladesh service separate.
@@ -27,7 +29,7 @@ Build the two stages from the same reviewed source release. Use only a clean bui
 
 ```sh
 docker build --platform linux/amd64 -f infrastructure/deployment/subscribers/Dockerfile -t seri-my-local-base:review .
-docker build --platform linux/amd64 --network=none --build-arg APP_IMAGE=seri-my-local-base:review -t seri-my-local-staging:review infrastructure/deployment/cloudflare-containers
+docker build --platform linux/amd64 --network=none --build-arg APP_EDITION=MY --build-arg APP_IMAGE=seri-my-local-base:review -t seri-my-local-staging:review infrastructure/deployment/cloudflare-containers
 ```
 
 The wrapper replaces the subscriber launcher. Its offline image check rejects stale applications that lack the edition and Redis settings. It never applies migrations or creates a business.

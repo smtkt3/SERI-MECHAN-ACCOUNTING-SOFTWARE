@@ -1,12 +1,22 @@
 import { spawn } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { children } from './profile.mjs';
+import { builtCountry, countryRuntime } from './start-country.mjs';
 
-const { api, web } = children(process.env);
+const edition = builtCountry(readFileSync('web/apps/web/server.js', 'utf8'));
+const { api, web } = countryRuntime(edition, children(process.env));
 const certificate = new X509Certificate(Buffer.from(process.env.ERP_SUPABASE_CA_B64, 'base64'));
-if (!certificate.ca) throw new Error('Expected a staging CA.');
+if (
+  !certificate.ca ||
+  certificate.validFromDate > new Date() ||
+  certificate.validToDate <= new Date()
+) {
+  throw new Error('Expected a valid staging CA.');
+}
+// A restarted process can inherit the prior /tmp. Never reuse a pre-existing trust file.
+api.DATABASE_SSL_ROOT_CERT_PATH = mkdtempSync('/tmp/erp-staging-') + '/root.crt';
 writeFileSync(api.DATABASE_SSL_ROOT_CERT_PATH, certificate.toString(), { mode: 0o600, flag: 'wx' });
 const processes = new Set();
 let stopping = false;
@@ -42,7 +52,7 @@ while (!stopping) {
     redirect: 'error',
   }).catch(() => undefined);
   await ready?.body?.cancel();
-  if (ready?.ok && !stopping) {
+  if (ready?.status === 200 && !stopping) {
     start('web/apps/web/server.js', web);
     break;
   }

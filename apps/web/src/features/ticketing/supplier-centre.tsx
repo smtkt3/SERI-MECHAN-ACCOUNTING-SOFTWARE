@@ -26,7 +26,7 @@ import { erp } from '@/shared/api';
 import { accountingDay as day, visibleAmount as money } from '@/shared/format';
 import { PageHeading, Panel, Failure } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { allowed } from '../business-controls/model';
 import { PartyStatement } from '../reports/travel-statements';
 import { canSettle } from '../receive-money/options';
@@ -80,7 +80,7 @@ function useSupplier(id: string) {
       'accounting.account.read',
       'accounting.ledger.read',
     ].every((p) => caps.permissions.includes(p)) &&
-    (!isBangladesh || generation.startsWith('records.'));
+    (!isBangladesh || companyRecords(generation));
   const q = useCompanyQuery<Data>(path, { supplier: id }, enabled);
   return { q, enabled, data: enabled && !q.error && q.data?.supplier === id ? q.data : undefined };
 }

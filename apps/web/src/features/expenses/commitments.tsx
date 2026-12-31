@@ -3,7 +3,7 @@ import { allowsSection, type ExpenseList } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { localDay, exact } from '@/shared/format';
 import WorkspaceLink from '@/shared/workspace-link';
-import { isBangladesh } from '@/shared/edition';
+import { companyRecords, isBangladesh } from '@/shared/edition';
 import { forecasts, sum } from './model';
 import './expenses.css';
 export const path = 'business/expenses';
@@ -13,7 +13,7 @@ export function useExpenses(requested = true) {
   const access = caps.sectionAccess;
   const enabled =
     requested &&
-    (!isBangladesh || generation.startsWith('records.')) &&
+    (!isBangladesh || companyRecords(generation)) &&
     caps.branchView?.companyWide !== false &&
     (!access || access.scope === 'company') &&
     allowsSection(access, '/payment-vouchers') &&

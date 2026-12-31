@@ -4,6 +4,8 @@ import { Injectable, Inject, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   clientWorkspace,
+  privateOperator,
+  privateOperatorCommand,
   type ClientRequest,
   operatorPanelSchema,
   subscriberPortalSchema,
@@ -19,6 +21,7 @@ import type { AuthenticatedRequestContext } from '../../../core/tenancy/authenti
 import { AuthorizationPolicyService } from '../../../core/authorization/authorization-policy.service';
 import { DomainRuleViolationError } from '../../../common/errors/domain.exception';
 import { editionRehearsal, rehearsalOperator } from '../../../config/edition-rehearsal';
+import { privateOperatorProfile } from '../../../config/subscription-mode';
 
 export const SUBSCRIPTIONS = Symbol('subscriptions');
 // ADR-037. Only the explicitly installed loopback test realm uses the alternative
@@ -217,6 +220,16 @@ export class SubscriptionService {
       !ctx.roleCodes.includes('platform_super_admin')
     )
       subscriptionError('Platform administrator verification required.', 403);
+    if (
+      privateOperatorProfile &&
+      (ctx.tenantId !== privateOperator.tenant ||
+        ctx.mfaLevel !== 'aal2' ||
+        ctx.memberships.user.primaryEmail !== privateOperator.email ||
+        this.store.delivery.mode !== 'pending' ||
+        this.store.delivery.signIn !== privateOperator.signIn ||
+        (req && !privateOperatorCommand.safeParse(req.command.action).success))
+    )
+      subscriptionError('This action is unavailable in private operator staging.', 403);
     if (
       this.store.delivery.mode === 'pending' &&
       (req?.command.action === 'invite' || req?.command.action === 'create')
