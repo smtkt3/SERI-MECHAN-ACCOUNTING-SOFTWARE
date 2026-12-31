@@ -2238,11 +2238,9 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       await maker(document(id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
     ) as Result;
   }
-  async function dashboard(asOf = date('31')) {
+  async function dashboard(asOf = date('31'), from = date('01')) {
     return ok(
-      await maker(
-        prefix + '/reports/dashboard?asOf=' + asOf + '&from=' + date('01') + '&to=' + asOf,
-      ),
+      await maker(prefix + '/reports/dashboard?asOf=' + asOf + '&from=' + from + '&to=' + asOf),
     ) as TicketDashboard;
   }
   function accountingCounts() {
@@ -2259,7 +2257,11 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       const currency = currencyRehearsal;
       if (currency !== 'BDT' && currency !== 'MYR')
         throw Error('Expected an isolated currency fixture');
-      const day = date('20');
+      // This case exercises independent refund approval. Enrolling an owner
+      // would opt the maker into direct posting with Approval OFF (ADR-071).
+      // Honour the standalone company's default today-only entry rule.
+      const day = companyToday();
+      expect(day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       const path = prefix + '/refunds';
       const zero = '0.0000';
       const cases = [
@@ -2304,6 +2306,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         const sold = await post({
           ...sale(c.ticket, day, customer, supplier, '100', '70'),
           currency,
+          travelDate: day,
           issuedByStaff: 'Synthetic Issuer',
         });
         expect(sold.journalId).toBeTruthy();
@@ -2514,8 +2517,26 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           fixture.company +
           "' AND code='3111'",
       );
-      await manualJournal(equity)(date('21'), unrelated.id, equity, '1', currency);
-      const mismatch = await dashboard(date('21'));
+      const nextDay = sql(`SELECT ('${day}'::date + 1)::text`);
+      if (nextDay.endsWith('-01-01')) {
+        // Keep the later witness in a real open period even at year end.
+        // Only this disposable currency fixture needs the following calendar.
+        if (child?.exitCode !== null || process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE)
+          throw Error('Expected a fresh owned integration fixture.');
+        sql(`WITH next_year AS (
+          INSERT INTO accounting.financial_years
+            (id,tenant_id,company_id,code,name,start_date,end_date,status,updated_at)
+          VALUES (accounting.journal_uuid_v7(),'${fixture.tenant}','${fixture.company}','NXFY',
+            'Next synthetic year','${nextDay}',('${nextDay}'::date + interval '1 year')::date - 1,'open',now())
+          RETURNING id,tenant_id,company_id,start_date,end_date
+        )
+        INSERT INTO accounting.accounting_periods
+          (id,tenant_id,company_id,financial_year_id,period_number,code,name,start_date,end_date,status,updated_at)
+        SELECT accounting.journal_uuid_v7(),tenant_id,company_id,id,1,'NXFY','Next synthetic period',
+          start_date,end_date,'open',now() FROM next_year`);
+      }
+      await manualJournal(equity)(nextDay, unrelated.id, equity, '1', currency);
+      const mismatch = await dashboard(nextDay, day);
       expect(mismatch).toMatchObject({
         complete: false,
         debtCoverage: {
