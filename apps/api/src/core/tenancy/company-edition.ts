@@ -82,6 +82,7 @@ export function privateMalaysiaCompany(
   )
     return company.companyId;
   if (ctx.scopeLevel === 'company' && ctx.companyId === company.companyId) return company.companyId;
+  return undefined;
 }
 
 // ADR-042. This private API is for verifying live local membership and
