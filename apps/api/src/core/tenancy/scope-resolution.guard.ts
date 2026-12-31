@@ -116,6 +116,13 @@ export class ScopeResolutionGuard implements CanActivate {
         request.method,
       );
       if (!subscriberCompany) return this.workspaceAuthenticator.denyEditionAccess(authContext);
+      // ADR-073. Discovery and reads also require the verified Supabase AAL2
+      // claim. Workspace policy and local test exceptions cannot satisfy this.
+      if (authContext?.mfaLevel !== 'aal2')
+        return this.workspaceAuthenticator.denyEditionAccess(
+          authContext,
+          authContext?.mfaLevel === 'aal1' ? 'step-up' : 'denied',
+        );
     } else if (privateBangladesh) {
       const result = privateBangladeshDecision(privateBangladesh, authContext, {
         headers: request.headers,

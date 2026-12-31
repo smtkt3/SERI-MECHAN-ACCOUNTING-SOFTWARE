@@ -1,5 +1,6 @@
 import { setClientDemo } from '@/shared/server/client-demo';
 import { resolveLogin } from '@/shared/server/staff-login';
+import { webSettings } from '@/shared/server/settings';
 import { z } from 'zod';
 import { problem, protectsMutation, requestJson } from '@/shared/server/http';
 import {
@@ -87,6 +88,10 @@ async function sessionAction(request: Request) {
       const result = email ? await signIn(email.toLowerCase(), value.password) : null;
       if (!result) return problem(401, 'SIGNIN_FAILED');
       await setClientDemo(false);
+      // The MY build also serves other installations. Only this server-bound
+      // private origin requests verification before opening the workspace.
+      if (webSettings().app === 'https://my-private.seritrip.com')
+        return Response.json({ generation: result.generation, requireMfa: true });
       return Response.json(result);
     }
     if (value.action === 'recover') {

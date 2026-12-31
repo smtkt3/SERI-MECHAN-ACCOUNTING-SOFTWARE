@@ -65,7 +65,10 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
     async (values) => {
       setError(undefined);
       try {
-        const result = await session<{ generation?: string }>('', { action: 'signin', ...values });
+        const result = await session<{ generation?: string; requireMfa?: boolean }>('', {
+          action: 'signin',
+          ...values,
+        });
         try {
           if ('BroadcastChannel' in window) {
             const channel = new BroadcastChannel('erp-session');
@@ -84,7 +87,7 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
         setShow(false);
         // ADR-073 requires AAL2 even for discovery. Reuse the normal factor
         // challenge, including its existing enrollment path, before navigation.
-        if (isPrivateBangladesh) {
+        if (isPrivateBangladesh || (!isBangladesh && result.requireMfa === true)) {
           if (!result.generation) throw new Error('Missing verification session');
           verified.current = false;
           setChallenge(result.generation);

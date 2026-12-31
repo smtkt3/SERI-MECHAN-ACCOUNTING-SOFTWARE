@@ -47,7 +47,8 @@ const ctx = {
   userId: '019b4a00-0faa-7000-8002-000000000091',
   externalSubject: 'synthetic-subject',
   effectivePermissions: new Set(),
-  verifiedJwt: { loginAtEpochSec: 1000 },
+  verifiedJwt: { loginAtEpochSec: 1000, aal: 'aal2' },
+  mfaLevel: 'aal2',
   memberships: {
     user: { isPlatformAdmin: false, status: 'active', identityStatus: 'active' },
     tenantMemberships: [{ tenantId, tenantStatus: 'active', membershipStatus: 'active' }],
@@ -149,10 +150,23 @@ describe('ADR-073 private Malaysia subscribers', () => {
             method,
             headers: {},
             routeOptions: { url },
-            verifiedJwt: ctx.verifiedJwt,
+            verifiedJwt: resolved.verifiedJwt,
           }),
         }),
       } as never);
+    for (const [scope, method, path] of [
+      [discovery, 'GET', '/api/v1/me'],
+      [discovery, 'GET', '/api/v1/me/companies'],
+      [ctx, 'GET', dashboard],
+      [ctx, 'POST', '/api/v1/travel/ticketing/masters'],
+    ] as const) {
+      resolved = { ...scope, verifiedJwt: { ...ctx.verifiedJwt, aal: 'aal1' }, mfaLevel: 'aal1' };
+      await expect(run(method, path)).rejects.toMatchObject({ code: 'MFA_ASSURANCE_REQUIRED' });
+    }
+    resolved = { ...ctx, verifiedJwt: { ...ctx.verifiedJwt, aal: 'unknown' }, mfaLevel: 'unknown' };
+    await expect(run('GET')).rejects.toMatchObject({ code: 'EDITION_ACCESS_DENIED' });
+    expect(query).not.toHaveBeenCalled();
+    resolved = ctx;
     query.mockResolvedValueOnce([row]);
     await expect(run('GET')).resolves.toBe(true);
     const sql = query.mock.calls[0]?.[0] as { text: string; values: unknown[] };

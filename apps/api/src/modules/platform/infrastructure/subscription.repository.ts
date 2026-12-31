@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@erp/database';
 import {
@@ -32,7 +32,7 @@ import {
 } from '../application/subscription.service';
 
 @Injectable()
-export class SubscriptionRepository implements SubscriptionPort {
+export class SubscriptionRepository implements SubscriptionPort, OnApplicationBootstrap {
   private readonly settings =
     hostedSubscribers && process.env.ERP_SUBSCRIBER_RESEND_KEY
       ? mailSettings.parse({
@@ -84,6 +84,31 @@ export class SubscriptionRepository implements SubscriptionPort {
     )
       throw new Error('Subscriber service configuration is incomplete.');
   }
+
+  // Only installations exposing the operator console register this provider.
+  // Let concurrent console reads reuse connections from the first request.
+  // The existing pool owns TLS, connection deadlines, idle eviction and shutdown.
+  async onApplicationBootstrap(): Promise<void> {
+    const pool = this.db.getPool();
+    if (!pool) return;
+    const target = Math.min(4, this.config.databasePoolMax);
+    const attempts = await Promise.allSettled(
+      Array.from({ length: target }, async () => {
+        const client = await pool.connect();
+        client.release();
+      }),
+    );
+    const failed = attempts.filter((attempt) => attempt.status === 'rejected').length;
+    // Keep liveness available on connection failure. Readiness independently
+    // performs a live probe, and no operator or tenant data is read at startup.
+    if (failed) {
+      Logger.warn(
+        { event: 'database.operator.startup.incomplete', target, failed },
+        SubscriptionRepository.name,
+      );
+    }
+  }
+
   async workspace(ctx: AuthenticatedRequestContext, req: ClientRequest) {
     const run = (request: ClientRequest, outcome: string | null = null) =>
       this.db.runInTenantTransaction(toDatabaseTenantScope(ctx), async (tx) => {
@@ -247,20 +272,42 @@ export class SubscriptionRepository implements SubscriptionPort {
   ) {
     const command = JSON.stringify(req?.command ?? { action: 'list' });
     const hash = createHash('sha256').update(command).digest('hex');
-    return this.db.runInTenantTransaction(toDatabaseTenantScope(ctx), async (tx) => {
-      if (editionRehearsal) {
-        const [profile] = await tx.$queryRaw<{ enabled: boolean }[]>(
-          Prisma.sql`SELECT platform.edition_rehearsal_enabled(${ctx.externalSubject}::text,${ctx.mfaLevel}::text) AS enabled`,
+    const projection = Prisma.sql`platform.subscription_console(
+      ${ctx.externalSubject},${ctx.mfaLevel},${req?.requestId ?? null}::uuid,
+      ${hash},${command}::jsonb,${subject ?? null}::uuid)`;
+    const execute = () =>
+      this.db.runInTenantTransaction(toDatabaseTenantScope(ctx), async (tx) => {
+        if (req?.command.action === 'browse') {
+          // Reuse PostgreSQL's parameterised plans for the large console projection,
+          // never policy decisions or rows. The setting expires with this transaction.
+          // Evaluate the installation check before calling the console in one trip.
+          const enabled = editionRehearsal
+            ? Prisma.sql`platform.edition_rehearsal_enabled(${ctx.externalSubject}::text,${ctx.mfaLevel}::text)`
+            : Prisma.sql`true`;
+          const [row] = await tx.$queryRaw<{ enabled: boolean; result: Result }[]>(Prisma.sql`
+          WITH options AS MATERIALIZED (
+            SELECT ${enabled} AS enabled, set_config('plan_cache_mode','force_generic_plan',true)
+          )
+          SELECT enabled, CASE WHEN enabled IS TRUE THEN ${projection} END AS result FROM options`);
+          if (row?.enabled !== true) subscriptionError('Operator access unavailable.', 403);
+          return row.result;
+        }
+        if (editionRehearsal) {
+          const [profile] = await tx.$queryRaw<{ enabled: boolean }[]>(
+            Prisma.sql`SELECT platform.edition_rehearsal_enabled(${ctx.externalSubject}::text,${ctx.mfaLevel}::text) AS enabled`,
+          );
+          if (profile?.enabled !== true) subscriptionError('Operator access unavailable.', 403);
+        }
+        const [row] = await tx.$queryRaw<{ result: Result }[]>(
+          Prisma.sql`SELECT ${projection} AS result`,
         );
-        if (profile?.enabled !== true) subscriptionError('Operator access unavailable.', 403);
-      }
-      const [row] = await tx.$queryRaw<
-        { result: Result }[]
-      >(Prisma.sql`SELECT platform.subscription_console(
-    ${ctx.externalSubject},${ctx.mfaLevel},${req?.requestId ?? null}::uuid,${hash},${command}::jsonb,${subject ?? null}::uuid) AS result`);
-      if (!row) subscriptionError('Subscription service did not respond.', 503);
-      return row.result;
-    });
+        if (!row) subscriptionError('Subscription service did not respond.', 503);
+        return row.result;
+      });
+    // A console refresh opens several views together. Share the existing read
+    // budget with scope lookup, before checkout, and always read fresh rows.
+    if (req?.command.action === 'browse') return this.db.lookups.run(ctx.externalSubject, execute);
+    return execute();
   }
   async invite(login: string, subject?: string) {
     const key = this.config.supabaseServiceRoleKey;
