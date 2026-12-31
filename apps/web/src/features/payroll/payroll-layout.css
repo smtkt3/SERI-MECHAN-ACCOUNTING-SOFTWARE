@@ -1,76 +1,6 @@
 .payroll-workspace {
   --payroll-soft: color-mix(in srgb, var(--primary) 7%, var(--paper));
 }
-.sample-pay :is(.sample-switch, .sample-tabs, .sample-ok) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-}
-.sample-pay .sample-switch button,
-.sample-pay .sample-tabs button {
-  border: 1px solid var(--border);
-  border-radius: 0.45rem;
-  background: var(--paper);
-  color: var(--ink);
-  font-size: 0.85rem;
-  font-weight: 600;
-  padding: 0.5rem 0.8rem;
-  min-height: 2.4rem;
-  cursor: pointer;
-}
-.sample-pay .sample-tabs button {
-  border-color: transparent;
-  background: transparent;
-}
-.sample-pay .sample-tabs {
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 0.5rem;
-}
-.sample-pay .sample-switch button[aria-pressed='true'] {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: white;
-}
-.sample-pay .sample-tabs button[aria-pressed='true'],
-.sample-pay .sample-tabs button:hover,
-.sample-pay .sample-switch button:hover:not([aria-pressed='true']) {
-  background: var(--payroll-soft);
-  color: var(--primary-dark);
-  border-color: var(--border);
-}
-.sample-pay .sample-ok {
-  font-weight: 600;
-  color: var(--primary-dark);
-}
-.sample-pay .payroll-slip-breakdown h3 {
-  font-size: 1rem;
-  margin: 0 0 0.3rem;
-}
-.sample-pay .payroll-slip-breakdown section {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.sample-pay .payroll-slip-net,
-.sample-pay .payroll-evidence > div {
-  flex-wrap: wrap;
-  gap: 0.25rem 0.6rem;
-}
-.sample-pay .payroll-slip-net {
-  margin-top: 0.65rem;
-}
-.sample-pay .payroll-evidence dd {
-  font-weight: 600;
-}
-.sample-pay .payroll-evidence > div {
-  padding: 0.45rem 0;
-}
-.sample-pay .payroll-slip-breakdown small {
-  color: var(--muted);
-}
-.sample-pay .payroll-slip-breakdown h4 {
-  margin-top: 1rem;
-}
 .payroll-walkthrough {
   border: 1px solid var(--border);
   border-inline-start: 3px solid var(--primary);
@@ -295,6 +225,7 @@
 }
 .pay-ready,
 .pay-figures,
+.payroll-workspace .form-grid,
 .pay-grid,
 .pay-att-row {
   display: grid;
@@ -385,9 +316,13 @@
 .payroll-workspace details[open] > summary.panel-heading::after {
   content: '−';
 }
-.pay-brand {
+.pay-slip-brand .pay-brand {
+  width: 10.625rem;
+  max-width: 100%;
   height: auto;
-  max-width: 11rem;
+  aspect-ratio: 1010 / 152;
+  object-fit: cover;
+  object-position: top;
 }
 .pay-print {
   display: grid;
@@ -445,4 +380,186 @@
   .payroll-metrics > div {
     padding: 0.7rem;
   }
+}
+
+.pay-summary {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+}
+.pay-summary a {
+  display: grid;
+  gap: 0.45rem;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  padding: 0.85rem;
+  text-decoration: none;
+  background: var(--paper);
+}
+.pay-summary a:hover,
+.pay-summary a:focus-visible {
+  border-color: var(--primary);
+}
+.pay-summary a:nth-child(4) {
+  background: var(--payroll-soft);
+  color: var(--primary-dark);
+}
+.pay-summary strong {
+  font-size: 1.12rem;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.pay-summary span,
+.pay-caption {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.pay-caption {
+  margin: 0.7rem 1rem;
+}
+#payroll-register {
+  scroll-margin-top: 5rem;
+}
+.pay-filters label:not(.pay-check) {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.pay-run-grid .pay-edit-row > td {
+  background: var(--payroll-soft);
+  white-space: normal;
+}
+.pay-edit-row fieldset {
+  min-width: 0;
+}
+.payroll-workspace .form-grid > .field {
+  min-width: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+.payroll-workspace .form-grid > .field > :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+.payroll-workspace .pay-edit-row .form-grid {
+  align-items: start;
+}
+.pay-edit-row [role='alert'],
+.payroll-workspace [role='alert'] {
+  color: var(--danger, #a52a26);
+  white-space: normal;
+}
+.pay-edit-row legend {
+  font-weight: 600;
+  padding: 0.4rem 0.7rem;
+}
+.pay-run-grid tr:not(.pay-edit-row) td:not(:last-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pay-run-grid tr:not(.pay-edit-row) td:last-child {
+  position: sticky;
+  right: 0;
+  background: var(--paper);
+}
+
+.pay-payment-summary > div:nth-child(3) {
+  background: var(--paper);
+  border-color: var(--border);
+}
+.pay-payment-summary > div:nth-child(even) {
+  background: var(--payroll-soft);
+}
+
+.pay-slip-brand,
+.pay-slip-info {
+  display: flex;
+  gap: 0.6rem 1.2rem;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.pay-slip-brand span {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.pay-slip-info {
+  font-size: 0.82rem;
+  background: var(--payroll-soft);
+  padding: 0.68rem 0.8rem;
+  border-radius: 0.5rem;
+}
+.pay-email {
+  display: inline-flex;
+  margin: 0 1rem 1rem;
+}
+.payroll-workspace .payroll-slip {
+  max-width: 60rem;
+  width: 100%;
+  margin-inline: auto;
+}
+.payroll-workspace .payroll-slip-breakdown h4 {
+  margin: 0 0 0.65rem;
+}
+.payroll-workspace .payroll-slip-breakdown section {
+  min-width: 0;
+}
+.payroll-workspace .payroll-slip-breakdown dl > div {
+  gap: 0.5rem;
+  align-items: baseline;
+}
+.payroll-workspace .pay-filters {
+  align-items: end;
+}
+@media print {
+  .payroll-workspace .pay-filters,
+  .payroll-workspace [data-payroll-private],
+  .payroll-workspace button {
+    display: none !important;
+  }
+  .payroll-workspace .payroll-slip {
+    padding: 0.6rem !important;
+    box-shadow: none !important;
+    font-size: 10pt;
+  }
+  .payroll-workspace .payroll-slip-breakdown {
+    grid-template-columns: 1fr 1fr;
+  }
+  .payroll-workspace .table-scroll {
+    overflow: visible;
+  }
+  .payroll-workspace table {
+    font-size: 8pt;
+    min-width: 0;
+  }
+  .payroll-workspace tr {
+    break-inside: avoid;
+  }
+}
+
+@media (min-width: 1180px) {
+  .payroll-workspace .payroll-metrics {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.payroll-workspace .pay-adjust .field {
+  align-self: start;
+}
+.payroll-workspace .field [role='alert'],
+.payroll-workspace small[role='alert'] {
+  color: var(--danger, #b42318);
+}
+.payroll-workspace .pay-adjust [aria-invalid='true'] {
+  border-color: var(--danger, #b42318);
+}
+.payroll-workspace .field output {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }

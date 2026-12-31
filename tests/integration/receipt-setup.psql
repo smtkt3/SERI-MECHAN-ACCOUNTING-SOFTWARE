@@ -1,0 +1,97 @@
+-- Network-disabled databases only. Supply -v paid=800 or 1200, -v recipient=original/corrected/split.
+-- With -v local_review=on keep the restored company roles and single-review workflow.
+\set ON_ERROR_STOP on
+\set VERBOSITY default
+BEGIN;
+DO $$BEGIN
+ IF current_setting('listen_addresses')<>'' OR current_database() NOT IN ('seri_bd_development','erp_phase07_browser')
+ THEN RAISE EXCEPTION 'Use a disposable socket-only local copy'; END IF;
+END $$;
+SELECT current_database()='seri_bd_development' AS bd \gset
+\if :bd
+SET LOCAL TIME ZONE 'Asia/Dhaka';
+\set ccy BDT
+\else
+SET LOCAL TIME ZONE 'Asia/Kuala_Lumpur';
+\set ccy MYR
+\endif
+SELECT current_date AS today, count(*) AS initial FROM accounting.journal_entries \gset
+SELECT m.tenant_id as t,m.company_id as c,m.user_id as actor,i.subject as sub,
+  v.policy_payload#>>'{ticketDirectSaleV1,branchIds,0}' AS branch,s.id AS source FROM platform.company_memberships m
+  join platform.external_identities i on m.user_id=i.user_id
+  join config.voucher_posting_rules vr on vr.company_id=m.company_id and vr.authority_ref='owner-managed-v1:'||m.user_id::text
+  join config.accounting_policy_versions v on v.company_id=m.company_id and v.status='approved'
+  join travel.ticket_master_entries s on s.company_id=m.company_id and s.kind='source' and v.policy_payload#>'{ticketDirectSaleV1,sources}' ? s.id::text
+  WHERE s.active AND (NOT :'bd'::boolean OR s.code='BD-TEST-SOURCE')
+    AND EXISTS(SELECT 1 FROM config.local_receipt_corrections k WHERE k.tenant_id=m.tenant_id AND k.company_id=m.company_id) AND accounting.workflow_actor_has(m.tenant_id,m.company_id,m.user_id,i.subject,'travel.ticketing.post') AND accounting.workflow_actor_has(m.tenant_id,m.company_id,m.user_id,i.subject,'accounting.journal.post') limit 1 \gset
+SELECT account_id as bank FROM config.ticketing_cash_accounts WHERE method='bank' LIMIT 1 \gset
+SELECT account_id as cash FROM config.ticketing_cash_accounts WHERE method='cash' LIMIT 1 \gset
+SELECT v.id AS basis,v.profile_id AS profile,v.policy_payload AS original FROM config.accounting_policy_versions v WHERE v.company_id=:'c' AND v.status='approved' AND v.effective_to IS NULL \gset
+SELECT gen_random_uuid() AS policy,gen_random_uuid() AS qa_role \gset
+\if :{?local_review}
+SELECT a.user_id AS reviewer,i.subject AS checker FROM platform.role_assignments a
+ JOIN platform.external_identities i ON i.user_id=a.user_id
+ WHERE a.company_id=:'c' AND a.status='active' AND travel.receipt_reviewer(:'t',:'c',a.user_id,i.subject,:'actor','{}',0)
+ ORDER BY (accounting.workflow_actor_has(:'t',:'c',a.user_id,i.subject,'accounting.journal.approve')) DESC,a.user_id LIMIT 1 \gset
+\else
+SELECT CASE WHEN :'bd'::boolean THEN 'bd_voucher_reviewer' ELSE 'finance_controller' END AS reviewer_role \gset
+SELECT a.user_id AS reviewer,i.subject AS checker FROM platform.role_assignments a JOIN platform.roles r ON r.id=a.role_id
+ JOIN platform.external_identities i ON i.user_id=a.user_id WHERE a.company_id=:'c' AND a.status='active' AND r.code=:'reviewer_role' AND a.user_id<>:'actor' ORDER BY a.user_id LIMIT 1 \gset
+SELECT a.user_id AS reviewer2,i.subject AS checker2 FROM platform.role_assignments a JOIN platform.roles r ON r.id=a.role_id
+ JOIN platform.external_identities i ON i.user_id=a.user_id WHERE a.company_id=:'c' AND a.status='active' AND r.code=:'reviewer_role' AND a.user_id NOT IN (:'actor',:'reviewer') ORDER BY a.user_id LIMIT 1 \gset
+INSERT INTO platform.roles(id,tenant_id,code,name,scope_level,is_system,updated_at)
+ VALUES(:'qa_role',:'t','qa_multi_reviewer','Rehearsal ticket reviewer','company',false,now());
+INSERT INTO platform.role_permissions(role_id,permission_id) SELECT :'qa_role',id FROM platform.permissions
+ WHERE code IN ('travel.ticketing.read','travel.ticketing.approve','travel.ticketing.cost','travel.ticketing.post',
+ 'accounting.ledger.read','travel.ticketing.refund_company_sources','travel.ticketing.pay_company_items','accounting.journal.approve') AND is_implemented;
+INSERT INTO platform.role_assignments(id,tenant_id,user_id,role_id,scope_level,company_id,assigned_by_user_id,updated_at)
+ SELECT gen_random_uuid(),:'t',id,:'qa_role','company',:'c',:'actor',now() FROM platform.users WHERE id IN (:'reviewer',:'reviewer2');
+-- End test reviewer setup
+\endif
+SELECT coalesce((SELECT s.id FROM travel.ticket_master_entries s join config.accounting_policy_versions v on v.company_id=s.company_id and v.status='approved'
+  WHERE s.company_id=:'c' AND s.kind='source' AND s.active AND v.policy_payload#>'{ticketDirectSaleV1,sources}' ? s.id::text AND s.id<>:'source' LIMIT 1),:'source') AS other \gset
+-- Bind the disposable operator to the issuing branch. This also exercises the
+-- same branch restriction that applies to a staff member outside company view.
+INSERT INTO platform.branch_memberships(id,tenant_id,company_id,branch_id,company_membership_id,user_id,updated_at)
+  SELECT gen_random_uuid(),tenant_id,company_id,:'branch',id,user_id,now()
+  FROM platform.company_memberships WHERE (tenant_id,company_id,user_id)=(:'t',:'c',:'actor')
+  ON CONFLICT DO NOTHING;
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_scope_level='company';
+SET LOCAL app.current_tenant_id=:'t';
+SET LOCAL app.current_company_id=:'c';
+SET LOCAL app.current_actor_id=:'actor';
+SELECT travel.ticketing_read(:'sub','aal2','lookups',null,'{}') AS directory \gset
+SELECT jsonb_array_length(:'directory'::jsonb->'branches')=1 AND :'directory'::jsonb#>>'{branches,0,id}'=:'branch' AS assigned \gset
+\if :assigned
+\echo Staff lookup contains only assigned branch
+\else
+DO $$BEGIN RAISE EXCEPTION 'Incorrect branch';END$$;
+\endif
+
+select travel.ticketing_write(:'sub','aal2','create-check','party-create',null,jsonb_build_object('operationId',gen_random_uuid(),
+  'kind','direct','code','SVCFIXTURE','name','Service Example','termsDays',0,'phone','01700000000'))->>'id' as customer \gset
+
+\if :{?local_review}
+\else
+SELECT finance.approval_settings(:'sub','aal2',jsonb_build_object('expectedRevision',0,'enabled',true,'rules',
+  jsonb_agg(jsonb_build_object('kind',k,'primaryId',:'reviewer','fallbackId',:'actor',
+    'secondId',:'reviewer2','secondFrom','1.00','escalateAfterHours',24,'emailEnabled',false))))->>'revision'
+ FROM unnest(ARRAY['payment','contra','journal','supplier_payment','supplier_correction','refund','supplier_bill']) k;
+
+-- End test approval settings
+\endif
+-- All booking consumers below supply manual prices, including corrections and payments.
+SELECT travel.receipt_pricing(:'sub','aal2','save',jsonb_build_object('operationId',gen_random_uuid(),'version',
+ (travel.receipt_pricing(:'sub','aal2','options','{}')->>'version')::int,'mode','manual','aitRate','0','aitBasis','off')) AS distribution_pricing \gset
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'recordReceipt',true,
+  'draft', jsonb_build_object('kind','sale','customerId',:'customer','branchId',:'branch','sourceId',:'source',
+    'accountingDate',:'today','businessDate',:'today','travelDate',(:'today'::date+1),'currency',:'ccy','pnr','GRP123',
+    'sector','KUL/DAC/KUL','purchaseSource','Test supplier','settlement','supplier_credit','issuedByStaff','Group tester',
+    'bookingType','GROUP','groupName','Winter tour','customerPhone','+60123456789','secondaryPhone','+8801712345678',
+    'extraBookings',jsonb_build_array(jsonb_build_object('sourceId',:'other','sector','DAC/KUL','pnr','TRP222','travelDate',(:'today'::date+10),'purchaseSource','Other')),
+    'lines',(SELECT jsonb_agg(jsonb_build_object('passenger','Passenger '||n,'bookingIndex',CASE WHEN n=1 THEN 0 ELSE 1 END,'ticketNumber',(9991000000000+n)::text,
+      'carrier','MH','issuer','999','category','adult','sell',(ARRAY['1000','900','600'])[n],'cost',(ARRAY['800','700','500'])[n],'supplierTax','0') ORDER BY n) FROM generate_series(1,3)n)),
+  'collectionPlan',jsonb_build_object('payments',jsonb_build_array(
+      jsonb_build_object('accountId',:'bank','method','bank','amount','1850.0000','currency',:'ccy','valueDate',:'today','reference','Test only'),
+      jsonb_build_object('accountId',:'cash','method','cash','amount','400.0000','currency',:'ccy','valueDate',:'today')))) AS booking \gset

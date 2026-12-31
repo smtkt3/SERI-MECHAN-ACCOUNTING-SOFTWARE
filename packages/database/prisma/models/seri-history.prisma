@@ -1,0 +1,12 @@
+/// Opaque conversation namespace. No customer or ledger identifiers.
+model SeriHistory {
+ id String @id @default(uuid(7)) @db.Uuid
+ portal String
+ namespace String
+ chat String @db.Uuid
+ revision Int
+ payload String?
+ @@unique([portal,namespace,chat])
+ @@map("seri_history")
+ @@schema("business")
+}

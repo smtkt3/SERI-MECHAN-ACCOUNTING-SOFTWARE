@@ -108,6 +108,8 @@ describe('Scoped accounting queries', () => {
         'withdraw',
         'ticket-changes',
       ]),
+      'travel/ticketing/cards',
+      'travel/ticketing/party-transfers',
       'travel/ticketing/vouchers',
       'travel/ticketing/refunds',
       ...actions('travel/ticketing/refunds', ['discard', 'submit', 'approve', 'post', 'withdraw']),
@@ -120,6 +122,14 @@ describe('Scoped accounting queries', () => {
       ...actions('business/payroll/advances', ['review', 'release']),
       ...actions('business/payroll/runs', ['review', 'release']),
     ];
+    for (const suffix of ['', '/settings', '/options', '/operations/' + id]) {
+      expect(dhakaRecordOperation('GET', 'travel/ticketing/cards' + suffix, company)).toBe(
+        'workspace-read',
+      );
+    }
+    expect(dhakaRecordOperation('GET', 'travel/ticketing/party-transfers', company)).toBe(
+      'workspace-read',
+    );
     for (const path of paths) {
       expect(dhakaRecordOperation('POST', path, company), path).toMatch(/-write$/);
       const result = await POST(

@@ -9,6 +9,10 @@ import type {
 } from '../application/payroll.service';
 
 const failures: Record<string, [number, string]> = {
+  PAYROLL_REVIEW_ROUTE: [
+    409,
+    'This review assignment is unavailable or has changed. Refresh and check who can review this payroll.',
+  ],
   PAYROLL_ADVANCE_ACCOUNT: [
     422,
     'Map a staff advances account in Payroll Settings and choose an active cash or bank account.',

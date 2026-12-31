@@ -269,3 +269,366 @@
     }
   }
 }
+/* Shared MY/BD layout, with roomy controls on touch screens. */
+.rf-desk {
+  container-type: inline-size;
+  gap: 10px;
+  min-width: 0;
+}
+.rf-desk :is(.page-heading, .panel) {
+  margin: 0;
+}
+.rf-desk .panel-heading {
+  min-height: 34px;
+  padding: 6px 13px;
+  background: color-mix(in srgb, var(--primary) 7%, var(--paper));
+}
+.rf-desk :is(input, select, button, [role='combobox']):not([type='checkbox']) {
+  min-height: 33px;
+  height: 34px;
+  font-size: 12px;
+}
+.rf-desk label {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  min-width: 0;
+}
+.rf-desk small {
+  color: var(--muted);
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+}
+.rf-desk
+  :is(
+    .rf-columns,
+    .rf-main,
+    .rf-rail,
+    .rf-context,
+    .rf-costs,
+    .rf-totals,
+    .rf-settle,
+    .rf-evidence,
+    .rf-recover,
+    .rf-toolbar,
+    .rf-payment
+  ) {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+}
+.rf-context {
+  grid-template-columns: 1.55fr 1fr 1.3fr 1fr 0.7fr 1fr;
+  padding: 10px 14px;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  align-items: center;
+  font-size: 13px;
+}
+.rf-context > div,
+.rf-recover > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rf-columns {
+  grid-template-columns: minmax(0, 1fr) clamp(315px, 25%, 375px);
+  align-items: start;
+}
+.rf-main > *,
+.rf-rail > * {
+  min-width: 0;
+}
+.rf-desk .rf-toolbar {
+  grid-template-columns: 1fr 1.1fr 1.2fr auto;
+  align-items: end;
+  padding: 8px 12px;
+}
+.rf-toolbar > span {
+  align-self: center;
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 12px;
+}
+.rf-table {
+  overflow: auto;
+  max-height: clamp(175px, 26vh, 320px);
+}
+.rf-table table {
+  width: 100%;
+  min-width: 615px;
+}
+.rf-table th {
+  background: var(--canvas);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.rf-table :is(th, td) {
+  padding: 6px 10px;
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rf-table td:nth-last-child(-n + 2) {
+  width: 16%;
+}
+.rf-table td input:not([type='checkbox']) {
+  width: 100%;
+  min-width: 80px;
+  text-align: right;
+}
+.rf-table tr[data-picked='true'] td {
+  background: color-mix(in srgb, var(--primary) 5%, var(--paper));
+}
+.rf-desk label.rf-check,
+.rf-original,
+.rf-actions,
+.rf-settle-actions,
+.rf-print-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rf-check input {
+  flex: none;
+  accent-color: var(--primary);
+}
+.rf-extra .rf-check {
+  padding-inline-start: 18px;
+}
+.rf-extra .rf-check span {
+  font-weight: 500;
+}
+.rf-costs,
+.rf-evidence,
+.rf-totals,
+.rf-settle,
+.rf-recover,
+.rf-empty {
+  padding: 10px 13px;
+}
+.rf-recovers {
+  max-height: clamp(139px, 21vh, 265px);
+  overflow: auto;
+}
+.rf-desk .rf-recover {
+  grid-template-columns: 1.25fr 1.35fr 0.8fr 1.15fr;
+  align-items: end;
+  font-size: 12px;
+}
+.rf-desk .rf-recover:has(> :nth-child(5)) {
+  grid-template-columns: 1fr 1.2fr 0.7fr 1fr 1fr;
+}
+.rf-recover + .rf-recover,
+.rf-totals,
+.rf-evidence {
+  border-top: 1px solid var(--border);
+}
+.rf-payment {
+  grid-template-columns: 1.35fr 0.7fr 1fr auto;
+  align-items: end;
+}
+.rf-settle-actions,
+.rf-actions,
+.rf-original {
+  flex-wrap: wrap;
+  align-items: end;
+}
+.rf-settle-actions label {
+  flex: 1 1 140px;
+}
+/* Leave the floating staff chat clear of Save and Submit at desktop height. */
+.rf-desk .rf-evidence {
+  padding-inline-end: 58px;
+}
+.rf-desk .rf-totals {
+  gap: 6px;
+}
+.rf-actions > button {
+  flex: 1 1 auto;
+}
+.rf-original,
+.rf-empty {
+  font-size: 12px;
+  color: var(--muted);
+}
+.rf-original strong {
+  color: var(--ink);
+}
+.rf-original span {
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 8px;
+}
+.rf-costs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.rf-totals {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.rf-totals div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.rf-totals .rf-emphasis {
+  background: color-mix(in srgb, var(--primary) 8%, var(--paper));
+  color: var(--primary);
+  font-weight: 600;
+  padding: 6px 9px;
+  margin-inline: -6px;
+  border-radius: 5px;
+}
+.rf-emphasis b {
+  font-size: 16px;
+}
+.rf-totals details > div {
+  padding-top: 5px;
+}
+.rf-totals summary,
+.rf-table summary {
+  color: var(--primary);
+  cursor: pointer;
+  font-weight: 600;
+}
+@container (max-width:1020px) {
+  .rf-desk .rf-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rf-desk .rf-context {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .rf-desk .rf-rail > .panel {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+  .rf-rail .panel-heading {
+    grid-column: 1/-1;
+  }
+  .rf-totals {
+    grid-row: 2/4;
+    grid-column: 2;
+  }
+}
+@container (max-width:680px) {
+  .rf-desk .rf-rail > .panel {
+    display: block;
+  }
+  .rf-desk
+    :is(.rf-context, .rf-toolbar, .rf-payment, .rf-recover, .rf-recover:has(> :nth-child(5))) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rf-toolbar label:nth-child(3) {
+    grid-column: 1/-1;
+  }
+  .rf-desk .rf-recovers {
+    max-height: 300px;
+  }
+  .rf-table {
+    max-height: 340px;
+  }
+}
+.rf-print-mask {
+  position: fixed;
+  inset: 0;
+  background: #071829bf;
+  z-index: 9999;
+  overflow: auto;
+  padding-bottom: 28px;
+  color: #172638;
+  font: 10pt/1.3 system-ui;
+}
+.rf-print-tools {
+  justify-content: center;
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  padding: 10px;
+  z-index: 1;
+}
+.rf-paper {
+  margin: 14px auto;
+  width: 198mm;
+  min-height: 132mm;
+  padding: 6mm;
+  background: white;
+  break-after: page;
+}
+.rf-paper:last-child {
+  break-after: auto;
+}
+.rf-paper header,
+.rf-print-totals {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+}
+.rf-paper header {
+  border-bottom: 2px solid #244b69;
+  padding-bottom: 2mm;
+}
+.rf-paper header strong {
+  font-size: 14pt;
+}
+.rf-paper header div:last-child {
+  text-align: right;
+}
+.rf-paper small,
+.rf-paper b {
+  display: block;
+}
+.rf-paper p {
+  margin-block: 2mm;
+}
+.rf-paper table {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  border-collapse: collapse;
+}
+.rf-paper :is(th, td) {
+  font-size: 9pt;
+  padding: 1.3mm 2mm;
+  border-bottom: 1px solid #dce3ec;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+  background: white;
+  color: #172638;
+}
+.rf-paper .amount {
+  text-align: right;
+}
+.rf-print-totals {
+  margin-block: 3mm;
+  padding-block: 2mm;
+  font-size: 9pt;
+  border-bottom: 1px solid #dce3ec;
+}
+.rf-print-totals b {
+  font-variant-numeric: tabular-nums;
+}
+@media print {
+  .rf-print-mask {
+    display: block !important;
+    position: static !important;
+    overflow: visible !important;
+    background: white;
+    padding: 0;
+  }
+  .rf-print-tools {
+    display: none !important;
+  }
+  .rf-paper {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    min-height: 0;
+  }
+}

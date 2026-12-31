@@ -36,7 +36,9 @@ export class ChequeController {
 
   @Post()
   @RequirePermission('accounting.journal.create')
-  @ApiOperation({ summary: 'Record a cheque receipt, payment or linked deposit in the register' })
+  @ApiOperation({
+    summary: 'Record a cheque, deposit, clearance, bounce or cancellation with audit evidence',
+  })
   record(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Body(new ZodValidationPipe(recordChequeSchema)) input: RecordCheque,

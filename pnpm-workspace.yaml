@@ -7,6 +7,8 @@ minimumReleaseAgeExclude:
   - eslint-config-prettier@10.1.9
   - eslint@10.16.0
   - lucide-react@1.84.0
+  - nodemailer@11.3.0
+  - smtp-server@3.23.3
 
 allowBuilds:
   '@prisma/engines': true

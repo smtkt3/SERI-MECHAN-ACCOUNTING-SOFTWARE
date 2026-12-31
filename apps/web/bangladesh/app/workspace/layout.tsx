@@ -1,3 +1,4 @@
+import { readWorkspaceSession } from '@/shared/server/workspace-session';
 import type { ReactNode } from 'react';
 import { SessionRoot } from '@/widgets/workspace-session';
 import { Workspace } from '@/widgets/workspace';
@@ -9,6 +10,8 @@ import { ApiFailure } from '../backend';
 export const dynamic = 'force-dynamic';
 export default async function Layout({ children }: { children: ReactNode }) {
   const generation = await requireSession();
+  if (!generation) return children;
+  const session = await readWorkspaceSession();
   const startup = generation.startsWith('records.')
     ? await recordsStartup(generation).catch((error: unknown) =>
         error instanceof ApiFailure && error.status === 429 ? ('busy' as const) : null,
@@ -27,7 +30,13 @@ export default async function Layout({ children }: { children: ReactNode }) {
       </main>
     );
   return (
-    <SessionRoot key={generation} generation={generation} synthetic={true} startup={startup}>
+    <SessionRoot
+      key={generation}
+      generation={generation}
+      synthetic={true}
+      expires={session && session !== 'unavailable' ? session.entry.end : undefined}
+      startup={startup}
+    >
       <Workspace editionSwitch={<RecordsSwitch generation={generation} />}>{children}</Workspace>
     </SessionRoot>
   );

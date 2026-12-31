@@ -7,7 +7,7 @@ import type {
 } from '@erp/contracts';
 import { parseFinancialDecimal } from '@erp/financial-math';
 import { ApiError } from '../../shared/api-error';
-import { exact } from '../../shared/format';
+import { exact, groupedDigits } from '../../shared/format';
 
 export const trialBalanceColumns = [
   ['openingDebit', 'Opening debit'],
@@ -31,7 +31,8 @@ type IncomeCategory = keyof typeof incomeCategories;
 
 export function printMoney(amount: string) {
   const value = parseFinancialDecimal(amount).toFixed(4);
-  return value.startsWith('-') ? '(' + exact(value.slice(1)) + ')' : exact(value);
+  const format = value.endsWith('00') ? exact : groupedDigits;
+  return value.startsWith('-') ? '(' + format(value.slice(1)) + ')' : format(value);
 }
 
 export function comparativeDate(day: string) {
@@ -177,8 +178,10 @@ export function verifyCashReport(
 ) {
   const first = pages[0];
   if (!first || pages.at(-1)?.nextCursor !== null) rejectUnreconciled();
-  const control = book ? first : cashBookControl;
-  if (control?.cashClosing === undefined) rejectUnreconciled();
+  const control = book ? first : (cashBookControl ?? first);
+  const summaryOnly = !book && !cashBookControl;
+  if (summaryOnly && first.cashOpening === undefined) rejectUnreconciled();
+  if (control.cashClosing === undefined) rejectUnreconciled();
   if (
     [...pages, control].some(
       (page) =>
@@ -211,10 +214,21 @@ export function verifyCashReport(
     rejectUnreconciled();
 
   const accounts = control.groups;
-  const opening = cashSum(accounts, (row) => row.opening);
-  const closing = cashSum(accounts, (row) => row.closing);
+  const opening =
+    summaryOnly && first.cashOpening !== undefined
+      ? parseFinancialDecimal(first.cashOpening)
+      : cashSum(accounts, (row) => row.opening);
+  const closing = summaryOnly
+    ? parseFinancialDecimal(control.cashClosing)
+    : cashSum(accounts, (row) => row.closing);
   if (
     !closing.eq(control.cashClosing) ||
+    (!book &&
+      pages.some(
+        (page) => page.cashOpening !== first.cashOpening || page.cashClosing !== first.cashClosing,
+      )) ||
+    (!book && first.cashOpening !== undefined && !opening.eq(first.cashOpening)) ||
+    (!book && first.cashClosing !== undefined && !closing.eq(first.cashClosing)) ||
     !opening.plus(cashNet(first.totals)).eq(closing) ||
     accounts.some(
       (row) =>

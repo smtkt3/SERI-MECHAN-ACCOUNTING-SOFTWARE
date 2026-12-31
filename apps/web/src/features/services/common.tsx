@@ -1,4 +1,5 @@
 'use client';
+import { currentFormSubmission, unmatchedSchemaMessage } from '@/shared/form-validation';
 
 import { useEffect, useState, useRef, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
@@ -86,6 +87,15 @@ export function useServiceSave() {
       operationId: pending.current.operationId,
     });
     if (!parsed.success) {
+      const submission = currentFormSubmission();
+      if (submission) {
+        setNotice(
+          unmatchedSchemaMessage(submission.form, parsed.error.issues, {
+            backdateReason: 'reason',
+          }),
+        );
+        return;
+      }
       const issue = parsed.error.issues[0];
       setNotice([issue?.path.join(' · '), issue?.message].filter(Boolean).join(' — '));
       return;

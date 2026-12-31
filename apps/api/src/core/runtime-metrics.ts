@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { RuntimeDiagnostics } from '@erp/contracts';
 
 interface Scope {
+  userId?: string;
   tenantId?: string | null;
   companyId?: string | null;
   scopeLevel?: string | null;
@@ -10,6 +11,7 @@ interface Scope {
 
 type Event = RuntimeDiagnostics['recentErrors'][number];
 interface Bucket {
+  actors: Map<string, string>;
   requests: Event[];
   transactions: Event[];
   lastReminderPoll: string | null;
@@ -19,7 +21,7 @@ interface Bucket {
 const sampleLimit = 512;
 const windowMinutes = 15;
 const slowMs = 750;
-const maxCompanies = 100;
+const maxCompanies = 1024;
 
 function summarize(events: Event[]) {
   const durations = events.map((event) => event.ms).sort((a, b) => a - b);
@@ -34,6 +36,10 @@ function summarize(events: Event[]) {
 // No raw URLs, headers, users, payloads or SQL. A bounded window per company and process.
 @Injectable()
 export class RuntimeMetrics {
+  tenantLoad: (tenant: string) => { queued: number; posting: number } = () => ({
+    queued: 0,
+    posting: 0,
+  });
   private readonly samples = new Map<string, Bucket>();
 
   private key(scope: Scope) {
@@ -46,6 +52,7 @@ export class RuntimeMetrics {
     const key = this.key(scope);
     if (!key) return;
     const bucket: Bucket = this.samples.get(key) ?? {
+      actors: new Map<string, string>(),
       requests: [],
       transactions: [],
       lastReminderPoll: null,
@@ -57,6 +64,14 @@ export class RuntimeMetrics {
     }
     this.samples.delete(key);
     this.samples.set(key, bucket);
+    if (kind === 'requests' && scope.userId && sample.status < 400) {
+      bucket.actors.delete(scope.userId);
+      if (bucket.actors.size >= sampleLimit) {
+        const oldest = bucket.actors.keys().next().value;
+        if (oldest) bucket.actors.delete(oldest);
+      }
+      bucket.actors.set(scope.userId, sample.at);
+    }
     const entries = bucket[kind];
     if (entries.length >= sampleLimit) entries.shift();
     entries.push(sample);
@@ -91,6 +106,35 @@ export class RuntimeMetrics {
       status: success ? 200 : 500,
       ms: Math.max(0, Math.round(elapsed)),
     });
+  }
+
+  // Return counts for the already-authorized agency only. A sample covers this
+  // replica, never all machines. Do not serialize user IDs or operation payloads.
+  agency(tenantId: string) {
+    const cutoff = new Date(Date.now() - windowMinutes * 60000).toISOString();
+    const users = new Set<string>();
+    const requests: Event[] = [];
+    const transactions: Event[] = [];
+    for (const [key, bucket] of this.samples) {
+      if (!key.startsWith(tenantId + '/')) continue;
+      for (const [user, seen] of bucket.actors) if (seen >= cutoff) users.add(user);
+      for (const event of bucket.requests) if (event.at >= cutoff) requests.push(event);
+      for (const event of bucket.transactions) if (event.at >= cutoff) transactions.push(event);
+    }
+    const traffic = summarize(requests);
+    return {
+      users: users.size,
+      requests: traffic.count,
+      p95Ms: traffic.p95Ms,
+      errors: requests.filter((e) => e.status >= 500).length,
+      postingFailures: requests.filter(
+        (e) =>
+          e.operation.endsWith('/journal-workflows/direct') &&
+          e.operation.startsWith('POST ') &&
+          e.status >= 400,
+      ).length,
+      databaseMs: transactions.reduce((total, x) => total + x.ms, 0),
+    };
   }
 
   snapshot(scope: Scope) {

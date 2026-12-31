@@ -64,12 +64,23 @@ model Tenant {
   roles             Role[]
   invitations       UserInvitation[]
 
+  clientWorkspaceEvents ClientWorkspaceEvent[]
+
   @@index([status], map: "idx_tenants_status")
   @@map("tenants")
   @@schema("platform")
 }
 
 model Company {
+  splitReceiptCompany SplitReceiptCompany?
+  splitPaymentCompany SplitPaymentCompany?
+  expensePlans ExpensePlan[]
+  expensePresets ExpensePreset[]
+  receiptControlEvents ReceiptControlEvent[]
+  staffMessages StaffMessage[]
+  staffRooms StaffRoom[]
+  supportCases StaffSupportCase[]
+  staffPresence StaffPresence[]
   localReceiptCorrection LocalReceiptCorrection?
   serviceTemplates             ServiceTemplate[]
   serviceCommands              ServiceCommand[]
@@ -146,11 +157,24 @@ model Company {
   sabreObservations        SabreObservation[]
   sabreEnsEvents            SabreEnsEvent[]
   sabreIurFiles             SabreIurFile[]
+  printProfiles CompanyPrintProfile[]
   portalSettings           CompanyPortalSettings?
   editionBinding           CompanyEdition?
   payrollEmployees           PayrollEmployee[]
   payrollPolicies            PayrollPolicy[]
   payrollActions             PayrollAction[]
+  cardCaptures               CardCapture[]
+  cardOperations             CardOperation[]
+  cardPayouts                CardPayout[]
+
+  controlEvents ControlEvent[]
+  receiptPricingVersions ReceiptPricingVersion[]
+  creditOperations CreditOperation[]
+  partyControlEvents PartyControlEvent[]
+  receiptMarginLinks ReceiptMarginLink[]
+  actionBriefDeliveries ActionBriefDeliverie[]
+  clientWorkspaceEvents ClientWorkspaceEvent[]
+  companyOwnerHistory CompanyOwnerHistory[]
 
   @@unique([tenantId, id], map: "uq_companies_tenant_id_id")
   @@unique([tenantId, code], map: "uq_companies_tenant_code")
@@ -177,6 +201,10 @@ model RecordBranch {
 }
 
 model Branch {
+  staffMessages StaffMessage[]
+  staffRooms StaffRoom[]
+  supportCases StaffSupportCase[]
+  staffPresence StaffPresence[]
   payrollRuns PayrollRun[]
   payrollAdvances PayrollAdvance[]
   recordBranches RecordBranch[]
@@ -204,6 +232,11 @@ model Branch {
   // Composite ownership uniqueness target for all branch-scoped child FKs
   journalEntryBranch JournalEntry[] @relation("JournalEntry_branch")
   journalLineBranch  JournalLine[]  @relation("JournalLine_branch")
+  cardCaptures       CardCapture[]
+  cardPayouts        CardPayout[]
+
+  controlEvents ControlEvent[]
+  partyCredits PartyCredit[]
 
   @@unique([tenantId, companyId, id], map: "uq_branches_tenant_company_id")
   @@unique([tenantId, companyId, code], map: "uq_branches_tenant_company_code")

@@ -1,0 +1,405 @@
+@page receipt-a5 {
+  size: 210mm 148mm;
+  margin: 0;
+}
+.a5-branding {
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--paper);
+  font-size: 13px;
+}
+.a5-branding summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+.a5-branding[open] summary {
+  margin-bottom: 8px;
+}
+.a5-uploads {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+.a5-uploads input {
+  display: block;
+  max-width: 100%;
+  font-size: 12px;
+  height: auto;
+}
+.a5-branding [role='alert'] {
+  color: var(--danger);
+}
+@media screen {
+  .receipt-preview .receipt-paper:has(.a5-receipt) {
+    background: none;
+    border: 0;
+    margin: 12px auto;
+    padding: 0 8px;
+    overflow: auto;
+  }
+  .a5-sheet {
+    margin: 0 auto 12px;
+    border: 1px solid #d1dce7;
+    box-shadow: 0 3px 7px #1b334410;
+  }
+}
+.a5-receipt {
+  --a5-ink: #122942;
+  --a5-muted: #526478;
+  --a5-line: #d5dfe9;
+  --a5-accent: #184f95;
+  --a5-tint: #edf4fc;
+  print-color-adjust: exact;
+}
+.a5-receipt[data-market='BDT'] {
+  --a5-accent: #086955;
+  --a5-tint: #e8f6f1;
+}
+.a5-receipt .a5-sheet {
+  box-sizing: border-box;
+  width: 210mm;
+  height: 147mm;
+  padding: 7mm 8mm 6mm;
+  display: flex;
+  flex-direction: column;
+  background: white;
+  font:
+    9pt/1.25 Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--a5-ink);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.a5-sheet strong,
+.a5-sheet b {
+  font-weight: 700;
+}
+.a5-head,
+.a5-contact,
+.a5-end,
+.a5-foot,
+.a5-totals > div {
+  display: flex;
+  align-items: center;
+  gap: 3mm;
+}
+.a5-head {
+  min-height: 16mm;
+  padding-bottom: 2.5mm;
+  border-bottom: 0.55mm solid var(--a5-accent);
+}
+.a5-sheet img {
+  object-fit: contain;
+}
+.a5-head .a5-logo {
+  width: auto;
+  max-width: 40mm;
+  height: 13mm;
+}
+.a5-initials {
+  background: var(--a5-accent);
+  color: white;
+  border-radius: 2mm;
+  text-align: center;
+  font-size: 13pt;
+  font-weight: bold;
+  line-height: 11mm;
+  min-width: 11mm;
+}
+.a5-company {
+  flex: 1;
+  line-height: 1.15;
+  font-size: 13pt;
+  letter-spacing: -0.02em;
+}
+.a5-company small {
+  display: block;
+  margin-top: 1mm;
+  color: var(--a5-muted);
+  font-size: 8pt;
+  letter-spacing: normal;
+}
+.a5-number {
+  text-align: right;
+  max-width: 86mm;
+}
+.a5-number b {
+  color: var(--a5-accent);
+  font-size: 15pt;
+  line-height: 1;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.a5-number div {
+  font-weight: 600;
+  margin-top: 1mm;
+}
+.a5-number span {
+  color: var(--a5-muted);
+  padding: 0 1mm;
+}
+.a5-contact {
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 2.8mm 0 3.2mm;
+}
+.a5-contact > div {
+  max-width: 31%;
+}
+.a5-contact > div:first-child {
+  min-width: 24%;
+}
+.a5-contact small,
+.a5-words small {
+  display: block;
+  color: var(--a5-muted);
+  text-transform: uppercase;
+  font-size: 7.5pt;
+  letter-spacing: 0.07em;
+  font-weight: 600;
+  margin-bottom: 0.7mm;
+}
+.a5-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2.08fr) minmax(0, 1fr);
+  gap: 4mm;
+  align-items: start;
+}
+.a5-receipt .a5-body table {
+  table-layout: fixed;
+  margin: 0;
+  border: 0;
+  border-collapse: collapse;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+}
+.a5-receipt .a5-body :is(th, td) {
+  height: auto;
+  position: static;
+  color: var(--a5-ink);
+  font: inherit;
+  text-align: left;
+  vertical-align: middle;
+  padding: 1.05mm 1.25mm;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: white;
+  border: 0;
+  border-bottom: 0.2mm solid var(--a5-line);
+}
+.a5-receipt .a5-body :is(th, td):last-child {
+  text-align: right;
+  font-weight: 600;
+}
+.a5-receipt .a5-body th {
+  color: var(--a5-accent);
+  background: var(--a5-tint);
+  font-weight: 700;
+  padding-block: 1.7mm;
+  border-top: 0.2mm solid var(--a5-line);
+}
+.a5-receipt .a5-body tbody td:first-child {
+  color: var(--a5-muted);
+}
+.a5-receipt .a5-body tbody :is(small, span) {
+  color: var(--a5-muted);
+  font-size: 8.25pt;
+}
+.a5-receipt .a5-body tbody small {
+  display: block;
+  text-transform: capitalize;
+}
+.a5-receipt .a5-body tbody b {
+  color: var(--a5-accent);
+  font-weight: 500;
+}
+.a5-journal {
+  font-size: 8pt;
+  color: var(--a5-muted);
+  margin-top: 1mm;
+}
+.a5-totals {
+  border: 0.25mm solid var(--a5-line);
+  border-radius: 2mm;
+  background: #fff;
+  color: var(--a5-ink);
+}
+.a5-totals > div,
+.a5-foot {
+  justify-content: space-between;
+}
+.a5-totals > div {
+  padding: 1.6mm 2.7mm;
+}
+.a5-totals > div > :last-child {
+  text-align: right;
+}
+.a5-totals .a5-status {
+  border-bottom: 0.2mm solid var(--a5-line);
+  font-size: 8pt;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.a5-totals .a5-net,
+.a5-totals .a5-balance {
+  font-size: 10pt;
+  padding-block: 2.4mm;
+}
+.a5-totals .a5-net {
+  background: var(--a5-tint);
+  color: var(--a5-accent);
+}
+.a5-totals .a5-balance {
+  border-top: 0.25mm solid var(--a5-line);
+}
+.a5-totals:has(> div:nth-child(7)) > div {
+  padding-block: 1mm;
+}
+.a5-totals:has(> div:nth-child(8)) > div {
+  padding-block: 0.65mm;
+}
+.a5-totals [data-state='paid'] {
+  color: #086142;
+}
+.a5-totals [data-state='due'] {
+  color: #a62d26;
+}
+.a5-end {
+  margin-top: auto;
+  align-items: flex-end;
+  gap: 5mm;
+  padding: 2mm 0;
+}
+.a5-words {
+  flex: 1;
+}
+.a5-words div {
+  margin-top: 2mm;
+  font-size: 8.5pt;
+}
+.a5-words div b {
+  padding-left: 1mm;
+}
+.a5-end > img {
+  width: 18mm;
+  height: 18mm;
+}
+.a5-signature {
+  width: 45mm;
+  text-align: center;
+  font-size: 8pt;
+  color: var(--a5-muted);
+}
+.a5-signature img {
+  margin: auto;
+  width: 35mm;
+  height: 12mm;
+}
+.a5-signature span {
+  display: block;
+  padding-top: 1.3mm;
+  border-top: 0.25mm solid var(--a5-muted);
+}
+.a5-foot {
+  border-top: 0.25mm solid var(--a5-line);
+  padding-top: 1.6mm;
+  font-size: 8pt;
+  color: var(--a5-muted);
+}
+.a5-foot span:last-child {
+  flex: none;
+}
+@media print {
+  .receipt-preview .a5-branding {
+    display: none !important;
+  }
+  html:has(.receipt-preview[open] .a5-receipt),
+  html:has(.ticket-document > .a5-receipt):not(:has(dialog[open])),
+  body:has(.receipt-preview[open] .a5-receipt),
+  body:has(.ticket-document > .a5-receipt):not(:has(dialog[open])),
+  .a5-receipt {
+    page: receipt-a5;
+  }
+  body:not(:has(dialog[open])) :has(> .a5-receipt),
+  body:not(:has(dialog[open])) :has(.ticket-document > .a5-receipt) {
+    display: block !important;
+    position: static !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .a5-sheet {
+    break-inside: avoid;
+    margin: 0;
+  }
+  .a5-sheet:not(:last-child) {
+    break-after: page;
+  }
+}
+.a5-head[data-position='right'] .a5-logo {
+  order: 3;
+}
+.a5-head[data-scale='compact'] .a5-logo {
+  max-width: 30mm;
+  max-height: 9mm;
+}
+.a5-head[data-scale='large'] .a5-logo {
+  max-width: 48mm;
+  max-height: 14mm;
+}
+.a5-signature small {
+  display: block;
+  font-size: 2.1mm;
+}
+.a5-company small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 78mm;
+}
+
+.a5-group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4mm;
+  padding: 1.8mm 0 0;
+  color: var(--a5-accent);
+  font-size: 11pt;
+  line-height: 1.12;
+}
+.a5-group-title span {
+  flex: none;
+  font-size: 9pt;
+  font-weight: 600;
+  color: var(--a5-ink);
+}
+.a5-receipt[data-layout='summary'] .a5-contact {
+  padding: 2mm 0;
+}
+.a5-receipt[data-layout='summary'] .a5-number b {
+  font-size: 12pt;
+}
+.a5-receipt[data-layout='summary'] .a5-totals > div {
+  padding: 1.35mm 2.25mm;
+}
+.a5-receipt .a5-body .a5-group-table :is(th, td):not(:first-child) {
+  text-align: right;
+}
+.a5-receipt .a5-body .a5-group-table tbody td:first-child {
+  color: var(--a5-ink);
+}
+.a5-receipt[data-layout='manifest'] .a5-body {
+  grid-template-columns: 1fr;
+}
+.a5-receipt[data-layout='manifest'] .a5-body :is(td, th):last-child:nth-child(2) {
+  text-align: left;
+}

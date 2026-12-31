@@ -26,6 +26,7 @@ interface FakePoolClientHarness {
   readonly pool: Pool;
   readonly executedSql: string[];
   readonly releaseCalls: (boolean | Error | undefined)[];
+  readonly querySpy: ReturnType<typeof vi.fn>;
   readonly connectSpy: ReturnType<typeof vi.fn>;
 }
 
@@ -35,11 +36,12 @@ function createFakePoolHarness(
   const executedSql: string[] = [];
   const releaseCalls: (boolean | Error | undefined)[] = [];
 
+  const querySpy = vi.fn(async (sql: string, params?: unknown[]) => {
+    executedSql.push(sql);
+    return queryImpl(sql, params);
+  });
   const fakeClient = {
-    query: vi.fn(async (sql: string, params?: unknown[]) => {
-      executedSql.push(sql);
-      return queryImpl(sql, params);
-    }),
+    query: querySpy,
     release: vi.fn((err?: boolean | Error) => {
       releaseCalls.push(err);
     }),
@@ -52,6 +54,7 @@ function createFakePoolHarness(
   } as unknown as Pool;
 
   return {
+    querySpy,
     client: fakeClient,
     pool: fakePool,
     executedSql,
@@ -163,13 +166,40 @@ describe('@erp/database infrastructure, pooling & transaction hardening', () => 
 
     expect(result).toBe('ok');
     expect(harness.executedSql[0]).toBe('BEGIN');
-    expect(harness.executedSql[1]).toContain('app.current_tenant_id');
-    expect(harness.executedSql[2]).toContain('app.current_scope_level');
-    expect(harness.executedSql[3]).toContain('app.current_company_id');
-    expect(harness.executedSql[4]).toContain('app.current_actor_id');
-    expect(harness.executedSql[5]).toBe('SELECT 1');
-    expect(harness.executedSql[6]).toBe('COMMIT');
+    expect(harness.executedSql).toEqual([
+      'BEGIN',
+      "SELECT set_config('app.current_tenant_id', $1, true),set_config('app.current_scope_level', $2, true),set_config('app.current_company_id', $3, true),set_config('app.current_actor_id', $4, true)",
+      'SELECT 1',
+      'COMMIT',
+    ]);
+    expect(harness.querySpy).toHaveBeenNthCalledWith(2, harness.executedSql[1], [
+      TENANT_ID,
+      'company',
+      COMPANY_ID,
+      ACTOR_ID,
+    ]);
     expect(harness.releaseCalls).toEqual([false]);
+  });
+
+  it('binds branch and actor in order, without inferring tenant-wide access on a later call', async () => {
+    const harness = createFakePoolHarness(async () => ({ rows: [] }));
+    const branchId = '550e8400-e29b-41d4-a716-446655440003';
+    await withTenantTransaction(
+      harness.pool,
+      { tenantId: TENANT_ID, companyId: COMPANY_ID, branchId, actorId: ACTOR_ID },
+      async () => true,
+    );
+    expect(harness.querySpy).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("set_config('app.current_branch_id', $4, true)"),
+      [TENANT_ID, 'branch', COMPANY_ID, branchId, ACTOR_ID],
+    );
+    await withTenantTransaction(harness.pool, { tenantId: TENANT_ID }, async () => true);
+    expect(harness.querySpy).toHaveBeenNthCalledWith(
+      5,
+      "SELECT set_config('app.current_tenant_id', $1, true)",
+      [TENANT_ID],
+    );
   });
 
   it('rolls back cleanly and releases with destroy=false on business exception (HIGH-03)', async () => {
@@ -381,14 +411,11 @@ describe('@erp/database infrastructure, pooling & transaction hardening', () => 
 
     expect(output).toBe('same-interactive-tx');
     expect(txCallCount).toBe(1);
-    expect(calls).toHaveLength(4);
-    expect(calls[0]?.sql).toContain('app.current_tenant_id');
-    expect(calls[0]?.values).toEqual([TENANT_ID]);
-    expect(calls[1]?.sql).toContain('app.current_scope_level');
-    expect(calls[1]?.values).toEqual(['company']);
-    expect(calls[2]?.sql).toContain('app.current_company_id');
-    expect(calls[3]?.sql).toContain('app.current_actor_id');
-
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.sql).toBe(
+      "SELECT set_config('app.current_tenant_id', ?, true),set_config('app.current_scope_level', ?, true),set_config('app.current_company_id', ?, true),set_config('app.current_actor_id', ?, true)",
+    );
+    expect(calls[0]?.values).toEqual([TENANT_ID, 'company', COMPANY_ID, ACTOR_ID]);
     // Reject inconsistent scope declarations before starting transaction (Phase 03 Section 13)
     await expect(
       executeUnifiedPrismaTenantTransaction(
@@ -410,6 +437,14 @@ describe('@erp/database infrastructure, pooling & transaction hardening', () => 
       executeUnifiedPrismaTenantTransaction(fakePrisma, { tenantId: 'bad-id' }, async () => 'nope'),
     ).rejects.toThrow(/Invalid UUID provided for tenantId/);
     expect(txCallCount).toBe(1);
+    await executeUnifiedPrismaTenantTransaction(
+      fakePrisma,
+      { tenantId: TENANT_ID, companyId: COMPANY_ID, branchId: COMPANY_ID, actorId: ACTOR_ID },
+      async () => true,
+    );
+    expect(calls[1]?.sql).toContain("set_config('app.current_branch_id', ?, true)");
+    expect(calls[1]?.values).toEqual([TENANT_ID, 'branch', COMPANY_ID, COMPANY_ID, ACTOR_ID]);
+    expect(txCallCount).toBe(2);
   });
 
   it('validates explicit hosted Supabase project references and blocks local test suites from consuming hosted URLs (Phase 03A Sections 11 & 12)', () => {

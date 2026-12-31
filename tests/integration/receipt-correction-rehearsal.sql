@@ -1,19 +1,12 @@
 -- psql regression check for a disposable, restored local test database with a posted manual sale.
 -- Never run against shared records. All writes use the same ticketing gateway and roll back.
 \set ON_ERROR_STOP on
-BEGIN;
-SELECT id as sale,tenant_id as t,company_id as c,prepared_by as actor,prepared_subject as sub,customer_id as customer FROM travel.ticket_documents WHERE kind='sale' AND status='posted' AND direct_posting ORDER BY id DESC limit 1 \gset
-SET LOCAL ROLE erp_app_runtime;
-SET LOCAL app.current_scope_level='company';
-SET LOCAL app.current_tenant_id=:'t';
-SET LOCAL app.current_company_id=:'c';
-SET LOCAL app.current_actor_id=:'actor';
-select travel.ticketing_read(:'sub','aal2','document',:'sale','{}') as d \gset
+\ir receipt-edit-setup.psql
 select :'d'::jsonb#>>'{receiptEdit,canEdit}',jsonb_array_length(:'d'::jsonb#>'{receiptEdit,payments}'),:'d'::jsonb#>>'{receiptEdit,collected}';
 select jsonb_build_object('operationId',gen_random_uuid(),'correctReceipt',true,'expectedVersion',:'d'::jsonb#>'{document,version}',
 'customerName','Test passenger','reason','Correct passenger details','draft',jsonb_set(:'d'::jsonb->'draft'||'{"pnr":"CHECKR","notes":"Test note","customerPhone":"601234567899","travelDate":"2026-12-30"}'::jsonb,'{lines,0,passenger}','"Test passenger"')) as changes \gset
 select travel.ticketing_write(:'sub','aal2','local-check','correct-receipt',:'sale',:'changes') as result \gset
-select travel.ticketing_write(:'sub','aal2','local-check','correct-receipt',:'sale',:'changes')=:'result'::jsonb AS replay;
+select pg_temp.verify(travel.ticketing_write(:'sub','aal2','local-check','correct-receipt',:'sale',:'changes')=:'result'::jsonb,'metadata replay');
 select travel.ticketing_read(:'sub','aal2','document',:'sale','{}') as edited \gset
 select :'edited'::jsonb#>>'{document,version}',:'edited'::jsonb#>>'{document,customer}',:'edited'::jsonb#>>'{draft,pnr}',jsonb_array_length(:'edited'::jsonb#>'{receiptEdit,changes}'),:'edited'::jsonb#>>'{document,outstanding}',:'edited'::jsonb#>>'{receiptEdit,collected}';
 select travel.sale_receipt_register(:'sub','{"pnr":"CHECKR"}')::text like '%Test passenger%';
@@ -58,10 +51,15 @@ BEGIN
       RAISE EXCEPTION 'Missing rejection for %',expected;
     EXCEPTION WHEN check_violation THEN
       GET STACKED DIAGNOSTICS problem=MESSAGE_TEXT;
-      IF problem<>expected THEN RAISE; END IF;
+      IF problem<>expected THEN RAISE EXCEPTION 'Expected % but got %',expected,problem; END IF;
     END;
   END LOOP;
   IF has_table_privilege(current_user,'travel.receipt_edits','SELECT,INSERT,UPDATE,DELETE')
     THEN RAISE EXCEPTION 'Unexpected direct access to receipt edits'; END IF;
 END $test$;
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT pg_temp.verify((SELECT count(*) FROM accounting.journal_entries)=:'initial'::int+2
+ AND (SELECT count(*) FROM travel.receipt_edits WHERE document_id=:'sale')=1,
+ 'only metadata changed, no payment, amount or journal mutation');
 ROLLBACK;

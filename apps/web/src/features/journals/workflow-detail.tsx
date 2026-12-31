@@ -1,4 +1,5 @@
 'use client';
+import { transactionLabel } from '@erp/contracts';
 import { allowsSection } from '@erp/contracts';
 import { DateInput } from '@/shared/date-input';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -26,7 +27,7 @@ import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { workspaceAssuranceSatisfied, workflowPath } from '@/entities/workspace';
 import { ApiError, erp } from '@/shared/api';
-import { accountingDay, eventTime, exact } from '@/shared/format';
+import { accountingDay, eventTime, groupedDigits, exact } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { Grid } from '@/shared/table';
 import { Authenticator } from '@/features/auth/authenticator';
@@ -119,9 +120,7 @@ export function WorkflowDetail({
 }) {
   const { generation, profile, company, caps, scope, timezone } = useCompany();
   const path = workflowPath + '/' + id;
-  const routed = useApprovalInbox(voucher !== 'receive').data?.items.find(
-    (item) => item.sourceId === id,
-  );
+  const routed = useApprovalInbox().data?.items.find((item) => item.sourceId === id);
   const key = receiptKey(profile.id, company.id, id);
   const reconciliationKey = key + ':reconcile';
   const [unresolved, setUnresolved] = useState(false);
@@ -275,13 +274,7 @@ export function WorkflowDetail({
   if (!workflow || !revision || !who) return <Notice title="Loading journal" />;
   if (voucher && voucher !== workflow.voucherKind)
     return <Notice title="Voucher unavailable" tone="error" />;
-  const voucherTitle = isContra
-    ? 'Contra Voucher'
-    : isPayment
-      ? 'Payment Voucher'
-      : isReceive
-        ? 'Receive Voucher'
-        : null;
+  const voucherTitle = workflow.voucherKind ? transactionLabel(workflow.voucherKind) : null;
   const register =
     base + (workflow.voucherKind ? '/' + workflow.voucherKind + '-vouchers' : '/journals');
   const currentDraft = revision.draft;
@@ -316,7 +309,7 @@ export function WorkflowDetail({
           (voucherTitle
             ? label
             : workflow.kind === 'reverse'
-              ? 'Reversal request'
+              ? 'Reversal Entry'
               : 'Journal Voucher') +
           ' · Revision ' +
           String(workflow.revision)
@@ -890,7 +883,7 @@ function ReviewPanel({ review }: { review: JournalReviewSnapshot }) {
                 amount: true,
                 render: (item) => (
                   <>
-                    {exact(item.applied_rate)}
+                    {groupedDigits(item.applied_rate)}
                     <br />
                     <small>
                       {item.rate_source}

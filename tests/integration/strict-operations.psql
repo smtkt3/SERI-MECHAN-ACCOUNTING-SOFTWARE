@@ -1,0 +1,176 @@
+-- Included in the socket-only multi-source rehearsal. All four actions are
+-- reviewed separately. Neither the preparer nor the first reviewer may post.
+SAVEPOINT operations_demo;
+\if :{?check_custom}
+SELECT finance.approval_settings(:'sub','aal2',jsonb_build_object('expectedRevision',1,'enabled',true,'mode','custom',
+ 'templates','[{"name":"Desk","decisions":{"payment":{"mode":"limit","limit":"25","dailyLimit":"50"}}}]'::jsonb,
+ 'rules',jsonb_agg(jsonb_build_object('kind',k,'primaryId',:'reviewer','fallbackId',NULL,
+ 'secondId',:'reviewer2','secondFrom','1.00','escalateAfterHours',24,'emailEnabled',true,
+ 'staffRules',CASE WHEN k IN ('refund','supplier_correction') THEN '[]'::jsonb ELSE jsonb_build_array(
+  jsonb_build_object('staffId',:'reviewer','decision','{"mode":"direct"}'::jsonb),
+  jsonb_build_object('staffId',:'actor','decision',CASE WHEN k='advance' THEN '{"mode":"limit","limit":"40.00","dailyLimit":"60.00"}'::jsonb
+    ELSE '{"mode":"review"}'::jsonb END)) END)))) AS custom_settings
+ FROM unnest(ARRAY['payment','contra','journal','supplier_payment','supplier_correction','refund','supplier_bill','sale','receipt','receive','advance','apply','ancillary','reissue']) k \gset
+SELECT 1/((:'custom_settings'::jsonb#>>'{templates,0,name}'='Desk' AND :'custom_settings'::jsonb->>'mode'='custom')::int);
+RESET ROLE;
+SELECT 1/((count(*)=14 AND bool_and(finance.needs_review(x->>'kind',50,'[]')))::int)
+ FROM jsonb_array_elements(:'custom_settings'::jsonb->'rules') x;
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT 1/((count(*)=14 AND bool_and(finance.needs_review(x->>'kind',50,'[]')=(x->>'kind' IN ('refund','supplier_correction'))))::int)
+ FROM jsonb_array_elements(:'custom_settings'::jsonb->'rules') x;
+SET LOCAL app.current_actor_id=:'actor';
+SET LOCAL ROLE erp_app_runtime;
+\else
+SELECT finance.approval_settings(:'sub','aal2',jsonb_build_object('expectedRevision',1,'mode','custom','enabled',true,'rules',
+ jsonb_agg(jsonb_build_object('kind',k,'primaryId',:'reviewer','fallbackId',null,
+ 'secondId',:'reviewer2','secondFrom','1.00','escalateAfterHours',24,'emailEnabled',true))))->>'revision'
+ FROM unnest(ARRAY['payment','contra','journal','supplier_payment','supplier_correction','refund','supplier_bill','sale','receipt','receive','advance','apply','ancillary','reissue']) k;
+SELECT finance.approval_settings(:'sub','aal2','{"action":"activation","expectedRevision":2,"enabled":true,"mode":"strict"}')->>'mode';
+\endif
+\if :{?check_custom}
+SAVEPOINT daily;
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'action','advance','partyId',:'customer','branchId',:'branch','reason','Daily split test',
+ 'payments',jsonb_build_array(jsonb_build_object('accountId',:'cash','method','cash','amount','40.00','currency',:'ccy','valueDate',:'today'))) AS piece \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','party-credit',NULL,:'piece') AS one \gset
+SELECT 1/((:'one'::jsonb?'journalId' AND NOT :'one'::jsonb?'approvalRequestId')::int);
+SELECT 1/((travel.ticketing_write(:'sub','aal2','qa','party-credit',NULL,:'piece')->>'journalId'=:'one'::jsonb->>'journalId')::int);
+SELECT travel.ticketing_write(:'sub','aal2','qa','party-credit',NULL,
+ jsonb_set(:'piece'::jsonb,'{payments,0,amount}','"20.00"')||jsonb_build_object('operationId',gen_random_uuid())) AS two \gset
+SELECT 1/((:'two'::jsonb?'journalId')::int);
+SELECT travel.ticketing_write(:'sub','aal2','qa','party-credit',NULL,
+ jsonb_set(:'piece'::jsonb,'{payments,0,amount}','"0.01"')||jsonb_build_object('operationId',gen_random_uuid())) AS over_cap \gset
+SELECT 1/((:'over_cap'::jsonb?'approvalRequestId' AND NOT :'over_cap'::jsonb?'journalId')::int);
+SELECT 1/((count(*)=1 AND sum((u->>'amount')::numeric)=60)::int) FROM jsonb_array_elements(finance.approval_settings(:'sub','aal2')->'usage') u
+ WHERE u->>'staffId'=:'actor' AND u->>'kind'='advance';
+RESET ROLE;
+SELECT 1/((count(DISTINCT u.journal_id)=2 AND sum(l.base_debit)=60 AND sum(l.base_credit)=60)::int)
+ FROM audit.approval_usage u JOIN accounting.journal_lines l ON l.journal_id=u.journal_id WHERE u.kind='advance' AND u.maker=:'actor';
+ROLLBACK TO daily;
+RELEASE SAVEPOINT daily;
+\echo Custom daily split, exact boundary, replay and two staff verified
+\endif
+
+RESET ROLE;
+SET CONSTRAINTS accounting.check_committed_journal DEFERRED;
+SELECT count(*) AS before_ops FROM accounting.journal_entries \gset
+CREATE FUNCTION pg_temp.strict_decide(who text, req uuid, verdict text, expected text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE task jsonb; result jsonb; op jsonb;
+BEGIN
+ task:=finance.service_approval_inbox(who,req);
+ op:=jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',task->'version','digest',task->>'digest','decision',verdict,'reason','Rehearsal review');
+ BEGIN
+   result:=finance.decide_payment_approval(who,'aal2','strict-qa',req,op);
+ EXCEPTION WHEN insufficient_privilege THEN
+   IF expected='denied' AND SQLERRM='PAYMENT_APPROVER_INELIGIBLE' THEN RETURN expected; END IF;
+   RAISE;
+ WHEN check_violation THEN
+   IF expected='stale' AND SQLERRM='PAYMENT_APPROVAL_CHANGED' THEN RETURN expected; END IF;
+   RAISE;
+ END;
+ IF result->>'state' IS DISTINCT FROM expected THEN RAISE EXCEPTION 'unexpected outcome % %',result->>'kind',result->>'state'; END IF;
+ IF finance.decide_payment_approval(who,'aal2','strict-qa',req,op)->>'state' IS DISTINCT FROM expected THEN RAISE EXCEPTION 'replay'; END IF;
+ RETURN (task->>'kind')||' '||expected;
+END $$;
+SET LOCAL ROLE erp_app_runtime;
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'action','advance','partyId',:'customer','branchId',:'branch',
+ 'reason','Rehearsal advance','payments',jsonb_build_array(
+ jsonb_build_object('accountId',:'cash','method','cash','amount','70.00','currency',:'ccy','valueDate',:'today'),
+ jsonb_build_object('accountId',:'bank','method','bank','amount','30.00','currency',:'ccy','valueDate',:'today','reference','QA-STRICT-ADV'))) AS advance \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','party-credit',null,:'advance') AS adv \gset
+SELECT :'adv'::jsonb->>'approvalRequestId' AS req, :'adv'::jsonb->>'id' AS credit \gset
+SELECT 1/((travel.ticketing_write(:'sub','aal2','qa','party-credit',null,:'advance')->>'approvalRequestId'=:'req')::int);
+SELECT pg_temp.strict_decide(:'sub',:'req','approve','denied');
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT pg_temp.strict_decide(:'checker',:'req','approve','awaiting_second');
+RESET ROLE;
+SELECT 1/((count(*)=0)::int) FROM finance.party_credits WHERE id=:'credit';
+SELECT 1/((count(*)=:'before_ops')::int) FROM accounting.journal_entries;
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'reviewer2';
+SELECT pg_temp.strict_decide(:'checker2',:'req','approve','posted');
+RESET ROLE;
+SET CONSTRAINTS accounting.check_committed_journal DEFERRED;
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'actor';
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'action','apply','partyId',:'customer','branchId',:'branch',
+ 'itemId',:'sale','amount','80.00','funding',jsonb_build_array(jsonb_build_object('advanceId',:'credit','amount','80.00'))) AS application \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','party-credit',null,:'application')->>'approvalRequestId' AS req \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','party-credit',null,:'application'::jsonb||jsonb_build_object('operationId',gen_random_uuid()))->>'approvalRequestId' AS stale \gset
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT pg_temp.strict_decide(:'checker',:'req','approve','awaiting_second');
+SELECT pg_temp.strict_decide(:'checker',:'stale','approve','awaiting_second');
+SET LOCAL app.current_actor_id=:'reviewer2';
+SELECT pg_temp.strict_decide(:'checker2',:'req','approve','posted');
+SELECT pg_temp.strict_decide(:'checker2',:'stale','approve','stale');
+SELECT pg_temp.strict_decide(:'checker2',:'stale','reject','rejected');
+RESET ROLE;
+SET CONSTRAINTS accounting.check_committed_journal DEFERRED;
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'actor';
+SELECT travel.ticketing_read(:'sub','aal2','document',:'sale','{}') AS d \gset
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'postChange',true,'expectedVersion',:'d'::jsonb#>'{document,version}',
+  'change',jsonb_build_object('kind','ancillary','service','Baggage','reference','STRICT-SVC-01','changeDate',:'today',
+     'originalTicket','9991000000001','sell','80.25','cost','50','agencyFee','9.75')) AS extra \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','post-change',:'sale',:'extra')->>'approvalRequestId' AS req \gset
+SELECT 1/((coalesce(travel.ticketing_read(:'sub','aal2','operation',(:'extra'::jsonb->>'operationId')::uuid,'{}')->>'approvalRequestId','')=:'req')::int);
+SELECT 1/((coalesce(finance.service_approval_inbox(:'sub',:'req')->>'saleId','')=:'sale')::int);
+SELECT 1/((travel.ticketing_write(:'sub','aal2','qa','post-change',:'sale',:'extra')->>'approvalRequestId'=:'req')::int);
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT pg_temp.strict_decide(:'checker',:'req','approve','awaiting_second');
+RESET ROLE;
+SELECT 1/((count(*)=0)::int) FROM travel.receipt_edits WHERE document_id=:'sale';
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'reviewer2';
+SELECT pg_temp.strict_decide(:'checker2',:'req','approve','posted');
+RESET ROLE;
+SET CONSTRAINTS accounting.check_committed_journal DEFERRED;
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'actor';
+SELECT travel.ticketing_read(:'sub','aal2','document',:'sale','{}') AS d \gset
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'postChange',true,'expectedVersion',:'d'::jsonb#>'{document,version}',
+  'change',jsonb_build_object('kind','reissue','linkedTicket','1234567891001','pnr','SVC01','travelDate',:'today'::date+2,
+     'changeDate',:'today','originalTicket','9991000000001','fareDifference','100','taxDifference','20','airlinePenalty','15',
+     'penaltyBearer','customer','agencyFee','5')) AS exchange \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','post-change',:'sale',:'exchange')->>'approvalRequestId' AS req \gset
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT pg_temp.strict_decide(:'checker',:'req','approve','awaiting_second');
+RESET ROLE;
+SELECT 1/((count(*)=1)::int) FROM travel.receipt_edits WHERE document_id=:'sale';
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'reviewer2';
+SELECT pg_temp.strict_decide(:'checker2',:'req','approve','posted');
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT 1/((count(*)=:'before_ops'::int+4)::int) FROM accounting.journal_entries;
+SELECT 1/((count(DISTINCT p.kind)=4 AND sum(l.base_debit)=595 AND sum(l.base_credit)=595)::int)
+ FROM finance.payment_approval_requests p JOIN accounting.journal_lines l ON p.journal_id=l.journal_id
+ JOIN accounting.journal_entries j ON j.id=l.journal_id JOIN accounting.posting_authorizations a ON a.id=j.authorization_id
+ WHERE p.kind IN ('advance','apply','ancillary','reissue') AND p.state='posted' AND p.submitted_by=:'actor' AND p.final_by=:'reviewer2'
+ AND a.prepared_by_id=p.submitted_by AND a.approved_by_id=p.final_by AND a.effect_hash=p.digest;
+SELECT 1/((count(*)=1 AND sum(available)=20)::int) FROM finance.credit_positions WHERE party_id=:'customer';
+SELECT 1/((count(*)=1 AND sum(travel.ticket_remaining(:'t',:'c',id,amount,'infinity'::date))=400)::int)
+ FROM finance.current_ticket_open_items WHERE document_id=:'sale' AND kind='receivable';
+SELECT 1/((sum(amount)=2185)::int) FROM finance.current_ticket_open_items WHERE document_id=:'sale' AND kind='payable';
+SELECT 1/((count(*)=10)::int) FROM integration.payment_approval_emails e JOIN finance.payment_approval_requests q ON q.id=e.request_id
+ WHERE q.kind IN ('advance','apply','ancillary','reissue');
+-- A zero-value reissue still changes a ticket. Require approval without creating
+-- either a zero journal or a false link to the original sale journal.
+SET CONSTRAINTS ALL DEFERRED;
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'actor';
+SELECT travel.ticketing_read(:'sub','aal2','document',:'sale','{}') AS d \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','post-change',:'sale',jsonb_build_object(
+ 'operationId',gen_random_uuid(),'postChange',true,'expectedVersion',:'d'::jsonb#>'{document,version}',
+ 'change',jsonb_build_object('kind','reissue','linkedTicket','1234567891002','pnr','SVC02','travelDate',:'today'::date+3,
+    'changeDate',:'today','originalTicket','1234567891001','fareDifference','0','taxDifference','0',
+    'airlinePenalty','0','penaltyBearer','customer','agencyFee','0')))->>'approvalRequestId' AS req \gset
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT pg_temp.strict_decide(:'checker',:'req','approve','posted');
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT 1/((count(*)=1)::int) FROM finance.payment_approval_requests p JOIN travel.receipt_edits e ON p.source_id=e.id
+ WHERE p.id=:'req' AND p.journal_id IS NULL AND e.journal_id IS NULL AND e.ticket_service->>'linkedTicket'='1234567891002';
+SELECT 1/((count(*)=:'before_ops'::int+4)::int) FROM accounting.journal_entries;
+ROLLBACK TO operations_demo;
+RELEASE SAVEPOINT operations_demo;
+\echo Reviewed operations balanced

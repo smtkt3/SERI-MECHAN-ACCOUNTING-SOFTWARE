@@ -30,6 +30,16 @@ import { formatted } from './amounts';
 const statement = ['Date', 'Reference', 'Account', 'Narration', 'Debit', 'Credit', 'Balance'];
 export const columns: Record<string, string[]> = {
   'service-reports': ['Service', 'Invoices', 'Sales', 'Cost', 'Income', 'Due', 'Payable'],
+  'commission-tax': [
+    'Receipt',
+    'Ticket',
+    'Source',
+    'Selling',
+    'Ticket tax',
+    'Commission',
+    'Estimated AIT',
+    'Margin',
+  ],
   'general-statement': statement,
   'agent-statement': ['Date', 'Agent', 'Ticket', 'Charge', 'Payment', 'Due'],
   'balance-sheet': ['Account group', 'Account', 'Opening', 'Movement', 'Closing'],

@@ -63,6 +63,11 @@ model PayrollPolicy {
 
 model PayrollRun {
   operatingBranchId String? @map("operating_branch_id") @db.Uuid
+  referredBy String? @map("referred_by") @db.Uuid
+  referredTo String? @map("referred_to") @db.Uuid
+  referredAt DateTime? @map("referred_at") @db.Timestamptz(6)
+  reviewNote String? @map("review_note") @db.VarChar(500)
+  returned Boolean @default(false)
   operatingBranch Branch? @relation(fields:[tenantId,companyId,operatingBranchId], references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction,map:"payroll_run_branch")
   claims PayrollClaim[]
   id              String              @id @default(uuid(7)) @db.Uuid

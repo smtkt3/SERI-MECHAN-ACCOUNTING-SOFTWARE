@@ -1,5 +1,6 @@
 'use client';
 
+import { RefundFollowUps } from './refund-follow-ups';
 import { DateInput } from '@/shared/date-input';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent, type ReactNode } from 'react';
@@ -242,6 +243,7 @@ function ComparePage({
           </>
         }
       />
+      {refund && <RefundFollowUps base={base} />}
       <div className="compare-inputs">
         <Panel title="Database" aside={<Database size={18} aria-hidden="true" />}>
           <form className="stack compare-form" onSubmit={loadDatabase}>

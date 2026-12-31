@@ -71,7 +71,8 @@ function uuid() {
   return bytes.toString('hex').replace(/(.{8})(.{4})(.{4})(.{4})(.*)/, '$1-$2-$3-$4-$5');
 }
 async function run() {
-  const postingSetup = process.argv[2] === 'PostingSetup';
+  const secondSource = process.argv[2] === 'SecondSourceSetup';
+  const postingSetup = process.argv[2] === 'PostingSetup' || secondSource;
   const passwordTest = process.argv[2] === 'PasswordTestSetup';
   const adminOnly = process.argv[2] === 'AdminSetup' || postingSetup || passwordTest;
   const { HQ_SERVICE_KEY: key, HQ_MIGRATOR: password, HQ_RUNTIME: runtimePassword } = process.env;
@@ -131,6 +132,7 @@ async function run() {
             ? require('./posting-setup.cjs').installPosting
             : installAdmin;
         await setup(db, runtime, {
+          secondSource,
           tenant,
           company,
           branch,
@@ -313,6 +315,25 @@ async function provisionStaff(
   const resolve = async () =>
     (await db.query("SELECT platform.resolve_user_memberships('supabase',$1) AS auth", [subject]))
       .rows[0].auth;
+  // Local opt-in only. Never extend the role shared with reviewer 2.
+  const baseAssignments = (identity) => {
+    assert(!identity.user.isPlatformAdmin);
+    const assignments = identity.roleAssignments.filter((assignment) => {
+      if (assignment.roleCode !== 'bd_receipt_reviewer') return true;
+      assert.equal(email, 'bd-voucher-reviewer-1@bd.serimechan.localhost');
+      assert.equal(assignment.tenantId, tenant);
+      assert.equal(assignment.companyId, company);
+      assert.equal(assignment.scopeLevel, 'company');
+      assert.deepEqual([...assignment.permissions].sort(), [
+        'travel.ticketing.approve',
+        'travel.ticketing.cost',
+        'travel.ticketing.read',
+      ]);
+      return false;
+    });
+    assert.equal(assignments.length, 1);
+    return assignments;
+  };
   const existing = await resolve();
   let userId = existing?.user.id;
   let assignment;
@@ -325,8 +346,7 @@ async function provisionStaff(
       validateAdmin(existing, tenant, company, true);
       return userId;
     }
-    assert(!existing.user.isPlatformAdmin && existing.roleAssignments.length === 1);
-    [assignment] = existing.roleAssignments;
+    [assignment] = baseAssignments(existing);
     assert.equal(assignment.companyId, company);
     assert.equal(assignment.tenantId, tenant);
     assert.equal(assignment.roleCode, role);
@@ -435,8 +455,8 @@ async function provisionStaff(
     );
   }
   const identity = await resolve();
-  assert(!identity.user.isPlatformAdmin && identity.roleAssignments.length === 1);
-  assert.deepEqual([...identity.roleAssignments[0].permissions].sort(), permissions.slice().sort());
+  const [primary] = baseAssignments(identity);
+  assert.deepEqual([...primary.permissions].sort(), permissions.slice().sort());
   return userId;
 }
 run().catch((e) => {

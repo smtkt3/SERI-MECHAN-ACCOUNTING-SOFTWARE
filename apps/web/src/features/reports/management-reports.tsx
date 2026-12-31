@@ -1,4 +1,7 @@
 'use client';
+import { TransactionBadge } from '@/shared/transaction-badge';
+import { transactionDescription } from '@erp/contracts';
+import { EmailAction } from '@/features/mail/mail-centre';
 import WorkspaceLink from '@/shared/workspace-link';
 
 import { useState } from 'react';
@@ -16,6 +19,7 @@ import { useCompany } from '@/entities/company-session';
 import { ledgerPath } from '@/entities/workspace';
 import { erp } from '@/shared/api';
 import { accountingDay, exact, localDay } from '@/shared/format';
+import { cashAmount } from '../business-controls/model';
 import { Grid } from '@/shared/table';
 import { AccountGroupReport } from './account-group-report';
 import { comparativeDate, verifyCashReport, verifyIncomeStatement } from './ledger-print-data';
@@ -56,6 +60,7 @@ export function ManagementReports({
   const { timezone, company, generation, scope } = useCompany();
   const today = localDay(timezone);
   const params = useSearchParams();
+  const accountId = view === 'cash-book' ? params.get('accountId') : null;
   const candidate = {
     from: params.get('from') ?? today.slice(0, 4) + '-01-01',
     to: params.get('to') ?? today,
@@ -76,7 +81,7 @@ export function ManagementReports({
     ReturnType<typeof verifyIncomeStatement> | ReturnType<typeof verifyCashReport>
   >(
     ledgerPath + '/management',
-    { ...applied, view, limit: '50' },
+    { ...applied, view, ...(accountId ? { accountId } : {}), limit: '50' },
     dirty,
     profit
       ? {
@@ -111,18 +116,7 @@ export function ManagementReports({
         }
       : cash
         ? {
-            prepare: async (pages, signal) => {
-              const control = book
-                ? undefined
-                : await erp<LedgerManagementReport>(
-                    generation,
-                    ledgerPath + '/management',
-                    scope,
-                    { ...applied, view: 'cash-book', limit: '1' },
-                    { signal },
-                  );
-              return verifyCashReport(pages, book, control);
-            },
+            prepare: (pages) => Promise.resolve(verifyCashReport(pages, book)),
           }
         : undefined,
   );
@@ -135,6 +129,17 @@ export function ManagementReports({
         title={titles[view]}
         subtitle={company.legalName + ' · ' + company.baseCurrency}
       />
+      {accountId && (
+        <div className="actions">
+          <strong>{data?.groups[0]?.name ?? 'Selected account'}</strong>
+          <a
+            className="text-link"
+            href={base + '/cash-book?from=' + applied.from + '&to=' + applied.to}
+          >
+            All accounts
+          </a>
+        </div>
+      )}
       <Panel title="Reporting dates" aside={<ReportRanges dates={dates} onChange={setDates} />}>
         <form
           className="report-filters"
@@ -168,7 +173,16 @@ export function ManagementReports({
             busy={report.printing}
             viewLabel={cash ? 'List' : 'View'}
             printLabel={profit || cash ? 'Print / Save PDF' : 'Print'}
-          />
+          >
+            {(profit || cash) && (
+              <EmailAction
+                kind={profit ? 'profit' : 'cash'}
+                from={applied.from}
+                until={applied.to}
+                disabled={!report.canPrint || dirty}
+              />
+            )}
+          </ReportActions>
         </form>
       </Panel>
       {invalid && <p role="alert">Choose a valid date range.</p>}
@@ -375,6 +389,7 @@ function CashRows({
   rows: CashReportMovement[];
   book: boolean;
 }) {
+  const money = cashAmount;
   return (
     <>
       <Panel title={book ? 'Cash and bank balances' : 'Net cash movement by journal'}>
@@ -458,7 +473,27 @@ function CashRows({
                   },
                 ]
               : []),
-            { key: 'description', label: 'Details', render: (row) => row.description },
+            {
+              key: 'transaction',
+              label: 'Transaction type',
+              render: (row) => (
+                <>
+                  <TransactionBadge kind={row} />
+                  {typeof row.bankMatched === 'boolean' && (
+                    <div>
+                      <small>
+                        {row.bankMatched
+                          ? 'Bank matched'
+                          : row.transactionKind === 'contra'
+                            ? 'Transfer awaiting bank match'
+                            : 'Awaiting bank match'}
+                      </small>
+                    </div>
+                  )}
+                </>
+              ),
+            },
+            { key: 'description', label: 'Details', render: (row) => transactionDescription(row) },
             { key: 'cash', label: 'Cash movement', amount: true, render: (row) => money(row.cash) },
             { key: 'bank', label: 'Bank movement', amount: true, render: (row) => money(row.bank) },
             {

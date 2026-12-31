@@ -18,7 +18,10 @@ import {
   ALLOW_UNSCOPED_AUTH_KEY,
   IS_PUBLIC_KEY,
 } from '../authorization/decorators';
-import type { AuthenticatedFastifyRequest } from './authenticated-context';
+import type {
+  AuthenticatedFastifyRequest,
+  AuthenticatedRequestContext,
+} from './authenticated-context';
 import { WorkspaceAuthenticatorService } from '../authorization/workspace-authenticator.service';
 import { TenantScopeResolutionService } from './tenant-scope-resolution.service';
 
@@ -70,7 +73,7 @@ export class ScopeResolutionGuard implements CanActivate {
         context.getClass(),
       ]) ?? false;
 
-    const authContext = await this.scopeResolver.resolveContext(
+    return this.scopeResolver.resolveWithPolicies(
       request.verifiedJwt,
       {
         tenantId: readHeader(request.headers, TENANT_ID_HEADER),
@@ -82,8 +85,14 @@ export class ScopeResolutionGuard implements CanActivate {
         allowUnprovisioned,
         requestPath: requestRoute(request),
       },
+      (ctx) => this.applyPolicies(request, ctx),
     );
+  }
 
+  private async applyPolicies(
+    request: AuthenticatedFastifyRequest,
+    authContext: AuthenticatedRequestContext | null,
+  ): Promise<boolean> {
     let requiresDhakaStepUp = false;
     let verifyDhakaCompany = false;
     if (
@@ -159,7 +168,7 @@ export class ScopeResolutionGuard implements CanActivate {
       if (
         subscriptionsEnabled &&
         policies.subscriptionCutoff &&
-        (request.verifiedJwt.loginAtEpochSec ?? 0) <= parseInt(policies.subscriptionCutoff, 10)
+        (authContext.verifiedJwt.loginAtEpochSec ?? 0) <= parseInt(policies.subscriptionCutoff, 10)
       ) {
         throw new DomainRuleViolationError({
           statusCode: 401,

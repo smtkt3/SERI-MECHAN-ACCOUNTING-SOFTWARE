@@ -1,0 +1,43 @@
+.receipt-service .service-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  align-items: end;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  margin: 0;
+  border: 0;
+}
+.service-grid label {
+  min-width: 0;
+}
+.service-grid .service-note {
+  grid-column: 1 / -1;
+}
+@media (min-width: 740px) {
+  .service-grid .service-wide {
+    grid-column: span 2;
+  }
+}
+.receipt-service .service-check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 26px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.service-check strong {
+  display: block;
+  font-size: 17px;
+}
+.service-check .actions {
+  margin-inline-start: auto;
+}
+@media print {
+  .receipt-service {
+    display: none;
+  }
+}

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { subscriberPortalSchema } from '@erp/contracts';
+import { clientWorkspace, clientRequest, subscriberPortalSchema } from '@erp/contracts';
 import { currentSession, isCurrentSession, authClient } from '@/shared/server/session';
 import { problem, protectsMutation, requestJson } from '@/shared/server/http';
 import { webSettings } from '@/shared/server/settings';
@@ -7,6 +7,7 @@ import { webSettings } from '@/shared/server/settings';
 const scope = { tenantId: z.uuid(), companyId: z.uuid() };
 const input = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('read'), ...scope }),
+  z.strictObject({ action: z.literal('workspace'), ...scope, request: clientRequest }),
   z.strictObject({
     action: z.literal('confirm'),
     ...scope,
@@ -31,6 +32,25 @@ export async function POST(req: Request) {
   const headers = { 'Cache-Control': 'private, no-store' };
   const authorization = 'Bearer ' + session.token;
   try {
+    if (command.action === 'workspace') {
+      if (command.request.id !== command.tenantId) return problem(403, 'SUBSCRIBER_ACCESS_DENIED');
+      const response = await fetch(settings.api + '/api/v1/subscriptions/client-portal', {
+        method: 'POST',
+        headers: {
+          authorization,
+          'x-tenant-id': command.tenantId,
+          'x-company-id': command.companyId,
+          'content-type': 'application/json',
+        },
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(18000),
+        body: JSON.stringify(command.request),
+      });
+      if (!response.ok || !(await isCurrentSession(session)))
+        return problem(response.status === 409 ? 409 : 403, 'SUBSCRIBER_ACCESS_DENIED');
+      return Response.json(clientWorkspace.parse(await response.json()), { headers });
+    }
     const r = await fetch(settings.api + '/api/v1/subscriptions/portal', {
       headers: {
         authorization,

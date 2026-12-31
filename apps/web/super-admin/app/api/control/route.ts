@@ -3,6 +3,8 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import {
+  clientRequest,
+  clientWorkspace,
   operatorPanelSchema,
   editionRehearsalOverviewSchema,
   editionRehearsalRequestSchema,
@@ -10,6 +12,15 @@ import {
   subscriberBrowseSchema,
 } from '@erp/contracts';
 import { connection } from './connection';
+import { localHistory } from '../../../../src/shared/server/seri-history';
+import { seriCommand } from '@erp/contracts';
+import { infer } from '../../../../src/shared/server/seri-qwen';
+import { turnSchema } from '../../../../src/shared/seri-conversation';
+import { countrySupport } from './country-support';
+import { localBriefing } from './local-briefing';
+import { mailRequest } from '../../mail-contract';
+import { deskRequest } from '../../desk-contract';
+import { measured, performanceSummary } from './performance-summary';
 import { readMonitor } from './read-monitor';
 
 import {
@@ -36,6 +47,11 @@ const securityRequest = z.discriminatedUnion('action', [
 const input = (rehearsal: boolean) =>
   z.discriminatedUnion('action', [
     ...securityRequest.options,
+    z.strictObject({ action: z.literal('workspace'), request: clientRequest }),
+    deskRequest,
+    mailRequest,
+    z.strictObject({ action: z.literal('localHistory'), command: seriCommand }),
+    z.strictObject({ action: z.literal('localConversation'), turn: turnSchema }),
     z.strictObject({
       action: z.literal('mailStatus'),
       query: z
@@ -275,6 +291,16 @@ async function secure(current: Session, body: z.infer<typeof securityRequest>, k
     current.busy = false;
   }
 }
+function permittedLocalModel(desktop: boolean, rehearsal: boolean) {
+  if (
+    !desktop ||
+    rehearsal ||
+    testProfile ||
+    process.env.PLATFORM_SUBSCRIBER_SITE !== 'http://127.0.0.1:54877'
+  )
+    return false;
+  return process.platform === 'win32' && !process.env.ERP_SUBSCRIPTIONS_HOSTED;
+}
 async function handle(req: NextRequest) {
   const host = req.headers.get('host');
   if (
@@ -326,10 +352,11 @@ async function handle(req: NextRequest) {
     return respond(requestRecovery('ADMIN', client().auth, body.login));
   if (body.action === 'finishRecovery')
     return respond(
-      await finishRecovery('ADMIN', client().auth, body, async (subject) => {
+      await finishRecovery('ADMIN', client().auth, body, (subject) => {
         for (const [key, entry] of sessions)
           if (entry.subject === subject) closeSession(key, entry, 'Password reset');
         record('Password reset', subject);
+        return Promise.resolve();
       }),
     );
   if (body.action === 'activate') {
@@ -447,7 +474,7 @@ async function handle(req: NextRequest) {
         void privateMail('ADMIN', 'notice', {
           kind: 'new_device',
           subject: current.subject,
-          email: checked.data.user?.email,
+          email: checked.data.user.email,
         }).catch(() => null);
       sessions.set(key, {
         ...current,
@@ -469,7 +496,11 @@ async function handle(req: NextRequest) {
   const { data } = await current.client.auth.getSession();
   if (!data.session || sessions.get(id) !== current) return invalid();
   const priorActivity = current.last;
-  if (body.action !== 'mailStatus' && (body.action !== 'monitor' || !body.passive))
+  if (
+    body.action !== 'mailStatus' &&
+    (body.action !== 'countrySupport' || body.command.mode !== 'list') &&
+    (body.action !== 'monitor' || !body.passive)
+  )
     current.last = now;
   if (body.action === 'mailStatus' || body.action === 'mailAction') {
     if (
@@ -498,6 +529,10 @@ async function handle(req: NextRequest) {
   const security = securityRequest.safeParse(body);
   if (
     security.success ||
+    body.action === 'localHistory' ||
+    body.action === 'localConversation' ||
+    body.action === 'localBriefing' ||
+    body.action === 'countrySupport' ||
     body.action === 'monitor' ||
     (body.action === 'overview' && current.delegate)
   ) {
@@ -541,6 +576,65 @@ async function handle(req: NextRequest) {
       closeSession(id, current, 'Session expired');
       return invalid();
     }
+    if (body.action === 'localHistory') {
+      if (
+        !permittedLocalModel(desktop, profile.rehearsal) ||
+        panel.role !== 'Owner' ||
+        current.delegate ||
+        current.expires <= Date.now() ||
+        sessions.get(id) !== current
+      )
+        return fail('Local owner required.', 403);
+      const result = await localHistory('ADMIN', z.uuid().parse(current.subject), body.command);
+      return sessions.get(id) === current && current.expires > Date.now()
+        ? respond(result)
+        : invalid();
+    }
+    if (body.action === 'localConversation') {
+      if (
+        !permittedLocalModel(desktop, profile.rehearsal) ||
+        panel.role !== 'Owner' ||
+        current.delegate ||
+        current.expires <= Date.now()
+      )
+        return fail('Local owner required.', 403);
+      const result = await infer(body.turn, 'ADMIN', req.signal);
+      return sessions.get(id) === current && current.expires > Date.now()
+        ? respond({ result })
+        : invalid();
+    }
+    if (body.action === 'localBriefing') {
+      if (
+        panel.role !== 'Owner' ||
+        current.delegate ||
+        sessions.get(id) !== current ||
+        current.expires <= Date.now()
+      )
+        return fail('Owner required.', 403);
+      try {
+        const view = await localBriefing(body.schedule);
+        return sessions.get(id) === current ? respond(view) : invalid();
+      } catch {
+        return fail('Check the local briefing service.', 503);
+      }
+    }
+    if (body.action === 'countrySupport') {
+      if (panel.role !== 'Owner' && panel.role !== 'Support executive')
+        return fail('Support access required.', 403);
+      if (sessions.get(id) !== current || current.expires <= Date.now()) return invalid();
+      try {
+        const inbox = await countrySupport(current.subject, body);
+        if (sessions.get(id) !== current || current.expires <= Date.now()) return invalid();
+        return inbox
+          ? respond(inbox)
+          : fail('Check the current ticket status before retrying.', 409);
+      } catch {
+        return fail(
+          'The local support desk could not confirm this request. Refresh before retrying.',
+          503,
+        );
+      }
+    }
     if (security.success) return secure(current, security.data, id);
     const latency = Math.round(performance.now() - began);
     let authMs: number | null = null;
@@ -553,15 +647,47 @@ async function handle(req: NextRequest) {
       if (sessions.get(id) !== current) return invalid();
     }
     const snapshot = authorized || panel.role === 'Auditor' ? await readMonitor() : undefined;
-    if (sessions.get(id) !== current) return invalid();
+    const load =
+      monitor?.health && panel.role === 'Owner' && !current.delegate
+        ? await performanceSummary(sessions.values())
+        : undefined;
+    if (sessions.get(id) !== current || current.expires <= Date.now()) return invalid();
     return respond({
       panel,
+      ...(load && { performance: load }),
       latency,
       authMs,
       outages,
       uptime: Math.floor(process.uptime()),
       snapshot,
     });
+  }
+  if (body.action === 'workspace') {
+    if (!desktop || current.delegate) return fail('Verified desktop operator required.', 403);
+    const response = await fetch(profile.site + '/api/v1/subscriptions?channel=workspace', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + data.session.access_token,
+        'Content-Type': 'application/json',
+      },
+      cache: 'no-store',
+      redirect: 'error',
+      body: JSON.stringify(body.request),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (sessions.get(id) !== current || response.status === 401) return invalid();
+    const value: unknown = await response.json().catch(() => null);
+    if (!response.ok)
+      return fail(
+        response.status === 409
+          ? (z.object({ detail: z.string().max(200) }).safeParse(value).data?.detail ??
+              'Refresh before continuing.')
+          : response.status === 403
+            ? 'Owner verification required.'
+            : 'Client workspace unavailable. Check the subscriber service.',
+        response.status === 403 ? 403 : 409,
+      );
+    return respond(clientWorkspace.parse(value));
   }
   const write = body.action === 'commit';
   if (write && body.request.command.action === 'browse') return fail('Use the overview action.');
@@ -675,7 +801,7 @@ async function handle(req: NextRequest) {
 }
 export async function POST(req: NextRequest) {
   try {
-    return await handle(req);
+    return await measured(() => handle(req));
   } catch {
     outages++;
     return fail('Service unavailable. Refresh to check the result before retrying.', 503);

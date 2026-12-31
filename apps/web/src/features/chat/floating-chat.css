@@ -1,0 +1,809 @@
+.seri-chat {
+  --sc-tint: color-mix(in srgb, var(--primary) 8%, var(--paper));
+  --sc-pop: 0 14px 40px #10294425, 0 2px 7px #10294414;
+  position: fixed;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 24;
+  font:
+    400 13px/1.45 'Inter Variable',
+    Inter,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  text-align: left;
+}
+.seri-chat * {
+  box-sizing: border-box;
+}
+.seri-chat button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  min-height: 32px;
+  min-width: 32px;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 4px;
+  border-radius: 9px;
+  font: inherit;
+}
+.seri-chat button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.seri-chat button:focus-visible,
+.seri-chat :is(.sc-find, .sc-compose):focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.seri-chat button.sc-launch {
+  position: relative;
+  border-radius: 50%;
+  width: 50px;
+  height: 50px;
+  background: var(--action, var(--primary));
+  color: white;
+  box-shadow: 0 5px 16px #10294435;
+  border: 1px solid #ffffff42;
+}
+.seri-chat .sc-launch:hover,
+.seri-chat .sc-compose button:hover {
+  background: var(--action-hover, var(--primary-dark));
+}
+/* The launcher takes its own space next to the notifications. The open panel
+   and message toast keep their independent fixed position. */
+.topbar .seri-chat.sc-dock {
+  position: relative;
+  inset: auto;
+  flex: none;
+  z-index: auto;
+}
+.topbar .sc-dock:empty {
+  display: none;
+}
+.topbar .sc-dock button.sc-launch {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  background: var(--sc-tint);
+  color: var(--primary);
+}
+.topbar .sc-dock button.sc-launch:hover {
+  background: var(--action, var(--primary));
+  color: white;
+}
+.topbar .sc-dock .sc-launch span {
+  display: grid;
+  font-size: 10px;
+  height: 17px;
+  min-width: 17px;
+  top: -4px;
+  right: -4px;
+  padding: 0 3px;
+}
+.sc-launch i,
+.sc-launch span,
+.sc-count {
+  display: grid;
+  place-items: center;
+  background: #be3244;
+  color: #fff;
+  min-width: 21px;
+  height: 21px;
+  border-radius: 16px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.sc-launch span,
+.sc-launch i {
+  position: absolute;
+  top: -5px;
+  right: -3px;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.sc-launch i {
+  background: #e39b34;
+  top: auto;
+  bottom: 0;
+  right: 1px;
+  min-width: 11px;
+  height: 11px;
+}
+.sc-panel,
+.sc-toast {
+  background: var(--paper);
+  border: 1px solid var(--border);
+  box-shadow: var(--sc-pop);
+  overflow: hidden;
+}
+.sc-panel {
+  width: min(364px, calc(100vw - 32px));
+  height: min(520px, calc(100dvh - 88px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 17px;
+}
+.sc-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 12px 14px 17px;
+  background: var(--sidebar);
+  color: #fff;
+}
+.sc-top:has(.sc-avatar) {
+  padding-left: 8px;
+  gap: 7px;
+}
+.sc-heading,
+.sc-person {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.sc-heading strong,
+.sc-person b,
+.sc-heading small,
+.sc-person small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-heading strong {
+  font-weight: 650;
+  font-size: 15px;
+}
+.seri-chat small {
+  font-size: 11.5px;
+}
+.sc-heading small {
+  color: #c6d8e9;
+}
+.sc-top button:hover,
+.sc-top button:focus-visible {
+  background: #ffffff24;
+}
+.sc-top button svg {
+  width: 18px;
+  height: 18px;
+}
+.sc-avatar {
+  display: grid;
+  place-items: center;
+  position: relative;
+  background: var(--sc-tint);
+  color: var(--primary-dark);
+  font-weight: 700;
+  font-size: 13px;
+  border-radius: 50%;
+  width: 37px;
+  height: 37px;
+  flex: none;
+}
+.sc-avatar i {
+  position: absolute;
+  bottom: -1px;
+  right: 0;
+  background: #9baabc;
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--paper);
+}
+.sc-avatar i[data-active='true'] {
+  background: #189e6e;
+}
+.sc-find,
+.sc-compose {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  background: var(--paper);
+  border-radius: 10px;
+  margin: 13px 14px 9px;
+  border: 1px solid var(--border);
+  padding: 0 11px;
+}
+.seri-chat .sc-find input,
+.seri-chat .sc-compose textarea {
+  outline: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--ink);
+  min-width: 0;
+  width: 100%;
+  flex: 1;
+  font: inherit;
+  min-height: 36px;
+  padding: 8px 0;
+  resize: none;
+}
+.sc-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  padding: 5px 17px 8px;
+  font-size: 12px;
+}
+.sc-list,
+.sc-log {
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  min-height: 0;
+  padding: 0 7px 9px;
+}
+.seri-chat .sc-list button {
+  width: 100%;
+  padding: 10px;
+  gap: 11px;
+  text-align: left;
+}
+.sc-list button:hover,
+.sc-toast button:hover {
+  background: var(--sc-tint);
+}
+.sc-person b {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.sc-person small,
+.sc-empty,
+.sc-date {
+  color: var(--muted);
+}
+.sc-empty {
+  padding: 26px 20px;
+  text-align: center;
+}
+.sc-toast {
+  border-radius: 12px;
+  position: absolute;
+  bottom: 62px;
+  right: 0;
+  width: min(280px, calc(100vw - 40px));
+  padding: 6px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.sc-toast button:first-child {
+  text-align: left;
+  flex: 1;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+  padding: 6px;
+}
+.sc-toast svg {
+  color: var(--primary);
+  flex: none;
+}
+.sc-log {
+  background: var(--canvas);
+  padding: 10px 14px 12px;
+  overflow-anchor: none;
+}
+.sc-date {
+  font-size: 11px;
+  font-weight: 550;
+  text-align: center;
+  margin: 10px 0;
+}
+.sc-line {
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 12px 12px 12px 3px;
+  width: fit-content;
+  max-width: 85%;
+  padding: 8px 11px 5px;
+  margin: 0 0 6px;
+}
+.sc-line.sc-sent {
+  margin-left: auto;
+  background: var(--action, var(--primary));
+  border-color: transparent;
+  color: #fff;
+  border-radius: 12px 12px 3px 12px;
+}
+.sc-line p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+  line-height: 1.48;
+  margin: 0;
+}
+.sc-line small {
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  opacity: 0.85;
+  margin-top: 3px;
+}
+.seri-chat button:is(.sc-more, .sc-bottom) {
+  display: flex;
+  align-self: center;
+  color: var(--primary);
+  margin: 4px auto;
+  font-weight: 600;
+  font-size: 12px;
+}
+.sc-compose {
+  margin: 11px;
+  padding: 5px 6px 5px 10px;
+  position: relative;
+}
+.seri-chat .sc-compose button {
+  background: var(--action, var(--primary));
+  color: #fff;
+  border-radius: 10px;
+  width: 36px;
+  height: 36px;
+}
+.sc-compose small {
+  position: absolute;
+  bottom: 0;
+  right: 50px;
+  background: var(--paper);
+}
+.sc-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  background: var(--sc-tint);
+  padding: 3px 12px;
+}
+.sc-warning button {
+  color: var(--primary);
+  font-weight: 650;
+}
+@media (max-width: 600px) {
+  .seri-chat {
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .seri-chat[data-open='true'] {
+    right: 8px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .sc-panel {
+    width: calc(100vw - 16px);
+    height: min(600px, calc(100dvh - 28px));
+  }
+  .seri-chat .sc-find input,
+  .seri-chat .sc-compose textarea {
+    font-size: 16px;
+  }
+  .sc-toast {
+    bottom: 56px;
+  }
+}
+@media print {
+  .seri-chat {
+    display: none !important;
+  }
+}
+.sc-tabs,
+.sc-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.sc-tabs {
+  margin: 10px 12px 0;
+  background: var(--canvas);
+  border-radius: 9px;
+  padding: 3px;
+}
+.sc-tabs button {
+  flex: 1;
+  font-weight: 600;
+  font-size: 12px;
+}
+.sc-tabs button[aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--primary);
+  box-shadow: 0 1px 4px #1832571a;
+}
+.seri-chat .sc-primary {
+  background: var(--action, var(--primary));
+  color: #fff;
+  padding: 5px 10px;
+  font-weight: 600;
+}
+.sc-form {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+.sc-form h3,
+.sc-tick {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 0;
+}
+.sc-form label:not(.sc-tick) {
+  display: grid;
+  gap: 5px;
+}
+.sc-form :is(input:not([type='checkbox']), select, textarea) {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+  width: 100%;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 8px;
+  font: inherit;
+}
+.sc-form .sc-tick input {
+  width: 15px;
+  min-width: 15px;
+  height: 15px;
+}
+.sc-form .sc-tools {
+  justify-content: flex-end;
+}
+.sc-options {
+  overflow: auto;
+  max-height: 125px;
+  padding: 2px 9px;
+  min-height: 45px;
+}
+.sc-options label {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.sc-line blockquote {
+  margin: 0 0 4px;
+  padding: 3px 6px;
+  border-inline-start: 2px solid currentColor;
+  opacity: 0.84;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.seri-chat .sc-line small button,
+.seri-chat .sc-compose .sc-icon {
+  min-width: 21px;
+  width: 21px;
+  min-height: 21px;
+  height: 23px;
+  padding: 1px;
+  color: inherit;
+  background: transparent;
+}
+.seri-chat .sc-line button:hover,
+.seri-chat .sc-compose .sc-icon:hover,
+.sc-options button:hover {
+  background: #839db62e;
+}
+.sc-file {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.sc-compose input[type='file'] {
+  display: none;
+}
+.sc-tabs + .sc-find {
+  margin-top: 8px;
+}
+.sc-form.sc-help {
+  overflow-wrap: anywhere;
+  gap: 8px;
+}
+.sc-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sc-head h3 {
+  margin-right: auto;
+}
+.sc-help article,
+.sc-help .sc-notice,
+.seri-chat button.sc-request {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px;
+  background: var(--sc-tint);
+}
+.sc-help article p {
+  white-space: pre-wrap;
+  margin: 4px 0;
+}
+.seri-chat button.sc-request {
+  display: grid;
+  justify-content: stretch;
+  gap: 2px;
+  text-align: left;
+}
+.sc-help small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.sc-help [role='alert'] {
+  color: var(--danger);
+}
+.sc-tabs button {
+  white-space: nowrap;
+}
+
+.sc-line b {
+  font-size: 11px;
+}
+.sc-tick {
+  font-size: 12px;
+}
+.sc-record a {
+  color: inherit;
+  text-decoration: underline;
+  font-weight: 600;
+}
+.sc-record small {
+  display: block;
+}
+.sc-panel .sc-form > * {
+  flex-shrink: 0;
+}
+.sc-options {
+  overflow: auto;
+}
+.sc-form :is(button, input, select) {
+  max-width: 100%;
+}
+
+.seri-chat .sc-tabs button {
+  padding-inline: 2px;
+  font-size: 12px;
+  min-width: fit-content;
+}
+.sc-assistant {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.sc-assistant .sc-scroll {
+  overflow: auto;
+  padding: 14px 14px 8px;
+  flex: 1;
+  overscroll-behavior: contain;
+}
+.sc-assistant h3,
+.sc-assistant a,
+.sc-assistant form,
+.sc-prompts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sc-assistant h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.sc-assistant p {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 5px 0 10px;
+}
+.sc-prompts {
+  flex-wrap: wrap;
+}
+.seri-chat .sc-prompts button {
+  border: 1px solid var(--border);
+  padding: 5px 9px;
+  min-height: 29px;
+  font-size: 12px;
+  color: var(--primary);
+}
+.sc-answer {
+  white-space: pre-line;
+  background: var(--sc-tint);
+  padding: 12px;
+  line-height: 1.65;
+  border-radius: 11px;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.sc-assistant a {
+  color: var(--primary);
+  font-weight: 600;
+  margin-top: 7px;
+  font-size: 12px;
+}
+.sc-assistant form {
+  border-top: 1px solid var(--border);
+  padding: 10px 12px;
+}
+.sc-assistant form input {
+  min-width: 0;
+  flex: 1;
+  min-height: 35px;
+  font-size: 13px;
+}
+.sc-assistant form button {
+  height: 35px;
+  width: 35px;
+}
+
+.sc-signal {
+  position: absolute;
+  left: -2px;
+  top: 1px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--paper);
+  background: #21bb92;
+  border-radius: 50%;
+}
+.sc-brief {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 10px;
+}
+.sc-brief summary {
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 12px;
+}
+.sc-brief small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.seri-chat .sc-brief button {
+  font-size: 12px;
+  padding: 4px 9px;
+}
+.sc-assistant summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 12px;
+  padding-block: 5px;
+}
+.sc-attention {
+  border-radius: 9px;
+  margin: 8px 0 10px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid #d39732;
+  background: var(--sc-tint);
+  overflow-wrap: anywhere;
+}
+.sc-attention ul {
+  padding-inline-start: 16px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.sc-answer > button {
+  display: block;
+  margin-block: 8px;
+  padding: 6px 10px;
+  font-weight: 600;
+  color: var(--primary);
+  border: 1px solid var(--border);
+  background: var(--paper);
+}
+.sc-answer header {
+  display: grid;
+  gap: 3px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+}
+.sc-answer header small {
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.sc-answer header strong {
+  font-size: 15px;
+}
+.sc-answer header span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.seri-chat .sc-answer {
+  white-space: normal;
+  padding: 9px;
+}
+.seri-chat .sc-answer > header {
+  padding: 2px 3px 9px;
+  margin-bottom: 0;
+  border: 0;
+}
+.seri-chat .sc-answer :is(.sc-response-tools, .sc-prompts) button {
+  border: 1px solid var(--border);
+  min-height: 30px;
+  padding: 5px 9px;
+  color: var(--primary);
+  background: var(--paper);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.seri-chat .sc-answer .sc-response-tools button[aria-pressed='true'] {
+  border-color: var(--primary);
+}
+.seri-chat .sc-answer a {
+  font-size: 12px;
+  padding: 5px 1px;
+  overflow-wrap: anywhere;
+}
+.seri-chat .sc-answer a svg {
+  flex: none;
+}
+.seri-chat .sc-answer small {
+  font-size: 11.5px;
+}
+.seri-chat .sc-answer > div + div {
+  margin-top: 6px;
+}
+.sc-library {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  max-height: 52%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex-shrink: 0;
+}
+.sc-library > :first-child {
+  flex: 1;
+  min-width: 0;
+  margin-block: 0;
+}
+.sc-panel:has(.sc-assistant[data-reading='true']) {
+  width: min(880px, calc(100vw - 32px));
+  height: calc(100dvh - 44px);
+}
+.sc-assistant[data-reading='true'] .sc-scroll {
+  padding: 18px clamp(14px, 3vw, 40px);
+}
+.sc-assistant[data-reading='true'] :is([data-seri-history], [data-seri-question]) {
+  font-size: 14px;
+}
+@media (min-width: 960px) {
+  .sc-assistant[data-reading='true']:has(.sc-library [aria-expanded='true']) {
+    display: grid;
+    grid-template-columns: 272px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+  }
+  .sc-assistant[data-reading='true']:has(.sc-library [aria-expanded='true']) .sc-library {
+    grid-row: 1/-1;
+    border-right: 1px solid var(--border);
+    max-height: 100%;
+    padding-block: 14px;
+  }
+}
+@media (max-width: 600px) {
+  .sc-panel:has(.sc-assistant[data-reading='true']) {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 16px);
+  }
+}

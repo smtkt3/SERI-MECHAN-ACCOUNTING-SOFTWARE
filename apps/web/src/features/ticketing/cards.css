@@ -1,0 +1,90 @@
+.receipt-card-fields {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  padding-block: 9px 4px;
+  border-top: 1px solid var(--border, #d9e2ed);
+  min-width: 0;
+}
+.receipt-card-fields :is(.card-switch, small, .card-net) {
+  grid-column: 1/-1;
+}
+.receipt-card-fields .card-switch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.receipt-card-fields .card-switch input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  min-height: 0;
+}
+.receipt-card-fields small {
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.receipt-card-fields [role='alert'] {
+  color: #b42318;
+}
+.card-net {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #e8f4f1;
+  color: #085749;
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.receipt-card-fields label {
+  min-width: 0;
+}
+.receipt-card-fields :is(input:not([type='checkbox']), select) {
+  max-width: 100%;
+  width: 100%;
+}
+@media (max-width: 440px) {
+  .receipt-card-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.card-due {
+  display: flex;
+  align-items: center;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  border: 1px solid var(--border, #cad8e8);
+  border-radius: 8px;
+  padding: 12px 16px;
+  background: var(--panel, #fff);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.card-due.in-agenda {
+  display: grid;
+  padding: 10px;
+  margin: 8px;
+  gap: 6px;
+  align-items: stretch;
+}
+.card-day {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border, #cad8e8);
+  padding: 6px 0;
+}
+.card-day:hover {
+  text-decoration: underline;
+}
+.card-late {
+  color: #aa3809;
+}

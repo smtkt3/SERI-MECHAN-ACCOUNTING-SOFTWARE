@@ -1,0 +1,1723 @@
+{
+  "date": "2026-12-29",
+  "release": "hold",
+  "workload": "Fresh synthetic HTTP plus PostgreSQL. 500 active identities in each edition, one simultaneous Super Admin operator.",
+  "limits": {
+    "postP95ms": 1000,
+    "readP95ms": 300,
+    "minimumPeak": 1000
+  },
+  "runs": [
+    {
+      "name": "Warm pool",
+      "MY": {
+        "ledger": {
+          "expected": 550,
+          "missing": 288,
+          "mismatch": 0,
+          "actors": 232,
+          "operations": 262,
+          "journals": 262,
+          "uniqueNumbers": 262,
+          "journalDelta": 262,
+          "lineDelta": 786,
+          "authorizationDelta": 262,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "MYR",
+          "payments": 130,
+          "receipts": 132,
+          "paymentValue": "38475.3000",
+          "receivedValue": "41299.3200",
+          "cashMovement": "1394.2400",
+          "bankMovement": "1429.7800",
+          "debits": "79774.6200",
+          "credits": "79774.6200",
+          "retryJournals": 0
+        },
+        "queues": [
+          {
+            "stage": 1,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 8
+          },
+          {
+            "stage": 5,
+            "lookupRejected": 118,
+            "voucherRejected": 163,
+            "connectionsOpened": 0
+          },
+          {
+            "stage": 7,
+            "lookupRejected": 248,
+            "voucherRejected": 6,
+            "connectionsOpened": 0
+          }
+        ],
+        "stages": [
+          {
+            "id": 1,
+            "requests": 25,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 7930,
+            "reads": 25,
+            "readErrors": 0,
+            "readP95ms": 206,
+            "negativeProbe": 403
+          },
+          {
+            "id": 5,
+            "requests": 500,
+            "posts": 500,
+            "confirmed": 219,
+            "ledger": 219,
+            "busy": 281,
+            "noResponse": 0,
+            "statuses": {
+              "200": 219,
+              "429": 281
+            },
+            "postP95ms": 20403,
+            "reads": 500,
+            "readErrors": 0,
+            "readP95ms": 1287,
+            "negativeProbe": 403
+          },
+          {
+            "id": 7,
+            "requests": 500,
+            "posts": 25,
+            "confirmed": 18,
+            "ledger": 18,
+            "busy": 7,
+            "noResponse": 0,
+            "statuses": {
+              "200": 18,
+              "429": 7
+            },
+            "postP95ms": 14675,
+            "reads": 475,
+            "readErrors": 247,
+            "readP95ms": 8843,
+            "negativeProbe": 403
+          }
+        ],
+        "removed": true
+      },
+      "BD": {
+        "ledger": {
+          "expected": 550,
+          "missing": 291,
+          "mismatch": 0,
+          "actors": 221,
+          "operations": 259,
+          "journals": 259,
+          "uniqueNumbers": 259,
+          "journalDelta": 259,
+          "lineDelta": 777,
+          "authorizationDelta": 259,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "BDT",
+          "payments": 136,
+          "receipts": 123,
+          "paymentValue": "41723.3600",
+          "receivedValue": "39310.2300",
+          "cashMovement": "-2929.5600",
+          "bankMovement": "516.4300",
+          "debits": "81033.5900",
+          "credits": "81033.5900",
+          "retryJournals": 0
+        },
+        "queues": [
+          {
+            "stage": 1,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 8
+          },
+          {
+            "stage": 5,
+            "lookupRejected": 121,
+            "voucherRejected": 168,
+            "connectionsOpened": 0
+          },
+          {
+            "stage": 7,
+            "lookupRejected": 230,
+            "voucherRejected": 0,
+            "connectionsOpened": 0
+          }
+        ],
+        "stages": [
+          {
+            "id": 1,
+            "requests": 25,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 8716,
+            "reads": 25,
+            "readErrors": 0,
+            "readP95ms": 214,
+            "negativeProbe": 403
+          },
+          {
+            "id": 5,
+            "requests": 500,
+            "posts": 500,
+            "confirmed": 211,
+            "ledger": 211,
+            "busy": 289,
+            "noResponse": 0,
+            "statuses": {
+              "200": 211,
+              "429": 289
+            },
+            "postP95ms": 19521,
+            "reads": 500,
+            "readErrors": 0,
+            "readP95ms": 1475,
+            "negativeProbe": 403
+          },
+          {
+            "id": 7,
+            "requests": 500,
+            "posts": 25,
+            "confirmed": 23,
+            "ledger": 23,
+            "busy": 2,
+            "noResponse": 0,
+            "statuses": {
+              "200": 23,
+              "429": 2
+            },
+            "postP95ms": 13874,
+            "reads": 475,
+            "readErrors": 228,
+            "readP95ms": 8487,
+            "negativeProbe": 403
+          }
+        ],
+        "removed": true
+      },
+      "peaks": [
+        {
+          "stage": 5,
+          "peak": 992,
+          "requests": 1000,
+          "clientWindowMs": 130,
+          "adminAtPeak": false,
+          "adminOverlappedBurst": true
+        },
+        {
+          "stage": 7,
+          "peak": 877,
+          "requests": 1000,
+          "clientWindowMs": 60
+        }
+      ],
+      "admin": [
+        {
+          "stage": 5,
+          "requests": 40,
+          "successes": 40,
+          "denials": 3,
+          "p95ms": 386,
+          "unchanged": true,
+          "removed": true
+        }
+      ],
+      "adminStartup": [
+        {
+          "who": "ADMIN",
+          "stage": 7,
+          "startupExit": 1,
+          "causes": ["AssertionError", "expected 5"]
+        }
+      ],
+      "profile": []
+    },
+    {
+      "name": "Seven connections",
+      "MY": {
+        "ledger": {
+          "expected": 550,
+          "missing": 299,
+          "mismatch": 0,
+          "actors": 220,
+          "operations": 251,
+          "journals": 251,
+          "uniqueNumbers": 251,
+          "journalDelta": 251,
+          "lineDelta": 753,
+          "authorizationDelta": 251,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "MYR",
+          "payments": 123,
+          "receipts": 128,
+          "paymentValue": "31409.2300",
+          "receivedValue": "33493.2800",
+          "cashMovement": "529.6000",
+          "bankMovement": "1554.4500",
+          "debits": "64902.5100",
+          "credits": "64902.5100",
+          "retryJournals": 0
+        },
+        "queues": [
+          {
+            "stage": 1,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 12
+          },
+          {
+            "stage": 5,
+            "lookupRejected": 89,
+            "voucherRejected": 202,
+            "connectionsOpened": 0
+          },
+          {
+            "stage": 7,
+            "lookupRejected": 232,
+            "voucherRejected": 0,
+            "connectionsOpened": 0
+          }
+        ],
+        "stages": [
+          {
+            "id": 1,
+            "requests": 25,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 4372,
+            "reads": 25,
+            "readErrors": 0,
+            "readP95ms": 174,
+            "negativeProbe": 403
+          },
+          {
+            "id": 5,
+            "requests": 500,
+            "posts": 500,
+            "confirmed": 209,
+            "ledger": 209,
+            "busy": 291,
+            "noResponse": 0,
+            "statuses": {
+              "200": 209,
+              "429": 291
+            },
+            "postP95ms": 22815,
+            "reads": 500,
+            "readErrors": 0,
+            "readP95ms": 1437,
+            "negativeProbe": 403
+          },
+          {
+            "id": 7,
+            "requests": 500,
+            "posts": 25,
+            "confirmed": 17,
+            "ledger": 17,
+            "busy": 8,
+            "noResponse": 0,
+            "statuses": {
+              "200": 17,
+              "429": 8
+            },
+            "postP95ms": 11228,
+            "reads": 475,
+            "readErrors": 224,
+            "readP95ms": 10868,
+            "negativeProbe": 403
+          }
+        ],
+        "removed": true
+      },
+      "BD": {
+        "ledger": {
+          "expected": 550,
+          "missing": 291,
+          "mismatch": 0,
+          "actors": 235,
+          "operations": 259,
+          "journals": 259,
+          "uniqueNumbers": 259,
+          "journalDelta": 259,
+          "lineDelta": 777,
+          "authorizationDelta": 259,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "BDT",
+          "payments": 123,
+          "receipts": 136,
+          "paymentValue": "29341.2300",
+          "receivedValue": "37181.3600",
+          "cashMovement": "5766.5600",
+          "bankMovement": "2073.5700",
+          "debits": "66522.5900",
+          "credits": "66522.5900",
+          "retryJournals": 0
+        },
+        "queues": [
+          {
+            "stage": 1,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 12
+          },
+          {
+            "stage": 5,
+            "lookupRejected": 63,
+            "voucherRejected": 218,
+            "connectionsOpened": 0
+          },
+          {
+            "stage": 7,
+            "lookupRejected": 274,
+            "voucherRejected": 0,
+            "connectionsOpened": 0
+          }
+        ],
+        "stages": [
+          {
+            "id": 1,
+            "requests": 25,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 4372,
+            "reads": 25,
+            "readErrors": 0,
+            "readP95ms": 112,
+            "negativeProbe": 403
+          },
+          {
+            "id": 5,
+            "requests": 500,
+            "posts": 500,
+            "confirmed": 219,
+            "ledger": 219,
+            "busy": 281,
+            "noResponse": 0,
+            "statuses": {
+              "200": 219,
+              "429": 281
+            },
+            "postP95ms": 22466,
+            "reads": 500,
+            "readErrors": 0,
+            "readP95ms": 2900,
+            "negativeProbe": 403
+          },
+          {
+            "id": 7,
+            "requests": 500,
+            "posts": 25,
+            "confirmed": 15,
+            "ledger": 15,
+            "busy": 10,
+            "noResponse": 0,
+            "statuses": {
+              "200": 15,
+              "429": 10
+            },
+            "postP95ms": 11089,
+            "reads": 475,
+            "readErrors": 264,
+            "readP95ms": 10496,
+            "negativeProbe": 403
+          }
+        ],
+        "removed": true
+      },
+      "peaks": [
+        {
+          "stage": 5,
+          "peak": 930,
+          "requests": 1000,
+          "clientWindowMs": 279,
+          "adminAtPeak": false,
+          "adminOverlappedBurst": true
+        },
+        {
+          "stage": 7,
+          "peak": 925,
+          "requests": 1000,
+          "clientWindowMs": 124,
+          "adminAtPeak": false,
+          "adminOverlappedBurst": true
+        }
+      ],
+      "admin": [
+        {
+          "stage": 5,
+          "requests": 40,
+          "successes": 38,
+          "denials": 3,
+          "p95ms": 1180,
+          "unchanged": true,
+          "removed": true
+        },
+        {
+          "stage": 7,
+          "requests": 40,
+          "successes": 40,
+          "denials": 3,
+          "p95ms": 872,
+          "unchanged": true,
+          "removed": true
+        }
+      ],
+      "adminStartup": [],
+      "profile": [
+        {
+          "who": "QA",
+          "poolSize": 7,
+          "replicas": 2,
+          "tuned": true
+        }
+      ]
+    },
+    {
+      "name": "Desktop",
+      "MY": {
+        "ledger": {
+          "expected": 550,
+          "missing": 249,
+          "mismatch": 0,
+          "actors": 261,
+          "operations": 301,
+          "journals": 301,
+          "uniqueNumbers": 301,
+          "journalDelta": 301,
+          "lineDelta": 903,
+          "authorizationDelta": 301,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "MYR",
+          "payments": 151,
+          "receipts": 150,
+          "paymentValue": "35383.5100",
+          "receivedValue": "38059.5000",
+          "cashMovement": "1230.8800",
+          "bankMovement": "1445.1100",
+          "debits": "73443.0100",
+          "credits": "73443.0100",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 251,
+              "missing": 249,
+              "wrong": 0,
+              "payments": 125,
+              "receipts": 126,
+              "credit": "67602.5100",
+              "debit": "67602.5100"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "queues": [
+          {
+            "stage": 1,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 8
+          },
+          {
+            "stage": 5,
+            "lookupRejected": 88,
+            "voucherRejected": 161,
+            "connectionsOpened": 0
+          },
+          {
+            "stage": 7,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 0
+          }
+        ],
+        "stages": [
+          {
+            "id": 1,
+            "requests": 25,
+            "primed": 0,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 4614,
+            "reads": 25,
+            "readErrors": 0,
+            "readP95ms": 148,
+            "negativeProbe": 403
+          },
+          {
+            "id": 5,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 0,
+            "posts": 500,
+            "confirmed": 251,
+            "ledger": 251,
+            "busy": 249,
+            "noResponse": 0,
+            "statuses": {
+              "200": 251,
+              "429": 249
+            },
+            "postP95ms": 20534,
+            "reads": 500,
+            "readErrors": 0,
+            "readP95ms": 463,
+            "negativeProbe": 403
+          },
+          {
+            "id": 7,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 5688,
+            "reads": 475,
+            "readErrors": 0,
+            "readP95ms": 5687,
+            "negativeProbe": 403
+          }
+        ],
+        "removed": true
+      },
+      "BD": {
+        "ledger": {
+          "expected": 550,
+          "missing": 248,
+          "mismatch": 0,
+          "actors": 263,
+          "operations": 302,
+          "journals": 302,
+          "uniqueNumbers": 302,
+          "journalDelta": 302,
+          "lineDelta": 906,
+          "authorizationDelta": 302,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "BDT",
+          "payments": 151,
+          "receipts": 151,
+          "paymentValue": "33965.5100",
+          "receivedValue": "36380.5100",
+          "cashMovement": "905.0000",
+          "bankMovement": "1510.0000",
+          "debits": "70346.0200",
+          "credits": "70346.0200",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 252,
+              "missing": 248,
+              "wrong": 0,
+              "payments": 125,
+              "receipts": 127,
+              "credit": "64505.5200",
+              "debit": "64505.5200"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "queues": [
+          {
+            "stage": 1,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 8
+          },
+          {
+            "stage": 5,
+            "lookupRejected": 5,
+            "voucherRejected": 243,
+            "connectionsOpened": 0
+          },
+          {
+            "stage": 7,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 0
+          }
+        ],
+        "stages": [
+          {
+            "id": 1,
+            "requests": 25,
+            "primed": 0,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 4643,
+            "reads": 25,
+            "readErrors": 0,
+            "readP95ms": 143,
+            "negativeProbe": 403
+          },
+          {
+            "id": 5,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 0,
+            "posts": 500,
+            "confirmed": 252,
+            "ledger": 252,
+            "busy": 248,
+            "noResponse": 0,
+            "statuses": {
+              "200": 252,
+              "429": 248
+            },
+            "postP95ms": 19623,
+            "reads": 500,
+            "readErrors": 0,
+            "readP95ms": 877,
+            "negativeProbe": 403
+          },
+          {
+            "id": 7,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 4422,
+            "reads": 475,
+            "readErrors": 0,
+            "readP95ms": 4529,
+            "negativeProbe": 403
+          }
+        ],
+        "removed": true
+      },
+      "peaks": [
+        {
+          "stage": 5,
+          "peak": 1000,
+          "requests": 1000,
+          "clientWindowMs": 138,
+          "adminAtPeak": false,
+          "adminOverlappedBurst": true
+        },
+        {
+          "stage": 7,
+          "peak": 1000,
+          "requests": 1000,
+          "clientWindowMs": 79,
+          "adminAtPeak": true,
+          "adminOverlappedBurst": true
+        }
+      ],
+      "admin": [
+        {
+          "stage": 5,
+          "requests": 40,
+          "successes": 40,
+          "denials": 3,
+          "p95ms": 1857,
+          "states": {
+            "200": 40
+          },
+          "unchanged": true,
+          "removed": true
+        },
+        {
+          "stage": 7,
+          "requests": 40,
+          "successes": 40,
+          "denials": 3,
+          "p95ms": 341,
+          "states": {
+            "200": 40
+          },
+          "unchanged": true,
+          "removed": true
+        }
+      ],
+      "adminStartup": [],
+      "profile": [
+        {
+          "who": "QA",
+          "poolSize": 4,
+          "replicas": 2,
+          "tuned": false,
+          "desktop": true
+        }
+      ]
+    },
+    {
+      "name": "Late diagnostic",
+      "MY": {
+        "ledger": {
+          "expected": 550,
+          "missing": 285,
+          "mismatch": 0,
+          "actors": 230,
+          "operations": 265,
+          "journals": 265,
+          "uniqueNumbers": 265,
+          "journalDelta": 265,
+          "lineDelta": 795,
+          "authorizationDelta": 265,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "MYR",
+          "payments": 134,
+          "receipts": 131,
+          "paymentValue": "31361.3400",
+          "receivedValue": "32758.3100",
+          "cashMovement": "251.6400",
+          "bankMovement": "1145.3300",
+          "debits": "64119.6500",
+          "credits": "64119.6500",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 215,
+              "missing": 285,
+              "wrong": 0,
+              "payments": 108,
+              "receipts": 107,
+              "credit": "58279.1500",
+              "debit": "58279.1500"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "queues": [
+          {
+            "stage": 1,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 8,
+            "lookups": {
+              "started": 51,
+              "waitMs": 24284,
+              "serviceMs": 5855
+            },
+            "vouchers": {
+              "started": 25,
+              "waitMs": 29247,
+              "serviceMs": 8941
+            }
+          },
+          {
+            "stage": 5,
+            "lookupRejected": 4,
+            "voucherRejected": 285,
+            "connectionsOpened": 0,
+            "lookups": {
+              "started": 997,
+              "waitMs": 3470908,
+              "serviceMs": 67643
+            },
+            "vouchers": {
+              "started": 215,
+              "waitMs": 1271691,
+              "serviceMs": 81426
+            }
+          },
+          {
+            "stage": 7,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 0,
+            "lookups": {
+              "started": 501,
+              "waitMs": 1498876,
+              "serviceMs": 19830
+            },
+            "vouchers": {
+              "started": 25,
+              "waitMs": 50973,
+              "serviceMs": 13077
+            }
+          }
+        ],
+        "stages": [
+          {
+            "id": 1,
+            "requests": 25,
+            "primed": 0,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 3961,
+            "reads": 25,
+            "readErrors": 0,
+            "readP95ms": 111,
+            "negativeProbe": 403
+          },
+          {
+            "id": 5,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 500,
+            "posts": 500,
+            "confirmed": 215,
+            "ledger": 215,
+            "busy": 285,
+            "noResponse": 0,
+            "statuses": {
+              "200": 215,
+              "429": 285
+            },
+            "postP95ms": 18320,
+            "reads": 500,
+            "readErrors": 4,
+            "readP95ms": 6030,
+            "negativeProbe": 403
+          },
+          {
+            "id": 7,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 5382,
+            "reads": 475,
+            "readErrors": 0,
+            "readP95ms": 4832,
+            "negativeProbe": 403
+          }
+        ],
+        "removed": true
+      },
+      "BD": {
+        "ledger": {
+          "expected": 550,
+          "missing": 276,
+          "mismatch": 0,
+          "actors": 239,
+          "operations": 274,
+          "journals": 274,
+          "uniqueNumbers": 274,
+          "journalDelta": 274,
+          "lineDelta": 822,
+          "authorizationDelta": 274,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "BDT",
+          "payments": 136,
+          "receipts": 138,
+          "paymentValue": "31959.3600",
+          "receivedValue": "35853.3800",
+          "cashMovement": "2404.2400",
+          "bankMovement": "1489.7800",
+          "debits": "67812.7400",
+          "credits": "67812.7400",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 224,
+              "missing": 276,
+              "wrong": 0,
+              "payments": 110,
+              "receipts": 114,
+              "credit": "61972.2400",
+              "debit": "61972.2400"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "queues": [
+          {
+            "stage": 1,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 8,
+            "lookups": {
+              "started": 51,
+              "waitMs": 23473,
+              "serviceMs": 5750
+            },
+            "vouchers": {
+              "started": 25,
+              "waitMs": 27315,
+              "serviceMs": 9093
+            }
+          },
+          {
+            "stage": 5,
+            "lookupRejected": 0,
+            "voucherRejected": 276,
+            "connectionsOpened": 0,
+            "lookups": {
+              "started": 1001,
+              "waitMs": 2686716,
+              "serviceMs": 66417
+            },
+            "vouchers": {
+              "started": 224,
+              "waitMs": 1358979,
+              "serviceMs": 82213
+            }
+          },
+          {
+            "stage": 7,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 0,
+            "lookups": {
+              "started": 501,
+              "waitMs": 1410621,
+              "serviceMs": 20488
+            },
+            "vouchers": {
+              "started": 25,
+              "waitMs": 32759,
+              "serviceMs": 10633
+            }
+          }
+        ],
+        "stages": [
+          {
+            "id": 1,
+            "requests": 25,
+            "primed": 0,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 3810,
+            "reads": 25,
+            "readErrors": 0,
+            "readP95ms": 93,
+            "negativeProbe": 403
+          },
+          {
+            "id": 5,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 500,
+            "posts": 500,
+            "confirmed": 224,
+            "ledger": 224,
+            "busy": 276,
+            "noResponse": 0,
+            "statuses": {
+              "200": 224,
+              "429": 276
+            },
+            "postP95ms": 20101,
+            "reads": 500,
+            "readErrors": 0,
+            "readP95ms": 4118,
+            "negativeProbe": 403
+          },
+          {
+            "id": 7,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 5164,
+            "reads": 475,
+            "readErrors": 0,
+            "readP95ms": 4824,
+            "negativeProbe": 403
+          }
+        ],
+        "removed": true
+      },
+      "peaks": [
+        {
+          "stage": 5,
+          "peak": 974,
+          "requests": 1000,
+          "clientWindowMs": 4088,
+          "adminAtPeak": false,
+          "adminOverlappedBurst": false
+        },
+        {
+          "stage": 7,
+          "peak": 998,
+          "requests": 1000,
+          "clientWindowMs": 250,
+          "adminAtPeak": false,
+          "adminOverlappedBurst": true
+        }
+      ],
+      "admin": [
+        {
+          "stage": 5,
+          "requests": 40,
+          "successes": 40,
+          "denials": 3,
+          "p95ms": 2271,
+          "states": {
+            "200": 40
+          },
+          "unchanged": true,
+          "removed": true
+        },
+        {
+          "stage": 7,
+          "requests": 40,
+          "successes": 40,
+          "denials": 3,
+          "p95ms": 444,
+          "states": {
+            "200": 40
+          },
+          "unchanged": true,
+          "removed": true
+        }
+      ],
+      "adminStartup": [],
+      "profile": [
+        {
+          "who": "QA",
+          "poolSize": 4,
+          "replicas": 2,
+          "tuned": false,
+          "desktop": true
+        }
+      ]
+    },
+    {
+      "name": "Synchronized diagnostic",
+      "MY": {
+        "ledger": {
+          "expected": 550,
+          "missing": 263,
+          "mismatch": 0,
+          "actors": 249,
+          "operations": 287,
+          "journals": 287,
+          "uniqueNumbers": 287,
+          "journalDelta": 287,
+          "lineDelta": 861,
+          "authorizationDelta": 287,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "MYR",
+          "payments": 145,
+          "receipts": 142,
+          "paymentValue": "31177.4500",
+          "receivedValue": "32517.4200",
+          "cashMovement": "84.6400",
+          "bankMovement": "1255.3300",
+          "debits": "63694.8700",
+          "credits": "63694.8700",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 239,
+              "missing": 261,
+              "wrong": 0,
+              "payments": 120,
+              "receipts": 119,
+              "credit": "58091.3900",
+              "debit": "58091.3900"
+            },
+            {
+              "stage": 7,
+              "reconciled": 23,
+              "missing": 2,
+              "wrong": 0,
+              "payments": 12,
+              "receipts": 11,
+              "credit": "2683.2300",
+              "debit": "2683.2300"
+            }
+          ]
+        },
+        "postgres": [
+          {
+            "operation": "platform.resolve_user_memberships",
+            "calls": 6545,
+            "total_ms": 47711.2,
+            "self_ms": 44381
+          },
+          {
+            "operation": "accounting.workflow_actor_has",
+            "calls": 3990,
+            "total_ms": 31316.5,
+            "self_ms": 6719
+          },
+          {
+            "operation": "accounting.journal_company_scope",
+            "calls": 52614,
+            "total_ms": 7711.4,
+            "self_ms": 5469.3
+          },
+          {
+            "operation": "accounting.resolve_journal_effect",
+            "calls": 855,
+            "total_ms": 11943.1,
+            "self_ms": 4108.1
+          },
+          {
+            "operation": "platform.staff_branch_ids",
+            "calls": 12811,
+            "total_ms": 4648.4,
+            "self_ms": 3992
+          },
+          {
+            "operation": "accounting.submit_confirmed_voucher",
+            "calls": 285,
+            "total_ms": 88178.7,
+            "self_ms": 3826.2
+          }
+        ],
+        "queues": [
+          {
+            "stage": 1,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 8,
+            "lookups": {
+              "started": 51,
+              "waitMs": 32526,
+              "serviceMs": 9067
+            },
+            "vouchers": {
+              "started": 25,
+              "waitMs": 60776,
+              "serviceMs": 17021
+            }
+          },
+          {
+            "stage": 5,
+            "lookupRejected": 131,
+            "voucherRejected": 130,
+            "connectionsOpened": 0,
+            "lookups": {
+              "started": 870,
+              "waitMs": 1933039,
+              "serviceMs": 57719
+            },
+            "vouchers": {
+              "started": 239,
+              "waitMs": 1803127,
+              "serviceMs": 75395
+            }
+          },
+          {
+            "stage": 7,
+            "lookupRejected": 283,
+            "voucherRejected": 0,
+            "connectionsOpened": 0,
+            "lookups": {
+              "started": 218,
+              "waitMs": 835274,
+              "serviceMs": 34788
+            },
+            "vouchers": {
+              "started": 23,
+              "waitMs": 44769,
+              "serviceMs": 18264
+            }
+          }
+        ],
+        "stages": [
+          {
+            "id": 1,
+            "requests": 25,
+            "primed": 0,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 6534,
+            "reads": 25,
+            "readErrors": 0,
+            "readP95ms": 278,
+            "negativeProbe": 403
+          },
+          {
+            "id": 5,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 0,
+            "posts": 500,
+            "confirmed": 239,
+            "ledger": 239,
+            "busy": 261,
+            "noResponse": 0,
+            "statuses": {
+              "200": 239,
+              "429": 261
+            },
+            "postP95ms": 20322,
+            "reads": 500,
+            "readErrors": 0,
+            "readP95ms": 3176,
+            "negativeProbe": 403
+          },
+          {
+            "id": 7,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 23,
+            "ledger": 23,
+            "busy": 2,
+            "noResponse": 0,
+            "statuses": {
+              "200": 23,
+              "429": 2
+            },
+            "postP95ms": 9789,
+            "reads": 475,
+            "readErrors": 281,
+            "readP95ms": 9685,
+            "negativeProbe": 403
+          }
+        ],
+        "removed": true
+      },
+      "BD": {
+        "ledger": {
+          "expected": 550,
+          "missing": 262,
+          "mismatch": 0,
+          "actors": 248,
+          "operations": 288,
+          "journals": 288,
+          "uniqueNumbers": 288,
+          "journalDelta": 288,
+          "lineDelta": 864,
+          "authorizationDelta": 288,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "BDT",
+          "payments": 148,
+          "receipts": 140,
+          "paymentValue": "36859.4800",
+          "receivedValue": "35157.4000",
+          "cashMovement": "-2662.9600",
+          "bankMovement": "960.8800",
+          "debits": "72016.8800",
+          "credits": "72016.8800",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 238,
+              "missing": 262,
+              "wrong": 0,
+              "payments": 122,
+              "receipts": 116,
+              "credit": "66176.3800",
+              "debit": "66176.3800"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "postgres": [
+          {
+            "operation": "platform.resolve_user_memberships",
+            "calls": 6595,
+            "total_ms": 48866.3,
+            "self_ms": 45605.4
+          },
+          {
+            "operation": "accounting.workflow_actor_has",
+            "calls": 4004,
+            "total_ms": 30734.8,
+            "self_ms": 6735.4
+          },
+          {
+            "operation": "accounting.journal_company_scope",
+            "calls": 52459,
+            "total_ms": 7158.1,
+            "self_ms": 5153.1
+          },
+          {
+            "operation": "platform.staff_branch_ids",
+            "calls": 12883,
+            "total_ms": 4859.6,
+            "self_ms": 4271
+          },
+          {
+            "operation": "accounting.post_journal",
+            "calls": 286,
+            "total_ms": 25018.5,
+            "self_ms": 3730.9
+          },
+          {
+            "operation": "accounting.resolve_journal_effect",
+            "calls": 858,
+            "total_ms": 11702.1,
+            "self_ms": 3617.2
+          }
+        ],
+        "queues": [
+          {
+            "stage": 1,
+            "lookupRejected": 0,
+            "voucherRejected": 0,
+            "connectionsOpened": 8,
+            "lookups": {
+              "started": 51,
+              "waitMs": 36124,
+              "serviceMs": 9861
+            },
+            "vouchers": {
+              "started": 25,
+              "waitMs": 60771,
+              "serviceMs": 17486
+            }
+          },
+          {
+            "stage": 5,
+            "lookupRejected": 138,
+            "voucherRejected": 124,
+            "connectionsOpened": 0,
+            "lookups": {
+              "started": 863,
+              "waitMs": 1530417,
+              "serviceMs": 50634
+            },
+            "vouchers": {
+              "started": 238,
+              "waitMs": 1721780,
+              "serviceMs": 71340
+            }
+          },
+          {
+            "stage": 7,
+            "lookupRejected": 243,
+            "voucherRejected": 0,
+            "connectionsOpened": 0,
+            "lookups": {
+              "started": 258,
+              "waitMs": 1117340,
+              "serviceMs": 36156
+            },
+            "vouchers": {
+              "started": 25,
+              "waitMs": 95622,
+              "serviceMs": 18596
+            }
+          }
+        ],
+        "stages": [
+          {
+            "id": 1,
+            "requests": 25,
+            "primed": 0,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 6946,
+            "reads": 25,
+            "readErrors": 0,
+            "readP95ms": 252,
+            "negativeProbe": 403
+          },
+          {
+            "id": 5,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 0,
+            "posts": 500,
+            "confirmed": 238,
+            "ledger": 238,
+            "busy": 262,
+            "noResponse": 0,
+            "statuses": {
+              "200": 238,
+              "429": 262
+            },
+            "postP95ms": 18402,
+            "reads": 500,
+            "readErrors": 0,
+            "readP95ms": 967,
+            "negativeProbe": 403
+          },
+          {
+            "id": 7,
+            "requests": 500,
+            "primed": 500,
+            "primeErrors": 0,
+            "posts": 25,
+            "confirmed": 25,
+            "ledger": 25,
+            "busy": 0,
+            "noResponse": 0,
+            "statuses": {
+              "200": 25
+            },
+            "postP95ms": 12041,
+            "reads": 475,
+            "readErrors": 243,
+            "readP95ms": 9690,
+            "negativeProbe": 403
+          }
+        ],
+        "removed": true
+      },
+      "peaks": [
+        {
+          "stage": 5,
+          "peak": 1000,
+          "requests": 1000,
+          "clientWindowMs": 168,
+          "adminAtPeak": false,
+          "adminOverlappedBurst": true
+        },
+        {
+          "stage": 7,
+          "peak": 970,
+          "requests": 1000,
+          "clientWindowMs": 92,
+          "adminAtPeak": false,
+          "adminOverlappedBurst": true
+        }
+      ],
+      "admin": [
+        {
+          "stage": 5,
+          "requests": 40,
+          "successes": 40,
+          "denials": 3,
+          "p95ms": 493,
+          "states": {
+            "200": 40
+          },
+          "unchanged": true,
+          "removed": true
+        },
+        {
+          "stage": 7,
+          "requests": 40,
+          "successes": 40,
+          "denials": 3,
+          "p95ms": 422,
+          "states": {
+            "200": 40
+          },
+          "unchanged": true,
+          "removed": true
+        }
+      ],
+      "adminStartup": [],
+      "ready": [
+        {
+          "who": "QA",
+          "stage": 5,
+          "generatorsReady": 50
+        },
+        {
+          "who": "QA",
+          "stage": 7,
+          "generatorsReady": 50
+        }
+      ],
+      "profile": [
+        {
+          "who": "QA",
+          "poolSize": 4,
+          "replicas": 2,
+          "tuned": false,
+          "desktop": true
+        }
+      ]
+    }
+  ]
+}

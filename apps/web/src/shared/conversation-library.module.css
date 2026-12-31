@@ -1,0 +1,100 @@
+.library {
+  color: inherit;
+  min-width: 0;
+  font-size: 12px;
+  margin-block: 4px;
+  overflow-wrap: anywhere;
+}
+.library .bar,
+.library .menu,
+.library .find {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.library .bar {
+  justify-content: space-between;
+}
+.library .bar button,
+.library .menu button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  gap: 5px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 5px 8px;
+  border: 1px solid var(--border, #cfdae7);
+  border-radius: 8px;
+  background: transparent;
+}
+.library .bar button:is(:hover, [aria-current='true'], [aria-pressed='true']),
+.library .menu button:hover {
+  background: var(--sc-tint, #e9f3ff);
+  color: var(--primary, #145699);
+}
+.library button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+.library small {
+  display: block;
+  font-size: 11px;
+  opacity: 0.85;
+}
+.drawer {
+  border-block: 1px solid var(--border, #cfdae7);
+  padding-block: 8px;
+  margin-top: 6px;
+}
+.find {
+  margin-bottom: 7px;
+}
+.library .drawer input {
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--border, #cfdae7);
+  border-radius: 7px;
+  padding: 7px;
+  background: transparent;
+  min-width: 0;
+  width: 100%;
+  height: 34px;
+}
+.list {
+  max-height: min(40dvh, 340px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.list strong {
+  display: block;
+  margin: 10px 3px 4px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+.entry {
+  border-top: 1px solid var(--border, #cfdae7);
+  padding-block: 4px;
+}
+.entry .bar .name {
+  border-color: transparent;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: start;
+  text-align: left;
+  gap: 2px;
+}
+.name span {
+  max-width: 100%;
+  font-weight: 600;
+}
+.menu {
+  flex-wrap: wrap;
+  padding: 6px;
+}
+.menu span {
+  width: 100%;
+}

@@ -3,6 +3,29 @@ import { RuntimeMetrics } from '../src/core/runtime-metrics';
 
 const company = { tenantId: 'test', companyId: 'a', scopeLevel: 'company' };
 describe('Developer Hub tenant boundaries and aggregation', () => {
+  it('separates active staff counts by agency, excludes failures from presence and ages out the sample', () => {
+    vi.useFakeTimers();
+    const m = new RuntimeMetrics();
+    for (const userId of ['one', 'one', 'two'])
+      m.request({ ...company, userId }, 'GET', '/api/v1/me/permissions', 200, 25, '');
+    m.request(
+      { ...company, userId: 'blocked' },
+      'POST',
+      '/api/v1/accounting/journal-workflows/direct',
+      503,
+      600,
+      '',
+    );
+    expect(m.agency('test')).toMatchObject({
+      users: 2,
+      requests: 4,
+      errors: 1,
+      postingFailures: 1,
+    });
+    expect(m.agency('other').users).toBe(0);
+    vi.advanceTimersByTime(16 * 60000);
+    expect(m.agency('test').users).toBe(0);
+  });
   afterEach(() => vi.useRealTimers());
 
   it('keeps separate company samples and never stores query strings or non-UUID identifiers', () => {

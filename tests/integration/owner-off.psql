@@ -1,0 +1,62 @@
+-- Isolated rollback only. Exercise an owner after switching routing off, then
+-- restore the original fixture and test Custom/independent posting as usual.
+SAVEPOINT off_post;
+SELECT finance.approval_settings(:'sub','aal2','{"action":"activation","expectedRevision":1,"enabled":false}') AS off_policy \gset
+RESET ROLE;
+SELECT 1/((finance.approval_mode()='standard' AND platform.company_owner(:'t',:'c')=:'actor'
+ AND count(*)=14 AND bool_and(NOT finance.needs_review(k,99999,'[]')))::int)
+ FROM unnest(ARRAY['payment','contra','journal','supplier_payment','supplier_correction','refund','supplier_bill','sale','receipt','receive','advance','apply','ancillary','reissue']) k;
+-- Approval routing is off for staff too. This is not a grant of posting rights.
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT 1/((NOT finance.needs_review('refund',1,'[]') AND NOT finance.needs_review('supplier_correction',1,'[]')
+ AND NOT finance.owner_posting_off(:'reviewer'))::int);
+SET LOCAL app.current_actor_id=:'actor';
+SET LOCAL ROLE erp_app_runtime;
+\if :direct_refund
+SELECT pg_temp.refund_ticket(:'sub',:'sale',2,'400','280','50','20','customer','80',:'cash',:'ap_control',true) AS off_id \gset
+\set off_amount 330
+\set why 'Synthetic unused sector'
+\else
+\set off_id :request_id
+\set off_amount :paid
+\set why 'Synthetic full split correction'
+\endif
+CREATE FUNCTION pg_temp.owner_attempt(s text, k text, doc uuid, payload jsonb, negative boolean)
+RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE j uuid;
+BEGIN
+ IF k='refund' THEN
+   j:=(travel.ticket_refund(s,'aal2','qa-owner','submit',doc,payload)->>'journalId')::uuid;
+ ELSE
+   j:=(travel.ticketing_write(s,'aal2','qa-owner','submit',doc,payload)->>'journalId')::uuid;
+ END IF;
+ IF negative OR j IS NULL THEN RAISE EXCEPTION 'Incorrect owner posting result'; END IF;
+ RETURN j;
+EXCEPTION WHEN check_violation THEN
+ IF negative AND SQLERRM='OWNER_POST_CONFIRMATION_REQUIRED' THEN RETURN NULL; END IF;
+ RAISE;
+END $$;
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',1,'ownerConfirmation',
+ jsonb_build_object('kind',:'target_kind','amount',:'off_amount','reason',:'why')) AS off_cmd \gset
+SELECT pg_temp.owner_attempt(:'sub',:'target_kind',:'off_id',:'off_cmd'::jsonb-'ownerConfirmation',true);
+SELECT pg_temp.owner_attempt(:'sub',:'target_kind',:'off_id',jsonb_set(:'off_cmd','{ownerConfirmation,amount}','"0.01"'),true);
+SELECT pg_temp.owner_attempt(:'sub',:'target_kind',:'off_id',:'off_cmd',false) AS off_j \gset
+SELECT 1/((pg_temp.owner_attempt(:'sub',:'target_kind',:'off_id',:'off_cmd',false)=:'off_j')::int);
+SELECT 1/((finance.approval_archive(:'sub',NULL,NULL,false,'direct')#>>'{items,0,decisionReason}'=:'why'
+ AND finance.approval_archive(:'sub',NULL,NULL,false,'direct')#>>'{items,0,directRule}'='Approval OFF')::int);
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT 1/((NOT EXISTS(SELECT FROM finance.payment_approval_requests WHERE source_id=:'off_id')
+ AND (SELECT count(*) FROM audit.approval_usage WHERE journal_id=:'off_j' AND maker=:'actor' AND kind=:'target_kind' AND direct_decision->>'reason'=:'why')=1
+ AND (SELECT count(*) FROM accounting.journal_entries j JOIN audit.company_direct_decisions d ON j.authorization_id=d.authorization_id WHERE j.id=:'off_j' AND d.actor_id=:'actor' AND d.category=:'target_kind')=1
+ AND (SELECT sum(base_debit)=sum(base_credit) AND sum(base_debit)>0 FROM accounting.journal_lines WHERE journal_id=:'off_j'))::int);
+\if :direct_refund
+SELECT pg_temp.verify_balances(:'sale',:'num',0,800,920);
+\else
+SELECT 1/((travel.ticket_remaining(:'t',:'c',:'ap2',1200,current_date)=1200 AND count(*)=2 AND sum(l.base_debit)=:'paid'::numeric)::int)
+ FROM accounting.journal_lines l JOIN accounting.journal_lines source ON source.journal_id=(SELECT journal_id FROM travel.ticket_documents WHERE id=current_setting('qa.pay_document')::uuid)
+ AND l.account_id=source.account_id AND l.base_debit=source.base_credit AND l.base_debit>0 WHERE l.journal_id=:'off_j';
+\endif
+\echo :target_kind Approval OFF direct journal, confirmation, audit, staff routing and replay passed
+ROLLBACK TO off_post;
+RELEASE SAVEPOINT off_post;

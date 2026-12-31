@@ -1,7 +1,12 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { z } from 'zod';
-import { transactionAssured, type PayrollSlip, type PayrollTotals } from '@erp/contracts';
+import {
+  payrollRunInputSchema,
+  transactionAssured,
+  type PayrollSlip,
+  type PayrollTotals,
+} from '@erp/contracts';
 import { useCompany } from '@/entities/company-session';
 import { Authenticator } from '@/features/auth/authenticator';
 import { erp } from '@/shared/api';
@@ -92,4 +97,40 @@ export function usePayrollMutation(reload: () => Promise<unknown>) {
     />
   );
   return { save, saving, feedback, verification, currency: company.baseCurrency };
+}
+
+// A preview returns a calculation only. Never reuse it for a changed employee, month or scope.
+export function useLivePayroll(key: string) {
+  const { generation, scope } = useCompany();
+  const [current, setCurrent] = useState<{ key: string; value?: Preview; error?: unknown }>();
+  const scopedKey = JSON.stringify([generation, scope, key]);
+  useEffect(() => {
+    if (!key) return;
+    const request = new AbortController();
+    const timer = setTimeout(() => {
+      const parsed = payrollRunInputSchema.safeParse({
+        ...JSON.parse(key),
+        operationId: crypto.randomUUID(),
+      });
+      if (!parsed.success) return;
+      void erp<Preview>(
+        generation,
+        path + '/preview',
+        scope,
+        {},
+        { method: 'POST', body: parsed.data, signal: request.signal },
+      )
+        .then((value) => {
+          if (!request.signal.aborted) setCurrent({ key: scopedKey, value });
+        })
+        .catch((error: unknown) => {
+          if (!request.signal.aborted) setCurrent({ key: scopedKey, error });
+        });
+    }, 650);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [scopedKey, generation, scope, key]);
+  return key && current?.key === scopedKey ? current : undefined;
 }

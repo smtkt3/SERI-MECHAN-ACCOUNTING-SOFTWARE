@@ -1,5 +1,6 @@
 'use client';
 
+import { allocateInOrder, distributeReceipt } from '../receive-money/amounts';
 import { useDirectVoucher } from '@/entities/direct-voucher';
 
 import { SearchSelect } from '@/shared/search-select';
@@ -31,35 +32,19 @@ import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, totalMoney, useTicketCommand } from './ticketing-data';
 
 export function SupplierPaymentList({ base }: { base: string }) {
-  const { caps } = useCompany();
   const [search, setSearch] = useState('');
   const [pages, setPages] = useState<string[]>([]);
+  const query = useDebouncedValue(search.trim());
   const list = useCompanyQuery<{ items: TicketDocument[]; nextCursor: string | null }>(
     ticketPath + '/documents',
     {
       kind: 'supplier_payment',
-      ...(search && { search }),
+      ...(query && { search: query }),
       ...(pages.length && { cursor: pages.at(-1) ?? '' }),
     },
   );
   return (
     <div className="stack">
-      <PageHeading
-        title="Supplier payments"
-        subtitle="Ticket supplier obligations"
-        actions={
-          caps.permissions.includes('travel.ticketing.pay') && (
-            <Button asChild>
-              <WorkspaceLink href={base + '/payment-vouchers/supplier-new'}>
-                New supplier payment
-              </WorkspaceLink>
-            </Button>
-          )
-        }
-      />
-      <WorkspaceLink className="text-link" href={base + '/payment-vouchers'}>
-        Payment vouchers
-      </WorkspaceLink>
       <label>
         Find supplier or voucher
         <input
@@ -72,35 +57,37 @@ export function SupplierPaymentList({ base }: { base: string }) {
       </label>
       {list.error && <Failure error={list.error} />}
       <Panel title="Payment register">
-        <table>
-          <thead>
-            <tr>
-              <th>Voucher</th>
-              <th>Supplier</th>
-              <th>Accounting date</th>
-              <th>Status</th>
-              <th>Payment Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.data?.items.map((d) => (
-              <tr key={d.id}>
-                <td>
-                  <WorkspaceLink
-                    className="text-link"
-                    href={base + '/payment-vouchers/supplier/' + d.id}
-                  >
-                    {d.documentNumber ?? d.id}
-                  </WorkspaceLink>
-                </td>
-                <td>{d.customer}</td>
-                <td>{d.accountingDate ? accountingDay(d.accountingDate) : 'Unavailable'}</td>
-                <td>{d.status}</td>
-                <td>{d.amount ? exact(d.amount) : '—'}</td>
+        <div className="table-region">
+          <table>
+            <thead>
+              <tr>
+                <th>Voucher</th>
+                <th>Supplier</th>
+                <th>Accounting date</th>
+                <th>Status</th>
+                <th>Payment Amount</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {list.data?.items.map((d) => (
+                <tr key={d.id}>
+                  <td>
+                    <WorkspaceLink
+                      className="text-link"
+                      href={base + '/payment-vouchers/supplier/' + d.id}
+                    >
+                      {d.documentNumber ?? d.id}
+                    </WorkspaceLink>
+                  </td>
+                  <td>{d.customer}</td>
+                  <td>{d.accountingDate ? accountingDay(d.accountingDate) : 'Unavailable'}</td>
+                  <td>{d.status}</td>
+                  <td>{d.amount ? exact(d.amount) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         {list.data?.items.length === 0 && <p>No supplier payments found.</p>}
         <div className="actions panel-actions">
           <Button
@@ -170,7 +157,20 @@ export function SupplierPaymentEditor({
   const [paymentDate, setPaymentDate] = useState(initial?.businessDate ?? today);
   const [account, setAccount] = useState(original?.accountId ?? '');
   const [reference, setReference] = useState(original?.reference ?? replacement?.reference ?? '');
-  const [amount, setAmount] = useState(original?.amount ?? '');
+  const [amount, setAmount] = useState(
+    initial ? totalMoney(initial.payments.map((p) => p.amount)) : '',
+  );
+  const [extras, setExtras] = useState(
+    () =>
+      initial?.payments
+        .slice(1)
+        .map((p) => ({ accountId: p.accountId, amount: p.amount, reference: p.reference })) ?? [],
+  );
+  const updatePart = (index: number, change: Partial<(typeof extras)[number]>) => {
+    setExtras((rows) => rows.map((r, i) => (i === index ? { ...r, ...change } : r)));
+    dirty(true);
+  };
+  const distribution = distributeReceipt(totalMoney([amount]), account, extras, true);
   const [reason, setReason] = useState(initial?.backdateReason ?? '');
   const [search, setSearch] = useState('');
   const [allocations, setAllocations] = useState<Record<string, string>>(
@@ -195,13 +195,18 @@ export function SupplierPaymentEditor({
     Boolean(supplier && supplierCode && options.data && !inList),
   );
   const selectedSupplier = inList ?? lookup.data?.suppliers.find((p) => p.id === supplier);
-  const payable = options.data?.supplierAccount;
+  const payable = selectedSupplier?.control ?? options.data?.supplierAccount;
   const items = useCompanyQuery<SupplierPayableItem[]>(
     ticketPath + '/supplier-items/' + supplier,
     { asOf: date, ...(itemQuery && { search: itemQuery }) },
     Boolean(supplier && date),
   );
-  const directVoucher = useDirectVoucher('supplier_payment', !documentId);
+  const directVoucher = useDirectVoucher(
+    'supplier_payment',
+    !documentId,
+    true,
+    totalMoney([amount]),
+  );
   const command = useTicketCommand(
     documentId ?? (replacement ? 'replacement-' + replacement.reference : 'new-supplier-payment'),
   );
@@ -227,6 +232,51 @@ export function SupplierPaymentEditor({
       : '—';
   const excess = projected.startsWith('-') ? summaryMoney(projected.slice(1), currency) : null;
   const warningId = useId();
+  const [checked, check] = useState<string[]>(() =>
+    initial || replacement || !supplier
+      ? []
+      : Array.from(
+          new Set(
+            params
+              .getAll('bill')
+              .filter((id) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)),
+          ),
+        ).slice(0, 60),
+  );
+  const bills = items.data ?? [];
+  const count = Object.values(allocations).filter(Boolean).length;
+  function allocate(how: 'full' | 'selected' | 'oldest' | 'clear') {
+    const rows = bills
+      .filter((i) => how !== 'selected' || checked.includes(i.id))
+      .sort(
+        (a, b) =>
+          a.dueDate.localeCompare(b.dueDate) || a.documentNumber.localeCompare(b.documentNumber),
+      );
+    const budget =
+      how === 'oldest' ? totalMoney([amount]) : totalMoney(rows.map((r) => r.remaining));
+    if (
+      how !== 'clear' &&
+      (!parseFinancialDecimal(budget).gt(0) || (rows.length > 60 && how !== 'oldest'))
+    ) {
+      setError(how === 'oldest' ? 'Enter the payment amount first.' : 'Choose up to 60 bills.');
+      return;
+    }
+    if (
+      Object.values(allocations).some(Boolean) &&
+      how !== 'clear' &&
+      !window.confirm('Replace the current allocations with these bills?')
+    )
+      return;
+    setError('');
+    setAllocations(
+      how === 'clear'
+        ? {}
+        : Object.fromEntries(allocateInOrder(rows, budget).map((a) => [a.itemId, a.amount])),
+    );
+    if (how !== 'oldest') setAmount(how === 'clear' ? '' : budget);
+    check([]);
+    dirty(true);
+  }
   const go = (id: string) => {
     dirty(false);
     if (id === documentId && onSaved) onSaved();
@@ -234,7 +284,27 @@ export function SupplierPaymentEditor({
   };
   async function save(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-    const funding = options.data?.accounts.find((a) => a.id === account);
+    if (
+      extras.length &&
+      (!directVoucher.splitPayments ||
+        !distribution.parts ||
+        parseFinancialDecimal(totalMoney([amount])).decimalPlaces() > 2)
+    ) {
+      setError(distribution.issue ?? 'Check the split amounts and company settings.');
+      return;
+    }
+    if (excess) {
+      setError('Payment exceeds the outstanding balance. Check the supplier bills.');
+      return;
+    }
+    if (bills.some((b) => residual(b.remaining, allocations[b.id] ?? '0').startsWith('-'))) {
+      setError('An allocation exceeds the available amount for its bill.');
+      return;
+    }
+    const parts = [
+      { accountId: account, amount: extras.length ? distribution.first : amount, reference },
+      ...extras,
+    ];
     const parsed = supplierPaymentDraftSchema.safeParse({
       kind: 'supplier_payment',
       supplierId: supplier,
@@ -243,16 +313,12 @@ export function SupplierPaymentEditor({
       currency,
       ...(initial?.notes && { notes: initial.notes }),
       ...(reason && { backdateReason: reason }),
-      payments: [
-        {
-          method: funding?.method,
-          accountId: account,
-          reference,
-          amount,
-          currency,
-          valueDate: paymentDate,
-        },
-      ],
+      payments: parts.map((p) => ({
+        ...p,
+        method: options.data?.accounts.find((a) => a.id === p.accountId)?.method,
+        currency,
+        valueDate: paymentDate,
+      })),
       allocations: Object.entries(allocations)
         .filter(([, v]) => v !== '')
         .map(([itemId, v]) => ({ itemId, amount: v })),
@@ -262,7 +328,9 @@ export function SupplierPaymentEditor({
       return;
     }
     if (residual(amount, allocated) !== '0.0000') {
-      setError('Allocate the exact payment amount before saving.');
+      const message = 'Allocate the exact payment amount before saving.';
+      const remaining = showFormIssues(e.currentTarget, [{ field: 'payments.0.amount', message }]);
+      setError(remaining.length ? message : '');
       return;
     }
     if (paymentDate > date || date > today || (date < today && reason.trim().length < 10)) {
@@ -302,7 +370,10 @@ export function SupplierPaymentEditor({
       ticketPath + '/documents' + (documentId ? '/' + documentId : ''),
       {
         draft: parsed.data,
-        ...(directVoucher.active && { postVoucher: true }),
+        ...(directVoucher.active &&
+          e.nativeEvent.submitter?.getAttribute('data-intent') !== 'draft' && {
+            postVoucher: true,
+          }),
         ...(documentId && { expectedVersion: version }),
       },
       documentId ? 'PATCH' : 'POST',
@@ -311,13 +382,12 @@ export function SupplierPaymentEditor({
   }
   return (
     <div className="stack">
-      <WorkspaceLink className="text-link" href={base + '/payment-vouchers/supplier'}>
-        Supplier payment register
-      </WorkspaceLink>
-      <PageHeading
-        title={documentId ? 'Revise supplier payment' : 'New supplier payment'}
-        subtitle={company.legalName + ' · ' + currency}
-      />
+      {(documentId ?? replacement) && (
+        <PageHeading
+          title={documentId ? 'Revise supplier payment' : 'Replace supplier payment'}
+          subtitle={company.legalName + ' · ' + currency}
+        />
+      )}
       <TicketFeedback
         command={command}
         recover={(r) => {
@@ -366,7 +436,14 @@ export function SupplierPaymentEditor({
                   if (id === supplier) return;
                   setSearch('');
                   setSupplierCode(choices.data?.suppliers.find((p) => p.id === id)?.code ?? '');
+                  dirty(true);
+                  check([]);
                   setSupplier(id);
+                  if (supplier) {
+                    setAmount('');
+                    setReference('');
+                    setExtras([]);
+                  }
                   setAllocations({});
                 }}
               />
@@ -378,7 +455,10 @@ export function SupplierPaymentEditor({
                   data-validation-field="accountingDate"
                   value={date}
                   onChange={(e) => {
-                    if (date !== e.target.value) setAllocations({});
+                    if (date !== e.target.value) {
+                      setAllocations({});
+                      check([]);
+                    }
                     setDate(e.target.value);
                   }}
                 />
@@ -478,6 +558,98 @@ export function SupplierPaymentEditor({
                 />
               </label>
             </div>
+            {(directVoucher.splitPayments || extras.length > 0) && (
+              <div className="money-splits">
+                <div className="actions">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={
+                      !directVoucher.splitPayments ||
+                      extras.length >= 23 ||
+                      extras.length + 1 >= (options.data?.accounts.length ?? 0)
+                    }
+                    onClick={() => {
+                      setExtras([...extras, { accountId: '', amount: '', reference: '' }]);
+                      dirty(true);
+                    }}
+                  >
+                    {extras.length ? 'Add funding account' : 'Split cash and bank'}
+                  </Button>
+                  {extras.length > 0 && (
+                    <>
+                      <strong aria-live="polite">
+                        {options.data?.accounts.find((a) => a.id === account)?.name ??
+                          'First account'}{' '}
+                        · {currency} {distribution.first ? exact(distribution.first) : '—'}
+                      </strong>
+                      <small>
+                        Enter the other amounts below. The balance goes to the first account.
+                      </small>
+                    </>
+                  )}
+                </div>
+                {extras.map((part, i) => (
+                  <div key={i} className="money-part">
+                    <label>
+                      Pay from {i + 2}
+                      <select
+                        required
+                        value={part.accountId}
+                        onChange={(e) => {
+                          updatePart(i, { accountId: e.target.value });
+                        }}
+                      >
+                        <option value="">Choose cash or bank</option>
+                        {options.data?.accounts
+                          .filter(
+                            (a) =>
+                              a.id === part.accountId ||
+                              (a.id !== account && !extras.some((r) => r.accountId === a.id)),
+                          )
+                          .map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.code} · {a.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <label>
+                      Split amount {i + 2}
+                      <DecimalInput
+                        required
+                        value={part.amount}
+                        onChange={(e) => {
+                          updatePart(i, { amount: e.target.value });
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Reference {i + 2}
+                      <input
+                        required
+                        maxLength={120}
+                        value={part.reference}
+                        onChange={(e) => {
+                          updatePart(i, { reference: e.target.value });
+                        }}
+                      />
+                    </label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setExtras(extras.filter((_, n) => i !== n));
+                        dirty(true);
+                      }}
+                      aria-label={'Remove split ' + String(i + 2)}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
             {date && date !== today && supplier && (
               <p className="muted">
                 Balances use today’s outstanding bills. The accounting date determines which bills
@@ -485,7 +657,58 @@ export function SupplierPaymentEditor({
               </p>
             )}
           </Panel>
-          <Panel title="Allocate to supplier items">
+          <Panel
+            title="Supplier bills"
+            aside={
+              <div className="actions">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={items.isFetching || !bills.length || bills.length > 60}
+                  onClick={() => {
+                    allocate('full');
+                  }}
+                >
+                  {search || bills.length >= 60 ? 'Pay visible bills' : 'Pay full'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={
+                    items.isFetching ||
+                    !checked.length ||
+                    checked.some((id) => !bills.some((b) => b.id === id))
+                  }
+                  onClick={() => {
+                    allocate('selected');
+                  }}
+                >
+                  Pay selected
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={items.isFetching || !bills.length}
+                  onClick={() => {
+                    allocate('oldest');
+                  }}
+                >
+                  Oldest due first
+                </Button>
+                {count > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      allocate('clear');
+                    }}
+                  >
+                    Clear
+                  </Button>
+                )}
+              </div>
+            }
+          >
             <div className="form-grid">
               {supplier && (
                 <>
@@ -514,10 +737,30 @@ export function SupplierPaymentEditor({
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
+                    check([]);
                   }}
                 />
               </label>
             </div>
+            {selectedSupplier && /[1-9]/.test(selectedSupplier.applicableCredits) && (
+              <div className="ticket-customer-strip" role="status">
+                <strong>
+                  Available credit · {currency} {visibleAmount(selectedSupplier.applicableCredits)}
+                </strong>
+                <span>
+                  Check supplier credit before sending payment. Apply it from the original receipt.
+                </span>
+                {selectedSupplier.creditReceipts?.map((v) => (
+                  <WorkspaceLink
+                    key={v.id}
+                    className="text-link"
+                    href={base + '/ticketing/' + v.id}
+                  >
+                    {v.number} · {visibleAmount(v.amount)}
+                  </WorkspaceLink>
+                ))}
+              </div>
+            )}
             {supplier && date && !items.isFetching && !items.error && items.data?.length === 0 && (
               <p className="muted">
                 {itemQuery
@@ -526,6 +769,23 @@ export function SupplierPaymentEditor({
               </p>
             )}
             {items.error && <Failure error={items.error} />}
+            {items.isSuccess &&
+              !items.isFetching &&
+              checked.some((id) => !bills.some((b) => b.id === id)) && (
+                <Notice title="Review the selected bills">
+                  Some bills are no longer open or are outside this list. Check the payment date and
+                  outstanding balances before selecting again.
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      check([]);
+                    }}
+                  >
+                    Reset selection
+                  </Button>
+                </Notice>
+              )}
             <div
               className="table-region"
               role="region"
@@ -535,6 +795,7 @@ export function SupplierPaymentEditor({
               <table>
                 <thead>
                   <tr>
+                    <th scope="col">Select</th>
                     <th>Source voucher</th>
                     <th>Reference</th>
                     <th>Due date</th>
@@ -548,6 +809,20 @@ export function SupplierPaymentEditor({
                 <tbody>
                   {items.data?.map((i) => (
                     <tr key={i.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={'Select ' + i.documentNumber}
+                          checked={checked.includes(i.id)}
+                          onChange={(e) => {
+                            check(
+                              e.target.checked
+                                ? [...checked, i.id]
+                                : checked.filter((id) => id !== i.id),
+                            );
+                          }}
+                        />
+                      </td>
                       <td>
                         <WorkspaceLink
                           className="text-link"
@@ -576,17 +851,50 @@ export function SupplierPaymentEditor({
                 </tbody>
               </table>
             </div>
-            <p>
-              Allocated {allocated} · Unallocated {residual(amount, allocated)} {currency}
-            </p>
+            <dl className="money-totals" aria-live="polite">
+              <div>
+                <dt>Bills allocated</dt>
+                <dd>{count}</dd>
+              </div>
+              <div>
+                <dt>Allocated · {currency}</dt>
+                <dd>{exact(allocated)}</dd>
+              </div>
+              <div>
+                <dt>Unallocated</dt>
+                <dd data-emphasis>{exact(residual(totalMoney([amount]), allocated))}</dd>
+              </div>
+            </dl>
+            {Object.keys(allocations).some(
+              (id) => allocations[id] && !bills.some((b) => b.id === id),
+            ) && (
+              <small>
+                Some allocations are outside the current results. Clear the search to review them.
+              </small>
+            )}
           </Panel>
-          <Button type="submit" disabled={directVoucher.busy}>
-            {command.working
-              ? directVoucher.active
-                ? 'Posting…'
-                : 'Saving draft…'
-              : directVoucher.label}
-          </Button>
+          <div className="actions contra-actions">
+            {directVoucher.routed && (
+              <small>Save a draft, then submit it under your company’s approval rules.</small>
+            )}
+            {directVoucher.active && (
+              <Button
+                type="submit"
+                data-intent="draft"
+                variant="outline"
+                disabled={directVoucher.busy}
+              >
+                Save draft
+              </Button>
+            )}
+            <Button type="submit" disabled={directVoucher.busy}>
+              {command.working
+                ? directVoucher.active
+                  ? 'Posting…'
+                  : 'Saving draft…'
+                : directVoucher.label}
+            </Button>
+          </div>
         </fieldset>
       </form>
     </div>

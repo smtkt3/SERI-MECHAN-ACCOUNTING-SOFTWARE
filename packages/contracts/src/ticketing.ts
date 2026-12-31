@@ -1,4 +1,10 @@
+import { ExchangeRateStringSchema } from './money';
+import { ticketCalculationSchema, receiptPricingSchema } from './receipt-pricing';
+import { fitPassengerLimit, receiptPhone, receiptRoute } from './receipt-booking';
+export * from './receipt-booking';
+export const groupTicketLimit = 250;
 import { z } from 'zod';
+import { cardCaptureSchema } from './card-settlement';
 import { masterDetailsSchema, partyProfileSchema, type MasterDetails } from './master-entry';
 
 const id = z.uuid().transform((value) => value.toLowerCase());
@@ -15,17 +21,83 @@ const money = z
 const positive = money.refine((value) => /[1-9]/.test(value));
 const version = z.number().int().positive().max(2147483647);
 const operation = { operationId: id };
+export const ancillaryTypes = [
+  'Baggage',
+  'Seat',
+  'Meal',
+  'Lounge',
+  'Travel insurance',
+  'Priority boarding',
+  'Wheelchair',
+  'Other',
+] as const;
+export const receiptAncillarySchema = z
+  .strictObject({
+    service: z.enum(ancillaryTypes),
+    purchaseSourceId: id.optional(),
+    merchant: text(120).optional(),
+    details: text(160).optional(),
+    reference: text(80).optional(),
+    cost: money,
+    sell: money,
+    agencyFee: money,
+  })
+  .refine(
+    (item) => /[1-9]/.test(item.cost + item.sell + item.agencyFee),
+    'Enter a service cost or selling amount.',
+  )
+  .refine((item) => item.service !== 'Other' || !!item.details, 'Describe the service.');
+export type ReceiptAncillary = z.output<typeof receiptAncillarySchema>;
 const refundLeg = z.strictObject({
   date: day,
   amount: money.optional(),
   accountId: id.optional(),
   note: text(500).optional(),
 });
+const recoveryMode = z.enum([
+  'pending',
+  'offset',
+  'credit',
+  'deposit',
+  'card',
+  'disputed',
+  'rejected',
+]);
+const refundLine = z.strictObject({
+  line: version,
+  gross: money,
+  supplierCredit: money,
+  serviceIndex: version.optional(),
+  expected: money.optional(),
+  mode: recoveryMode.optional(),
+  accountId: id.optional(),
+  reference: text(120).optional(),
+});
+const refundPlan = z.strictObject({
+  kind: z.enum([
+    'full',
+    'partial',
+    'unused',
+    'tax',
+    'involuntary',
+    'service',
+    'void',
+    'settlement',
+  ]),
+  stamp: z.string().regex(/^[0-9a-f]{64}$/),
+  reason: text(500),
+  parentId: id.optional(),
+  payee: text(140).optional(),
+  hold: z.enum(['pending', 'credit']),
+  dueDate: day.optional(),
+  payouts: z
+    .array(z.strictObject({ accountId: id, amount: positive, reference: text(120) }))
+    .max(20),
+});
 const refundPricing = z.strictObject({
-  lines: z
-    .array(z.strictObject({ line: version, gross: money, supplierCredit: money }))
-    .min(1)
-    .max(60),
+  plan: refundPlan.optional(),
+  ancillaryIndex: version.optional(),
+  lines: z.array(refundLine).min(1),
   penaltyBearer: z.enum(['customer', 'agency']).optional(),
   airlinePenalty: money,
   agencyFee: money,
@@ -40,18 +112,28 @@ const refundBreakdown = z.object({
   dueOffset: money,
   payout: money,
   dueAfter: money,
+  paidNow: money.optional(),
+  held: money.optional(),
+  expected: money.optional(),
+  supplierOffset: money.optional(),
 });
 export const ticketRefundTransitionSchema = z.strictObject({
   ...operation,
   expectedVersion: version,
+  ownerConfirmation: z
+    .strictObject({
+      kind: z.literal('refund'),
+      amount: money,
+      reason: z.string().trim().min(3).max(500),
+    })
+    .optional(),
 });
 export const ticketRefundDraftSchema = z.strictObject({
   saleId: id,
   entryDate: day,
   tickets: z
-    .array(z.number().int().min(1).max(60))
+    .array(version)
     .min(1)
-    .max(60)
     .refine((lines) => new Set(lines).size === lines.length, 'Select each ticket only once.'),
   action: z.enum(['not_applied', 'applied']),
   raNumber: text(80).optional(),
@@ -66,6 +148,8 @@ export const ticketRefundSaveSchema = z.strictObject({
 });
 export const ticketRefundDiscardSchema = z.strictObject({ ...operation, expectedVersion: version });
 export const ticketRefundListSchema = z.strictObject({
+  queue: z.enum(['review', 'customer', 'supplier', 'disputed', 'overdue', 'closed']).optional(),
+  saleId: id.optional(),
   search: z.string().trim().max(100).optional(),
   cursor: id.optional(),
 });
@@ -88,6 +172,14 @@ export const ticketRefundSourceSchema = ticketRefundSaleSchema.extend({
   creditLimit: money.nullable(),
   due: money,
   supplierControlAccount: id,
+  stamp: z.string().optional(),
+  previousCredit: money.optional(),
+  previousRecovery: money.optional(),
+  branch: z.string().nullish(),
+  phone: z.string().nullish(),
+  collections: z
+    .array(z.object({ method: z.string(), name: z.string(), amount: money, accountId: id }))
+    .optional(),
   tickets: z.array(
     z.object({
       line: z.number().int().positive(),
@@ -95,6 +187,35 @@ export const ticketRefundSourceSchema = ticketRefundSaleSchema.extend({
       issuer: z.string(),
       carrier: z.string(),
       passenger: z.string(),
+      ancillaries: z
+        .array(
+          z.object({
+            index: version,
+            card: z.object({ id, name: z.string() }).nullish(),
+            service: z.enum(ancillaryTypes),
+            reference: z.string().nullable(),
+            details: z.string().nullable(),
+            gross: money,
+            supplierCredit: money,
+            refunded: z.boolean(),
+            source: z.string().nullish(),
+            payable: money.optional(),
+          }),
+        )
+        .optional(),
+      bookingIndex: z.number().int().nonnegative().optional(),
+      source: z.string().nullish(),
+      history: z
+        .array(
+          z.object({
+            old: z.string(),
+            next: z.string(),
+            fare: money.optional(),
+            penalty: money.optional(),
+          }),
+        )
+        .optional(),
+      payable: money.optional(),
       grossRemaining: money,
       supplierRemaining: money,
       sell: money,
@@ -109,11 +230,31 @@ const refundRecord = z.object({
   version,
   status: z.enum(['draft', 'submitted', 'approved', 'posted', 'discarded']),
   breakdown: refundBreakdown.nullable(),
+  progress: z
+    .object({
+      customer: money,
+      supplier: money,
+      disputed: z.boolean(),
+      overdue: z.boolean(),
+      items: z.array(
+        z.object({
+          line: version,
+          serviceIndex: version.nullish(),
+          remaining: money,
+          source: z.string().nullable(),
+          mode: recoveryMode,
+          expected: money,
+        }),
+      ),
+    })
+    .nullish(),
   journalId: id.nullable(),
   canReview: z.boolean(),
   canPost: z.boolean(),
+  postingMode: z.enum(['standard', 'custom', 'strict']).optional(),
   isOwner: z.boolean(),
   receiptNumber: z.string(),
+  bookingType: z.enum(['FIT', 'GROUP']).nullish(),
   pnr: z.string(),
   billedTo: z.string(),
   currency,
@@ -209,16 +350,46 @@ export const cashCustomerProfileSchema = z.object({
 export type CashCustomerMatches = z.output<typeof cashCustomerMatchesSchema>;
 export type CashCustomerProfile = z.output<typeof cashCustomerProfileSchema>;
 
+export const receiptQuoteSchema = z.strictObject({
+  code: currency,
+  rate: ExchangeRateStringSchema,
+  rateDate: day,
+  manual: z.boolean(),
+  print: z.boolean(),
+});
+export type ReceiptQuote = z.infer<typeof receiptQuoteSchema>;
 export const ticketSaleDraftSchema = z.strictObject({
+  displayQuote: receiptQuoteSchema.optional(),
   ...dates,
   kind: z.literal('sale'),
   customerPhone: saleCustomerPhoneSchema.nullish(),
+  secondaryPhone: saleCustomerPhoneSchema.nullish(),
+  bookingType: z.enum(['FIT', 'GROUP']).optional(),
+  groupName: text(80).optional(),
   branchId: id.optional(),
   settlement: z.literal('supplier_credit'),
   supplierId: id,
   routeId: id.optional(),
   sourceId: id.optional(),
   route: text(80).optional(),
+  extraBookings: z
+    .array(
+      z.strictObject({
+        sourceId: id,
+        purchaseSource: text(80),
+        routeId: id.optional(),
+        route: text(80).optional(),
+        sector: text(80),
+        travelDate: day,
+        pnr: z
+          .string()
+          .trim()
+          .regex(/^[A-Za-z0-9]{1,6}$/)
+          .toUpperCase(),
+      }),
+    )
+    .min(1)
+    .optional(),
   purchaseSource: text(80),
   settlementReference: text(100),
   pnr: z
@@ -234,6 +405,8 @@ export const ticketSaleDraftSchema = z.strictObject({
   lines: z
     .array(
       z.strictObject({
+        bookingIndex: z.number().int().nonnegative().optional(),
+        passengerKey: id.optional(),
         passenger: text(120),
         category: z.enum(['adult', 'child', 'infant']),
         issuer: z
@@ -251,13 +424,15 @@ export const ticketSaleDraftSchema = z.strictObject({
           .string()
           .trim()
           .regex(/^[0-9]{8,13}$/, 'Enter 8 to 13 digits.'),
+        // Inclusive amounts. Services are a breakdown of one issued ticket.
+        ancillaries: z.array(receiptAncillarySchema).min(1).optional(),
         sell: positive,
         cost: positive,
         supplierTax: money,
+        pricing: ticketCalculationSchema.optional(),
       }),
     )
-    .min(1)
-    .max(60),
+    .min(1),
 });
 
 export const ticketReceiptDraftSchema = z.strictObject({
@@ -273,6 +448,7 @@ export const ticketReceiptDraftSchema = z.strictObject({
         currency,
         valueDate: day,
         reference: text(120).optional(),
+        card: cardCaptureSchema.optional(),
       }),
     )
     .min(1)
@@ -289,8 +465,17 @@ export const supplierPaymentDraftSchema = ticketReceiptDraftSchema
     kind: z.literal('supplier_payment'),
     supplierId: id,
     payments: z
-      .array(ticketReceiptDraftSchema.shape.payments.element.extend({ reference: text(120) }))
-      .length(1),
+      .array(
+        ticketReceiptDraftSchema.shape.payments.element
+          .omit({ card: true })
+          .extend({ reference: text(120) }),
+      )
+      .min(1)
+      .max(24)
+      .refine(
+        (parts) => new Set(parts.map((p) => p.accountId.toLowerCase())).size === parts.length,
+        'Choose a different account for each payment.',
+      ),
   });
 export type SupplierPaymentDraft = z.output<typeof supplierPaymentDraftSchema>;
 export const supplierCorrectionDraftSchema = z.strictObject({
@@ -374,6 +559,7 @@ export const recordedSaleDraftSchema = saleEntryDraftSchema.omit({
 });
 export const recordedWalkInSaleDraftSchema = recordedSaleDraftSchema.omit({ customerId: true });
 export const recordSaleSchema = ticketCreateSchema.omit({ planSource: true }).extend({
+  applyCredit: positive.optional(),
   recordReceipt: z.literal(true),
   draft: recordedSaleDraftSchema,
 });
@@ -394,13 +580,71 @@ export const confirmedTicketVoucherSchema = ticketCreateSchema
     path: ['planSource'],
     error: 'Only a customer receipt can use a collection plan.',
   });
-export const ticketDocumentCreateSchema = z.union([
-  confirmedTicketVoucherSchema,
-  ticketCreateSchema,
-  walkInSaleCreateSchema,
-  recordSaleSchema,
-  recordWalkInSaleSchema,
-]);
+function validateBooking(input: { draft?: unknown }, ctx: z.RefinementCtx, revision = false) {
+  const sale = input.draft as z.output<typeof saleEntryDraftSchema> | undefined;
+  if (sale?.kind !== 'sale') return;
+  const error = (field: string, message: string) => {
+    ctx.addIssue({ code: 'custom', path: ['draft', field], message });
+  };
+  if (sale.lines.length > groupTicketLimit)
+    error('lines', 'A Group receipt can contain up to 250 tickets.');
+  else if (
+    (sale.bookingType === 'FIT' || (!revision && !sale.bookingType)) &&
+    sale.lines.length > fitPassengerLimit
+  )
+    error('bookingType', 'Choose Group for more than 9 tickets.');
+  if (sale.bookingType === 'GROUP' && !sale.groupName && !revision)
+    error('groupName', 'Enter a group name.');
+  if (sale.groupName && sale.bookingType !== 'GROUP')
+    error('groupName', 'Group name is available only for group bookings.');
+  const groups = [sale, ...(sale.extraBookings ?? [])];
+  const people = new Map<string, string>();
+  const used = new Set<string>();
+  const bookings = new Set<number>();
+  for (const l of sale.lines) {
+    const idx = l.bookingIndex ?? 0;
+    if (!groups[idx]) error('lines', 'Ticket refers to a missing booking.');
+    bookings.add(idx);
+    if (!l.passengerKey) continue;
+    const identity = JSON.stringify([l.passenger, l.category]);
+    const key = String(idx) + '-' + l.passengerKey;
+    if (used.has(key) || (people.has(l.passengerKey) && people.get(l.passengerKey) !== identity))
+      error('lines', 'Check the copied passenger details.');
+    people.set(l.passengerKey, identity);
+    used.add(key);
+  }
+  if (
+    sale.extraBookings &&
+    (!sale.sourceId ||
+      !sale.bookingType ||
+      !('recordReceipt' in input) ||
+      bookings.size !== groups.length ||
+      sale.lines[0]?.bookingIndex)
+  )
+    error('extraBookings', 'Each booking requires a source and at least one ticket.');
+  if (!sale.bookingType && !sale.secondaryPhone) return; // Historic records may have a local phone format.
+  const path = receiptRoute(sale.sector, sale.lines[0]?.carrier);
+  if (!path.sector || path.route.length > 80)
+    error('sector', 'Enter the airports in order, e.g. KUL/DAC/KUL.');
+  if (sale.secondaryPhone && !path.multi && !sale.extraBookings)
+    error('secondaryPhone', 'A second contact requires a return or multi-leg route.');
+  for (const field of ['customerPhone', 'secondaryPhone'] as const) {
+    const value = sale[field];
+    if (!value) continue;
+    const phone = receiptPhone(value, sale.currency === 'BDT' ? 'BD' : 'MY');
+    if (!value.startsWith('+') || phone.canonical !== value || !phone.valid)
+      error(field, 'Enter a valid phone number for the selected country.');
+  }
+}
+export const ticketDocumentCreateSchema = z
+  .union([
+    confirmedTicketVoucherSchema,
+    ticketCreateSchema,
+    walkInSaleCreateSchema,
+    recordSaleSchema,
+    recordWalkInSaleSchema,
+  ])
+  .superRefine(validateBooking);
 export const receiptCorrectionSchema = z.strictObject({
   ...operation,
   correctReceipt: z.literal(true),
@@ -410,11 +654,61 @@ export const receiptCorrectionSchema = z.strictObject({
   draft: ticketSaleDraftSchema,
   collectionPlan: collectionPlanSchema.optional(),
 });
-export const ticketReviseSchema = z.union([
-  ticketCreateSchema.extend({ expectedVersion: version }),
-  receiptCorrectionSchema,
-]);
-export const ticketVersionSchema = z.strictObject({ ...operation, expectedVersion: version });
+const serviceDetails = {
+  originalTicket: z.string().regex(/^\d{8,18}$/),
+  changeDate: day,
+  agencyFee: money,
+  note: text(240).optional(),
+};
+export const receiptServiceSchema = z.strictObject({
+  ...operation,
+  postChange: z.literal(true),
+  expectedVersion: version,
+  change: z.discriminatedUnion('kind', [
+    z.strictObject({
+      ...serviceDetails,
+      kind: z.literal('ancillary'),
+      purchaseSourceId: id.optional(),
+      merchant: text(120).optional(),
+      service: z.enum(ancillaryTypes),
+      reference: text(80),
+      cost: money,
+      sell: money,
+    }),
+    z.strictObject({
+      ...serviceDetails,
+      kind: z.literal('reissue'),
+      linkedTicket: ticketSaleDraftSchema.shape.lines.element.shape.ticketNumber,
+      travelDate: day,
+      pnr: ticketSaleDraftSchema.shape.pnr,
+      fareDifference: money,
+      taxDifference: money,
+      airlinePenalty: money,
+      penaltyBearer: z.enum(['customer', 'agency']),
+    }),
+  ]),
+});
+export type ReceiptService = z.infer<typeof receiptServiceSchema>['change'];
+export const ticketReviseSchema = z
+  .union([
+    ticketCreateSchema.extend({ expectedVersion: version }),
+    receiptCorrectionSchema,
+    receiptServiceSchema,
+  ])
+  .superRefine((input, ctx) => {
+    if ('draft' in input) validateBooking(input, ctx, true);
+  });
+export const ticketVersionSchema = z.strictObject({
+  ...operation,
+  expectedVersion: version,
+  ownerConfirmation: z
+    .strictObject({
+      kind: z.literal('supplier_correction'),
+      amount: positive,
+      reason: z.string().trim().min(3).max(500),
+    })
+    .optional(),
+});
 export const ticketApprovalSchema = ticketVersionSchema.extend({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   executor: z.enum(['preparer', 'approver']),
@@ -441,7 +735,154 @@ export function ticketDirectoryCode(kind: keyof typeof directoryCodePrefixes, op
   return directoryCodePrefixes[kind] + '-' + suffix;
 }
 
+const creditOwner = { partyId: id, branchId: id };
+const creditFunding = z
+  .array(z.strictObject({ advanceId: id, amount: positive }))
+  .min(1)
+  .max(100);
+const creditReturn = z.strictObject({
+  rows: z
+    .array(
+      z.strictObject({
+        accountId: id,
+        method: z.enum(['cash', 'bank']),
+        amount: positive,
+        reference: text(120),
+      }),
+    )
+    .min(1)
+    .max(8),
+  reason: text(300),
+});
+export const partyCreditSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    ...operation,
+    action: z.literal('advance'),
+    ...creditOwner,
+    restorePayoutId: id.optional(),
+    payments: ticketReceiptDraftSchema.shape.payments,
+    reason: text(300),
+  }),
+  z.strictObject({
+    ...operation,
+    action: z.literal('receive'),
+    receipt: ticketReceiptDraftSchema,
+    expectedDue: positive,
+    extraItem: id.optional(),
+    extraAmount: positive.optional(),
+    payout: creditReturn.optional(),
+  }),
+  z.strictObject({
+    ...operation,
+    action: z.literal('apply'),
+    ...creditOwner,
+    funding: creditFunding.optional(),
+    itemId: id,
+    amount: positive,
+  }),
+  z.strictObject({
+    ...operation,
+    action: z.literal('request'),
+    ...creditOwner,
+    funding: creditFunding.optional(),
+    ...creditReturn.shape,
+  }),
+  z.strictObject({
+    ...operation,
+    action: z.enum(['approve', 'reject', 'withdraw', 'pay']),
+    requestId: id,
+    version,
+    reason: text(300).optional(),
+  }),
+]);
+export const creditRegisterSchema = z.object({
+  today: day,
+  customerReady: z.boolean(),
+  agentReady: z.boolean(),
+  canManage: z.boolean(),
+  canPay: z.boolean(),
+  parties: z.array(
+    z.object({ id, kind: z.enum(['agent', 'direct']), name: text(300), code: z.string() }),
+  ),
+  branches: z.array(z.object({ id, name: z.string() })),
+  accounts: z.array(z.object({ id, name: z.string(), method: z.enum(['cash', 'bank']) })),
+  open: z.array(z.object({ id, partyId: id, branchId: id, number: z.string(), due: money })),
+  balances: z.array(
+    z.object({ ...creditOwner, held: money, pending: money, available: money, since: day }),
+  ),
+  events: z.array(
+    z.object({
+      id,
+      ...creditOwner,
+      day,
+      amount: money,
+      kind: z.enum(['advance', 'apply', 'request', 'approve', 'reject', 'withdraw', 'pay']),
+      reason: z.string(),
+      staff: z.string(),
+      journal: z.string().nullable(),
+      receipt: z.string().nullable(),
+      source: id.nullable(),
+      voucherId: id.nullish(),
+      voucherNumber: z.string().nullish(),
+      journalId: id.nullish(),
+      recordedAt: z.string().optional(),
+      funding: z.array(z.object({ advanceId: id, amount: money })).optional(),
+      unlinked: z.boolean().optional(),
+      restorePayoutId: id.nullish(),
+      remaining: money.nullish(),
+      requestId: id.nullable(),
+      version,
+      canReview: z.boolean(),
+      canExecute: z.boolean(),
+      canWithdraw: z.boolean(),
+      waiting: z.boolean(),
+      rows: z.array(
+        z.object({
+          account: z.string(),
+          accountId: id.optional(),
+          valueDate: day.nullish(),
+          method: z.string(),
+          amount: money,
+          reference: z.string().nullable(),
+        }),
+      ),
+    }),
+  ),
+});
+export type CreditRegister = z.output<typeof creditRegisterSchema>;
+export type CreditInstruction = z.output<typeof partyCreditSchema>;
+
+export const partyTransferSchema = z.strictObject({
+  ...operation,
+  requestId: id,
+  decision: z.enum(['approve', 'reject', 'withdraw']),
+});
+export const partyControlSchema = z.strictObject({
+  accountId: id.nullable(),
+  previous: id.nullable(),
+  reason: text(240).min(3),
+});
+export interface PartyAccount {
+  id: string;
+  code: string;
+  name: string;
+}
+export interface PartyTransfer {
+  id: string;
+  name: string;
+  kind: TicketParty['kind'];
+  from: string;
+  to: string;
+  balance: string;
+  count: number;
+  maker: string;
+  mine: boolean;
+  reason: string;
+  day: string;
+}
 export const ticketPartySchema = z.strictObject({
+  autoCreatePayable: z.literal(true).optional(),
+  control: partyControlSchema.optional(),
   ...operation,
   kind: z.enum(['agent', 'direct', 'supplier']),
   code: partyCode.optional(),
@@ -536,6 +977,10 @@ export const ticketMasterCreateSchema = z
     path: ['details', 'supplierId'],
     error: 'Select a supplier only for a purchase source.',
   })
+  .refine((entry) => !entry.details?.routeFee || entry.kind === 'route', {
+    path: ['details', 'routeFee'],
+    error: 'Choose an agency fee only for a route.',
+  })
   .refine((entry) => entry.kind !== 'carrier' || entry.code !== undefined, {
     path: ['code'],
     error: 'Enter the airline code used on tickets.',
@@ -559,6 +1004,10 @@ export const routineMasterSchema = ticketMasterCreateSchema
     active: z.never().optional(),
     details: masterDetailsSchema
       .omit({
+        commissionRate: true,
+        routeFee: true,
+        referenceFare: true,
+        sourceCommissions: true,
         costPrice: true,
         sellPrice: true,
         taxAmount: true,
@@ -591,6 +1040,7 @@ export const ticketMasterEditSchema = ticketMasterCreateSchema.safeExtend({
 export type TicketMasterKind = z.output<typeof ticketMasterKindSchema>;
 export interface TicketMasterEntry {
   id: string;
+  displayCode?: string;
   kind: TicketMasterKind;
   code: string;
   name: string;
@@ -601,6 +1051,7 @@ export interface TicketMasterEntry {
 }
 const receiptOption = z.object({
   id,
+  displayCode: text(40).optional(),
   kind: ticketMasterKindSchema,
   code: text(40),
   name: text(80),
@@ -613,10 +1064,72 @@ const receiptOption = z.object({
       costPrice: masterDetailsSchema.shape.costPrice,
       sellPrice: masterDetailsSchema.shape.sellPrice,
       taxAmount: masterDetailsSchema.shape.taxAmount,
+      sourceCommissions: masterDetailsSchema.shape.sourceCommissions,
+      commissionRate: masterDetailsSchema.shape.commissionRate,
+      routeFee: masterDetailsSchema.shape.routeFee,
+      referenceFare: masterDetailsSchema.shape.referenceFare,
     })
     .optional(),
 });
+export const receiptUserQuerySchema = z.strictObject({ userId: id });
+const dateMode = z.enum(['today', 'limited', 'range', 'full']);
+const receiptWindow = z.number().int().min(0).max(365);
+export const receiptLimitsSchema = z.strictObject({
+  mode: dateMode,
+  pastDays: receiptWindow,
+  futureDays: receiptWindow,
+  from: day.nullable(),
+  to: day.nullable(),
+  losses: z
+    .array(
+      z.strictObject({
+        sourceId: id,
+        from: day,
+        to: day,
+        maxAmount: positive.nullable(),
+        maxPercent: positive.refine((v) => /^(?:[0-9]{1,2}\.\d{4}|100\.0000)$/.test(v)).nullable(),
+      }),
+    )
+    .max(250),
+});
+export const receiptAccessSchema = receiptLimitsSchema.extend({ owner: z.boolean(), today: day });
+export const receiptUserSaveSchema = receiptLimitsSchema
+  .extend({
+    ...operation,
+    userId: id,
+    version: z.number().int().min(0).max(2147483646),
+  })
+  .refine((v) => v.mode !== 'range' || !!(v.from && v.to && v.from <= v.to), {
+    path: ['to'],
+    error: 'Choose a valid entry date range.',
+  })
+  .refine(
+    (v) =>
+      new Set(v.losses.map((l) => l.sourceId)).size === v.losses.length &&
+      v.losses.every(
+        (l) => l.from <= l.to && Date.parse(l.to) - Date.parse(l.from) < 365 * 86400000,
+      ),
+    { path: ['losses'], error: 'Choose each source once and allow at most 365 calendar days.' },
+  );
+export const receiptUserPolicySchema = receiptAccessSchema.extend({
+  version: z.number().int().nonnegative(),
+  history: z.array(
+    z.strictObject({
+      version,
+      at: z.string(),
+      by: z.string(),
+      mode: dateMode,
+      lossCount: z.number().int().nonnegative(),
+    }),
+  ),
+  sources: z.array(z.strictObject({ id, code: z.string(), name: z.string() })),
+});
+export type ReceiptUserPolicy = z.output<typeof receiptUserPolicySchema>;
+export type ReceiptAccess = z.output<typeof receiptAccessSchema>;
+export type ReceiptUserSave = z.input<typeof receiptUserSaveSchema>;
 export const ticketReceiptOptionsSchema = z.strictObject({
+  receiptAccess: receiptAccessSchema.optional(),
+  pricing: receiptPricingSchema.optional(),
   sources: z.array(receiptOption).max(250),
   routes: z.array(receiptOption).max(250),
   carriers: z.array(receiptOption).max(250),
@@ -657,6 +1170,14 @@ const saleRegisterPage = z
   .regex(/^[1-9]\d{0,4}$/)
   .transform(Number);
 const saleRegisterTotal = z.string().regex(/^(?:0|[1-9]\d{0,17})(?:\.\d{1,4})?$/);
+export const ancillaryGroups = [
+  'Service',
+  'Airline',
+  'Agent',
+  'Staff',
+  'Branch',
+  'Booking type',
+] as const;
 export const ticketSaleRegisterQuerySchema = z
   .strictObject({
     from: day.optional(),
@@ -673,9 +1194,11 @@ export const ticketSaleRegisterQuerySchema = z
       .optional(),
     pnr: text(35).optional(),
     customerId: id.optional(),
+    bookingType: z.enum(['FIT', 'GROUP', 'unclassified']).optional(),
     partyKind: z.enum(['agent', 'direct']).optional(),
     status: z.union([saleRegisterStatus, z.literal('pending_accounting')]).optional(),
     receiptNumber: text(80).optional(),
+    groupName: text(80).optional(),
     ticket: z
       .string()
       .trim()
@@ -684,6 +1207,7 @@ export const ticketSaleRegisterQuerySchema = z
     category: passengerCategory.optional(),
     preparer: z.literal('me').optional(),
     page: saleRegisterPage.optional(),
+    ancillaryGroup: z.enum(ancillaryGroups).optional(),
     includeSnapshot: z.boolean().optional(),
     sort: z.enum(['newest', 'oldest']).optional(),
     focusId: id.optional(),
@@ -696,7 +1220,22 @@ export const ticketSaleRegisterQuerySchema = z
     compareRangeError,
   );
 
+const signedTotal = z.string().regex(/^-?\d{1,22}(?:\.\d{1,4})?$/);
 export const ticketSaleRegisterSchema = z.strictObject({
+  ancillaryReport: z
+    .array(
+      z.strictObject({
+        label: z.string(),
+        count: z.number().int().nonnegative(),
+        sell: signedTotal,
+        cost: signedTotal,
+        fees: signedTotal,
+        refunded: signedTotal,
+        recovered: signedTotal,
+        profit: signedTotal,
+      }),
+    )
+    .optional(),
   snapshot: z.string().optional(),
   savedOutsideFilters: id.nullish(),
   total: z.number().int().nonnegative(),
@@ -711,6 +1250,9 @@ export const ticketSaleRegisterSchema = z.strictObject({
         accountingDate: day,
         customer: z.string(),
         contactPhone: z.string().nullable(),
+        secondaryPhone: z.string().nullish(),
+        bookingType: z.enum(['FIT', 'GROUP']).nullish(),
+        groupName: z.string().nullish(),
         sector: z.string(),
         source: z.string(),
         pnr: z.string(),
@@ -720,18 +1262,16 @@ export const ticketSaleRegisterSchema = z.strictObject({
         cost: saleRegisterTotal.nullable(),
         collected: money.nullable(),
         outstanding: money.nullable(),
-        tickets: z
-          .array(
-            z.strictObject({
-              number: z.string(),
-              category: passengerCategory,
-              carrier: z.string(),
-              flight: z.string().nullable(),
-              sell: money,
-              cost: money.nullable(),
-            }),
-          )
-          .max(60),
+        tickets: z.array(
+          z.strictObject({
+            number: z.string(),
+            category: passengerCategory,
+            carrier: z.string(),
+            flight: z.string().nullable(),
+            sell: money,
+            cost: money.nullable(),
+          }),
+        ),
       }),
     )
     .max(100),
@@ -770,7 +1310,8 @@ export interface TicketDocument {
   createdAt: string;
 }
 export type TicketSaleView = Omit<TicketSaleDraft, 'lines'> & {
-  lines: (Omit<TicketSaleDraft['lines'][number], 'cost' | 'supplierTax'> & {
+  lines: (Omit<TicketSaleDraft['lines'][number], 'cost' | 'supplierTax' | 'ancillaries'> & {
+    ancillaries?: (Omit<ReceiptAncillary, 'cost'> & { cost?: string })[];
     cost?: string;
     supplierTax?: string;
   })[];
@@ -786,13 +1327,203 @@ export interface CollectionSource {
   canOpenSource: boolean;
   plan: CollectionPlan | null;
 }
+const correctionPrice = z.strictObject({
+  kind: z.literal('fare'),
+  pricing: ticketCalculationSchema.optional(),
+  line: z.int().nonnegative(),
+  sell: positive,
+  cost: positive,
+});
+const correctionPayment = z.strictObject({
+  kind: z.literal('payment'),
+  voucherId: id,
+  payments: ticketReceiptDraftSchema.shape.payments.or(z.tuple([])),
+});
+const correctionService = z.strictObject({
+  kind: z.literal('service'),
+  version,
+  charge: receiptServiceSchema.shape.change,
+});
+const correctionIncluded = z.strictObject({
+  kind: z.literal('included'),
+  line: z.int().nonnegative(),
+  index: z.int().nonnegative(),
+  charge: receiptAncillarySchema,
+});
+export const correctionChangeSchema = z.discriminatedUnion('kind', [
+  correctionPrice,
+  z.strictObject({
+    kind: z.literal('buyer'),
+    customerId: id,
+    retained: money,
+    evidence: text(120),
+  }),
+  z.strictObject({
+    kind: z.literal('source'),
+    line: z.int().nonnegative(),
+    sourceId: id,
+    // One confirmation per affected booking. Amounts in a split go to
+    // the corrected supplier. Unassigned money stays with the original.
+    settlement: z
+      .strictObject({
+        recipient: z.enum(['original', 'corrected', 'split']),
+        evidence: z.string().trim().min(1).max(120),
+        redirects: z.array(z.strictObject({ line: z.int().nonnegative(), amount: positive })),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('supplierCredit'),
+    itemId: id,
+    amount: positive,
+    evidence: z.string().trim().min(1).max(120),
+    destination: z.discriminatedUnion('mode', [
+      z.strictObject({ mode: z.literal('apply'), targetId: id }),
+      z.strictObject({
+        mode: z.literal('refund'),
+        accountId: id,
+        method: z.enum(['cash', 'bank']),
+      }),
+    ]),
+  }),
+  correctionPayment,
+  correctionService,
+  correctionIncluded,
+]);
+export type CorrectionChange = z.output<typeof correctionChangeSchema>;
+const receiptChange = z.union([
+  correctionChangeSchema,
+  z.strictObject({
+    kind: z.literal('batch'),
+    changes: z.array(correctionChangeSchema).min(2),
+  }),
+]);
+export const receiptControlSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    ...operation,
+    action: z.literal('preview'),
+    saleId: id,
+    expectedVersion: version,
+    change: receiptChange,
+    reason: z.string().trim().min(10).max(300),
+  }),
+  z.strictObject({
+    ...operation,
+    action: z.literal('submit'),
+    saleId: id,
+    expectedVersion: version,
+    change: receiptChange,
+    reason: z.string().trim().min(10).max(300),
+    digest: z.string().regex(/^[a-f0-9]{64}$/),
+    duplicateConfirmed: z.boolean(),
+  }),
+  z.strictObject({
+    ...operation,
+    action: z.literal('decide'),
+    requestId: id,
+    decision: z.enum(['approve', 'reject', 'post', 'withdraw']),
+  }),
+  z.strictObject({
+    ...operation,
+    action: z.literal('settings'),
+    expectedRevision: z.int().nonnegative(),
+    reviewPrices: z.boolean(),
+    reviewAccounts: z.boolean(),
+  }),
+]);
+export const receiptControlQuerySchema = z.strictObject({
+  from: day.optional(),
+  to: day.optional(),
+  branchId: id.optional(),
+  staff: text(100).optional(),
+  saleId: id.optional(),
+  before: id.optional(),
+});
+export type ReceiptControlInput = z.output<typeof receiptControlSchema>;
+const correctionFields = z.array(
+  z.object({ label: z.string(), before: z.string().nullable(), after: z.string().nullable() }),
+);
+export const receiptEffectSchema = z.object({
+  fields: correctionFields,
+  currency,
+  number: z.string(),
+  date: day,
+  reason: z.string(),
+  duplicate: z.boolean(),
+  review: z.boolean(),
+  flags: z.array(z.string()),
+  digest: z.string(),
+  before: z.object({ sell: z.string(), cost: z.string(), paid: z.string(), balance: z.string() }),
+  after: z.object({ sell: z.string(), cost: z.string(), paid: z.string(), balance: z.string() }),
+});
+export type ReceiptEffect = z.output<typeof receiptEffectSchema>;
+export const receiptControlResultSchema = z.object({
+  id,
+  status: z.enum(['preview', 'pending', 'approved', 'rejected', 'withdrawn', 'posted', 'saved']),
+  effect: receiptEffectSchema.optional(),
+  journalId: id.optional(),
+});
+export type ReceiptControlResult = z.output<typeof receiptControlResultSchema>;
+export const receiptControlReportSchema = z.object({
+  canManage: z.boolean(),
+  revision: z.number(),
+  reviewPrices: z.boolean(),
+  reviewAccounts: z.boolean(),
+  items: z.array(
+    z.object({
+      id,
+      saleId: id,
+      number: z.string(),
+      staff: z.string(),
+      branch: z.string(),
+      at: z.string(),
+      reason: z.string(),
+      fields: correctionFields,
+      journalId: id.nullable(),
+    }),
+  ),
+  requests: z.array(
+    z.object({
+      id,
+      saleId: id,
+      staff: z.string(),
+      at: z.string(),
+      state: z.string(),
+      effect: receiptEffectSchema,
+      canPost: z.boolean(),
+      canDecide: z.boolean(),
+      own: z.boolean(),
+      reviewers: z.array(z.string()),
+    }),
+  ),
+});
+export type ReceiptControlReport = z.output<typeof receiptControlReportSchema>;
 export interface ReceiptEditInfo {
+  financialCorrections?: boolean;
+  supplierSettled?: boolean;
+  settledLines?: number[];
+  supplierSettlements?: {
+    itemId: string;
+    supplier: string;
+    supplierId: string;
+    lines: number[];
+    paid: string;
+    face: string;
+    vouchers: string;
+    matched: boolean;
+    pending: boolean;
+    credit: string;
+  }[];
   canEdit: boolean;
+  canPostChange?: boolean;
   canAdjustAmounts: boolean;
   canAdjustCollection: boolean;
   collected?: string | null;
   payments?: {
     voucherId: string;
+    accountId?: string;
+    editable?: boolean;
+    card?: z.output<typeof cardCaptureSchema>;
     method: string;
     account: string;
     valueDate: string;
@@ -804,11 +1535,13 @@ export interface ReceiptEditInfo {
     time: string;
     editor: string;
     reason: string;
+    service?: (ReceiptService & { sellDelta: string; costDelta: string; lineIndex: number }) | null;
     journalId?: string | null;
     fields: { label: string; before: string | null; after: string | null }[];
   }[];
 }
 export interface TicketDetail {
+  postingMode?: 'standard' | 'custom' | 'strict';
   receiptEdit?: ReceiptEditInfo;
   accountLabels?: Record<string, string> | null;
   originalCollectionPlan?: CollectionPlan | null;
@@ -844,6 +1577,7 @@ export interface TicketDetail {
   } | null;
 }
 export interface TicketParty {
+  control?: PartyAccount & { dedicated: boolean; pending?: string | null };
   id: string;
   kind: 'agent' | 'direct' | 'supplier';
   code: string;
@@ -856,14 +1590,26 @@ export interface TicketParty {
   overdue: string;
   availableCredit: string | null;
   applicableCredits: string;
+  creditReceipts?: { id: string; number: string; amount: string }[];
 }
+export type SourcePostingStatus =
+  'ready' | 'unlinked' | 'pending' | 'inactive' | 'conflict' | 'payable' | 'policy';
 export interface TicketLookups {
+  /** Current source configuration only. Never conveys posting authority or supplier IDs. */
+  sourcePosting?: Record<string, SourcePostingStatus>;
+  autoLinkSources?: boolean;
+  partyControls?: {
+    shared: Partial<Record<TicketParty['kind'], PartyAccount | null>>;
+    choices: (PartyAccount & { kind: TicketParty['kind']; owner: string | null })[];
+  };
   supplierAccount?: { id: string; code: string; name: string } | null;
+  cardSources?: { id: string; code: string; name: string; active: boolean }[];
   supplierSources?: {
     id: string;
     name: string;
     supplierId: string;
     supplierName: string;
+    control?: PartyAccount;
     active: boolean;
     approved: boolean;
   }[];
@@ -893,6 +1639,7 @@ export interface TicketReportMeta {
   version: string;
 }
 export interface TicketBalanceRow {
+  supplierCredit?: string;
   id: string;
   code: string;
   name: string;
@@ -937,6 +1684,7 @@ export interface DebtCoverage {
 }
 
 export const ticketIssuanceQuerySchema = z.strictObject({
+  bookingType: z.enum(['FIT', 'GROUP', 'unclassified']).optional(),
   date: day,
   branch: z.union([id, z.literal('unassigned')]).optional(),
 });
@@ -952,6 +1700,13 @@ export const ticketIssuanceSummarySchema = z.strictObject({
   branches: z.array(z.strictObject({ id, code: z.string(), name: z.string() })),
   date: day,
   total: z.int().nonnegative(),
+  bookings: z
+    .strictObject({
+      FIT: z.int().nonnegative(),
+      GROUP: z.int().nonnegative(),
+      unclassified: z.int().nonnegative(),
+    })
+    .optional(),
   airlines: z.array(ticketIssuanceAirline),
   agents: z.array(
     z.strictObject({
@@ -985,6 +1740,10 @@ const salesPeriod = z.strictObject({
   to: day,
   amount: analyticsDecimal,
   tickets: z.int().nonnegative(),
+  customers: z.int().nonnegative().optional(),
+  fitTickets: z.int().nonnegative().optional(),
+  groupTickets: z.int().nonnegative().optional(),
+  buyingAgents: z.int().nonnegative().optional(),
   average: analyticsDecimal.nullable(),
   agentShare: analyticsDecimal.nullable(),
   buckets: z
@@ -993,6 +1752,8 @@ const salesPeriod = z.strictObject({
         date: day,
         amount: analyticsDecimal,
         tickets: z.int().nonnegative(),
+        customers: z.int().nonnegative().optional(),
+        buyingAgents: z.int().nonnegative().optional(),
         height: analyticsDecimal,
       }),
     )
@@ -1081,3 +1842,53 @@ export interface TicketStatement extends TicketReportMeta {
   activityDebit?: string;
   activityCredit?: string;
 }
+
+export const receiptLossQuerySchema = z
+  .strictObject({
+    from: day,
+    to: day,
+    page: z.coerce.number().int().min(1).max(1000000).default(1),
+  })
+  .refine((v) => v.from <= v.to && Date.parse(v.to) - Date.parse(v.from) < 366 * 86400000, {
+    path: ['to'],
+    error: 'Choose up to 366 calendar days.',
+  })
+  .or(z.strictObject({}));
+export const receiptLossReadSchema = z.strictObject({
+  ids: z
+    .array(id)
+    .min(1)
+    .max(50)
+    .refine((v) => new Set(v).size === v.length),
+});
+const lossAmount = z.string().regex(/^\d+(?:\.\d{1,4})?$/);
+export const receiptLossReportSchema = z.strictObject({
+  eligible: z.boolean(),
+  unread: z.number().int().nonnegative(),
+  newestDay: day.nullable(),
+  total: z.number().int().nonnegative(),
+  cost: lossAmount,
+  selling: lossAmount,
+  loss: lossAmount,
+  items: z
+    .array(
+      z.strictObject({
+        id,
+        documentId: id,
+        sourceId: id.nullable(),
+        userId: id,
+        number: z.string(),
+        staff: z.string(),
+        source: z.string(),
+        day,
+        at: z.iso.datetime({ offset: true }),
+        cost: lossAmount,
+        selling: lossAmount,
+        loss: lossAmount,
+        tickets: z.number().int().positive(),
+        unread: z.boolean(),
+      }),
+    )
+    .max(50),
+});
+export type ReceiptLossReport = z.output<typeof receiptLossReportSchema>;

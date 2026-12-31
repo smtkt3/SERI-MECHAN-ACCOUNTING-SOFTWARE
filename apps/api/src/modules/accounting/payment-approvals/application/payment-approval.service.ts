@@ -6,6 +6,7 @@ import type {
   ServiceInvoiceInput,
   ServiceActivity,
   PaymentApprovalDecision,
+  ApprovalArchiveQuery,
   PaymentApprovalInvoice,
   PaymentApprovalSave,
 } from '@erp/contracts';
@@ -25,7 +26,11 @@ export interface PaymentApprovalStore {
     input: ServiceQuery | ServiceTemplateInput | ServiceInvoiceInput | ServiceActivity,
   ): Promise<unknown>;
   settings(scope: ResolvedCompanyAccountingContext, input?: PaymentApprovalSave): Promise<unknown>;
-  inbox(scope: ResolvedCompanyAccountingContext, id: string | null): Promise<unknown>;
+  inbox(
+    scope: ResolvedCompanyAccountingContext,
+    id: string | null,
+    query?: ApprovalArchiveQuery,
+  ): Promise<unknown>;
   decide(
     scope: ResolvedCompanyAccountingContext,
     id: string,
@@ -82,8 +87,8 @@ export class PaymentApprovalService {
     );
   }
 
-  inbox(ctx: AuthenticatedRequestContext, id: string | null) {
-    return this.repository.inbox(requireJournalCompany(ctx, 'accounting.ledger.read'), id);
+  inbox(ctx: AuthenticatedRequestContext, id: string | null, query?: ApprovalArchiveQuery) {
+    return this.repository.inbox(requireJournalCompany(ctx, 'accounting.ledger.read'), id, query);
   }
 
   decide(ctx: AuthenticatedRequestContext, id: string, input: PaymentApprovalDecision) {

@@ -5,6 +5,7 @@ import { requireSession } from '../../ui-test/require-session';
 import { company, tenant } from '../backend';
 export default async function Tax() {
   const generation = await requireSession();
+  if (!generation) redirect('/workspace');
   const base = generation.startsWith('records.')
     ? '/workspace/' + tenant + '/' + company
     : companyPath(testCompany);

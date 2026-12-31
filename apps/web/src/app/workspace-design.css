@@ -1,0 +1,592 @@
+/* Shared by the two editions. This entry is imported for screen media only. */
+.country-login .country-entry form.signin-form.panel > p {
+  padding-inline: 0;
+  margin-inline: 0;
+  font-size: 13px;
+}
+.country-login .country-entry form input:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--primary) 15%, transparent);
+  border-color: var(--primary);
+  outline-offset: 1px;
+}
+.country-login .country-entry form button[type='submit'] {
+  box-shadow: 0 2px 4px #14294218;
+  font-weight: 620;
+}
+.shell {
+  --ui-hairline: color-mix(in srgb, var(--border) 74%, var(--paper));
+  --ui-wash: color-mix(in srgb, var(--primary) 5%, var(--paper));
+  --ui-stripe: color-mix(in srgb, var(--primary) 2.6%, var(--paper));
+  --ui-rule: color-mix(in srgb, var(--muted) 35%, var(--paper));
+  --ui-elevation: 0 1px 2px #172e4a05, 0 3px 10px #172e4a04;
+  --ui-focus: color-mix(in srgb, var(--primary) 17%, transparent);
+  --ui-pad: clamp(12px, 1.2vw, 18px);
+}
+.shell .sidebar .brand {
+  padding-inline: 16px;
+  gap: 11px;
+}
+.shell .brand .brand-icon {
+  box-shadow: inset 0 1px 0 #ffffff16;
+}
+.shell .sidebar nav.workspace-navigation {
+  gap: 2px;
+  padding-block: 12px 20px;
+  scrollbar-color: color-mix(in srgb, var(--nav-muted) 32%, transparent) transparent;
+}
+.shell .sidebar .nav-tools {
+  gap: 7px;
+}
+.shell .sidebar .nav-tools button {
+  border-radius: 8px;
+}
+.shell .nav-division .nav-section-title {
+  color: var(--nav-muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 11px 6px;
+  letter-spacing: 0.11em;
+}
+.shell .nav-section-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--nav-muted) 17%, transparent);
+}
+.shell .sidebar nav .workspace-nav-group > summary,
+.shell .sidebar nav a.workspace-nav-dashboard {
+  font-weight: 570;
+  letter-spacing: -0.008em;
+  gap: 11px;
+  min-height: 38px;
+  border-radius: 7px;
+}
+.shell .sidebar .workspace-nav-group[open] > summary {
+  background: color-mix(in srgb, var(--nav-highlight) 48%, var(--sidebar));
+}
+.shell .sidebar nav .workspace-nav-group ul {
+  margin-block: 4px;
+}
+.shell .sidebar nav .workspace-nav-group a {
+  min-height: 32px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--nav-muted) 63%, white);
+}
+.shell .sidebar nav .workspace-nav-group a[aria-current] {
+  font-weight: 650;
+  color: white;
+}
+.shell .sidebar .nav-pin:focus-visible {
+  outline-offset: -2px;
+}
+.shell .main-side .topbar {
+  gap: 8px 14px;
+  box-shadow: 0 1px 4px #0a234107;
+}
+.shell .main-side .topbar .company-control {
+  gap: 8px;
+}
+.shell .main-side .topbar .company-control select {
+  min-width: 0;
+  min-height: 36px;
+  font-size: 12.5px;
+  padding-inline-start: 10px;
+  font-weight: 600;
+  border-radius: 7px;
+  color: var(--ink);
+}
+.shell .topbar .company-control .branch-choice {
+  max-width: min(172px, 29vw);
+  flex-shrink: 1;
+}
+.shell .topbar .profile {
+  min-width: 0;
+  gap: 8px;
+}
+.shell .topbar .profile > .initial + :is(a, span) {
+  max-width: min(16vw, 220px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 590;
+}
+.shell .profile > .initial + a:hover {
+  color: var(--primary);
+}
+.shell .profile .initial {
+  background-color: var(--soft-accent);
+  color: var(--primary-dark);
+}
+.shell .content .workspace-trail {
+  margin-bottom: 9px;
+}
+.shell .workspace-trail .breadcrumbs {
+  font-size: 12px;
+  gap: 6px;
+  color: var(--muted);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.shell .workspace-trail .breadcrumbs > span:last-child {
+  color: var(--ink);
+  font-weight: 550;
+}
+.shell .workspace-trail .recent-pages > summary {
+  font-size: 12px;
+  border: 1px solid transparent;
+  color: var(--muted);
+}
+.shell .recent-pages[open] > summary,
+.shell .recent-pages > summary:hover {
+  background: var(--paper);
+  border-color: var(--border);
+}
+
+.shell .content .page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+.shell .page-heading .page-heading-with-icon {
+  gap: 11px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.shell .page-heading .page-heading-with-icon > div {
+  min-width: 0;
+}
+.shell .page-heading .page-heading-icon {
+  width: 40px;
+  height: 40px;
+  background: var(--soft-accent);
+  color: var(--primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 13%, var(--paper));
+  border-radius: 11px;
+}
+.page-heading-icon:empty {
+  display: none;
+}
+.shell .content .page-heading h1 {
+  font-weight: 700;
+  letter-spacing: -0.034em;
+  color: var(--ink);
+  line-height: 1.2;
+  margin-block: 0;
+}
+.shell .page-heading h1 + p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.shell .content :is(.panel-heading, .page-heading) .actions {
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.shell .content .page-heading .button {
+  font-size: 12.5px;
+  min-height: 36px;
+}
+.shell .content .panel {
+  box-shadow: var(--ui-elevation);
+  border-color: var(--border);
+}
+.shell .content .panel .panel {
+  box-shadow: none;
+}
+.shell .content .panel > .panel-heading {
+  padding: 9px var(--ui-pad);
+  background-color: var(--paper);
+  border-bottom: 1px solid var(--ui-hairline);
+  gap: 8px 14px;
+  min-height: 42px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.shell .content .panel-heading h2 {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+.shell .content .panel-heading h2:not(:has(svg))::before {
+  background: var(--primary);
+  height: 14px;
+  width: 3px;
+  border-radius: 3px;
+}
+.shell .content .panel-heading h2 > svg {
+  color: var(--primary);
+  width: 17px;
+  height: 17px;
+}
+.shell .content .panel-heading .button {
+  min-height: 32px;
+}
+.shell .content .panel > .notice:only-child,
+.shell .content .panel > .panel-heading + .notice {
+  margin: 12px var(--ui-pad);
+}
+.shell .content .panel > .panel-heading + .notice + .panel-body {
+  padding-top: 2px;
+}
+.shell .content .panel > .panel-body {
+  min-width: 0;
+}
+.shell .content .panel > .panel-body:where(:not(:has(*))) {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.shell .content :is(.actions, .form-actions) > .button {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.shell .content .button[data-variant='outline'],
+.shell .topbar .button[data-variant='outline'] {
+  background-color: var(--paper);
+  border-color: var(--ui-rule);
+  color: var(--ink);
+}
+.shell .content .button[data-variant='outline']:hover:not(:disabled),
+.shell .topbar .button[data-variant='outline']:hover:not(:disabled) {
+  border-color: var(--primary);
+  background-color: var(--ui-wash);
+  color: var(--primary-dark);
+}
+.shell .content .button[data-variant='primary']:enabled,
+.shell .content a.button[data-variant='primary'] {
+  box-shadow: 0 2px 3px #152f4614;
+}
+.shell
+  .content
+  :is(.field, .form-grid, .fields, .panel-body, .master-profile, .report-filters)
+  label {
+  line-height: 1.4;
+}
+.shell
+  .content
+  :is(input, select, textarea):not(
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='hidden'],
+    [type='color'],
+    [type='file'],
+    [aria-invalid='true']
+  ):not(:focus-visible) {
+  border-color: var(--ui-rule);
+}
+.shell
+  .content
+  :is(input, select, textarea):where(:disabled, [readonly]):not(
+    [aria-invalid='true'],
+    [type='checkbox'],
+    [type='radio'],
+    [type='hidden'],
+    [role='combobox']
+  ) {
+  background-color: var(--surface-subtle);
+  color: var(--muted);
+  opacity: 1;
+}
+.shell
+  .content
+  :is(input, select, textarea):where(:enabled):not(
+    [type='checkbox'],
+    [type='radio'],
+    [aria-invalid='true']
+  ):focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 1px;
+  border-color: var(--primary);
+}
+.shell :is(.topbar, .content) :is(button, a, summary, [role='button']):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.shell .content [aria-invalid='true']:not([type='checkbox'], [type='radio']) {
+  border-color: var(--error);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 12%, transparent);
+}
+.shell .content :is(input, select, textarea, .button, summary) {
+  scroll-margin-block: 10px 56px;
+}
+.shell .content .status {
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 620;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.shell .content .status-positive {
+  --tone: var(--success);
+}
+.shell .content .status-pending {
+  --tone: var(--warning);
+}
+.shell .content .status-risk {
+  --tone: var(--error);
+}
+.shell .content .status-neutral {
+  --tone: var(--muted);
+}
+.shell .content .status:is(.status-positive, .status-pending, .status-risk, .status-neutral) {
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 9%, var(--paper));
+  border-color: color-mix(in srgb, var(--tone) 18%, var(--paper));
+}
+
+/* Preserve per-register widths, sticky columns, virtual rows and in-place editors. */
+.shell .content :is(.table-region, .table-scroll) {
+  scrollbar-color: var(--field-rule) var(--surface-subtle);
+  scrollbar-width: thin;
+  scroll-padding-block: 44px 12px;
+}
+.shell .content :is(.table-region, .table-scroll, .data-table) table,
+.shell .content .data-table {
+  font-variant-numeric: tabular-nums;
+}
+.shell .content :is(.table-region, .table-scroll) table thead th {
+  background-color: var(--ui-wash);
+  color: var(--header-ink);
+  font-weight: 630;
+  box-shadow: inset 0 -1px var(--border);
+}
+.shell
+  .content
+  :is(.grid-scroll, .table-scroll, .table-region)
+  table
+  thead:where(:not(:has(tr + tr)))
+  th {
+  position: sticky;
+  top: 0;
+}
+.shell
+  .content
+  :is(.table-scroll, .table-region)
+  tbody
+  > tr:nth-child(even):where(
+    :not([class], [aria-selected], [data-open], :has(input, select, textarea))
+  )
+  > td:where(:not([class*='total'], [class*='warning'], [class*='error'])) {
+  background-color: var(--ui-stripe);
+}
+.shell
+  .content
+  :is(.table-scroll, .table-region)
+  tbody
+  > tr:where(:not([aria-selected='true'], [data-open='true'])):is(:hover, :focus-within)
+  > td {
+  background-color: var(--ui-wash);
+}
+.shell
+  .content
+  :is(.table-scroll, .table-region)
+  :is(.amount, .payroll-number, .svc-money, .money-column) {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.shell .content :is(.table-scroll, .table-region) tfoot :is(td, th) {
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+  background-color: var(--ui-wash);
+  border-top: 1px solid var(--border);
+}
+.shell .content :is(.table-scroll, .table-region) td .actions {
+  gap: 6px 10px;
+  align-items: center;
+}
+.shell .content :is(.table-scroll, .table-region) td .button {
+  font-size: 12px;
+}
+/* Let whole actions move to the next line, never individual letters. Keep
+   record links, names and notes free to wrap, including in fixed-width grids. */
+.shell .content :is(.table-scroll, .table-region, .grid-scroll) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.shell .content td :is(.actions, .ex-row-actions) {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 6px;
+}
+.shell .content td :is(button, a.button, .actions > a.text-link) {
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+.shell .content td :is(.actions, .ex-row-actions) > :is(button, a.button, a.text-link) {
+  flex-shrink: 0;
+  max-inline-size: 100%;
+}
+.shell .content td :is(button, a.button) > svg {
+  flex-shrink: 0;
+}
+.shell .content :is(.table-scroll, .table-region, .grid-scroll) :is(th, td).amount {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.shell .content .pagination {
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.shell .content .panel > .pagination {
+  background: var(--ui-stripe);
+  padding: 10px var(--ui-pad);
+  border-top: 1px solid var(--border);
+}
+.shell .content .pagination .button {
+  min-height: 32px;
+  font-size: 12px;
+}
+.shell .content .grid-empty {
+  padding-block: 24px;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shell :is(.button, .nav-tools button, .workspace-nav-group summary, .workspace-navigation a) {
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+}
+@media (max-width: 1320px) {
+  .shell .topbar .profile > .initial + a {
+    max-width: 12vw;
+  }
+}
+@media (max-width: 1080px) {
+  .shell .main-side .topbar {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .shell .main-side .topbar .profile {
+    gap: 5px;
+  }
+  .shell .topbar .profile > .initial + a {
+    max-width: 22vw;
+  }
+}
+@media (max-width: 760px) {
+  .shell .main-side .topbar {
+    padding: 7px 10px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .shell .main-side .topbar .company-control,
+  .shell .main-side .topbar .company-control:has(.bd-view-switch) {
+    flex: 1 0 100%;
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) minmax(84px, 32%);
+    align-items: center;
+    gap: 5px;
+  }
+  .shell .main-side .topbar .company-control select[aria-label='Legal company'] {
+    grid-column: 2/-1;
+    grid-row: 1;
+    max-width: 100%;
+    width: 100%;
+  }
+  .shell .main-side .topbar .company-control select.branch-choice {
+    grid-column: 1/3;
+    grid-row: 2;
+    max-width: 100%;
+    width: 100%;
+  }
+  .shell .main-side .topbar .company-control .bd-view-switch {
+    grid-column: 3;
+    grid-row: 2;
+    white-space: normal;
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+  .shell .main-side .topbar .company-control .env-pill {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: end;
+    white-space: normal;
+    line-height: 1.15;
+    max-width: 100%;
+  }
+  .shell .main-side .topbar .company-control:has(.bd-view-switch) .env-pill {
+    grid-column: 1/-1;
+    grid-row: 3;
+    justify-self: start;
+  }
+  .shell .main-side .topbar .profile {
+    flex: 1 0 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .shell .main-side .topbar .profile > .workspace-search-button {
+    order: -1;
+    margin-inline-end: auto;
+    width: 36px;
+    padding: 0;
+  }
+  .shell .main-side .topbar .profile .workspace-search-button span {
+    display: none;
+  }
+  .shell .main-side .topbar .profile > .initial + a {
+    max-width: 28vw;
+    font-size: 12px;
+  }
+  .shell .content .page-heading {
+    gap: 10px;
+  }
+  .shell .content .page-heading .actions {
+    max-width: 100%;
+    gap: 6px;
+  }
+  .shell .content .page-heading h1 {
+    font-size: 21px;
+  }
+  .shell .page-heading .page-heading-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+  }
+  .shell .content .page-heading-with-icon {
+    gap: 9px;
+  }
+  .shell .content .workspace-trail {
+    gap: 4px;
+    align-items: center;
+  }
+  .shell .workspace-trail .breadcrumbs {
+    gap: 4px;
+    font-size: 11px;
+  }
+  .shell .workspace-trail .recent-pages summary {
+    font-size: 11px;
+  }
+  .shell .content .panel > .panel-heading {
+    padding: 9px 12px;
+  }
+}
+@media (max-width: 480px) {
+  .shell .breadcrumbs .breadcrumb-group,
+  .shell .breadcrumbs .breadcrumb-group + svg {
+    display: none;
+  }
+  .shell .content .page-heading .actions:has(.button + .button) {
+    flex-basis: 100%;
+  }
+}

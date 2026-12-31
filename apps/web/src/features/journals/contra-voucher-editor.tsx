@@ -11,6 +11,8 @@ import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import {
   journalDraftLineSchema,
   journalDraftSchema,
+  ledgerManagementQuerySchema,
+  type LedgerManagementReport,
   type ContraAccount,
   type JournalDraft,
   type JournalWorkflowSummary,
@@ -25,9 +27,10 @@ import { FilePlus2, List, Plus, Save, Trash2 } from 'lucide-react';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { useDirectVoucher } from '@/entities/direct-voucher';
 import { useCommandVerification } from '@/features/auth/command-verification';
-import { workflowPath } from '@/entities/workspace';
+import { ledgerPath, workflowPath } from '@/entities/workspace';
 import { erp } from '@/shared/api';
-import { exact, localDay } from '@/shared/format';
+import { canPreviewContra, previewContra, transferAmount } from './contra-balances';
+import { accountingDay, localDay } from '@/shared/format';
 import { Grid } from '@/shared/table';
 import { showFormIssues } from '@/shared/form-validation';
 import {
@@ -55,7 +58,7 @@ export function ContraVoucherEditor({
 }) {
   const router = useRouter();
   const { caps, company, generation, scope, timezone, dirty } = useCompany();
-  const direct = useDirectVoucher('contra', !workflow);
+
   const verification = useCommandVerification();
   const today = localDay(timezone);
   const [date, setDate] = useState(draft?.accountingDate ?? today);
@@ -107,6 +110,34 @@ export function ContraVoucherEditor({
     }),
     { debit: parseFinancialDecimal('0'), credit: parseFinancialDecimal('0') },
   );
+  const direct = useDirectVoucher('contra', !workflow, true, totals.debit.toFixed());
+  const showBalances = canPreviewContra(caps) && workflow?.status !== 'posted';
+  const previewQuery = { view: 'cash-book', from: date, to: date, limit: '1' };
+  const dateReady = ledgerManagementQuerySchema.safeParse(previewQuery).success;
+  const previewNeeded = showBalances && (lines.length > 0 || Boolean(entry.accountId));
+  const cashBook = useCompanyQuery<LedgerManagementReport>(
+    ledgerPath + '/management',
+    previewQuery,
+    previewNeeded && dateReady,
+    () => 30_000,
+    undefined,
+    () => 0,
+  );
+  const posted = direct.label === 'Posted';
+  const unresolved = direct.label === 'Check posting';
+  const preview =
+    previewNeeded &&
+    dateReady &&
+    !saving &&
+    !posted &&
+    !unresolved &&
+    !cashBook.isError &&
+    cashBook.data &&
+    !cashBook.isPlaceholderData &&
+    !cashBook.isFetching &&
+    !cashBook.isPaused
+      ? previewContra(cashBook.data, date, company.baseCurrency, lines, entry)
+      : undefined;
   const difference = subtractFinancialDecimals(totals.debit, totals.credit);
   const balanced = lines.length >= 2 && difference.isZero();
   const pendingLine = Boolean(
@@ -433,10 +464,60 @@ export function ContraVoucherEditor({
             <Failure error={accounts.error} />
           </div>
         )}
+        {previewNeeded && (
+          <div className="voucher-empty actions" aria-live="polite">
+            {posted ? (
+              'Transfer posted'
+            ) : unresolved ? (
+              'Posting status unknown. Check posting before relying on balances.'
+            ) : saving ? (
+              'Saving transfer…'
+            ) : !dateReady ? (
+              'Choose a valid voucher date for the balance preview.'
+            ) : cashBook.isFetching ? (
+              'Checking posted balances…'
+            ) : !preview ? (
+              'Cash Book balances unavailable. No estimate shown.'
+            ) : (
+              <>
+                <span>
+                  <strong>Unposted preview</strong> ·{' '}
+                  {backdated ? 'Historical close' : 'Posted balance'} on {accountingDay(date)} ·{' '}
+                  {company.baseCurrency}
+                </span>
+                {entry.accountId && (
+                  <span>
+                    Before this line <b>{preview.before ?? 'Unavailable'}</b>
+                    {preview.after !== undefined && (
+                      <>
+                        {' '}
+                        · After <b>{preview.after}</b>
+                      </>
+                    )}
+                  </span>
+                )}
+                {(preview.steps.some((step) => !step) ||
+                  (!!entry.accountId && !preview.before)) && (
+                  <span>Missing balances are shown as unavailable.</span>
+                )}
+              </>
+            )}
+            {!posted && !unresolved && dateReady && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving || cashBook.isFetching}
+                onClick={() => void cashBook.refetch()}
+              >
+                Refresh balances
+              </Button>
+            )}
+          </div>
+        )}
         {!lines.length ? (
           <div className="voucher-empty">Add at least one debit and one credit line.</div>
         ) : (
-          <Grid
+          <Grid<JournalDraft['lines'][number] & { index: number }>
             label="Transfer lines"
             rows={lines.map((line, index) => ({ ...line, index }))}
             rowId={(line) => String(line.index)}
@@ -450,18 +531,39 @@ export function ContraVoucherEditor({
                 },
               },
               { key: 'details', label: 'Details', render: (line) => line.description ?? '—' },
+              ...(showBalances
+                ? [
+                    {
+                      key: 'before',
+                      label: 'Before line',
+                      amount: true,
+                      render: (line: { index: number }) =>
+                        preview?.steps[line.index]?.before ?? '—',
+                    },
+                  ]
+                : []),
               {
                 key: 'debit',
                 label: 'Debit',
                 amount: true,
-                render: (line) => (line.direction === 'debit' ? exact(line.amount) : '—'),
+                render: (line) => (line.direction === 'debit' ? transferAmount(line.amount) : '—'),
               },
               {
                 key: 'credit',
                 label: 'Credit',
                 amount: true,
-                render: (line) => (line.direction === 'credit' ? exact(line.amount) : '—'),
+                render: (line) => (line.direction === 'credit' ? transferAmount(line.amount) : '—'),
               },
+              ...(showBalances
+                ? [
+                    {
+                      key: 'after',
+                      label: 'After line',
+                      amount: true,
+                      render: (line: { index: number }) => preview?.steps[line.index]?.after ?? '—',
+                    },
+                  ]
+                : []),
               {
                 key: 'remove',
                 label: 'Remove',
@@ -487,23 +589,25 @@ export function ContraVoucherEditor({
           <div>
             <dt>Difference</dt>
             <dd className="amount" data-balanced={lines.length ? balanced : undefined}>
-              {exact(difference.toFixed())}
+              {transferAmount(difference.toFixed())}
             </dd>
           </div>
           <div>
             <dt>Total debit</dt>
-            <dd className="amount">{exact(totals.debit.toFixed())}</dd>
+            <dd className="amount">{transferAmount(totals.debit.toFixed())}</dd>
           </div>
           <div>
             <dt>Total credit</dt>
-            <dd className="amount">{exact(totals.credit.toFixed())}</dd>
+            <dd className="amount">{transferAmount(totals.credit.toFixed())}</dd>
           </div>
         </dl>
       </Panel>
       {issue && <Notice title={issue} tone="error" />}
       {verification.dialog}
       {Boolean(error) && <Failure error={error} />}
-      {saved && <Notice title="Voucher draft saved" tone="success" />}
+      {saved && (
+        <Notice title="Voucher draft saved · Balances change only after posting" tone="success" />
+      )}
       <div className="actions contra-actions">
         <Button type="button" variant="outline" disabled={saving} onClick={startNew}>
           <FilePlus2 size={16} /> New

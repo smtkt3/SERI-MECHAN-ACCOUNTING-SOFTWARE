@@ -11,6 +11,7 @@ import {
   FileCheck2,
   FileSliders,
   Globe2,
+  Mail,
   KeyRound,
   MonitorPlay,
   Plane,
@@ -20,6 +21,7 @@ import {
   TicketCheck,
   UsersRound,
   WalletCards,
+  Volume2,
   type LucideIcon,
 } from 'lucide-react';
 import { PageHeading } from '@/shared/ui';
@@ -31,32 +33,61 @@ export interface SettingLink {
 }
 
 const categories = [
-  'People and access',
-  'Connections and tax',
+  'Company',
+  'Users & security',
   'Accounting',
-  'Approvals and refunds',
+  'Business rules',
+  'Communication',
+  'API & integrations',
 ] as const;
 type Category = (typeof categories)[number];
 const entries: Record<string, [Category, LucideIcon, string]> = {
+  '/settings/action-centre': [
+    'Business rules',
+    TicketCheck,
+    'Issue priorities, assignments, reminders, owner email and source checks',
+  ],
+  '/settings/sounds': ['Communication', Volume2, 'Personal sounds, volume and quiet mode'],
   '/settings/sign-in': [
-    'People and access',
+    'Users & security',
     KeyRound,
     'Password, devices, sign-ins and authenticator',
   ],
-  '/settings/staff': ['People and access', UsersRound, 'Staff directory and password resets'],
-  '/settings/client-demo': [
-    'People and access',
-    MonitorPlay,
-    'Read-only dashboard with sample activity',
+  '/settings/staff': ['Users & security', UsersRound, 'Staff directory and password resets'],
+  '/payroll/settings': [
+    'Users & security',
+    WalletCards,
+    'Statutory groups, salary accounts and payroll contributions',
+  ],
+  '/settings/client-demo': ['Company', MonitorPlay, 'Read-only dashboard with sample activity'],
+  '/settings/integrations': [
+    'API & integrations',
+    Globe2,
+    'Travel distribution, NDC and government services',
   ],
   '/settings/myinvois': [
-    'Connections and tax',
+    'API & integrations',
     FileCheck2,
     'Sandbox, production and the LHDN portal',
   ],
-  '/settings/bd-vat': ['Connections and tax', Calculator, 'Bangladesh tax and VAT worksheets'],
-  '/settings/bsplink': ['Connections and tax', Plane, 'IATA portal and billing file receiver'],
-  '/settings/sabre': ['Connections and tax', Globe2, 'Connection status and Sabre Central'],
+  '/settings/bd-vat': ['Accounting', Calculator, 'Bangladesh tax and VAT worksheets'],
+  '/settings/email': [
+    'Communication',
+    Mail,
+    'Sender accounts, reminders, templates and delivery limits',
+  ],
+  '/settings/receipt-pricing': [
+    'Accounting',
+    Calculator,
+    'Pricing mode, display currency and exchange rates',
+  ],
+  '/settings/branding': [
+    'Company',
+    FileSliders,
+    'Company logo, authorised signature, stamp and document layout',
+  ],
+  '/settings/bsplink': ['API & integrations', Plane, 'IATA portal and billing file receiver'],
+  '/settings/sabre': ['API & integrations', Globe2, 'Connection status and Sabre Central'],
   '/readiness': ['Accounting', BookOpenCheck, 'Review setup and posting readiness'],
   '/settings/currencies': [
     'Accounting',
@@ -70,17 +101,17 @@ const entries: Record<string, [Category, LucideIcon, string]> = {
   ],
   '/voucher-builder': ['Accounting', FileSliders, 'Custom voucher types and fields'],
   '/settings/approval-rules': [
-    'Approvals and refunds',
+    'Business rules',
     BadgeCheck,
     'Approvers, email requests and fallback',
   ],
   '/settings/refund-posting-policy': [
-    'Approvals and refunds',
+    'Business rules',
     ReceiptText,
     'Ledger accounts, tax treatment and effective dates',
   ],
   '/settings/refund-rules': [
-    'Approvals and refunds',
+    'Business rules',
     TicketCheck,
     'Airline penalties, agency fees and evidence',
   ],
@@ -106,11 +137,31 @@ export function SettingsDirectory({
 }) {
   const [search, setSearch] = useState('');
   const ready = useSyncExternalStore(subscribeToHydration, clientReady, serverReady);
-  const term = search.trim().toLowerCase();
+  const terms = search
+    .toLowerCase()
+    .split(/[\s/-]+/)
+    .filter(Boolean);
   const matches = items.filter(({ path, title }) => {
-    if (path === '/settings') return false;
+    if (
+      path === '/settings' ||
+      (items.some((i) => i.path === '/settings/integrations') &&
+        ['/settings/sabre', '/settings/bsplink', '/settings/myinvois'].includes(path))
+    )
+      return false;
     const [group, , detail] = settingInfo(path);
-    return [title, group, detail].join(' ').toLowerCase().includes(term);
+    const words = [
+      title,
+      group,
+      detail,
+      path.split('/').at(-1),
+      path === '/settings/integrations'
+        ? 'sabre bsp bsplink galileo travelport worldspan amadeus ' +
+          (items.some((i) => i.path === '/settings/myinvois') ? 'myinvois lhdn' : 'nbr')
+        : '',
+    ]
+      .join(' ')
+      .toLowerCase();
+    return terms.every((term) => words.includes(term));
   });
   return (
     <div className="stack" id="settings-overview">
@@ -162,7 +213,7 @@ export function SettingsDirectory({
       </div>
       {!matches.length && (
         <p className="settings-empty" role="status">
-          {term ? 'No matching settings.' : 'No settings are available for your role.'}
+          {terms.length ? 'No matching settings.' : 'No settings are available for your role.'}
         </p>
       )}
     </div>

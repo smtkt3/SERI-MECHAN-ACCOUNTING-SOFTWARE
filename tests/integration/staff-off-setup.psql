@@ -1,0 +1,91 @@
+-- Included inside the guarded rollback-only owner fixture after the customer
+-- is set up. Reuse a distinct local identity and grant the test role ONLY here.
+RESET ROLE;
+DO $$BEGIN
+ IF current_setting('listen_addresses')<>'' OR inet_server_addr() IS NOT NULL THEN RAISE EXCEPTION 'isolated copies only'; END IF;
+END$$;
+-- Same isolated refund policy as the multi-source settlement test.
+INSERT INTO accounting.accounts(id,tenant_id,company_id,code,name,classification,reporting_subcategory,normal_balance,is_posting_account,is_control_account,updated_at)
+ SELECT gen_random_uuid(),:'t',:'c',code,label,'income','operating_revenue','credit',true,false,now()
+ FROM (VALUES ('4981','QA fee'),('4982','QA penalty recovery')) a(code,label);
+SELECT id AS fee FROM accounting.accounts WHERE company_id=:'c' AND code='4981' \gset
+SELECT id AS recovery FROM accounting.accounts WHERE company_id=:'c' AND code='4982' \gset
+SELECT effective_from<current_date AS can_version FROM config.accounting_policy_versions WHERE id=:'basis' \gset
+\if :can_version
+\else
+DO $$BEGIN RAISE EXCEPTION 'A prior policy is required for the test'; END$$;
+\endif
+UPDATE config.accounting_policy_versions SET status='superseded',effective_to=current_date-1,updated_at=now() WHERE id=:'basis' AND effective_from<current_date;
+INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,professional_approval_ref,updated_at,policy_payload)
+ SELECT :'policy',tenant_id,company_id,profile_id,policy_version+1,'approved',current_date,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,now(),'QA-MULTI-REFUND',now(),
+ :'original'::jsonb||jsonb_build_object('ticketRefundV1',jsonb_build_object('recognition','evidenced_base_currency_settlement','taxTreatment','no_separate_tax_adjustment','approvalReference','ISOLATED-TEST','feeAccountId',:'fee','penaltyRecoveryAccountId',:'recovery'))
+ FROM config.accounting_policy_versions WHERE id=:'basis' AND status='superseded';
+UPDATE config.company_financial_profiles f SET policy_payload=v.policy_payload,current_policy_version=v.policy_version,version=f.version+1,updated_at=now()
+ FROM config.accounting_policy_versions v WHERE f.id=v.profile_id AND v.id=:'policy';
+INSERT INTO config.voucher_posting_rules(id,tenant_id,company_id,policy_version_id,effective_from,roles,kinds,accounts,authority_ref)
+ SELECT gen_random_uuid(),tenant_id,company_id,:'policy',current_date,roles,kinds,accounts,authority_ref FROM config.voucher_posting_rules
+ WHERE policy_version_id=:'basis' AND authority_ref='owner-managed-v1:'||:'actor' ORDER BY installed_at DESC LIMIT 1;
+SELECT :'sub' AS company_sub, :'actor' AS company_owner, :'reviewer' AS maker, :'checker' AS staff_sub \gset
+SELECT 1/((:'maker'<>:'company_owner' AND :'company_sub'<>:'staff_sub')::int);
+INSERT INTO platform.branch_memberships(id,tenant_id,company_id,branch_id,company_membership_id,user_id,updated_at)
+ SELECT gen_random_uuid(),tenant_id,company_id,:'branch',id,user_id,now()
+ FROM platform.company_memberships WHERE (tenant_id,company_id,user_id)=(:'t',:'c',:'maker') ON CONFLICT DO NOTHING;
+INSERT INTO platform.role_assignments(id,tenant_id,user_id,role_id,scope_level,assigned_by_user_id,updated_at)
+ SELECT gen_random_uuid(),a.tenant_id,:'maker',a.role_id,'tenant',:'company_owner',now()
+ FROM platform.role_assignments a JOIN platform.roles r ON r.id=a.role_id
+ WHERE a.user_id=:'company_owner' AND a.tenant_id=:'t' AND a.scope_level='tenant'
+  AND r.code IN ('workspace_demo_administrator','bd_workspace_administrator') AND a.status='active';
+SET LOCAL ROLE erp_app_runtime;
+SELECT finance.approval_settings(:'sub','aal2','{"action":"off_alerts","expectedRevision":0,"expectedAlertVersion":0,"kinds":["refund","supplier_correction","payment","sale"]}') AS alerts \gset
+SELECT 1/(((:'alerts'::jsonb#>>'{offAlerts,version}'='1' AND :'alerts'::jsonb->>'mode'='standard'
+ AND (SELECT jsonb_array_length(m->'offDirect')=14 FROM jsonb_array_elements(:'alerts'::jsonb->'members') m WHERE m->>'id'=:'maker')) IS TRUE)::int);
+SET LOCAL test.owner_sub=:'company_sub';
+DO $$BEGIN
+ PERFORM finance.approval_settings(current_setting('test.owner_sub'),'aal2','{"action":"off_alerts","expectedRevision":0,"expectedAlertVersion":0,"kinds":[]}');
+ RAISE EXCEPTION 'Stale alert preferences were accepted';
+EXCEPTION WHEN check_violation THEN IF SQLERRM<>'PAYMENT_APPROVAL_RULE_CHANGED' THEN RAISE; END IF; END$$;
+SET LOCAL app.current_actor_id=:'maker';
+SET LOCAL test.staff_sub=:'staff_sub';
+DO $$BEGIN
+ PERFORM finance.approval_settings(current_setting('test.staff_sub'),'aal2','{"action":"off_alerts","expectedRevision":0,"expectedAlertVersion":1,"kinds":[]}');
+ RAISE EXCEPTION 'Staff changed owner alerts';
+EXCEPTION WHEN insufficient_privilege THEN NULL; END$$;
+SELECT 1/((NOT (finance.approval_settings(:'staff_sub','aal2')?'offAlerts'))::int);
+-- Prove that a create-only profile cannot post a sale, even with a posting role.
+RESET ROLE;
+SAVEPOINT limited_staff;
+INSERT INTO platform.company_access_revisions(id,tenant_id,company_id,user_id,changed_by,version,policy)
+VALUES(gen_random_uuid(),:'t',:'c',:'maker',:'company_owner',1,'{"sections":{"/ticketing":["view","create"]},"scope":"company","privateFields":["cost"]}');
+SET LOCAL app.current_actor_id=:'company_owner';
+SET LOCAL ROLE erp_app_runtime;
+SELECT 1/(((SELECT jsonb_array_length(m->'offDirect')=0 FROM
+ jsonb_array_elements(finance.approval_settings(:'company_sub','aal2')->'members') m
+ WHERE m->>'id'=:'maker') IS TRUE)::int);
+SET LOCAL app.current_actor_id=:'maker';
+SET LOCAL test.booking=:'booking';
+DO $$BEGIN
+ PERFORM travel.ticketing_write(current_setting('test.staff_sub'),'aal2','qa','create',NULL,current_setting('test.booking')::jsonb);
+ RAISE EXCEPTION 'Staff posted without access';
+EXCEPTION WHEN insufficient_privilege THEN NULL; END$$;
+ROLLBACK TO limited_staff;
+RELEASE SAVEPOINT limited_staff;
+\if :{?check_section_access}
+-- Test section-by-section permission checks separately from the role-only case.
+INSERT INTO platform.company_access_revisions(id,tenant_id,company_id,user_id,changed_by,version,policy)
+SELECT gen_random_uuid(),:'t',:'c',:'maker',:'company_owner',1,jsonb_build_object(
+ 'scope','company','privateFields',jsonb_build_array('cost','supplierBalance'),
+ 'sections',jsonb_object_agg(path,jsonb_build_array('view','create','edit','post')))
+FROM unnest(ARRAY['/ticketing','/ticketing/new-receipt','/ticketing/refund','/payment-vouchers/supplier',
+ '/payment-vouchers','/receive-vouchers','/journals','/contra-vouchers','/hotel-invoices','/incentive-invoices']) path;
+SET LOCAL app.current_actor_id=:'company_owner';
+SET LOCAL ROLE erp_app_runtime;
+SELECT 1/(((SELECT jsonb_array_length(m->'offDirect')=14 FROM
+ jsonb_array_elements(finance.approval_settings(:'company_sub','aal2')->'members') m
+ WHERE m->>'id'=:'maker') IS TRUE)::int);
+SET LOCAL app.current_actor_id=:'maker';
+\echo All 14 section grants visible in the owner preview
+\endif
+SET LOCAL ROLE erp_app_runtime;
+\set actor :maker
+\set sub :staff_sub
+\echo Staff role, access denial, private alerts and stale preferences verified

@@ -1,0 +1,24 @@
+-- Shared by receipt-multi-source-settlement.sql. Keep the maker and both reviewers separate.
+SELECT pg_temp.review_task(:'sub',:'request_id','pending','denied') IS NULL AS denied \gset
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT pg_temp.review_task(:'checker',:'request_id','pending','awaiting_second') IS NULL AS held \gset
+RESET ROLE;
+SELECT count(*)=:'initial'::int+:previous AS no_post FROM accounting.journal_entries \gset
+\if :no_post
+\else
+DO $$BEGIN RAISE EXCEPTION 'Early posting';END$$;
+\endif
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'reviewer2';
+SELECT pg_temp.review_task(:'checker2',:'request_id','awaiting_second','posted') AS request_id_journal \gset
+SET LOCAL app.current_actor_id=:'actor';
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT count(*)=:'initial'::int+:previous+1 AND EXISTS(SELECT FROM finance.payment_approval_requests p WHERE p.source_id=:'request_id' AND p.final_by=:'reviewer2' AND p.journal_id=:'request_id_journal' AND p.state='posted') AS posted FROM accounting.journal_entries \gset
+\if :posted
+\echo :case_name final approval, posted journal, separation and replay passed
+\else
+DO $$BEGIN RAISE EXCEPTION 'Missing final journal';END$$;
+\endif
+SET CONSTRAINTS ALL DEFERRED;
+SET LOCAL ROLE erp_app_runtime;

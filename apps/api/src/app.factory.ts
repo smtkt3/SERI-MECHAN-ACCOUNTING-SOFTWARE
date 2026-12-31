@@ -1,7 +1,7 @@
-import type { IncomingMessage } from 'node:http';
+import { IncomingMessage } from 'node:http';
 import fastifyCors from '@fastify/cors';
 import fastifyHelmet from '@fastify/helmet';
-import fastifyRateLimit from '@fastify/rate-limit';
+import fastifyRateLimit, { normalizeIP } from '@fastify/rate-limit';
 import { VersioningType } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -159,9 +159,30 @@ export async function createApiApplication(
   await app.register(fastifyRateLimit, {
     max: config.rateLimitMax,
     timeWindow: config.rateLimitWindowMs,
+    // Many workspace reads share one proxy address. Keep the original per-IP
+    // command budget independent of page loads and probes. Only registered
+    // route families can select a read bucket, never IDs, headers or queries.
+    keyGenerator: (request) => {
+      const ip = normalizeIP(request.ip);
+      const family =
+        request.method === 'GET' &&
+        /^\/api\/v1\/(me|companies|travel|accounting|business|operations|assets|health)(?:\/|$)/.exec(
+          request.routeOptions.url ?? '',
+        )?.[1];
+      return family ? ip + '|read|' + family : ip;
+    },
     // Exempt lightweight zero-DB liveness probes from general API rate limits (MED-03)
     allowList: (request) =>
       request.url === '/api/v1/health/live' || request.url.startsWith('/api/v1/health/live?'),
+  });
+
+  // Once the request body has arrived, allow an active handler the bounded
+  // request budget. The shorter idle connection limit can otherwise cut off
+  // a journal response while the database is still completing the transaction.
+  fastifyInstance.addHook('preHandler', (request, _reply, done) => {
+    if (request.raw instanceof IncomingMessage)
+      request.raw.setTimeout(validatedEnv.HTTP_REQUEST_TIMEOUT_MS);
+    done();
   });
 
   app.setGlobalPrefix('api');

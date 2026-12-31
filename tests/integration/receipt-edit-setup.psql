@@ -1,0 +1,62 @@
+-- psql, disposable copies of the two enrolled local workspaces only.
+\set ON_ERROR_STOP on
+BEGIN;
+DO $s$ BEGIN
+ IF current_setting('listen_addresses')<>'' OR current_database() NOT IN ('seri_bd_development','erp_phase07_browser')
+ THEN RAISE EXCEPTION 'Use a disposable socket-only local copy'; END IF;
+END $s$;
+SELECT current_database()='seri_bd_development' AS bd \gset
+\if :bd
+SET LOCAL TIME ZONE 'Asia/Dhaka';
+\set ccy BDT
+\else
+SET LOCAL TIME ZONE 'Asia/Kuala_Lumpur';
+\set ccy MYR
+\endif
+SELECT current_date AS today, count(*) AS initial FROM accounting.journal_entries \gset
+SELECT m.tenant_id as t,m.company_id as c,m.user_id as actor,i.subject as sub,
+  v.policy_payload#>>'{ticketDirectSaleV1,branchIds,0}' AS branch,s.id AS source FROM platform.company_memberships m
+  join platform.external_identities i on m.user_id=i.user_id
+  join config.voucher_posting_rules vr on vr.company_id=m.company_id and vr.authority_ref='owner-managed-v1:'||m.user_id::text
+  join config.accounting_policy_versions v on v.company_id=m.company_id and v.status='approved'
+  join travel.ticket_master_entries s on s.company_id=m.company_id and s.kind='source' and v.policy_payload#>'{ticketDirectSaleV1,sources}' ? s.id::text
+  WHERE EXISTS(SELECT 1 FROM config.local_receipt_corrections k WHERE k.tenant_id=m.tenant_id AND k.company_id=m.company_id) AND accounting.workflow_actor_has(m.tenant_id,m.company_id,m.user_id,i.subject,'travel.ticketing.post') AND accounting.workflow_actor_has(m.tenant_id,m.company_id,m.user_id,i.subject,'accounting.journal.post') limit 1 \gset
+SELECT account_id as bank FROM config.ticketing_cash_accounts WHERE method='bank' LIMIT 1 \gset
+SELECT account_id as cash FROM config.ticketing_cash_accounts WHERE method='cash' LIMIT 1 \gset
+SELECT m.user_id as reviewer,i.subject as checker FROM platform.company_memberships m
+ JOIN platform.external_identities i ON i.user_id=m.user_id
+ WHERE (m.tenant_id,m.company_id)=(:'t',:'c') AND m.user_id<>:'actor'
+  AND travel.receipt_reviewer(:'t',:'c',m.user_id,i.subject,:'actor','{}',0) ORDER BY m.user_id LIMIT 1 \gset
+SELECT coalesce(sum(base_debit-base_credit) FILTER(WHERE account_id=:'cash'),0) AS cash0,
+ coalesce(sum(base_debit-base_credit) FILTER(WHERE account_id=:'bank'),0) AS bank0
+ FROM accounting.journal_lines \gset
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_scope_level='company';
+SET LOCAL app.current_tenant_id=:'t';
+SET LOCAL app.current_company_id=:'c';
+SET LOCAL app.current_actor_id=:'actor';
+-- Both the base service sale and the distribution case use manual amounts.
+SELECT travel.receipt_pricing(:'sub','aal2','save',jsonb_build_object('operationId',gen_random_uuid(),'version',
+ (travel.receipt_pricing(:'sub','aal2','options','{}')->>'version')::int,'mode','manual','aitRate','0','aitBasis','off')) AS distribution_pricing \gset
+RESET ROLE;
+SELECT travel.ticket_dashboard(:'t',:'c',current_date,current_date,current_date,true) AS baseline \gset
+SET LOCAL ROLE erp_app_runtime;
+SELECT travel.ticket_issuance_summary(:'sub',current_date,null)->>'total' AS issued_before \gset
+
+select travel.ticketing_write(:'sub','aal2','create-check','party-create',null,jsonb_build_object('operationId',gen_random_uuid(),
+  'kind','direct','code','EDITFIXTURE','name','Corrected buyer','termsDays',0,'phone','01700000000'))->>'id' as customer \gset
+select travel.ticketing_write(:'sub','aal2','create-check','create',null,jsonb_build_object('operationId',gen_random_uuid(),'recordReceipt',true,
+  'collectionPlan',jsonb_build_object('payments',jsonb_build_array(
+      jsonb_build_object('accountId',:'cash','method','cash','amount','2300.0000','currency',:'ccy','valueDate',:'today'))),
+  'draft', jsonb_build_object('kind','sale','customerId',:'customer','branchId',:'branch','sourceId',:'source',
+    'accountingDate',:'today','businessDate',:'today','travelDate',(:'today'::date+1),'currency',:'ccy','pnr','EDTFIX',
+    'sector','DAC-KUL','purchaseSource','Test supplier','settlement','supplier_credit','issuedByStaff','Corrected buyer',
+    'lines','[{"passenger":"Corrected buyer","ticketNumber":"9876500012004","carrier":"BG","issuer":"997","category":"adult","sell":"2600","cost":"2450","supplierTax":"0"}]'::jsonb))) ->>'id' as sale \gset
+SELECT travel.ticketing_read(:'sub','aal2','document',:'sale','{}') AS d \gset
+SELECT :'d'::jsonb#>>'{paymentHistory,0,id}' AS voucher, :'d'::jsonb#>>'{document,documentNumber}' AS num \gset
+RESET ROLE;
+CREATE FUNCTION pg_temp.verify(ok boolean,msg text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'Failed %',msg; END IF; RAISE NOTICE 'Verified %',msg; END $$;
+SET LOCAL ROLE erp_app_runtime;
+SELECT pg_temp.verify((:'d'::jsonb#>>'{receiptEdit,collected}')::numeric=2300 AND :'voucher' IS NOT NULL
+ AND :'num' IS NOT NULL,'posted manual sale and cash voucher');

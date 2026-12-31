@@ -1,0 +1,47 @@
+.quote-prefs,
+.quote-foot {
+  display: flex;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+  padding: 15px 18px;
+  border: 0;
+}
+.quote-prefs label,
+.ticket-sale-editor .ticket-display {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.quote-prefs select {
+  width: 106px;
+}
+.quote-foot {
+  border-top: 1px solid var(--border);
+  justify-content: flex-end;
+}
+.quote-foot small {
+  margin-right: auto;
+  color: var(--muted);
+}
+.ticket-sale-editor .ticket-display :is(select, input) {
+  font-size: 12px;
+  min-height: 30px;
+  height: 30px;
+  width: 108px;
+  padding-block: 0;
+}
+.ticket-sale-editor .ticket-display input[aria-invalid='true'] {
+  border-color: #bc233b;
+}
+.ticket-sale-editor .ticket-sale-form .ticket-sale-grid.no-fx {
+  --ticket-columns: 20px minmax(64px, 0.8fr) minmax(122px, 1.2fr) minmax(65px, 0.66fr)
+    minmax(110px, 2fr) minmax(60px, 0.88fr) minmax(60px, 0.88fr) minmax(116px, 1.27fr);
+}
+.ticket-sale-editor .ticket-sale-form .ticket-sale-grid.ticket-source-grid.no-fx {
+  --ticket-columns: 41px minmax(64px, 0.7fr) minmax(112px, 1.18fr) minmax(128px, 1.5fr)
+    minmax(60px, 0.68fr) minmax(110px, 1.66fr) minmax(53px, 0.88fr) minmax(53px, 0.88fr)
+    minmax(100px, 1.16fr);
+}

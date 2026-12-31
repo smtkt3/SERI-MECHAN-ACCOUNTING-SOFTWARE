@@ -1,3 +1,6 @@
+import './receipt-mask.css';
+import { useCreditIndex } from './party-credits';
+import { positive, creditLink } from './credit-impact';
 import { memo, type ReactNode } from 'react';
 import { Button } from '@erp/ui/button';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -20,6 +23,7 @@ export const registerOrder = {
   list: [
     'date',
     'customer',
+    'bookingType',
     'contact',
     'sector',
     'carrier',
@@ -38,6 +42,7 @@ export const registerOrder = {
   details: [
     'date',
     'customer',
+    'bookingType',
     'number',
     'type',
     'pnr',
@@ -63,7 +68,15 @@ interface Column {
 const columns: Record<RegisterColumn, Column> = {
   date: { label: 'Entry date', render: (row) => accountingDay(row.accountingDate) },
   customer: { label: 'Agent / customer', render: (row) => row.customer },
-  contact: { label: 'Contact', render: (row) => row.contactPhone ?? '—' },
+  bookingType: {
+    label: 'Booking',
+    render: (row) =>
+      row.bookingType === 'GROUP' ? (row.groupName ?? 'Group') : (row.bookingType ?? '—'),
+  },
+  contact: {
+    label: 'Contact',
+    render: (row) => [row.contactPhone, row.secondaryPhone].filter(Boolean).join(' · ') || '—',
+  },
   sector: { label: 'Sector', render: (row) => row.sector },
   carrier: {
     label: 'Carrier',
@@ -187,6 +200,7 @@ export const ReceiptRegisterTable = memo(function ReceiptRegisterTable({
   rows,
   ...layout
 }: Layout & { base: string; rows: Sale[] }) {
+  const credits = useCreditIndex(rows.length > 0);
   const cells = permittedColumns(layout).map((key) => {
     const column = columns[key];
     // Only the screen hides columns. The receipt link stays visible in every layout.
@@ -200,6 +214,7 @@ export const ReceiptRegisterTable = memo(function ReceiptRegisterTable({
   });
 
   function receiptRow(row: Sale, ticket?: Ticket, index?: number) {
+    const movement = credits.sales.get(row.id);
     return (
       <tr key={index === undefined ? row.id : row.id + '-' + String(index)}>
         <td>
@@ -209,7 +224,29 @@ export const ReceiptRegisterTable = memo(function ReceiptRegisterTable({
         </td>
         {cells.map((column) => (
           <td key={column.key} className={column.cell}>
-            {column.render(row, ticket)}
+            {['tickets', 'pnr', 'number'].includes(column.key) &&
+            (row.status !== 'posted' || !row.outstanding || /[1-9]/.test(row.outstanding)) ? (
+              <span className="receipt-screen-only">{column.render(row, ticket)}</span>
+            ) : (
+              column.render(row, ticket)
+            )}
+            {column.key === 'balance' && movement && row.outstanding !== null && (
+              <WorkspaceLink
+                className="credit-inline"
+                href={creditLink(base, movement.partyId, movement.branchId)}
+              >
+                {positive(movement.added) && <span>Credit added {exact(movement.added)}</span>}
+                {positive(movement.used) && <span> Credit used {exact(movement.used)}</span>}
+                {positive(movement.reserved) && <span> Reserved {exact(movement.reserved)}</span>}
+                {positive(movement.moved) && (
+                  <span> Applied elsewhere {exact(movement.moved)}</span>
+                )}
+                {positive(movement.returned) && <span> Returned {exact(movement.returned)}</span>}
+                {positive(movement.recovered) && (
+                  <span> Recovered {exact(movement.recovered)}</span>
+                )}
+              </WorkspaceLink>
+            )}
           </td>
         ))}
       </tr>

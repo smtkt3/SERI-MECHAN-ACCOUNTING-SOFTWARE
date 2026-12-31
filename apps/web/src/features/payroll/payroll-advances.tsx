@@ -9,7 +9,7 @@ import {
   type PayrollWorkspace,
   type PayrollAdvance,
 } from '@erp/contracts';
-import { addFinancialDecimals } from '@erp/financial-math';
+import { advanceRegister, advancePreview, attendanceDays } from './payroll-summary';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { accountingDay } from '@/shared/format';
@@ -18,9 +18,6 @@ import WorkspaceLink from '@/shared/workspace-link';
 import { payrollAmount as money, payrollMonth } from './payroll-layout';
 import { usePayrollMutation } from './payroll-actions';
 
-export function sumMoney(values: string[]) {
-  return values.reduce((a, b) => addFinancialDecimals(a, b).toFixed(4), '0');
-}
 const positive = (s: string) => /[1-9]/.test(s);
 const kinds = { issue: 'Advance', repay: 'Early repayment', reschedule: 'Change instalments' };
 const states = {
@@ -79,6 +76,16 @@ function AdvanceEditor({
   const who = data.employees?.find((e) => e.id === employee);
   const plan = kind !== 'repay';
   const move = kind !== 'reschedule';
+  const [amount, setAmount] = useState('');
+  const [count, setCount] = useState('2');
+  const estimate =
+    amount || !move
+      ? advancePreview(
+          kind === 'issue' ? amount : (row?.balance ?? ''),
+          method === 'full' ? '1' : count,
+          kind === 'repay' ? amount : undefined,
+        )
+      : undefined;
   const branch = data.branches?.find((b) => b.id === who?.branchId)?.name;
   return (
     <Panel title={kind === 'issue' ? 'New salary advance' : kinds[kind]}>
@@ -158,6 +165,11 @@ function AdvanceEditor({
                 Amount · {data.currency}
                 <input
                   name="amount"
+                  value={amount}
+                  aria-invalid={!!estimate?.error}
+                  onChange={(e) => {
+                    setAmount(e.target.value);
+                  }}
                   required
                   inputMode="decimal"
                   placeholder="0.00"
@@ -209,7 +221,17 @@ function AdvanceEditor({
               {method === 'split' && (
                 <label>
                   Number of instalments
-                  <input name="count" type="number" min={2} max={120} required defaultValue={2} />
+                  <input
+                    name="count"
+                    type="number"
+                    min={2}
+                    max={120}
+                    required
+                    value={count}
+                    onChange={(e) => {
+                      setCount(e.target.value);
+                    }}
+                  />
                 </label>
               )}
               <label>
@@ -231,6 +253,31 @@ function AdvanceEditor({
             <input name="note" maxLength={300} required={!move} />
           </label>
         </div>
+        {estimate?.error && <small role="alert">{estimate.error}</small>}
+        {estimate?.balance && (
+          <div aria-live="polite">
+            <Figures
+              currency={data.currency}
+              values={
+                estimate.schedule
+                  ? {
+                      ['First deduction · ' + (first ? payrollMonth(first) : '—')]:
+                        estimate.schedule[0] ?? '—',
+                      'After first deduction': estimate.balance,
+                      'Final instalment': estimate.schedule.at(-1) ?? '—',
+                    }
+                  : { 'After repayment': estimate.balance }
+              }
+            />
+            {estimate.schedule && (
+              <small>
+                Estimated over {estimate.schedule.length} payroll month(s). Earlier payroll stays
+                unchanged. Only posted advances are deducted. Early repayments reduce the remaining
+                schedule.
+              </small>
+            )}
+          </div>
+        )}
         {who?.endDate && (
           <Notice title={'Employment ends ' + accountingDay(who.endDate)}>
             Review any balance that will remain after the final payroll.
@@ -242,7 +289,7 @@ function AdvanceEditor({
           <Button type="button" variant="outline" onClick={close}>
             Cancel
           </Button>
-          <Button type="submit" disabled={mutation.saving}>
+          <Button type="submit" disabled={mutation.saving || !!estimate?.error}>
             Submit for review
           </Button>
         </div>
@@ -337,32 +384,25 @@ export function Advances({ data, reload, base }: Props) {
   const [editor, setEditor] = useState<{ kind: PayrollAdvance['kind']; row?: PayrollAdvance }>();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const [focus, setFocus] = useState('');
+  const [focus, setFocus] = useState(() =>
+    typeof window === 'undefined'
+      ? ''
+      : (new URLSearchParams(window.location.search).get('task') ?? ''),
+  );
   const { caps } = useCompany();
   const prepare = data.canPrepare && allowsSection(caps.sectionAccess, '/payroll', 'create');
   const rows = (data.advanceRows ?? []).filter((r) =>
-    [r.employee, r.reference, r.branch].join(' ').toLowerCase().includes(search.toLowerCase()),
+    [r.employee, r.reference, r.branch]
+      .join(' ')
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
   );
-  const live = rows.filter((r) => r.kind === 'issue' && r.state === 'posted');
-  const filtered = rows.filter(
-    (r) =>
-      !status ||
-      r.state === status ||
-      (status === 'open' && live.includes(r) && positive(r.balance)),
-  );
-  const selected = rows.find((r) => r.id === focus);
+  const { live, filtered, values } = advanceRegister(rows, status);
+  const selected = filtered.find((r) => r.id === focus);
   const ready = data.advanceAccount && data.employees?.length && data.accounts?.length;
   return (
     <>
-      <Figures
-        currency={data.currency}
-        values={{
-          'Advances paid': sumMoney(live.map((r) => r.amount)),
-          Recovered: sumMoney(live.map((r) => r.recovered)),
-          Outstanding: sumMoney(live.map((r) => r.balance)),
-          'Next instalments': sumMoney(live.map((r) => r.nextAmount)),
-        }}
-      />
+      <Figures currency={data.currency} values={values} />
       {prepare && !ready && (
         <Notice title="Finish advance setup">
           {!data.advanceAccount
@@ -587,19 +627,24 @@ function AttendanceEditor({
   reload: Props['reload'];
 }) {
   const m = usePayrollMutation(reload);
+  const [paid, setPaid] = useState(String(e.attendance?.paidLeave ?? 0));
+  const [unpaid, setUnpaid] = useState(String(e.attendance?.unpaidDays ?? 0));
+  const days = attendanceDays(e.eligibleDays, paid, unpaid);
+  const over = days === null;
   return (
     <form
       className="pay-att-row"
       onSubmit={(event) => {
         event.preventDefault();
         const f = new FormData(event.currentTarget);
+        if (over) return;
         void m.save('/attendance', payrollAttendanceSchema, {
           employeeId: e.id,
           period: month,
           expectedVersion: e.attendance?.version ?? 0,
           paidLeave: parseInt(f.get('paid') as string, 10),
           unpaidDays: parseInt(f.get('unpaid') as string, 10),
-          overtime: f.get('ot'),
+          overtime: f.get('ot') === '' ? '0' : (f.get('ot') ?? '0'),
           reference: f.get('ref'),
         });
       }}
@@ -607,7 +652,7 @@ function AttendanceEditor({
       <div>
         <strong>{e.name}</strong>
         <small>
-          {e.code} · {e.eligibleDays} eligible days
+          {e.code} · {e.eligibleDays} eligible days · {days ?? '—'} payable
         </small>
       </div>
       <label>
@@ -618,7 +663,11 @@ function AttendanceEditor({
           type="number"
           min={0}
           max={e.eligibleDays}
-          defaultValue={e.attendance?.paidLeave ?? 0}
+          value={paid}
+          aria-invalid={over}
+          onChange={(ev) => {
+            setPaid(ev.target.value);
+          }}
         />
       </label>
       <label>
@@ -629,14 +678,18 @@ function AttendanceEditor({
           type="number"
           min={0}
           max={e.eligibleDays}
-          defaultValue={e.attendance?.unpaidDays ?? 0}
+          value={unpaid}
+          aria-invalid={over}
+          onChange={(ev) => {
+            setUnpaid(ev.target.value);
+          }}
         />
       </label>
       <label>
         Overtime amount
         <input
-          required
           name="ot"
+          pattern="[0-9]+([.][0-9]{1,2}0{0,2})?"
           inputMode="decimal"
           defaultValue={e.attendance?.overtime ?? '0'}
         />
@@ -645,9 +698,14 @@ function AttendanceEditor({
         Reference
         <input required name="ref" defaultValue={e.attendance?.reference} maxLength={240} />
       </label>
-      <Button type="submit" disabled={m.saving}>
+      <Button type="submit" disabled={m.saving || over}>
         {e.attendance ? 'Update' : 'Save'}
       </Button>
+      {over && (
+        <small role="alert">
+          Enter whole days. Combined leave cannot exceed {e.eligibleDays} eligible days.
+        </small>
+      )}
       {m.feedback}
       {m.verification}
     </form>

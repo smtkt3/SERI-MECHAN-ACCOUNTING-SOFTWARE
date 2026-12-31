@@ -37,7 +37,7 @@ export const workflows: Record<WorkspaceWorkflow, Workflow> = {
       update: ['accounting.account.update'],
     },
   },
-  agent: { title: 'Agent Info', permissions: { ...master, cancel: masterWrite } },
+  agent: { title: 'Agent Management', permissions: { ...master, cancel: masterWrite } },
   'agent-statement': { title: 'Agent Statement', permissions: { view: statement } },
   asset: {
     title: 'Asset Info',
@@ -87,7 +87,7 @@ export const workflows: Record<WorkspaceWorkflow, Workflow> = {
     },
   },
   'receipt-voucher': {
-    title: 'Receipt Voucher',
+    title: 'Receive Voucher',
     permissions: {
       view: travelRead,
       create: ['travel.ticketing.collect'],

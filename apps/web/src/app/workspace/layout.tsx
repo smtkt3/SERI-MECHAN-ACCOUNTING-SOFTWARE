@@ -12,6 +12,7 @@ export default async function Layout({ children }: { children: ReactNode }) {
   return (
     <SessionRoot
       generation={session.generation}
+      expires={session.entry.end}
       synthetic={webSettings().synthetic}
       startup={startup}
     >

@@ -216,7 +216,7 @@ module.exports = async function test() {
     await access('Receipt');
     await openReceipt();
     await page.getByRole('link', { name: 'Split payment', exact: true }).click();
-    await wait('Receipt Voucher');
+    await wait('Receive Voucher');
     assert.equal(await field('Net total').inputValue(), '8950.25');
     await fill({
       Paid: '0',

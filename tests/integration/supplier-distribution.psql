@@ -1,0 +1,37 @@
+-- Include only from the network-isolated, rollback-only ticket fixtures.
+SAVEPOINT distribution_check;
+RESET ROLE;
+DO $$BEGIN
+ IF current_setting('listen_addresses')<>'' THEN RAISE EXCEPTION 'Disposable copies only'; END IF;
+END$$;
+SET LOCAL app.current_actor_id=:'actor';
+DELETE FROM platform.branch_memberships WHERE user_id=:'actor' AND company_id=:'c' AND branch_id=:'branch';
+SELECT jsonb_agg(DISTINCT party_id) dist_suppliers FROM finance.current_ticket_open_items WHERE document_id=:'sale' AND kind='payable' \gset
+SELECT count(*) dist_postings FROM accounting.journal_entries \gset
+SELECT party_id dist_buyer,amount dist_gross,travel.ticket_remaining(tenant_id,company_id,id,amount,current_date) dist_due
+ FROM finance.current_ticket_open_items WHERE id=:'sale' AND kind='receivable' \gset
+SET LOCAL ROLE erp_app_runtime;
+WITH answers AS MATERIALIZED (
+ SELECT travel.supplier_distribution(:'sub',supplier::uuid) data FROM jsonb_array_elements_text(:'dist_suppliers') supplier
+), reports AS (
+ SELECT s,b,gl FROM answers CROSS JOIN LATERAL jsonb_array_elements(data#>'{distribution,sales}') s
+ CROSS JOIN LATERAL jsonb_array_elements(data->'items') b
+ CROSS JOIN LATERAL jsonb_array_elements(data#>'{distribution,ledger}') gl
+ WHERE s->>'doc'=:'sale' AND b->>'doc'=s->>'doc' AND gl->>'item'=b->>'id'
+)
+SELECT count(*)>0 AND bool_and((s->>'buyerId')=:'dist_buyer' AND (s->>'gross')::numeric=:'dist_gross'::numeric
+ AND (s->>'due')::numeric=:'dist_due'::numeric AND (gl->>'balance') IS NOT NULL
+ AND (gl->>'balance')::numeric=(b->>'remaining')::numeric AND
+ (b->>'cost')::numeric=coalesce((SELECT sum((r->>'cost')::numeric) FROM jsonb_array_elements(s->'lines') r WHERE r->>'item'=b->>'id'),0))
+ AS distribution_ok FROM reports \gset
+\if :distribution_ok
+\echo Ticket distribution matched current buyer, each supplier purchase, customer due and supplier GL
+\if :{?check_sourcing}
+\ir ticket-sourcing.psql
+\endif
+\else
+DO $$BEGIN RAISE EXCEPTION 'Ticket distribution mismatch';END$$;
+\endif
+RESET ROLE;
+SELECT 1/((count(*)=:'dist_postings'::int)::int) FROM accounting.journal_entries;
+ROLLBACK TO distribution_check;

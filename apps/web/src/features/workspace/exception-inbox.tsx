@@ -1,4 +1,7 @@
 'use client';
+import { playFeedback } from '@/shared/sound-feedback';
+import { transactionLabel } from '@erp/contracts';
+import { RefundFollowUps } from '@/features/ticketing/refund-follow-ups';
 import { edition } from '@/shared/edition';
 
 import { useEffect, useRef, useState } from 'react';
@@ -56,15 +59,15 @@ import {
   sourceLink,
 } from './exception-shared';
 import { ExceptionDetailDrawer } from './exception-drawer';
-import { ExceptionCoverageNotice, ExceptionSummaryCards } from './exception-summary';
+import { ExceptionSummaryCards } from './exception-summary';
+import { ActionBrief, compactColumns } from './action-centre';
+import { useEffectEvent } from 'react';
+import { ListFilter, Settings2, Layers } from 'lucide-react';
 const TicketCompare = dynamic(
   () => import('@/features/ticketing/ticket-compare').then((module) => module.TicketCompare),
   { loading: () => <Notice title="Opening the supplier comparison" /> },
 );
-const ExceptionPolicyPanel = dynamic(
-  () => import('./exception-policy').then((module) => module.ExceptionPolicyPanel),
-  { loading: () => <Notice title="Loading exception policy" /> },
-);
+const returnChecks = new Set<string>();
 
 interface Filters {
   search: string;
@@ -76,9 +79,9 @@ interface Filters {
   closedToday: boolean;
   sort: 'detected' | 'priority' | 'deadline';
   direction: 'asc' | 'desc';
-  searchEnabled: boolean;
-  categoryEnabled: boolean;
-  severityEnabled: boolean;
+  waiting: boolean;
+  repeating: boolean;
+  rule: string;
 }
 
 const defaults: Filters = {
@@ -86,18 +89,19 @@ const defaults: Filters = {
   category: '',
   severity: '',
   overdue: false,
-  openOnly: false,
+  openOnly: true,
   disposition: '',
   closedToday: false,
-  sort: 'detected',
+  sort: 'priority',
   direction: 'desc',
-  searchEnabled: false,
-  categoryEnabled: false,
-  severityEnabled: false,
+  repeating: false,
+  waiting: true,
+  rule: '',
 };
 
 const categories = [
   ['ticketing', 'Ticketing'],
+  ['refunds', 'Refunds'],
   ['receivables', 'Customer collections'],
   ['payables', 'Supplier obligations'],
   ['approvals', 'Approvals and posting'],
@@ -131,7 +135,12 @@ function selectionFromQuery(params: URLSearchParams, pageSize: number): InboxSel
     filters: {
       ...defaults,
       severity: severity.success ? severity.data : '',
-      severityEnabled: severity.success,
+      waiting: params.get('waiting') === 'true',
+      repeating: params.get('repeating') === 'true',
+      rule: /^[a-z][a-z0-9_-]{0,63}$/.test(params.get('rule') ?? '')
+        ? (params.get('rule') ?? '')
+        : '',
+      category: categories.find(([key]) => key === params.get('category'))?.[0] ?? '',
       overdue: params.get('overdue') === 'true',
       openOnly: params.get('openOnly') === 'true',
       disposition: disposition.success ? disposition.data : verifiedToday ? 'verified' : '',
@@ -155,7 +164,7 @@ export function ExceptionInbox({ base }: { base: string }) {
   if (!workspace.caps.permissions.includes(exceptionPermission))
     return (
       <Notice title="Access restricted" tone="error">
-        This company role cannot read the exception inbox.
+        This company role cannot open the Action Centre.
       </Notice>
     );
   return <InboxWorkspace key={scopeKey + query} memoryKey={scopeKey} query={query} base={base} />;
@@ -182,7 +191,12 @@ function InboxWorkspace({
   const [command, setCommand] = useState<'scan' | 'export'>();
   const [commandError, setCommandError] = useState<unknown>();
   const [commandNotice, setCommandNotice] = useState('');
-  const [policyOpen, setPolicyOpen] = useState(false);
+  const [advanced, toggleAdvanced] = useState(false);
+  const [expanded, expand] = useState(false);
+  const [combine, group] = useState(true);
+  const [cluster, drill] = useState<string>();
+  const [parentPage, rememberPage] = useState(1);
+  const grouped = combine && !expanded && !cluster && selection.view !== 'resolved';
   const activeRequest = useRef<AbortController | null>(null);
   useEffect(() => {
     const abort = () => activeRequest.current?.abort();
@@ -210,9 +224,14 @@ function InboxWorkspace({
     direction: filters.direction,
     page: String(page),
     pageSize: String(selection.pageSize),
-    ...(filters.searchEnabled && filters.search.trim() ? { search: filters.search.trim() } : {}),
-    ...(filters.categoryEnabled && filters.category ? { category: filters.category } : {}),
-    ...(filters.severityEnabled && filters.severity ? { severity: filters.severity } : {}),
+    ...(filters.search.trim() ? { search: filters.search.trim() } : {}),
+    ...(filters.category ? { category: filters.category } : {}),
+    ...(filters.severity ? { severity: filters.severity } : {}),
+    ...(grouped ? { grouped: 'true' } : {}),
+    ...(cluster ? { cluster } : {}),
+    ...(filters.rule ? { rule: filters.rule } : {}),
+    ...(filters.repeating ? { repeating: 'true' } : {}),
+    ...(filters.waiting ? { waiting: 'true' } : {}),
     ...(filters.overdue ? { overdue: 'true' } : {}),
     ...(filters.openOnly ? { openOnly: 'true' } : {}),
     ...(filters.disposition ? { disposition: filters.disposition } : {}),
@@ -232,16 +251,44 @@ function InboxWorkspace({
   );
   const maximumPage = Math.max(1, Math.ceil((register.data?.total ?? 0) / selection.pageSize));
   const filtersApplied = [
-    filters.searchEnabled,
-    filters.categoryEnabled,
-    filters.severityEnabled,
+    filters.search,
+    filters.severity,
+    filters.category,
     filters.overdue,
-    filters.openOnly,
-    filters.disposition,
+    filters.repeating,
+    filters.rule,
     filters.closedToday,
+    filters.disposition,
+    selection.view === 'unassigned' || selection.view === 'snoozed',
   ].filter(Boolean).length;
+  const chooseView = (view: ExceptionView) => {
+    apply({
+      ...selection,
+      view,
+      filters: {
+        ...defaults,
+        waiting: view === 'all',
+        openOnly: view !== 'resolved',
+        sort: view === 'resolved' ? 'detected' : 'priority',
+      },
+    });
+  };
+  function show(row: ExceptionRow) {
+    if (row.groupId && (row.groupCount ?? 0) > 1) {
+      rememberPage(page);
+      drill(row.groupId);
+      setPage(1);
+    } else setSelected(row.id);
+  }
+  const autoCheck = useEffectEvent(() => {
+    if (canScan && verification.assured() && returnChecks.delete(memoryKey)) void run('scan');
+  });
+  useEffect(() => {
+    autoCheck();
+  }, [memoryKey]);
 
   function apply(next: InboxSelection) {
+    drill(undefined);
     remember(memoryKey, next);
     setSelection(next);
     setDraft(next.filters);
@@ -279,6 +326,7 @@ function InboxWorkspace({
         if (!(controller.signal.aborted as boolean)) setScan(result);
       } else {
         const criteria = { ...params };
+        delete criteria.grouped;
         delete criteria.page;
         delete criteria.pageSize;
         const result = await erp<ExceptionExport>(
@@ -294,6 +342,7 @@ function InboxWorkspace({
         save.href = url;
         save.download = 'exception-register.csv';
         save.click();
+        playFeedback('exported');
         window.setTimeout(() => {
           URL.revokeObjectURL(url);
         }, 1000);
@@ -386,7 +435,7 @@ function InboxWorkspace({
             </WorkspaceLink>
             {row.sourceReference && row.sourceLinkKind === 'workspace' && (
               <small className="exception-status-detail muted">
-                Opens {label(row.sourceType)} workspace
+                Opens {transactionLabel(row.sourceType)} workspace
               </small>
             )}
           </div>
@@ -444,18 +493,26 @@ function InboxWorkspace({
   return (
     <div className="stack exception-inbox">
       <PageHeading
-        title="Exception Inbox"
+        title="Action Centre"
         subtitle={company.legalName}
         actions={
           <>
             <Button
               variant="outline"
-              onClick={() => {
-                void invalidateResources(client, workspace, [exceptionPath]);
-              }}
+              aria-label="Refresh inbox"
+              title="Refresh"
+              onClick={() => void invalidateResources(client, workspace, [exceptionPath])}
             >
-              <RefreshCw size={15} aria-hidden="true" /> Refresh inbox
+              <RefreshCw size={15} />
             </Button>
+            {canConfigure && (
+              <Button asChild variant="outline">
+                <WorkspaceLink href={base + '/settings/action-centre'}>
+                  <Settings2 size={15} />
+                  Settings
+                </WorkspaceLink>
+              </Button>
+            )}
             {canScan && (
               <Button
                 variant="outline"
@@ -469,19 +526,7 @@ function InboxWorkspace({
                   ? 'Scanning…'
                   : scan?.more && scan.state !== 'busy'
                     ? 'Continue scan'
-                    : 'Scan sources'}
-              </Button>
-            )}
-            {canExport && (
-              <Button
-                variant="outline"
-                disabled={!!command}
-                onClick={() => {
-                  void run('export');
-                }}
-              >
-                <Download size={15} aria-hidden="true" />{' '}
-                {command === 'export' ? 'Exporting…' : 'Export exceptions'}
+                    : 'Check sources'}
               </Button>
             )}
           </>
@@ -510,230 +555,290 @@ function InboxWorkspace({
         <Failure error={summary.error} retry={() => void summary.refetch()} />
       ) : summary.data ? (
         <>
-          <ExceptionCoverageNotice summary={summary.data} />
           <ExceptionSummaryCards summary={summary.data} base={base} select={selectIndicator} />
+          <ActionBrief summary={summary.data} onSelect={selectIndicator} />
         </>
       ) : (
         <div role="status" className="route-progress">
-          Loading exception counts…
+          Loading briefing…
         </div>
       )}
-      <div className="exception-tabs" role="group" aria-label="Exception views">
-        {exceptionViews.map(([view, title]) => (
-          <Button
-            key={view}
-            variant={selection.view === view ? 'primary' : 'outline'}
-            aria-pressed={selection.view === view}
-            onClick={() => {
-              apply({
-                ...selection,
-                view,
-                filters: { ...filters, openOnly: false, closedToday: false, disposition: '' },
-              });
-            }}
-          >
-            {title}
-          </Button>
-        ))}
-      </div>
-      <Panel
-        title="Register filters"
-        aside={
-          filtersApplied ? (
-            <div
-              className="actions exception-filter-summary"
-              role="group"
-              aria-label="Active filters"
-            >
-              <span className="muted">{filtersApplied} active</span>
-              {(
-                [
-                  ['openOnly', 'Open only'],
-                  ['closedToday', 'Closed today only'],
-                ] as const
-              ).map(([key, title]) =>
-                filters[key] ? (
-                  <Button
-                    key={key}
-                    variant="outline"
-                    aria-label={'Remove ' + title.toLowerCase() + ' filter'}
-                    onClick={() => {
-                      apply({ ...selection, filters: { ...filters, [key]: false } });
-                      setDraft({ ...draft, [key]: false });
-                    }}
-                  >
-                    {title} <X size={13} aria-hidden="true" />
-                  </Button>
-                ) : null,
-              )}
-            </div>
-          ) : undefined
-        }
-      >
-        <form
-          className="exception-filter-grid"
-          onSubmit={(event) => {
-            event.preventDefault();
-            apply({ ...selection, filters: draft });
-          }}
-        >
-          <div className="exception-filter-field">
-            <label className="exception-check">
-              <input
-                type="checkbox"
-                checked={draft.searchEnabled}
-                onChange={(e) => {
-                  setDraft({ ...draft, searchEnabled: e.target.checked });
-                }}
-              />
-              Search text
-            </label>
-            <input
-              type="search"
-              aria-label="Search exception text"
-              placeholder="Reference, document or title"
-              autoComplete="off"
-              maxLength={100}
-              disabled={!draft.searchEnabled}
-              value={draft.search}
-              onChange={(e) => {
-                setDraft({ ...draft, search: e.target.value });
-              }}
-            />
-          </div>
-          <div className="exception-filter-field">
-            <label className="exception-check">
-              <input
-                type="checkbox"
-                checked={draft.categoryEnabled}
-                onChange={(e) => {
-                  setDraft({ ...draft, categoryEnabled: e.target.checked });
-                }}
-              />
-              Category
-            </label>
-            <input
-              list="exception-categories"
-              aria-label="Filter category"
-              pattern="[a-z][a-z0-9_\-]{0,63}"
-              disabled={!draft.categoryEnabled}
-              value={draft.category}
-              placeholder="Search categories"
-              onChange={(e) => {
-                setDraft({ ...draft, category: e.target.value });
-              }}
-            />
-            <datalist id="exception-categories">
-              {categories.map(([value, title]) => (
-                <option key={value} value={value}>
-                  {title}
-                </option>
-              ))}
-            </datalist>
-          </div>
-          <div className="exception-filter-field">
-            <label className="exception-check">
-              <input
-                type="checkbox"
-                checked={draft.severityEnabled}
-                onChange={(e) => {
-                  setDraft({ ...draft, severityEnabled: e.target.checked });
-                }}
-              />
-              Priority
-            </label>
-            <select
-              aria-label="Filter priority"
-              disabled={!draft.severityEnabled}
-              value={draft.severity}
-              onChange={(e) => {
-                const result = exceptionSeveritySchema.safeParse(e.target.value);
-                setDraft({ ...draft, severity: result.success ? result.data : '' });
-              }}
-            >
-              <option value="">All priorities</option>
-              {exceptionSeveritySchema.options.map((value) => (
-                <option value={value} key={value}>
-                  {label(value)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <label className="exception-filter-field">
-            Closure disposition
-            <select
-              value={draft.disposition}
-              onChange={(event) => {
-                const result = exceptionDispositionSchema.safeParse(event.target.value);
-                setDraft({ ...draft, disposition: result.success ? result.data : '' });
-              }}
-            >
-              <option value="">All dispositions</option>
-              {exceptionDispositionSchema.options.map((value) => (
-                <option key={value} value={value}>
-                  {dispositionLabels[value]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="exception-filter-field">
-            Sort by
-            <select
-              value={draft.sort}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (value === 'detected' || value === 'priority' || value === 'deadline')
-                  setDraft({ ...draft, sort: value });
-              }}
-            >
-              <option value="detected">Detected date</option>
-              <option value="priority">Priority</option>
-              <option value="deadline">Follow-up deadline</option>
-            </select>
-          </label>
-          <label className="exception-filter-field">
-            Order
-            <select
-              value={draft.direction}
-              onChange={(e) => {
-                setDraft({ ...draft, direction: e.target.value === 'asc' ? 'asc' : 'desc' });
-              }}
-            >
-              <option value="desc">Descending</option>
-              <option value="asc">Ascending</option>
-            </select>
-          </label>
-          <div className="exception-filter-field">
-            <label className="exception-check">
-              <input
-                type="checkbox"
-                checked={draft.overdue}
-                onChange={(e) => {
-                  setDraft({ ...draft, overdue: e.target.checked });
-                }}
-              />
-              Overdue follow-ups only
-            </label>
-            <div className="actions">
-              <Button type="submit">Apply filters</Button>
-              <Button
-                variant="outline"
+      <div className="ac-toolbar">
+        <div className="exception-tabs" role="group" aria-label="Action Centre views">
+          {exceptionViews
+            .filter(([view]) => view !== 'unassigned' && view !== 'snoozed')
+            .map(([view, title]) => (
+              <button
+                type="button"
+                key={view}
+                aria-pressed={
+                  selection.view === view ||
+                  (view === 'all' && ['unassigned', 'snoozed'].includes(selection.view))
+                }
                 onClick={() => {
-                  apply({ ...selection, filters: defaults });
+                  chooseView(view);
                 }}
               >
-                Reset
-              </Button>
-            </div>
-          </div>
+                {title}
+                {view === 'verification' && summary.data?.awaitingVerification
+                  ? ' · ' + String(summary.data.awaitingVerification)
+                  : ''}
+              </button>
+            ))}
+        </div>
+        <form
+          className="ac-search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            apply({ ...selection, filters: { ...filters, search: draft.search } });
+          }}
+        >
+          <input
+            type="search"
+            aria-label="Search exception text"
+            placeholder="Search issue or reference"
+            value={draft.search}
+            maxLength={100}
+            onChange={(e) => {
+              setDraft({ ...draft, search: e.target.value });
+            }}
+          />
+          <button type="submit" aria-label="Search">
+            <Search size={15} />
+          </button>
         </form>
-      </Panel>
+        <select
+          aria-label="Filter category"
+          value={filters.category}
+          onChange={(e) => {
+            apply({ ...selection, filters: { ...filters, category: e.target.value, rule: '' } });
+          }}
+        >
+          <option value="">All categories</option>
+          {categories.map(([key, title]) => (
+            <option key={key} value={key}>
+              {title}
+            </option>
+          ))}
+        </select>
+        <Button
+          variant="outline"
+          aria-expanded={advanced}
+          onClick={() => {
+            toggleAdvanced(!advanced);
+          }}
+        >
+          <ListFilter size={15} />
+          More options{filtersApplied ? ' · ' + String(filtersApplied) : ''}
+        </Button>
+      </div>
+      {advanced && (
+        <div className="panel ac-filters">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              apply({ ...selection, filters: draft });
+              toggleAdvanced(false);
+            }}
+          >
+            <label>
+              Queue
+              <select
+                value={selection.view}
+                onChange={(e) => {
+                  chooseView(exceptionViewSchema.parse(e.target.value));
+                }}
+              >
+                {exceptionViews.map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Priority
+              <select
+                value={draft.severity}
+                onChange={(e) => {
+                  setDraft({
+                    ...draft,
+                    severity: exceptionSeveritySchema.safeParse(e.target.value).data ?? '',
+                  });
+                }}
+              >
+                <option value="">All priorities</option>
+                {exceptionSeveritySchema.options.map((k) => (
+                  <option key={k} value={k}>
+                    {k === 'critical' ? 'Urgent' : label(k)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Closure
+              <select
+                value={draft.disposition}
+                onChange={(e) => {
+                  setDraft({
+                    ...draft,
+                    disposition: exceptionDispositionSchema.safeParse(e.target.value).data ?? '',
+                  });
+                }}
+                disabled={selection.view !== 'resolved'}
+              >
+                <option value="">All outcomes</option>
+                {exceptionDispositionSchema.options.map((k) => (
+                  <option key={k} value={k}>
+                    {dispositionLabels[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Sort by
+              <select
+                value={draft.sort}
+                onChange={(e) => {
+                  const sort = e.target.value;
+                  if (sort === 'detected' || sort === 'priority' || sort === 'deadline')
+                    setDraft({ ...draft, sort });
+                }}
+              >
+                <option value="priority">Priority</option>
+                <option value="detected">Detected</option>
+                <option value="deadline">Deadline</option>
+              </select>
+            </label>
+            <label>
+              Order
+              <select
+                value={draft.direction}
+                onChange={(e) => {
+                  setDraft({ ...draft, direction: e.target.value === 'asc' ? 'asc' : 'desc' });
+                }}
+              >
+                <option value="desc">Descending</option>
+                <option value="asc">Ascending</option>
+              </select>
+            </label>
+            {selection.view !== 'resolved' && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={draft.overdue}
+                  onChange={(e) => {
+                    setDraft({ ...draft, overdue: e.target.checked });
+                  }}
+                />{' '}
+                Overdue
+              </label>
+            )}
+            <label>
+              <input
+                type="checkbox"
+                checked={draft.repeating}
+                onChange={(e) => {
+                  setDraft({ ...draft, repeating: e.target.checked });
+                }}
+              />{' '}
+              Recurring
+            </label>
+            <Button type="submit">Apply filters</Button>
+          </form>
+          <div className="actions">
+            <Button
+              variant="outline"
+              aria-pressed={combine}
+              disabled={expanded || selection.view === 'resolved'}
+              onClick={() => {
+                group(!combine);
+                drill(undefined);
+                setPage(1);
+              }}
+            >
+              <Layers size={15} />
+              {combine ? 'Ungroup cases' : 'Group related cases'}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                expand(!expanded);
+                setPage(1);
+              }}
+            >
+              {expanded ? 'Compact list' : 'Full register'}
+            </Button>
+            {canExport && (
+              <Button variant="outline" disabled={!!command} onClick={() => void run('export')}>
+                <Download size={15} />
+                {command === 'export' ? 'Exporting…' : 'Export cases'}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      {(!!cluster || filtersApplied > 0 || (selection.view === 'all' && !filters.waiting)) && (
+        <div className="actions ac-flags">
+          {cluster && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                drill(undefined);
+                setPage(parentPage);
+              }}
+            >
+              ← Back to groups
+            </Button>
+          )}
+          <span>
+            {[
+              filters.severity === 'critical' ? 'Urgent' : filters.severity,
+              filters.search,
+              filters.rule ? label(filters.rule) : '',
+              filters.overdue ? 'Overdue' : '',
+              filters.closedToday ? 'Closed today' : '',
+              filters.disposition ? dispositionLabels[filters.disposition] : '',
+              filters.repeating ? 'Recurring' : '',
+              selection.view === 'snoozed'
+                ? 'Snoozed'
+                : selection.view === 'unassigned'
+                  ? 'Unassigned'
+                  : selection.view === 'all' && !filters.waiting
+                    ? 'All open cases'
+                    : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+          <button
+            className="text-link"
+            type="button"
+            onClick={() => {
+              chooseView('all');
+            }}
+          >
+            <X size={13} /> Clear
+          </button>
+        </div>
+      )}
+      {(!filters.category || filters.category === 'refunds') && selection.view === 'all' && (
+        <RefundFollowUps base={base} overdue />
+      )}
       <Panel
-        title="Exception register"
+        title={
+          cluster ? 'Related cases' : selection.view === 'resolved' ? 'Case history' : 'Work queue'
+        }
         aside={
           register.data ? (
             <span className="muted">
-              {register.data.total.toLocaleString(edition.locale)} authorized records
+              {(register.data.caseTotal ?? register.data.total).toLocaleString(edition.locale)}{' '}
+              {(register.data.caseTotal ?? register.data.total) === 1 ? 'case' : 'cases'}
+              {grouped && register.data.total !== register.data.caseTotal
+                ? ' · ' +
+                  String(register.data.total) +
+                  (register.data.total === 1 ? ' row' : ' rows')
+                : ''}
               {register.isFetching && <span role="status"> · Refreshing</span>}
             </span>
           ) : undefined
@@ -745,12 +850,12 @@ function InboxWorkspace({
           </div>
         ) : !register.data ? (
           <p className="panel-body muted" role="status">
-            Loading exceptions…
+            Loading cases…
           </p>
         ) : register.data.items.length ? (
           <Grid
             rows={register.data.items}
-            columns={columns}
+            columns={expanded ? columns : compactColumns(timezone, show)}
             rowId={(row) => row.id}
             label="Exception register"
           />
@@ -758,10 +863,18 @@ function InboxWorkspace({
           <p className="panel-body muted">
             {register.data.total
               ? 'There are no records on this page.'
-              : 'No exceptions match these filters.'}
+              : filtersApplied || cluster
+                ? 'No cases match these filters.'
+                : selection.view === 'resolved'
+                  ? 'No recorded closures.'
+                  : selection.view === 'verification'
+                    ? 'Nothing is waiting for verification.'
+                    : selection.view === 'my'
+                      ? 'No tasks assigned to you.'
+                      : 'No cases in this queue.'}
           </p>
         )}
-        {register.data && (
+        {register.data && register.data.total > 0 && (
           <div className="panel-actions actions" aria-label="Exception register pages">
             <Button
               variant="outline"
@@ -804,42 +917,50 @@ function InboxWorkspace({
           </div>
         )}
       </Panel>
-      {summary.data && <DetectorCoverage summary={summary.data} timezone={timezone} />}
-      {canConfigure && (
-        <details
-          className="exception-comparison"
-          onToggle={(event) => {
-            setPolicyOpen(event.currentTarget.open);
-          }}
-        >
-          <summary>Exception policy</summary>
-          {policyOpen && <ExceptionPolicyPanel />}
-        </details>
+      {advanced && (
+        <div className="stack">
+          {summary.data && <DetectorCoverage summary={summary.data} timezone={timezone} />}
+          {caps.permissions.includes('travel.ticketing.read') && (
+            <Panel title="Recovery and source tools">
+              <div className="panel-actions actions">
+                <WorkspaceLink
+                  className="text-link"
+                  href={base + '/ticketing?status=draft&preparer=me'}
+                >
+                  Recover my ticket drafts
+                </WorkspaceLink>
+                <WorkspaceLink
+                  className="text-link"
+                  href={base + '/ticketing/receipt-vouchers?drafts=me'}
+                >
+                  Recover my Receive Voucher drafts
+                </WorkspaceLink>
+              </div>
+            </Panel>
+          )}
+          {canCompare && <LocalComparison base={base} />}
+        </div>
       )}
-      {caps.permissions.includes('travel.ticketing.read') && (
-        <Panel title="Recovery and source tools">
-          <div className="panel-actions actions">
-            <WorkspaceLink
-              className="text-link"
-              href={base + '/ticketing?status=draft&preparer=me'}
-            >
-              Recover my ticket drafts
-            </WorkspaceLink>
-            <WorkspaceLink
-              className="text-link"
-              href={base + '/ticketing/receipt-vouchers?drafts=me'}
-            >
-              Recover my Receipt Voucher drafts
-            </WorkspaceLink>
-          </div>
-        </Panel>
-      )}
-      {canCompare && <LocalComparison base={base} />}
       {selected && (
         <ExceptionDetailDrawer
           key={selected}
           id={selected}
           base={base}
+          onSource={() => {
+            if (canScan) {
+              returnChecks.clear();
+              returnChecks.add(memoryKey);
+            }
+          }}
+          recheck={canScan ? () => void run('scan') : undefined}
+          checking={!!command}
+          scanText={
+            scan
+              ? scanLabels[scan.state]
+              : commandError
+                ? 'Check unavailable. Close this panel to review details.'
+                : ''
+          }
           onClose={() => {
             setSelected(undefined);
           }}
@@ -849,7 +970,13 @@ function InboxWorkspace({
   );
 }
 
-function DetectorCoverage({ summary, timezone }: { summary: ExceptionSummary; timezone: string }) {
+export function DetectorCoverage({
+  summary,
+  timezone,
+}: {
+  summary: ExceptionSummary;
+  timezone: string;
+}) {
   const attention = summary.detectors.filter((detector) => detector.state !== 'current');
   return (
     <details className="exception-comparison exception-coverage">

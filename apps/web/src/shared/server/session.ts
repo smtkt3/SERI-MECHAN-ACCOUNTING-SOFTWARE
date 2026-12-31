@@ -1,6 +1,8 @@
 import { isBangladesh } from '../edition';
 import 'server-only';
 import { AuthDependencyFailure } from './request-trace';
+import { localPasswordGrant, localUserRead } from './local-read-limit';
+import { readSessionUser } from './session-user';
 import { randomBytes } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
 import { z } from 'zod';
@@ -69,13 +71,27 @@ const cookieOptions = () => ({
 });
 
 export function authClient(token?: string) {
-  const { auth, key } = webSettings();
+  const { auth, key, synthetic } = webSettings();
   return createClient(auth, key, {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
     global: {
       ...(token && { headers: { Authorization: 'Bearer ' + token } }),
-      fetch: (input, init) =>
-        fetch(input, { ...init, cache: 'no-store', signal: AbortSignal.timeout(8000) }),
+      fetch: (input, init) => {
+        // Local password verification shares CPU with the two test editions.
+        // Give that single non-repeatable exchange more room, never replay it.
+        const url = typeof input === 'string' ? input : 'url' in input ? input.url : input.href;
+        const passwordGrant =
+          synthetic &&
+          init?.method === 'POST' &&
+          url.startsWith(auth + '/auth/v1/token?grant_type=password');
+        const userRead =
+          synthetic && (init?.method ?? 'GET') === 'GET' && url === auth + '/auth/v1/user';
+        const deadline = AbortSignal.timeout(passwordGrant ? 15000 : userRead ? 12000 : 8000);
+        const signal = init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
+        const send = () => fetch(input, { ...init, cache: 'no-store', signal });
+        if (passwordGrant) return localPasswordGrant(signal, send);
+        return userRead ? localUserRead(signal, send) : send();
+      },
     },
   });
 }
@@ -215,17 +231,35 @@ export async function completeRecovery(
 }
 
 export async function signIn(email: string, password: string) {
+  const verified = await beginVerifiedSignIn(email, password);
+  return verified ? { generation: verified.generation } : null;
+}
+
+// Server-only. A company lookup within this same login can use the identity
+// just verified by Auth. Never include this session in a browser response.
+export async function beginVerifiedSignIn(
+  email: string,
+  password: string,
+): Promise<ActiveSession | null> {
   const store = sessionStore();
   const started = await store?.startLogin();
   const auth = authClient().auth;
   const { data, error } = await auth.signInWithPassword({ email, password });
-  if (error && (!error.status || error.status >= 500))
+  if (error && (!error.status || error.status === 429 || error.status >= 500))
     throw new AuthDependencyFailure('password', error.status);
   if (error) return null;
-  const identity = await auth.getUser(data.session.access_token);
-  if (identity.error && (!identity.error.status || identity.error.status >= 500))
+  // No handle exists yet. Recheck only this token and only while still valid.
+  const identity = await readSessionUser(
+    () => auth.getUser(data.session.access_token),
+    () => Promise.resolve((data.session.expires_at ?? 0) > Math.floor(Date.now() / 1000)),
+  );
+  if (!identity) return null;
+  if (
+    identity.error &&
+    (!identity.error.status || identity.error.status === 429 || identity.error.status >= 500)
+  )
     throw new AuthDependencyFailure('user', identity.error.status);
-  if (identity.error) return null;
+  if (identity.error || identity.data.user.id !== data.session.user.id) return null;
   const now = started ?? Date.now();
   const jar = await cookies();
   const old = jar.get(name())?.value;
@@ -262,7 +296,8 @@ export async function signIn(email: string, password: string) {
   }
   signedIn(entry.subject, { at: now, device });
   jar.set(name(), handle, cookieOptions());
-  return { generation };
+  if (store) entry.sharedHandle = handle;
+  return { generation, token: entry.auth.access_token, handle, entry };
 }
 
 export async function currentSession(): Promise<ActiveSession | null> {
@@ -307,7 +342,12 @@ function verifyEntry(handle: string, entry: Entry) {
       const auth = authClient().auth;
       if ((!store || rotate) && shouldRefresh()) {
         const refreshed = await auth.refreshSession({ refresh_token: entry.auth.refresh_token });
-        if (refreshed.error && (!refreshed.error.status || refreshed.error.status >= 500))
+        if (
+          refreshed.error &&
+          (!refreshed.error.status ||
+            refreshed.error.status === 429 ||
+            refreshed.error.status >= 500)
+        )
           throw new AuthDependencyFailure('refresh', refreshed.error.status);
         if (!refreshed.data.session) {
           await discard();
@@ -317,8 +357,16 @@ function verifyEntry(handle: string, entry: Entry) {
         entry.auth = refreshed.data.session;
         if (!(await activeEntry(handle, entry))) return null;
       }
-      const verified = await auth.getUser(entry.auth.access_token);
-      if (verified.error && (!verified.error.status || verified.error.status >= 500))
+      const token = entry.auth.access_token;
+      const verified = await readSessionUser(
+        () => auth.getUser(token),
+        async () => entry.auth.access_token === token && (await activeEntry(handle, entry)),
+      );
+      if (!verified) return null;
+      if (
+        verified.error &&
+        (!verified.error.status || verified.error.status === 429 || verified.error.status >= 500)
+      )
         throw new AuthDependencyFailure('user', verified.error.status);
       if (verified.data.user?.id !== entry.subject) {
         await discard();
@@ -342,29 +390,32 @@ export const accountActions = z.discriminatedUnion('action', [
     password: z.string().min(12).max(128),
   }),
 ]);
-type Visit = { device: string; at: number };
+export interface Visit {
+  device: string;
+  at: number;
+}
 const activity = ((
   globalThis as typeof globalThis & { erpActivity?: Map<string, Visit[]> }
 ).erpActivity ??= new Map<string, Visit[]>());
 function deviceName(agent: string) {
-  const browser = /Edg\//.test(agent)
+  const browser = agent.includes('Edg/')
     ? 'Edge'
-    : /Firefox\//.test(agent)
+    : agent.includes('Firefox/')
       ? 'Firefox'
-      : /Chrome\//.test(agent)
+      : agent.includes('Chrome/')
         ? 'Chrome'
-        : /Safari\//.test(agent)
+        : agent.includes('Safari/')
           ? 'Safari'
           : 'Browser';
-  const os = /Android/.test(agent)
+  const os = agent.includes('Android')
     ? 'Android'
     : /iPhone|iPad/.test(agent)
       ? 'iOS'
-      : /Windows/.test(agent)
+      : agent.includes('Windows')
         ? 'Windows'
-        : /Mac/.test(agent)
+        : agent.includes('Mac')
           ? 'macOS'
-          : /Linux/.test(agent)
+          : agent.includes('Linux')
             ? 'Linux'
             : '';
   return browser + (os ? ' · ' + os : '');
@@ -391,7 +442,7 @@ export async function accountAction(
   if (body.action === 'finishRecovery')
     return finishRecovery(portal, authClient().auth, body, revokeAccount);
   const active = await currentSession();
-  if (!active || active.generation !== generation || !(await isCurrentSession(active))) return null;
+  if (active?.generation !== generation || !(await isCurrentSession(active))) return null;
   const subject = active.entry.subject;
   if (body.action === 'securityOverview') {
     const devices = [...sessions.entries()]
@@ -412,7 +463,7 @@ export async function accountAction(
       return {
         error:
           'Choose a different password with at least ' +
-          Math.max(12, passwordMinimumLength()) +
+          String(Math.max(12, passwordMinimumLength())) +
           ' characters.',
       };
     const identity = await auth.getUser(active.token);

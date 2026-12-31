@@ -87,6 +87,20 @@ const ctx = {
 };
 const ticket = '/api/v1/travel/ticketing/';
 describe('Isolated Bangladesh API', () => {
+  it('restricts business controls to the four approved areas in the company workspace', () => {
+    const route = '/api/v1/business/controls/:area';
+    const call = (method: string, area: string, assurance: string, enabled = true) =>
+      allowsDhakaRecords(ctx, method, route, { area }, assurance, false, false, enabled);
+    for (const area of ['daily-cash', 'collections', 'fixed-assets', 'profit-leakage']) {
+      expect(call('GET', area, 'aal1')).toBe(true);
+      expect(call('GET', area, 'aal1', false)).toBe(false);
+      expect(call('POST', area, 'aal2')).toBe(true);
+      expect(call('POST', area, 'aal1')).toBe(false);
+    }
+    expect(call('GET', 'unknown', 'aal2')).toBe(false);
+    expect(call('POST', '../other', 'aal2')).toBe(false);
+  });
+
   it('limits travel records to reporting and directory commands', () => {
     const call = (method: string, path: string, mfa = 'aal2') =>
       allowsDhakaRecords(
@@ -210,6 +224,7 @@ describe('Isolated Bangladesh API', () => {
       ['GET', 'operations/exceptions/summary'],
       ['GET', 'operations/calendar/accounts'],
       ['POST', 'operations/calendar', true],
+      ['POST', 'operations/chat', true],
       ['PATCH', 'operations/exceptions/:id', true],
       ['POST', 'assets/register', true],
       ['POST', 'finance/cheques/search'],
@@ -244,6 +259,8 @@ describe('Isolated Bangladesh API', () => {
       ['GET', 'integrations/portal-settings'],
       ['POST', 'integrations/bsp/worker/claim'],
       ['POST', 'operations/calendar/worker/claim'],
+      ['GET', 'operations/chat'],
+      ['POST', 'operations/chat/other'],
       ['POST', 'travel/ticketing/sabre/retrieve'],
       ['POST', 'accounting/account-templates/:id/apply'],
       ['POST', 'accounting/journal-workflows/:id/post-now'],

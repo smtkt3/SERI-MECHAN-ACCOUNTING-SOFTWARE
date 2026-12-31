@@ -1,4 +1,5 @@
 'use client';
+import { CardNotice } from '@/features/ticketing/card-notice';
 import { permissionKey } from '@/entities/company-queries';
 import dynamic from 'next/dynamic';
 import { redirect } from 'next/navigation';
@@ -15,6 +16,8 @@ import { useUrlFragment } from '@/shared/use-url-fragment';
 import { isBangladesh } from '@/shared/edition';
 import { legacySettingsPage, settingsHref, settingsSectionKey } from '@/shared/settings-routes';
 import { navigationDestinations } from './workspace-destinations';
+import { PayWorkspace } from './pay-workspace';
+import { MoneyWorkspace } from './money-workspace';
 import { SectionBoundary } from '@/entities/company-session';
 import { WorkspaceLoading } from '@/shared/workspace-loading';
 import { workspaceNavigationItem } from './workspace-navigation';
@@ -44,7 +47,7 @@ const ExceptionInbox = dynamic(
     ssr: !isBangladesh && process.env.NODE_ENV !== 'development',
     loading: () => (
       <div className="route-progress" role="status">
-        Opening Exception Inbox…
+        Opening Action Centre…
       </div>
     ),
   },
@@ -154,6 +157,28 @@ const SaleRegister = dynamic(
     ),
   { loading: LoadingScreen },
 );
+const Expenses = dynamic(() => import('@/features/expenses/expenses').then((m) => m.Expenses));
+const Controls = dynamic(() =>
+  import('@/features/business-controls/controls').then((m) => m.Controls),
+);
+const BankingOverview = dynamic(() =>
+  import('@/features/banking/overview').then((m) => m.BankingOverview),
+);
+const CardSettlements = dynamic(() =>
+  import('@/features/ticketing/card-settlements').then((m) => m.CardSettlements),
+);
+const PartyCredits = dynamic(() =>
+  import('@/features/ticketing/party-credits').then((m) => m.PartyCredits),
+);
+const CreditNotice = dynamic(() =>
+  import('@/features/ticketing/party-credits').then((m) => m.CreditNotice),
+);
+const ControlLinks = dynamic(() =>
+  import('@/features/business-controls/links').then((m) => m.ControlLinks),
+);
+const Commitments = dynamic(() =>
+  import('@/features/expenses/commitments').then((m) => m.Commitments),
+);
 const CompanyCalendar = dynamic(() =>
   import('@/features/calendar/company-calendar').then((module) => module.CompanyCalendar),
 );
@@ -239,7 +264,10 @@ export function WorkspaceContent({
     )
       ? segments[4]
       : undefined;
-  const page = workspaceNavigationItem(route, id);
+  const page = workspaceNavigationItem(
+    ['expense-once', 'expense-bills', 'expense-instalments'].includes(route) ? 'expenses' : route,
+    id,
+  );
   const fragment = useUrlFragment();
   const access = caps.sectionAccess;
   const [section, action] = accessPath(settingsSectionKey('/' + route + '/' + (id ?? '')), access);
@@ -272,7 +300,22 @@ export function WorkspaceContent({
     if (segments.length > 4 || !page || id === 'bd-vat')
       return <Notice title="Settings page unavailable" />;
   }
-  if (access && !allowsPage(access, section, action)) {
+  if (
+    access &&
+    !allowsPage(
+      access,
+      route === 'credits' || route === 'card-settlements'
+        ? '/ticketing/new-receipt'
+        : route === 'daily-cash' || route === 'banking'
+          ? '/cash-book'
+          : route === 'fixed-assets'
+            ? '/master-entry/asset'
+            : route === 'expenses' || route.startsWith('expense-')
+              ? '/payment-vouchers'
+              : section,
+      action,
+    )
+  ) {
     const allowed = accessSections.filter(
       (row) =>
         row.path !== '/' &&
@@ -308,6 +351,49 @@ export function WorkspaceContent({
       </div>
     );
   }
+  if (route === 'commission-tax') {
+    if (
+      !['travel.reporting.read', 'travel.ticketing.read', 'travel.ticketing.cost'].every((p) =>
+        permissions.includes(p),
+      ) ||
+      caps.branchView?.companyWide === false ||
+      (access &&
+        (access.scope !== 'company' ||
+          !access.privateFields.includes('margin') ||
+          !access.privateFields.includes('profit') ||
+          !access.privateFields.includes('cost') ||
+          !allowsSection(access, '/commission-tax')))
+    )
+      return <Notice title="Company reporting and ticket cost access required" />;
+    if (isBangladesh && !generation.startsWith('records.'))
+      return <Notice title="Switch to Company records to view posted tickets" />;
+    return <CommissionReportPage key={base} base={base} />;
+  }
+  if (route === 'flown-statement') {
+    if (
+      access ||
+      !['travel.reporting.read', 'travel.master.read', 'travel.ticketing.read'].every((code) =>
+        permissions.includes(code),
+      ) ||
+      caps.branchView?.companyWide === false
+    )
+      return <Notice title="Company ticket reporting access required" />;
+    return <FlightReport key={base} base={base} />;
+  }
+  if (route === 'mail' || (route === 'settings' && id === 'email')) {
+    if (!permissions.includes('travel.reporting.read') || access)
+      return <Notice title="Company reporting access required" />;
+    if (isBangladesh && !generation.startsWith('records.'))
+      return <Notice title="Switch to Company records to use the test mailboxes" />;
+    return (
+      <MailCentre
+        key={base + route + (id ?? '')}
+        base={base}
+        settings={route === 'settings'}
+        folder={id}
+      />
+    );
+  }
   if (route === 'settings') {
     // Filter before the boundary applies the selected page's action permissions.
     // Otherwise overview-only rights can hide links to editable sections.
@@ -331,7 +417,7 @@ export function WorkspaceContent({
       </SectionBoundary>
     );
   }
-  return (
+  const screen = (
     <SectionBoundary
       section={section}
       detail={
@@ -352,7 +438,57 @@ export function WorkspaceContent({
       />
     </SectionBoundary>
   );
+  const path = '/' + route + (id ? '/' + id : '');
+  if (
+    !supplierDetail &&
+    [
+      '/payment-vouchers',
+      '/payment-vouchers/new',
+      '/payment-vouchers/supplier',
+      '/payment-vouchers/supplier-new',
+      '/cheque-payment',
+      '/expenses',
+      '/credits',
+    ].includes(path)
+  )
+    return (
+      <PayWorkspace base={base} path={path}>
+        {route === 'credits' ? (
+          <MoneyWorkspace base={base} path={path}>
+            {screen}
+          </MoneyWorkspace>
+        ) : (
+          screen
+        )}
+      </PayWorkspace>
+    );
+  if (
+    ![
+      '/ticketing/new-receipt',
+      '/ticketing/receipt-vouchers',
+      '/receive-vouchers',
+      '/receive-vouchers/new',
+      '/credits',
+      '/cheque-receive',
+      '/ticketing/refund',
+    ].includes(path)
+  )
+    return screen;
+  return (
+    <MoneyWorkspace base={base} path={path}>
+      {screen}
+    </MoneyWorkspace>
+  );
 }
+const CommissionReportPage = dynamic(() =>
+  import('@/features/ticketing/commission-tax').then((m) => m.CommissionTax),
+);
+const FlightReport = dynamic(() =>
+  import('@/features/ticketing/flown-statement').then((m) => m.FlownStatement),
+);
+const MailCentre = dynamic(() => import('@/features/mail/mail-centre').then((m) => m.MailCentre), {
+  loading: () => <LoadingScreen />,
+});
 function CompanyScreen({
   base,
   route,
@@ -378,10 +514,40 @@ function CompanyScreen({
       </Notice>
     );
   switch (route) {
+    case 'banking':
+      return (
+        <BankingOverview
+          key={base + ':' + (caps.branchView?.id ?? 'all')}
+          synthetic={synthetic}
+          base={base}
+          records={!isBangladesh || generation.startsWith('records.')}
+        />
+      );
+    case 'card-settlements':
+      if (isBangladesh && !generation.startsWith('records.'))
+        return <Notice title="Switch to Company records to manage card settlements" />;
+      return <CardSettlements base={base} />;
+    case 'credits':
+      if (isBangladesh && !generation.startsWith('records.'))
+        return <Notice title="Switch to Company records to manage customer and agent credits" />;
+      return <PartyCredits base={base} />;
+    case 'daily-cash':
+    case 'collections':
+    case 'profit-leakage':
+    case 'fixed-assets':
+      return <Controls synthetic={synthetic} base={base} area={route} />;
     case 'voucher-builder':
     case 'service-reports':
     case 'services':
       return <ServicePage base={base} route={route} id={id} />;
+    case 'expense-dashboard':
+    case 'expense-once':
+    case 'expense-bills':
+    case 'expense-instalments':
+    case 'expense-templates':
+    case 'expenses':
+    case 'expense-analysis':
+      return <Expenses key={route} base={base} route={route} />;
     case 'calendar':
       return <CompanyCalendar base={base} />;
     case 'payroll': {
@@ -391,27 +557,41 @@ function CompanyScreen({
           ? canConfigurePayroll
           : canOpenPayroll;
       return allowed ? (
-        <PayrollPage base={base} id={id} synthetic={synthetic} />
+        <PayrollPage key={id ?? 'dashboard'} base={base} id={id} />
       ) : (
         <Notice title="Payroll access required" />
       );
     }
     case 'exceptions':
       return inboxPermissions.some((code) => permissions.includes(code)) ? (
-        <ExceptionInbox base={base} />
+        <>
+          <ExceptionInbox base={base} />
+          <CreditNotice base={base} />
+          <ControlLinks base={base} inbox />
+        </>
       ) : (
         <Notice title="Access restricted" tone="error">
-          This company role cannot open the exception inbox.
+          This company role cannot open the Action Centre.
         </Notice>
       );
     case '':
       if (caps.sectionAccess?.branchIds?.length === 0) return <BranchHome base={base} />;
       return permissions.includes('travel.reporting.read') &&
         allowsSection(caps.sectionAccess, '/ticket-dashboard') ? (
-        <TicketReports base={base} />
+        <>
+          <TicketReports base={base} />
+          <ControlLinks base={base} />
+          <CreditNotice base={base} />
+          <CardNotice base={base} />
+          <Commitments base={base} />
+        </>
       ) : (
         <>
           <Dashboard base={base} readinessOnly={false} />
+          <ControlLinks base={base} />
+          <CreditNotice base={base} />
+          <CardNotice base={base} />
+          <Commitments base={base} />
           {allowsSection(caps.sectionAccess, '/ticketing') && <PendingReceipts base={base} />}
         </>
       );
@@ -470,16 +650,7 @@ function CompanyScreen({
       ) : voucher === 'receive' ? (
         <ReceiveVoucherList base={base} />
       ) : (
-        <>
-          {voucher === 'payment' &&
-            permissions.includes('travel.ticketing.read') &&
-            permissions.includes('travel.ticketing.cost') && (
-              <WorkspaceLink className="text-link" href={base + '/payment-vouchers/supplier'}>
-                Supplier payments
-              </WorkspaceLink>
-            )}
-          <WorkflowList base={base} voucher={voucher} />
-        </>
+        <WorkflowList base={base} voucher={voucher} />
       );
     }
     case 'hotel-invoices':
@@ -507,6 +678,7 @@ function CompanyScreen({
     case 'cheque-receive':
       return (
         <ChequeWorkspace
+          synthetic={synthetic}
           key={route}
           kind={
             route === 'cheque-deposit'
@@ -518,7 +690,7 @@ function CompanyScreen({
         />
       );
     case 'bank-review':
-      return <BankReview base={base} />;
+      return <BankReview base={base} synthetic={synthetic} />;
     case 'close-review':
       return <CloseReview base={base} />;
     case 'approvals':
@@ -580,9 +752,12 @@ function CompanyScreen({
     case 'master-entry': {
       if (id === 'branch') return <BranchInfo base={base} />;
       if (id === 'account') return <MasterAccounts />;
-      if (id === 'agent') return <TicketParties key="agents" base={base} agentsOnly />;
-      if (id === 'supplier') return <TicketParties key="suppliers" base={base} suppliersOnly />;
-      if (id === 'customer') return <TicketParties key="customers" base={base} customersOnly />;
+      if (id === 'agent')
+        return <TicketParties key="agents" base={base} agentsOnly synthetic={synthetic} />;
+      if (id === 'supplier')
+        return <TicketParties key="suppliers" base={base} suppliersOnly synthetic={synthetic} />;
+      if (id === 'customer')
+        return <TicketParties key="customers" base={base} synthetic={synthetic} customersOnly />;
       if (id === 'asset') return <MasterAssetRegister />;
       if (id === 'fiscal-year') return <MasterFiscalYear />;
       const entry = ticketMasterKindSchema.safeParse(id);

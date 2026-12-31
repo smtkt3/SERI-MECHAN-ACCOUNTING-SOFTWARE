@@ -59,6 +59,8 @@ export type DirectVoucherInput = z.output<typeof directVoucherSchema>;
 export interface DirectVoucherOptions {
   kinds: string[];
   approvalKinds?: string[];
+  limits?: Record<string, string>;
+  splitPayments?: boolean;
   accounts?: Record<string, string>;
 }
 export interface DirectVoucherResult {
@@ -96,6 +98,7 @@ const limit = z
   .pipe(z.number().int().max(100));
 const page = { limit: limit.optional(), cursor: z.string().min(12).max(4096).optional() };
 export const journalWorkflowListSchema = z.strictObject({
+  paymentSearch: z.string().trim().min(1).max(100).optional(),
   limit: limit.optional(),
   cursor: id.optional(),
   status: z.literal('submitted').optional(),
@@ -157,6 +160,9 @@ export type JournalWorkflowStatus =
   'draft' | 'submitted' | 'approved' | 'rejected' | 'cancelled' | 'posting' | 'posted';
 
 export interface JournalWorkflowSummary {
+  readonly paymentTotal?: string | null;
+  readonly payees?: string | null;
+  readonly fundingAccounts?: string | null;
   readonly id: string;
   readonly kind: 'post' | 'reverse';
   readonly originalJournalId: string | null;
@@ -196,6 +202,7 @@ export interface ReceiveVoucherRegister {
 }
 
 export interface ReceiveVoucherOptions {
+  readonly splitAllowed?: boolean;
   readonly debitAccounts: readonly ContraAccount[];
   readonly creditAccounts: readonly ContraAccount[];
   readonly preparers: readonly { id: string; name: string }[];

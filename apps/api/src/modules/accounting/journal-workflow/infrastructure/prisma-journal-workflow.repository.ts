@@ -37,6 +37,10 @@ const workflowWithRevision = Prisma.sql`
     w.original_journal_id AS "originalJournalId",w.posted_journal_id AS "postedJournalId",
     coalesce(r.draft->>'description',r.draft->>'reason') AS description,
     r.draft->>'accountingDate' AS "accountingDate",
+    CASE WHEN r.draft->>'voucherKind'='payment' THEN (SELECT sum((x->>'amount')::numeric)::text FROM jsonb_array_elements(r.draft->'lines') x WHERE x->>'direction'='credit') END AS "paymentTotal",
+    CASE WHEN r.draft->>'voucherKind'='payment' THEN (SELECT string_agg(DISTINCT x->>'payee',', ' ORDER BY x->>'payee') FROM jsonb_array_elements(r.draft->'lines') x) END AS payees,
+    CASE WHEN r.draft->>'voucherKind'='payment' THEN (SELECT string_agg(a.code||' · '||a.name,', ' ORDER BY a.code)
+      FROM jsonb_array_elements(r.draft->'lines') x JOIN accounting.accounts a ON (a.tenant_id,a.company_id,a.id)=(w.tenant_id,w.company_id,(x->>'accountId')::uuid) WHERE x->>'direction'='credit') END AS "fundingAccounts",
     r.draft->>'voucherKind' AS "voucherKind", j.journal_number AS "journalNumber"
   ${workflowTables}`;
 
@@ -75,10 +79,11 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
           FROM page p
           LEFT JOIN platform.users u ON u.id=p.prepared_by_id
           CROSS JOIN LATERAL (
-            SELECT max(account_label) FILTER (WHERE line->>'direction'='debit') AS "debitAccount",
+            SELECT string_agg(DISTINCT account_label, ', ' ORDER BY account_label)
+                FILTER (WHERE line->>'direction'='debit') AS "debitAccount",
               string_agg(DISTINCT account_label, ', ' ORDER BY account_label)
                 FILTER (WHERE line->>'direction'='credit') AS "creditAccounts",
-              max((line->>'amount')::numeric(20,4)::text) FILTER (WHERE line->>'direction'='debit') AS amount,
+              (sum((line->>'amount')::numeric(20,4)) FILTER (WHERE line->>'direction'='debit'))::text AS amount,
               max(line->>'currency') AS currency
             FROM jsonb_array_elements(p.draft->'lines') AS x(line)
             LEFT JOIN accounting.accounts a ON (a.tenant_id,a.company_id,a.id)=(p.tenant_id,p.company_id,(line->>'accountId')::uuid)
@@ -111,7 +116,9 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
           SELECT DISTINCT u.id,u.display_name AS name FROM receipts
           JOIN platform.users u ON u.id=prepared_by_id
         )
-        SELECT coalesce((SELECT jsonb_agg(to_jsonb(a)-'side' ORDER BY code,id)
+        SELECT EXISTS (SELECT 1 FROM config.split_receipt_companies
+          WHERE (tenant_id,company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid)) AS "splitAllowed",
+          coalesce((SELECT jsonb_agg(to_jsonb(a)-'side' ORDER BY code,id)
             FROM accounts a WHERE side='debit'),'[]') AS "debitAccounts",
           coalesce((SELECT jsonb_agg(to_jsonb(a)-'side' ORDER BY code,id)
             FROM accounts a WHERE side='credit'),'[]') AS "creditAccounts",
@@ -182,6 +189,7 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
         WHERE w.tenant_id=${scope.tenantId}::uuid AND w.company_id=${scope.companyId}::uuid
         AND accounting.journal_workflow_visible(w.id,${scope.actorSubject})
         ${page.cursor ? Prisma.sql`AND w.id < ${page.cursor}::uuid` : Prisma.empty}
+        ${page.voucherKind === 'payment' && page.paymentSearch ? Prisma.sql`AND (strpos(lower(concat_ws(' ',j.journal_number,r.draft->>'description',r.draft->>'accountingDate')),lower(${page.paymentSearch}))>0 OR EXISTS (SELECT FROM jsonb_array_elements(r.draft->'lines') x WHERE strpos(lower(concat_ws(' ',x->>'payee',x->>'description')),lower(${page.paymentSearch}))>0))` : Prisma.empty}
         ${page.status ? Prisma.sql`AND w.status = ${page.status}` : Prisma.empty}
         ${page.voucherKind ? Prisma.sql`AND coalesce(r.draft->>'voucherKind','journal') = ${page.voucherKind}` : Prisma.empty}
         ORDER BY w.id DESC LIMIT ${limit + 1}`,
@@ -250,18 +258,24 @@ export class PrismaJournalWorkflowRepository implements JournalWorkflowRepositor
   async directOptions(scope: ResolvedCompanyAccountingContext) {
     const [row] = await this.scoped(scope, (tx) =>
       tx.$queryRaw<{ value: DirectVoucherOptions }[]>(Prisma.sql`
-        SELECT CASE WHEN finance.payment_approval_active()
+        SELECT CASE WHEN finance.payment_approval_active() AND NOT (value ? 'approvalKinds')
           THEN jsonb_set(value,'{kinds}',(SELECT coalesce(jsonb_agg(kind),'[]'::jsonb)
             FROM jsonb_array_elements_text(value->'kinds') kind WHERE kind IN ('receive','receipt')))
             || jsonb_build_object('approvalKinds',(SELECT coalesce(jsonb_agg(kind),'[]'::jsonb)
             FROM jsonb_array_elements_text(value->'kinds') kind WHERE kind NOT IN ('receive','receipt')))
-          ELSE value END AS value
+          ELSE value END || jsonb_build_object('splitPayments', EXISTS (SELECT FROM config.split_payment_companies WHERE (tenant_id,company_id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid))) AS value
         FROM (SELECT accounting.direct_voucher_options(${scope.actorSubject}) AS value) options`),
     );
     return row?.value ?? { kinds: [] };
   }
 
   async postConfirmed(scope: ResolvedCompanyAccountingContext, input: DirectVoucherInput) {
+    const run = () => this.submit(scope, input);
+    // A status check must not overtake a still-queued submission.
+    return this.db.vouchers.run(scope.tenantId + '/' + scope.companyId, run);
+  }
+
+  private async submit(scope: ResolvedCompanyAccountingContext, input: DirectVoucherInput) {
     try {
       return await this.scoped(scope, async (tx) => {
         const [row] = await tx.$queryRaw<

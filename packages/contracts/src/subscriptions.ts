@@ -292,6 +292,18 @@ const business = z.strictObject({
   ...target,
   ...contact,
   ...term,
+  performance: z
+    .strictObject({
+      users: count,
+      requests: count,
+      p95Ms: count.nullable(),
+      errors: count,
+      postingFailures: count,
+      databaseMs: count,
+      queued: count,
+      posting: count,
+    })
+    .optional(),
   code: text(40),
   edition: subscriberEditionSchema.optional(),
   branchName: text(80).optional(),
@@ -307,6 +319,7 @@ const business = z.strictObject({
       uploadsPaused: z.boolean().optional(),
       staffPaused: z.boolean().optional(),
       pausedMembers: count.optional(),
+      reservedSeats: count.optional(),
     })
     .optional(),
   companyId: id,

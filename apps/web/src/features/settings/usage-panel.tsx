@@ -42,7 +42,13 @@ export function UsagePanel() {
     <Panel title="Usage & storage">
       <div className="panel-body stack">
         <div>
-          <Button variant="outline" onClick={() => show(!open)} aria-expanded={open}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              show(!open);
+            }}
+            aria-expanded={open}
+          >
             {open ? 'Hide usage' : 'Check company usage'}
           </Button>
           {open && (

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type {
   PaymentApprovalDecision,
+  ApprovalArchiveQuery,
   PaymentApprovalInvoice,
   PaymentApprovalSave,
 } from '@erp/contracts';
@@ -54,7 +55,12 @@ export class PaymentApprovalRepository {
     );
   }
 
-  inbox(scope: ResolvedCompanyAccountingContext, id: string | null) {
+  inbox(scope: ResolvedCompanyAccountingContext, id: string | null, query?: ApprovalArchiveQuery) {
+    if (query?.view)
+      return this.execute(
+        scope,
+        Prisma.sql`SELECT finance.approval_archive(${scope.actorSubject},${query.cursor ?? null}::uuid,${query.search ?? null},${query.view === 'mine'}::boolean,${query.status ?? 'all'}) AS value`,
+      );
     return this.execute(
       scope,
       Prisma.sql`SELECT finance.service_approval_inbox(

@@ -1,0 +1,961 @@
+.expense-page,
+.expense-widget {
+  min-width: 0;
+  --exp-accent: var(--primary, #1855cb);
+}
+.expense-widget {
+  margin: 16px 0;
+  display: grid;
+  gap: 12px;
+}
+.expense-heading,
+.expense-actions,
+.expense-toolbar,
+.expense-editor label.expense-inline {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.expense-heading {
+  justify-content: space-between;
+}
+.expense-heading small,
+.expense-kpis span,
+.expense-scroll small,
+.expense-editor small {
+  color: #546781;
+  font-size: 12px;
+}
+.expense-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  gap: 10px;
+}
+.expense-kpis > * {
+  display: grid;
+  gap: 6px;
+  background: white;
+  border: 1px solid #d9e2ed;
+  border-radius: 10px;
+  padding: 14px 16px;
+  text-decoration: none;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.expense-kpis a:hover {
+  border-color: #5180ca;
+  background: #f8faff;
+}
+.expense-kpis b {
+  font-size: clamp(16px, 1.3vw, 22px);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+.expense-scroll {
+  overflow: auto;
+  max-height: 58vh;
+}
+.expense-scroll table {
+  width: 100%;
+  font-size: 13px;
+  white-space: nowrap;
+  border-collapse: collapse;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.expense-scroll :is(th, td) {
+  padding: 9px 14px;
+  border-bottom: 1px solid #e3eaf2;
+}
+.expense-scroll th {
+  position: sticky;
+  top: 0;
+  background: #f1f5fa;
+  z-index: 1;
+  font-size: 12px;
+}
+.expense-page .expense-scroll table :is(td, th):nth-child(5),
+.expense-page .expense-scroll table :is(td, th):nth-child(6) {
+  text-align: right;
+}
+.expense-scroll small {
+  display: block;
+  margin-top: 3px;
+}
+.expense-scroll tr:hover {
+  background: #f8faff;
+}
+.expense-toolbar {
+  padding: 14px;
+}
+.expense-toolbar input {
+  flex: 1 1 250px;
+}
+.expense-toolbar select,
+.expense-inline input,
+.expense-actions select {
+  width: auto;
+  max-width: 100%;
+}
+.expense-editor,
+.expense-bars {
+  display: grid;
+  gap: 14px;
+}
+.expense-page .expense-editor fieldset {
+  display: grid;
+  align-items: end;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 14px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.expense-editor label:not(.expense-inline) {
+  display: grid;
+  gap: 5px;
+  font-weight: 500;
+  font-size: 13px;
+  min-width: 0;
+}
+.expense-editor input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.expense-editor summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 10px 0;
+}
+.expense-editor details {
+  border-top: 1px solid #d9e2ed;
+}
+.expense-wide {
+  grid-column: 1/-1;
+}
+.expense-editor .expense-actions {
+  align-items: end;
+}
+.expense-editor .expense-scroll .expense-heading {
+  padding: 6px 0;
+}
+.expense-editor [role='alert'] {
+  color: #ab2930;
+}
+.expense-charts {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(390px, 100%), 1fr));
+}
+.expense-track {
+  height: 7px;
+  background: #edf2f8;
+  border-radius: 5px;
+  margin-top: 5px;
+}
+.expense-track i {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+  background: #2864d7;
+}
+.expense-charts > :nth-child(2) i {
+  background: #067d71;
+}
+.expense-charts > :nth-child(3) i {
+  background: #8655bd;
+}
+.expense-charts > :nth-child(4) i {
+  background: #bf7111;
+}
+.expense-badge {
+  border-radius: 20px;
+  padding: 4px 9px;
+  text-transform: capitalize;
+  font-weight: 600;
+  font-size: 12px;
+}
+[data-expense] {
+  --exp-bg: #edf2f7;
+  --exp-ink: #465775;
+}
+[data-expense='paid'] {
+  --exp-bg: #def7ed;
+  --exp-ink: #046247;
+}
+[data-expense='soon'] {
+  --exp-bg: #fff3da;
+  --exp-ink: #8b4906;
+}
+[data-expense='overdue'] {
+  --exp-bg: #ffe6e2;
+  --exp-ink: #a21d2b;
+}
+[data-expense='upcoming'],
+[data-expense='estimated'] {
+  --exp-bg: #e4efff;
+  --exp-ink: #194faf;
+}
+[data-expense='partial'],
+[data-expense='pending'] {
+  --exp-bg: #eee6ff;
+  --exp-ink: #6033a1;
+}
+.expense-badge[data-expense],
+.calendar-day .calendar-chip[data-expense],
+.calendar-agenda .calendar-agenda-entry[data-expense] {
+  background: var(--exp-bg);
+  color: var(--exp-ink);
+  border-color: var(--exp-ink);
+}
+
+/* Keep the editor and the schedule aligned within the available workspace width. */
+.expense-page {
+  container: expenses / inline-size;
+  gap: 12px;
+}
+.exp-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(260px, 27%, 360px);
+  gap: 14px;
+  align-items: start;
+}
+.exp-layout > *,
+.expense-charts > * {
+  min-width: 0;
+}
+.expense-page .exp-compose {
+  gap: 9px;
+  padding: 12px 14px;
+}
+.expense-page .exp-compose .exp-ledger label[for] {
+  display: block;
+}
+.expense-page .exp-compose .exp-notify .expense-actions {
+  align-items: center;
+}
+.expense-page .exp-compose summary {
+  padding: 7px 0;
+}
+.exp-side progress,
+.expense-page progress {
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 99px;
+  background: #e4ecf2;
+  height: 7px;
+}
+.expense-page progress::-webkit-progress-bar {
+  background: #e4ecf2;
+}
+.expense-page progress::-webkit-progress-value {
+  background: var(--exp-accent);
+}
+.expense-page progress::-moz-progress-bar {
+  background: var(--exp-accent);
+}
+.expense-page .exp-compose .exp-pair label {
+  font-size: 12px;
+  line-height: 18px;
+}
+.expense-page .exp-compose details:not([open]) + details {
+  margin-top: 0;
+}
+@media (max-height: 850px) and (min-width: 1180px) {
+  .expense-page .expense-editor.exp-compose {
+    gap: 7px;
+    padding: 9px 12px;
+  }
+  .expense-page .exp-compose :is(h3, .exp-footer) {
+    padding-top: 7px;
+  }
+  .expense-page .exp-compose fieldset {
+    row-gap: 7px;
+  }
+  .expense-page .exp-compose label:not(.expense-inline) {
+    gap: 3px;
+  }
+  .expense-page .exp-compose summary {
+    padding-block: 5px;
+  }
+  .expense-page .exp-side section {
+    gap: 9px;
+    padding: 12px 14px;
+  }
+  .expense-page .exp-compose .exp-pair label {
+    line-height: 17px;
+  }
+}
+.exp-layout h3 {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 14px;
+  margin: 0;
+  line-height: 1.4;
+  font-weight: 650;
+}
+.exp-layout h3 svg {
+  color: var(--exp-accent);
+}
+.exp-compose h3 {
+  padding-top: 11px;
+  border-top: 1px solid #dde6ef;
+}
+.expense-page .exp-compose fieldset {
+  align-items: start;
+  gap: 10px 12px;
+}
+.expense-page .exp-compose fieldset.exp-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.expense-page .exp-compose fieldset.exp-ledger {
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.8fr) minmax(0, 1.25fr);
+}
+.expense-page .exp-compose fieldset.exp-owner {
+  grid-template-columns: minmax(0, 1.2fr) minmax(200px, 1fr) minmax(0, 1fr);
+}
+.exp-pair {
+  display: grid;
+  grid-template-columns: minmax(57px, 0.9fr) minmax(70px, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+.exp-pair label {
+  white-space: nowrap;
+}
+.exp-compose :is(input:not([type='checkbox']), select, button[role='combobox']) {
+  min-width: 0;
+  min-height: 36px;
+  height: 36px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.exp-notify {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.exp-notify .expense-actions {
+  min-height: 36px;
+  gap: 12px;
+}
+.exp-notify .expense-inline {
+  gap: 4px;
+  cursor: pointer;
+}
+.exp-compose .expense-inline input {
+  accent-color: var(--exp-accent);
+}
+.exp-compose .exp-footer {
+  padding-top: 12px;
+  border-top: 1px solid #dde6ef;
+  align-items: center;
+  gap: 8px;
+}
+.exp-compose details + details {
+  margin-top: -9px;
+}
+.exp-side {
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.exp-side section {
+  display: grid;
+  gap: 12px;
+  border: 1px solid #d9e2ed;
+  border-radius: 10px;
+  background: white;
+  padding: 16px;
+  box-shadow: 0 2px 4px #1c365305;
+}
+.exp-side h3 small {
+  margin-left: auto;
+}
+.exp-side small {
+  color: #52667d;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.exp-side .expense-heading {
+  gap: 4px;
+}
+.exp-side .expense-heading + h3 {
+  padding-top: 14px;
+  border-top: 1px solid #e0e7ef;
+}
+.exp-total {
+  display: grid;
+  gap: 4px;
+  border-radius: 8px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--exp-accent) 7%, white);
+  color: var(--exp-accent);
+}
+.exp-total strong {
+  font-size: 24px;
+  letter-spacing: -0.035em;
+}
+.expense-page progress {
+  width: 100%;
+  accent-color: var(--exp-accent);
+}
+.exp-bulk {
+  border: 1px solid #d8e4ee;
+  border-radius: 10px;
+  background: white;
+  padding: 0 14px;
+}
+.exp-bulk summary {
+  padding: 12px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.exp-bulk[open] {
+  padding-bottom: 12px;
+}
+.exp-bulk input {
+  max-width: 180px;
+}
+.expense-page .expense-toolbar {
+  gap: 8px;
+  padding: 10px 12px;
+}
+.expense-page .expense-scroll tr > td {
+  padding-block: 7px;
+}
+@container expenses (min-width: 946px) and (max-width:1140px) {
+  .expense-page .exp-compose fieldset.exp-grid {
+    grid-template-columns: 1fr 1fr 1fr 1.12fr;
+    gap: 8px;
+  }
+  .expense-page .exp-compose .exp-grid label {
+    font-size: 12px;
+  }
+  .expense-page .exp-compose .exp-pair {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@container expenses (max-width: 945px) {
+  .expense-page .exp-compose fieldset.exp-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .expense-page .exp-compose fieldset.exp-owner {
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 1fr) minmax(0, 1fr);
+  }
+  .exp-compose .exp-notify .expense-actions {
+    gap: 6px;
+  }
+}
+@container expenses (max-width: 945px) {
+  .exp-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .exp-side {
+    grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr));
+    align-items: start;
+  }
+}
+@container expenses (max-width: 660px) {
+  .expense-page .exp-compose fieldset.exp-ledger,
+  .expense-page .exp-compose fieldset.exp-owner {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .exp-ledger > :first-child,
+  .exp-owner .exp-notify {
+    grid-column: 1/-1;
+  }
+  .expense-page .exp-compose {
+    padding: 12px;
+  }
+  .expense-toolbar > * {
+    max-width: 100%;
+  }
+}
+@container expenses (max-width: 440px) {
+  .expense-page .exp-compose fieldset:is(.exp-grid, .exp-ledger, .exp-owner) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .exp-footer button {
+    width: 100%;
+  }
+}
+
+/* Manage Expenses uses the same workspace surfaces and edition accent as vouchers. */
+.expense-page {
+  --ex-selected: color-mix(in srgb, var(--primary) 7%, var(--paper));
+  --ex-line: 1px solid var(--border);
+}
+.ex-totals {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.expense-page .ex-totals button {
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  gap: 4px;
+  background: var(--paper);
+  color: var(--ink);
+  border: var(--ex-line);
+  text-align: left;
+  padding: 12px 14px;
+  cursor: pointer;
+  min-width: 0;
+}
+.ex-totals button span {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--muted);
+  font-weight: 500;
+}
+.ex-totals svg {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+.ex-totals button[data-kind='unconfirmed'] svg {
+  color: var(--warning, #af6606);
+}
+.ex-totals button[data-kind='payments'] svg {
+  color: var(--success, #088060);
+}
+.ex-totals button[data-kind='overdue'] svg {
+  color: var(--danger, #bb3d44);
+}
+.expense-page .ex-totals button:is(:hover, [aria-pressed='true']) {
+  border-color: var(--primary);
+  background: var(--ex-selected);
+}
+.ex-register {
+  background: var(--paper);
+  border: var(--ex-line);
+  border-radius: 11px;
+  box-shadow: var(--card-shadow, 0 1px 3px #17385e07);
+  min-width: 0;
+  overflow: hidden;
+}
+.ex-register button,
+.ex-menu button {
+  cursor: pointer;
+}
+.ex-register button:disabled {
+  cursor: default;
+}
+.ex-top,
+.ex-tools,
+.ex-tabs,
+.ex-name,
+.ex-row-actions,
+.ex-progress,
+.ex-history > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ex-top {
+  padding: 0 14px;
+  justify-content: space-between;
+  border-bottom: var(--ex-line);
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ex-tools {
+  font-size: 12px;
+  color: var(--muted);
+  gap: 14px;
+  padding: 5px 0;
+}
+.ex-tabs {
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.ex-tabs button {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  min-height: 44px;
+  padding: 8px 3px 6px;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+.ex-tabs button[aria-pressed='true'] {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.ex-tabs button:hover,
+.ex-show:hover {
+  color: var(--primary);
+}
+.ex-register .ex-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: var(--ex-line);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--muted);
+}
+.ex-register .ex-icon:hover,
+.ex-register .ex-icon[aria-expanded='true'] {
+  background: var(--ex-selected);
+  color: var(--primary);
+}
+.ex-filter {
+  display: flex;
+  gap: 8px;
+  padding: 12px 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ex-filter .ex-search {
+  position: relative;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.ex-search > svg {
+  color: var(--muted);
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.ex-register .ex-filter :is(input, select) {
+  min-height: 35px;
+  height: 35px;
+  font-size: 13px;
+  min-width: 0;
+}
+.ex-register .ex-filter .ex-search input {
+  width: 100%;
+  padding-left: 31px;
+}
+.ex-register .ex-filter > select,
+.ex-register .ex-filter > input {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+}
+.ex-register .exp-bulk {
+  margin: 0 14px 10px;
+  border: 1px solid color-mix(in srgb, var(--primary) 23%, var(--border));
+  background: var(--ex-selected);
+  font-size: 13px;
+}
+.ex-register .exp-bulk summary {
+  padding: 9px 0;
+  color: var(--primary);
+}
+.ex-register .exp-bulk[open] .expense-scroll {
+  margin-bottom: 8px;
+  max-height: 300px;
+}
+.ex-table {
+  border-top: var(--ex-line);
+  max-height: 59vh;
+}
+.ex-table > table > :is(thead, tbody) > tr > :is(th, td) {
+  padding-inline: 10px;
+}
+.ex-table > table > thead > tr > th {
+  background: var(--canvas);
+  color: var(--muted);
+  font-weight: 600;
+}
+.ex-table > table > tbody > tr > td {
+  border-bottom: var(--ex-line);
+  vertical-align: middle;
+}
+.ex-table > table > tbody > tr:is([data-open='true'], :hover) {
+  background: var(--ex-selected);
+}
+.ex-table > table > tbody > tr > td:nth-child(-n + 3) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 250px;
+  min-width: 112px;
+}
+.ex-table > table > tbody > tr > td:first-child {
+  min-width: 175px;
+}
+.ex-table > table > tbody > tr > td.ex-open {
+  max-width: none;
+  white-space: normal;
+  background: var(--ex-selected);
+  padding: 12px 16px;
+}
+.ex-table small {
+  color: var(--muted);
+}
+.ex-name {
+  gap: 5px;
+}
+.ex-name .ex-icon {
+  border: none;
+  background: transparent;
+  width: 24px;
+}
+.ex-show {
+  color: var(--ink);
+  text-align: left;
+  line-height: 1.35;
+  min-width: 0;
+}
+.ex-show b {
+  font-weight: 600;
+}
+.ex-show small {
+  margin-top: 2px;
+}
+.ex-progress {
+  gap: 6px;
+  margin-top: 4px;
+}
+.ex-progress progress {
+  width: 65px;
+}
+.ex-progress small {
+  margin: 0;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.ex-row-actions {
+  gap: 6px;
+  justify-content: flex-end;
+}
+.ex-row-actions button:first-child {
+  font-size: 12px;
+  min-height: 30px;
+  height: 30px;
+  padding: 4px 10px;
+}
+.ex-table th:last-child {
+  text-align: right;
+}
+.ex-register .ex-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  border: var(--ex-line);
+  background: var(--paper);
+  color: var(--ink);
+  width: 208px;
+  border-radius: 10px;
+  box-shadow: 0 6px 24px #12274229;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+}
+.ex-register .ex-menu:popover-open {
+  display: grid;
+  gap: 1px;
+}
+.ex-menu :is(button, a) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  text-align: left;
+  min-height: 33px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: inherit;
+}
+.ex-menu :is(button, a):hover {
+  background: var(--ex-selected);
+  text-decoration: none;
+}
+.ex-menu button.ex-danger {
+  color: var(--danger, #ad2730);
+}
+.ex-register .ex-pay {
+  gap: 7px;
+  max-width: 770px;
+}
+.ex-pay .expense-actions small {
+  max-width: 290px;
+}
+.ex-pay input {
+  max-width: 180px;
+}
+.ex-history {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.ex-history > div {
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.ex-history > div:first-child {
+  font-size: 13px;
+}
+.ex-history b {
+  margin-left: auto;
+}
+.ex-pager {
+  justify-content: flex-end;
+  padding: 9px 14px;
+}
+.ex-empty {
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  min-height: 155px;
+  font-size: 13px;
+  padding: 18px;
+  color: var(--muted);
+  text-align: center;
+}
+.ex-empty svg {
+  color: var(--primary);
+}
+.ex-empty b {
+  font-size: 14px;
+  color: var(--ink);
+}
+.ex-empty small {
+  font-size: 12px;
+}
+@container expenses (max-width:1020px) {
+  .ex-register .ex-filter {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .ex-filter .ex-search {
+    grid-column: 1/-1;
+  }
+  .ex-register .ex-filter > select,
+  .ex-register .ex-filter > input {
+    width: 100%;
+  }
+  .ex-register .ex-filter:has(> select:only-of-type) {
+    grid-template-columns: 1fr minmax(148px, 0.3fr);
+  }
+  .ex-register .ex-filter:has(> select:only-of-type) .ex-search {
+    grid-column: auto;
+  }
+  .expense-page .ex-totals button {
+    padding: 10px;
+  }
+}
+@container expenses (max-width:720px) {
+  .ex-totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .ex-register .ex-filter,
+  .ex-register .ex-filter:has(> select:only-of-type) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 10px;
+  }
+  .ex-register .ex-filter:has(> select:only-of-type) .ex-search {
+    grid-column: 1/-1;
+  }
+  .ex-register .ex-filter:has(> select:only-of-type) select {
+    grid-column: 1/-1;
+  }
+  .ex-tabs {
+    gap: 8px;
+  }
+  .ex-top {
+    padding-inline: 10px;
+  }
+  .ex-tools {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .ex-tools > span {
+    margin-right: auto;
+  }
+  .ex-tabs button {
+    font-size: 12px;
+    min-height: 36px;
+  }
+  .ex-table > table,
+  .ex-table > table > tbody {
+    display: block;
+  }
+  .ex-table > table > thead {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .ex-table > table > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px 10px;
+    padding: 12px;
+    border-bottom: var(--ex-line);
+  }
+  .ex-register .ex-table > table > tbody > tr > td:nth-child(n) {
+    padding: 0;
+    max-width: none;
+    min-width: 0;
+    text-align: left;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ex-table > table > tbody > tr > td:first-child {
+    grid-column: 1/-1;
+  }
+  .ex-table > table > tbody > tr > td:nth-child(2) {
+    grid-column: 1/-1;
+  }
+  .ex-table > table > tbody > tr > td:nth-child(5)::before {
+    content: 'Amount';
+  }
+  .ex-table > table > tbody > tr > td:nth-child(6)::before {
+    content: 'Outstanding';
+  }
+  .ex-table[data-schedules='true'] > table > tbody > tr > td:nth-child(6)::before {
+    content: 'Frequency';
+  }
+  .ex-table > table > tbody > tr > td:nth-child(n + 5)::before {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .ex-table > table > tbody > tr > td:nth-child(7) {
+    align-self: center;
+  }
+  .ex-table > table > tbody > tr:has(td.ex-open) {
+    background: var(--ex-selected);
+  }
+  .ex-table .ex-pay .expense-actions {
+    flex-wrap: wrap;
+  }
+}
+@container expenses (max-width:460px) {
+  .ex-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ex-totals button:last-child {
+    grid-column: 1/-1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .ex-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+}

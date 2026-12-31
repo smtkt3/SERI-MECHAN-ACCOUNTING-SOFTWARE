@@ -1,3 +1,11 @@
+import {
+  receiptLossQuerySchema,
+  receiptLossReadSchema,
+  receiptUserQuerySchema,
+  receiptUserSaveSchema,
+  commissionQuerySchema,
+  saveReceiptPricingSchema,
+} from '@erp/contracts';
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
@@ -28,6 +36,9 @@ import {
   type TicketIssuanceQuery,
   ticketMasterCreateSchema,
   routineEntrySchema,
+  partyTransferSchema,
+  cardActionSchema,
+  partyCreditSchema,
   routinePartyFormSchema,
   ticketMasterEditSchema,
   ticketMasterQuerySchema,
@@ -35,6 +46,8 @@ import {
   ticketReportQuerySchema,
   ticketSaleRegisterQuerySchema,
   ticketReviseSchema,
+  receiptControlSchema,
+  receiptControlQuerySchema,
   ticketVersionSchema,
 } from '@erp/contracts';
 import { z } from 'zod';
@@ -78,6 +91,91 @@ export class TicketingController {
     private readonly ticketChanges: TicketChangeService,
     private readonly advances: AgentAdvanceService,
   ) {}
+
+  @Get('receipt-losses')
+  @RequirePermission('travel.reporting.read')
+  @ApiOperation({ summary: 'Company owner below-cost sales report and unread alerts' })
+  receiptLosses(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(receiptLossQuerySchema))
+    query: z.output<typeof receiptLossQuerySchema>,
+  ) {
+    return this.service.receiptLosses(ctx, 'report', query);
+  }
+
+  @Post('receipt-losses')
+  @RequirePermission('travel.reporting.read')
+  @ApiOperation({ summary: 'Mark selected owner loss alerts as read' })
+  readReceiptLosses(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(receiptLossReadSchema))
+    input: z.output<typeof receiptLossReadSchema>,
+  ) {
+    return this.service.receiptLosses(ctx, 'ack', input);
+  }
+
+  @Get('receipt-permissions')
+  @RequirePermission('identity.role.assign')
+  @ApiOperation({
+    summary: 'Read the company owner’s receipt permissions for one active staff member',
+  })
+  receiptPermissions(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(receiptUserQuerySchema))
+    input: z.output<typeof receiptUserQuerySchema>,
+  ) {
+    return this.service.receiptPermissions(ctx, 'read', input);
+  }
+
+  @Post('receipt-permissions')
+  @RequirePermission('identity.role.assign')
+  @RequireMfa()
+  @ApiOperation({ summary: 'Record a new version of the selected user’s receipt permissions' })
+  saveReceiptPermissions(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(receiptUserSaveSchema))
+    input: z.output<typeof receiptUserSaveSchema>,
+  ) {
+    return this.service.receiptPermissions(ctx, 'save', input);
+  }
+
+  @Get('receipt-pricing')
+  @RequirePermission('platform.company.update')
+  @ApiOperation({
+    summary: 'Read the current company receipt input method and AIT calculation defaults',
+  })
+  pricing(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.pricing(ctx);
+  }
+
+  @Post('receipt-pricing')
+  @RequirePermission('platform.company.update')
+  @RequireMfa()
+  @ApiOperation({
+    summary:
+      'Append a version of the company receipt pricing preference without changing posting policy',
+  })
+  savePricing(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(saveReceiptPricingSchema))
+    input: z.output<typeof saveReceiptPricingSchema>,
+  ) {
+    return this.service.pricing(ctx, input);
+  }
+
+  @Get('commission-tax')
+  @RequirePermission('travel.reporting.read')
+  @ApiOperation({
+    summary:
+      'Read posted ticket margins, inclusive tax, recorded commissions and refunds by issue date',
+  })
+  commissionTax(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(commissionQuerySchema))
+    query: z.output<typeof commissionQuerySchema>,
+  ) {
+    return this.service.commissionTax(ctx, query);
+  }
 
   @Get('vouchers')
   @RequirePermission('travel.ticketing.cost')
@@ -132,7 +230,8 @@ export class TicketingController {
   @ApiOperation({
     summary: 'Search company ticket sale receipts and view collection balances',
     description:
-      'Filter by receiptNumber, partyKind, or status. Use pending_accounting for numbered receipts awaiting posting. ' +
+      'Filter by receiptNumber, partyKind, bookingType (FIT, GROUP or unclassified), or status. Use pending_accounting for numbered receipts awaiting posting. ' +
+      'With reporting and cost access, pass ancillaryGroup and a date range to aggregate issued services across all matching posted receipts. ' +
       'Set includeSnapshot to false only for browsing. Printing requires the default full-result snapshot on every page.',
   })
   @RequirePermission('travel.ticketing.read')
@@ -345,6 +444,115 @@ export class TicketingController {
     return this.service.configureReceivingAccount(ctx, input);
   }
 
+  @Get('cards/options')
+  @RequirePermission('travel.master.read')
+  @ApiOperation({ summary: 'Read the receiving bank defaults for ticket payments' })
+  cardOptions(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.cards(ctx, 'options');
+  }
+
+  @Get('cards/settings')
+  @RequirePermission('accounting.posting_config.manage')
+  @ApiOperation({
+    summary: 'Eligible clearing assets and service charge expenses for this company',
+  })
+  cardSettings(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.cards(ctx, 'settings');
+  }
+
+  @Get('cards')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({ summary: 'Branch-scoped card collection and settlement history' })
+  cardRegister(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.cards(ctx, 'register');
+  }
+
+  @Get('cards/operations/:id')
+  @RequirePermission('travel.master.read')
+  @ApiOperation({ summary: 'Reconcile a card operation for the current actor' })
+  cardOperation(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Param(idPipe) { id }: z.output<typeof ticketIdSchema>,
+  ) {
+    return this.service.cards(ctx, 'operation', id);
+  }
+
+  @Post('cards')
+  @HttpCode(200)
+  @CheckMfaInUseCase()
+  @RequirePermission('travel.master.read')
+  @ApiOperation({
+    summary: 'Configure cards, record a settlement, change an expected date or report a dispute',
+  })
+  cardAction(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(cardActionSchema)) input: z.output<typeof cardActionSchema>,
+  ) {
+    return this.service.card(ctx, input);
+  }
+
+  @Get('credits')
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({
+    summary: 'Branch balances, eligible open receipts and independent return reviews',
+  })
+  credits(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.credits(ctx);
+  }
+
+  @Post('credits')
+  @HttpCode(200)
+  @RequirePermission('accounting.ledger.read')
+  @ApiOperation({ summary: 'Post an advance or offset, reserve a return, review or pay it' })
+  credit(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(partyCreditSchema)) input: z.output<typeof partyCreditSchema>,
+  ) {
+    return this.service.credit(ctx, input);
+  }
+
+  @Get('party-transfers')
+  @RequirePermission('accounting.journal.approve')
+  @ApiOperation({ summary: 'Pending company-wide payable and receivable transfers' })
+  partyTransfers(@CurrentAuth() ctx: AuthenticatedRequestContext) {
+    return this.service.partyTransfers(ctx);
+  }
+
+  @Post('party-transfers')
+  @HttpCode(200)
+  @RequirePermission('accounting.journal.approve')
+  @ApiOperation({
+    summary: 'Independently approve and post, reject or withdraw a control transfer',
+  })
+  decideTransfer(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(partyTransferSchema)) input: z.output<typeof partyTransferSchema>,
+  ) {
+    return this.service.decideTransfer(ctx, input);
+  }
+
+  @Get('receipt-controls')
+  @ApiOperation({
+    summary: 'Review scoped receipt corrections, staff history and correction settings',
+  })
+  @RequirePermission('travel.ticketing.read')
+  receiptControls(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(receiptControlQuerySchema))
+    query: z.output<typeof receiptControlQuerySchema>,
+  ) {
+    return this.service.receiptControls(ctx, query);
+  }
+  @Post('receipt-controls')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Preview, submit or independently review an exact receipt correction' })
+  @RequirePermission('travel.ticketing.read')
+  receiptControl(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(receiptControlSchema)) input: z.output<typeof receiptControlSchema>,
+  ) {
+    return this.service.receiptControl(ctx, input);
+  }
   @Get('lookups')
   @ApiOperation({
     summary:
@@ -421,6 +629,8 @@ export class TicketingController {
   @ApiOperation({
     summary:
       'Record a sale, save a draft or post an eligible receipt or supplier payment with postVoucher',
+    description:
+      'Sale line sell and cost are inclusive. Optional ancillaries on each passenger itemize the included service costs, selling amounts and agency fees, in receipt currency.',
   })
   @RequirePermission('travel.ticketing.read')
   create(
@@ -434,7 +644,8 @@ export class TicketingController {
 
   @Patch('documents/:id')
   @ApiOperation({
-    summary: 'Revise a draft or correct a posted receipt with a reason and expected version',
+    summary:
+      'Revise a draft, correct a receipt or post a versioned ancillary or reissue on the same receipt',
   })
   @RequirePermission('travel.ticketing.read')
   revise(
@@ -444,10 +655,14 @@ export class TicketingController {
   ) {
     return this.service.write(
       ctx,
-      'correctReceipt' in input ? 'correct-receipt' : 'revise',
+      'postChange' in input
+        ? 'post-change'
+        : 'correctReceipt' in input
+          ? 'correct-receipt'
+          : 'revise',
       id,
       input,
-      input.draft,
+      'postChange' in input ? { kind: 'sale' } : input.draft,
     );
   }
 
@@ -526,7 +741,7 @@ export class TicketingController {
   @ApiQuery({ name: 'date', required: true, schema: { type: 'string', format: 'date' } })
   @ApiOkResponse({
     description:
-      'Full daily ticket count, per-airline totals, and billed agent and issuing staff breakdowns.',
+      'Daily ticket counts by booking type, airline, agent and staff. Filter by branch and bookingType (FIT, GROUP or unclassified).',
   })
   ticketIssuance(
     @CurrentAuth() ctx: AuthenticatedRequestContext,

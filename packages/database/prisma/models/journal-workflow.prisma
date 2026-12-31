@@ -1,4 +1,7 @@
 model JournalWorkflow {
+  bankStatementVoucher BankStatementVoucher?
+  expensePayments ExpensePayment[]
+  expenseAccruals ExpenseAccrual[]
   id                String  @id @default(uuid(7)) @db.Uuid
   tenantId          String  @map("tenant_id") @db.Uuid
   companyId         String  @map("company_id") @db.Uuid
@@ -16,7 +19,10 @@ model JournalWorkflow {
   postedJournal JournalEntry?             @relation("JournalWorkflow_posted", fields: [tenantId, companyId, postedJournalId], references: [tenantId, companyId, id], onUpdate: Restrict, onDelete: Restrict, map: "fk_journal_workflow_posted")
   revisions     JournalWorkflowRevision[]
 
+  registerJournals RegisterJournal[]
+
   @@unique([tenantId, companyId, id], map: "uq_journal_workflows_scope")
+  @@index([tenantId, companyId, authorizationId], map: "idx_workflow_scope_authorization")
   @@map("journal_workflows")
   @@schema("accounting")
 }

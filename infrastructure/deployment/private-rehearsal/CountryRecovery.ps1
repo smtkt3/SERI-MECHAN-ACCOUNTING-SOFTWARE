@@ -6,7 +6,11 @@ param(
   [ValidateSet('bd-local','my-local','bd-stage','my-stage')][string]$Profile,
   [string]$Snapshot,
   [string]$RecoveryFile,
-  [switch]$RehearseUpgrade
+  [switch]$RehearseUpgrade,
+  [switch]$TestGroups,
+  [switch]$TestPricing,
+  [switch]$TestSourceLinks,
+  [switch]$TestFlown
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -199,10 +203,18 @@ try {
       $db=$dbs[0]
       $command=@('--context',$context,'exec','-i',$id,'psql','-XqAtw','-U','postgres','-v','ON_ERROR_STOP=1','-d',$db)
       $history=@('SELECT migration_name FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name;'|docker @command)
-      if ($LASTEXITCODE -or $history.Count -notin 111,113,114) { throw 'Unexpected baseline' }
+      if ($LASTEXITCODE -or $history.Count -notin 111,113,114,129,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,193) { throw 'Unexpected baseline' }
       $migrations=Get-ChildItem "$PSScriptRoot/../../../packages/database/prisma/migrations" -Directory |Sort-Object Name
-      if ($migrations.Count -ne 114 -or (Compare-Object $history @($migrations.Name|Select-Object -First $history.Count))) { throw 'Check migration sequence' }
-      foreach($entry in ($migrations|Select-Object -Skip $history.Count)){
+      # The two local profiles already ran the ancillary migration in a separate
+      # session before the shared-session cleanup was added to fresh installs.
+      $fixes=@('20261223120000_release_receipt_booking_helper','20261223180000_receipt_phone_scope')
+      $expected=if ($history.Count -eq 129) {
+        $migrations.Name | Select-Object -First 131 | Where-Object { $_ -notin $fixes }
+      } else {
+        $migrations.Name | Select-Object -First $history.Count
+      }
+      if ($migrations.Count -ne 193 -or (Compare-Object $history $expected)) { throw 'Check migration sequence' }
+      foreach($entry in ($migrations|Where-Object { $_.Name -notin $history })){
         $sql=Get-Content -LiteralPath (Join-Path $entry.FullName 'migration.sql') -Raw
         ("SET ROLE erp_migrator;"+[char]10+$sql)|docker @command
         if ($LASTEXITCODE) { throw "Rehearsal failed $Profile" }
@@ -210,6 +222,53 @@ try {
       $check="SET ROLE erp_app_runtime; SELECT platform.staff_branch_ids()='{}'::uuid[] AND NOT platform.record_in_branch('missing',NULL,NULL,false);"|docker @command
       if ($LASTEXITCODE -or $check -cne 't') { throw 'Missing scope must fail closed' }
       Write-Output "$Profile candidate migration rehearsal passed"
+      if ($TestSourceLinks -and $Profile -in 'bd-local','my-local') {
+        $fixture=Get-Content -LiteralPath "$PSScriptRoot/LocalTicketSources.sql" -Raw
+        $verify=Get-Content -LiteralPath "$PSScriptRoot/../../../tests/integration/source-readiness.sql" -Raw
+        ("SET ROLE erp_migrator;"+[char]10+$fixture+[char]10+$fixture+[char]10+"RESET ROLE;"+[char]10+$verify) | docker @command
+        if ($LASTEXITCODE) { throw 'Source binding rehearsal failed' }
+      }
+      if ($TestGroups -and $Profile -in 'bd-local','my-local') {
+        $env:RECEIPT_TEST_CONTAINER="seritrip-restore-$Profile-"+(docker --context $context inspect --format '{{index .Config.Labels "seritrip.restore"}}' $id)
+        try {
+          $market=if ($Profile -eq 'my-local') {'--my-only'} else {'--bd-only'}
+          if($TestSourceLinks) {
+            node "$PSScriptRoot/../../../tests/browser/receipt-booking.mjs" --ancillaries --multi --source-links $market
+          } else {
+            node "$PSScriptRoot/../../../tests/browser/receipt-booking.mjs" --ancillaries $market
+          }
+          if ($LASTEXITCODE) { throw 'Group browser rehearsal failed' }
+        } finally { Remove-Item Env:RECEIPT_TEST_CONTAINER -ErrorAction SilentlyContinue }
+      }
+      if ($TestFlown -and $Profile -in 'bd-local','my-local') {
+        $root=Join-Path $PSScriptRoot '../../../tests/integration'
+        $test=Get-Content -Raw "$root/receipt-multi-source-settlement.sql"
+        # The first passenger departs today, the second booking remains in the future.
+        $test=$test.Replace("(:'today'::date+1),","(:'today'::date),")
+        # Exercise the existing branch lookup, then restore the company-wide report scope.
+        $test=$test.Replace('-- Bind the disposable',"SAVEPOINT branch_check;"+[char]10+'-- Bind the disposable')
+        $setup=$test.Substring($test.IndexOf('SET LOCAL ROLE erp_app_runtime;'), $test.IndexOf('SELECT travel.ticketing_read')-$test.IndexOf('SET LOCAL ROLE erp_app_runtime;'))
+        $test=$test.Replace("select travel.ticketing_write(:'sub','aal2','create-check'", "ROLLBACK TO branch_check;"+[char]10+$setup+"select travel.ticketing_write(:'sub','aal2','create-check'")
+        $test=[regex]::Replace($test,'SELECT pg_temp.verify_balances\([^\n]+?,:(?:''num''),(\d+),[^\n]+;',{
+           param($m)
+           $due=$m.Groups[1].Value
+           $obs=if ($due -eq '250') {'true'} else {'false'}
+           return $m.Value+[char]10+"\set observe $obs"+[char]10+"\set expect $due"+[char]10+'\ir flown-check.psql'
+        })
+        foreach($file in 'party-controls-setup.psql','receipt-settlement-approval.psql','flown-check.psql','route-fees.psql') {
+          $test=$test.Replace("\ir $file",(Get-Content "$root/$file" -Raw))
+        }
+        if ($test -notmatch 'reporting.flown_statement' -or $test.Contains('\ir ')){throw 'Check flight test dependencies'}
+        if($TestPricing){$test='\set check_route_fees true'+[char]10+'\set check_pricing true'+[char]10+$test}
+        $test='\set check_group true'+[char]10+$test
+        $out=@($test|docker @command)
+        if ($LASTEXITCODE -or @($out|Where-Object {$_ -match '^Flight outstanding'}).Count -ne 8) {throw 'Flight rehearsal failed'}
+        $out|Where-Object {$_ -match '^Pricing |^Group |^Flight |^All tickets'}
+        $out|Where-Object {$_ -match '^SAMPLE '}|ForEach-Object {$_.Substring(7)}|node "$root/flown-projection.mjs"
+        if($LASTEXITCODE){throw 'Flight projection did not match the SQL checkpoints'}
+        $out|Where-Object {$_ -like 'MAILGROUP *'}|ForEach-Object {$_.Substring(10)}|node "$root/group-mail.mjs"
+        if($LASTEXITCODE){throw 'Group mailbox verification failed'}
+      }
     }
   }
   if (!(Test-Path -LiteralPath "$directory/verified.json")) {

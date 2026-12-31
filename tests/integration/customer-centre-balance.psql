@@ -1,0 +1,22 @@
+-- The parent rehearsal already verifies approvals, journal legs, AR and AP.
+SAVEPOINT customer_inspection;
+RESET ROLE;
+SET LOCAL app.current_actor_id=:'actor';
+DELETE FROM platform.branch_memberships WHERE user_id=:'actor' AND company_id=:'c' AND branch_id=:'branch';
+SET LOCAL ROLE erp_app_runtime;
+SELECT travel.customer_centre(:'sub',jsonb_build_object('action','list','customer',:'customer')) AS customer_profile \gset
+WITH profile AS (SELECT :'customer_profile'::jsonb p),
+ movements AS (SELECT r FROM profile,jsonb_array_elements(p->'refunds') r),
+ parts AS (SELECT i FROM profile,jsonb_array_elements(p->'payments') v,jsonb_array_elements(v->'methods') i)
+SELECT p->>'customer'=:'customer' AND (p->>'profit')::numeric=325 AND
+ (SELECT sum((r->>'offset')::numeric) FROM movements)=250 AND
+ (SELECT sum((r->>'fee')::numeric) FROM movements)=45 AND
+ (SELECT sum((r->>'payout')::numeric) FROM movements)=CASE jsonb_array_length(p->'payments') WHEN 1 THEN 655 WHEN 2 THEN 955 END AND
+ (SELECT sum((i->>'amount')::numeric) FROM parts WHERE i->>'method'='cash')=CASE jsonb_array_length(p->'payments') WHEN 1 THEN 400 WHEN 2 THEN 500 END AND
+ (SELECT sum((i->>'amount')::numeric) FROM parts WHERE i->>'method'='bank')=CASE jsonb_array_length(p->'payments') WHEN 1 THEN 1850 WHEN 2 THEN 2050 END AS matches FROM profile \gset
+\if :matches
+\echo Customer centre verified against posted split receipts, adjustments, fees and payouts
+\else
+DO $test$BEGIN RAISE EXCEPTION 'Customer centre discrepancy'; END$test$;
+\endif
+ROLLBACK TO customer_inspection;

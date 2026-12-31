@@ -3,7 +3,10 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, Printer, RefreshCw } from 'lucide-react';
 import { control, problem } from './control';
 
-type Cursor = { at: string; id: string };
+interface Cursor {
+  at: string;
+  id: string;
+}
 type Row = Cursor & {
   site: string;
   kind: string;
@@ -18,14 +21,14 @@ type Row = Cursor & {
   parent?: string;
   timeline: { at: string; state: string; reason?: string }[];
 };
-type Status = {
+interface Status {
   events: Row[];
   counts: Record<string, number>;
   more: boolean;
   verifiedEvents: boolean;
   health: { name: string; at: string; ok: boolean }[];
   storage: { country: string; bytes: string; backupAt: string | null; backupFailed: boolean }[];
-};
+}
 const states = ['Sent', 'Delivered', 'Bounced', 'Failed', 'Pending', 'Unknown'];
 const blank = { site: '', state: '', q: '', company: '', from: '', to: '', limit: 50 };
 type Filters = typeof blank;
@@ -72,7 +75,7 @@ function exportRows(rows: Row[], format: 'csv' | 'print') {
     r.state,
     stamp(r.updatedAt),
     r.reason ?? '',
-    r.action ?? '',
+    r.action,
     r.id,
     r.parent ?? '',
   ]);
@@ -89,7 +92,9 @@ function exportRows(rows: Row[], format: 'csv' | 'print') {
     a.href = url;
     a.download = 'Seri-Mechan-email-history.csv';
     a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+    window.setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 10000);
     return;
   }
   const frame = document.createElement('iframe');
@@ -111,7 +116,7 @@ function exportRows(rows: Row[], format: 'csv' | 'print') {
   heading.textContent = 'Seri Mechan · Email history';
   const info = doc.createElement('p');
   info.textContent =
-    rows.length + ' messages · Prepared ' + stamp(new Date().toISOString()) + ' MYT';
+    String(rows.length) + ' messages · Prepared ' + stamp(new Date().toISOString()) + ' MYT';
   const table = doc.createElement('table');
   const head = table.createTHead().insertRow(),
     body = table.createTBody();
@@ -125,7 +130,9 @@ function exportRows(rows: Row[], format: 'csv' | 'print') {
     for (const value of fields) tr.insertCell().textContent = value;
   }
   doc.body.append(heading, info, table);
-  win.onafterprint = () => frame.remove();
+  win.onafterprint = () => {
+    frame.remove();
+  };
   win.focus();
   win.print();
 }
@@ -222,7 +229,7 @@ export function StagingActivity() {
   const counts = result?.counts ?? {},
     total = Object.values(counts).reduce((a, b) => a + b, 0);
   const recent = result?.events.at(-1);
-  const trouble = result?.health?.filter((s) => !s.ok) ?? [];
+  const trouble = result?.health.filter((s) => !s.ok) ?? [];
   return (
     <section className="card mailArchive" aria-label="Email history">
       <header>
@@ -266,7 +273,9 @@ export function StagingActivity() {
             maxLength={100}
             value={filters.q}
             placeholder="Recipient, subject or ID"
-            onChange={(e) => change({ q: e.target.value })}
+            onChange={(e) => {
+              change({ q: e.target.value });
+            }}
           />
         </label>
         <label>
@@ -275,12 +284,19 @@ export function StagingActivity() {
             maxLength={80}
             placeholder="Name or code"
             value={filters.company}
-            onChange={(e) => change({ company: e.target.value })}
+            onChange={(e) => {
+              change({ company: e.target.value });
+            }}
           />
         </label>
         <label>
           Portal
-          <select value={filters.site} onChange={(e) => change({ site: e.target.value })}>
+          <select
+            value={filters.site}
+            onChange={(e) => {
+              change({ site: e.target.value });
+            }}
+          >
             <option value="">All portals</option>
             <option value="MY">Malaysia</option>
             <option value="BD">Bangladesh</option>
@@ -289,7 +305,12 @@ export function StagingActivity() {
         </label>
         <label>
           Status
-          <select value={filters.state} onChange={(e) => change({ state: e.target.value })}>
+          <select
+            value={filters.state}
+            onChange={(e) => {
+              change({ state: e.target.value });
+            }}
+          >
             <option value="">All statuses</option>
             {states.map((s) => (
               <option key={s}>{s}</option>
@@ -302,7 +323,9 @@ export function StagingActivity() {
             type="date"
             max={filters.to || undefined}
             value={filters.from}
-            onChange={(e) => change({ from: e.target.value })}
+            onChange={(e) => {
+              change({ from: e.target.value });
+            }}
           />
         </label>
         <label>
@@ -312,11 +335,18 @@ export function StagingActivity() {
             min={filters.from || undefined}
             aria-invalid={invalid}
             value={filters.to}
-            onChange={(e) => change({ to: e.target.value })}
+            onChange={(e) => {
+              change({ to: e.target.value });
+            }}
           />
           {invalid && <span role="alert">Choose the same day or later.</span>}
         </label>
-        <button className="btn" onClick={() => change(blank)}>
+        <button
+          className="btn"
+          onClick={() => {
+            change(blank);
+          }}
+        >
           Reset
         </button>
       </div>
@@ -346,7 +376,9 @@ export function StagingActivity() {
                     <button
                       className="mailExpand"
                       aria-expanded={expanded === r.id}
-                      onClick={() => setExpanded(expanded === r.id ? '' : r.id)}
+                      onClick={() => {
+                        setExpanded(expanded === r.id ? '' : r.id);
+                      }}
                     >
                       {expanded === r.id ? <ChevronDown /> : <ChevronRight />}
                       <span>
@@ -434,7 +466,9 @@ export function StagingActivity() {
           <select
             aria-label="Messages per page"
             value={filters.limit}
-            onChange={(e) => change({ limit: parseInt(e.target.value, 10) })}
+            onChange={(e) => {
+              change({ limit: parseInt(e.target.value, 10) });
+            }}
           >
             {[25, 50, 100].map((n) => (
               <option value={n} key={n}>
@@ -445,14 +479,18 @@ export function StagingActivity() {
           <button
             className="btn"
             disabled={!pages.length || busy}
-            onClick={() => page(pages.slice(0, -1))}
+            onClick={() => {
+              page(pages.slice(0, -1));
+            }}
           >
             Previous
           </button>
           <button
             className="btn"
             disabled={!result?.more || !recent || busy}
-            onClick={() => recent && page([...pages, cursor(recent)])}
+            onClick={() => {
+              if (recent) page([...pages, cursor(recent)]);
+            }}
           >
             Next
           </button>
@@ -461,8 +499,9 @@ export function StagingActivity() {
       {result && (
         <details className="mailHealth">
           <summary>
-            {trouble.length ? trouble.length + ' connection issues' : 'System health'} · Storage and
-            backups {result.storage.some((s) => s.backupFailed) ? '· Backup failed' : ''}
+            {trouble.length ? String(trouble.length) + ' connection issues' : 'System health'} ·
+            Storage and backups{' '}
+            {result.storage.some((s) => s.backupFailed) ? '· Backup failed' : ''}
           </summary>
           {result.storage.map((s) => (
             <p key={s.country}>

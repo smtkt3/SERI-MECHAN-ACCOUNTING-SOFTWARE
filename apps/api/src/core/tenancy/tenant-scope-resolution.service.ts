@@ -58,7 +58,22 @@ export class TenantScopeResolutionService {
     private readonly securityAudit: SecurityAuditWriterService,
   ) {}
 
-  async resolveContext(
+  resolveWithPolicies(
+    verifiedJwt: VerifiedJwtIdentity,
+    rawHeaders: RequestedScopeHeaders,
+    options: ScopeResolutionOptions,
+    applyPolicies: (ctx: AuthenticatedRequestContext | null) => Promise<boolean>,
+  ): Promise<boolean> {
+    // Hold the same admission slot through the workspace policy transaction.
+    // Releasing it after only the first query lets the second checkout queue
+    // grow outside the limit. No connection is reserved while waiting.
+    return this.db.lookups.run(verifiedJwt.authUserId, async () => {
+      const ctx = await this.resolveContext(verifiedJwt, rawHeaders, options);
+      return applyPolicies(ctx);
+    });
+  }
+
+  private async resolveContext(
     verifiedJwt: VerifiedJwtIdentity,
     rawHeaders: RequestedScopeHeaders,
     options: ScopeResolutionOptions,

@@ -109,7 +109,8 @@ async function checkEditors({ page, origin, root, bd }) {
       .locator('details')
       .filter({ has: page.locator('option[value="schedule"]') })
       .first();
-    await rule.locator('select').first().selectOption('schedule');
+    if (!(await rule.evaluate((el) => el.open))) await rule.locator('summary').first().click();
+    await rule.getByLabel('Calculation method').selectOption('schedule');
     await rule.getByLabel(/Contribution bands/).fill(name === 'Group A' ? '*,1,2' : '*,3,4');
   }
   for (const [name, bands] of [
@@ -155,6 +156,12 @@ async function readMenu(bd) {
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.goto(origin + '/sign-in');
   assert.equal(new URL(page.url()).origin, origin);
+  if (process.env.ERP_UI_REVIEW) {
+    await page.getByLabel('Username or email address').waitFor();
+    await page.screenshot({
+      path: join(process.env.ERP_UI_REVIEW, (bd ? 'BD' : 'MY') + '-login.png'),
+    });
+  }
   await page.getByLabel('Username or email address').fill(bd ? 'bd-admin' : 'administrator');
   await page
     .getByLabel('Password', { exact: true })
@@ -222,11 +229,31 @@ async function checkSettingsNavigation({ page, nav, root, origin, bd }) {
   await link.click();
   await page.waitForURL(path);
   await search.waitFor();
-  await expect(cards).toHaveCount(13);
+  const expected = [
+    '/settings/sign-in',
+    '/settings/staff',
+    '/settings/client-demo',
+    '/settings/email',
+    '/settings/receipt-pricing',
+    '/payroll/settings',
+    bd ? '/settings/bd-vat' : '/settings/myinvois',
+    '/settings/branding',
+    '/settings/bsplink',
+    '/settings/sabre',
+    '/readiness',
+    '/settings/currencies',
+    '/report-settings',
+    '/voucher-builder',
+    '/settings/approval-rules',
+    '/settings/refund-posting-policy',
+    '/settings/refund-rules',
+  ];
+  await expect(cards).toHaveCount(expected.length);
   const links = await cards.evaluateAll((elements) =>
     elements.map((el) => el.getAttribute('href')),
   );
   assert.equal(new Set(links).size, links.length);
+  assert.deepEqual([...links].sort(), expected.map((path) => root + path).sort());
   assert(links.every((href) => href.startsWith(root + '/') && !href.includes('#')));
   const desktop = page.viewportSize();
   try {
@@ -242,6 +269,15 @@ async function checkSettingsNavigation({ page, nav, root, origin, bd }) {
       await expect(search).toHaveValue('bsplink');
       await expect(cards).toHaveCount(1);
       assert.equal(await cards.first().getAttribute('href'), root + '/settings/bsplink');
+      for (const [query, destination] of [
+        ['statutory payroll', '/payroll/settings'],
+        ['receipt pricing', '/settings/receipt-pricing'],
+        ['email templates', '/settings/email'],
+      ]) {
+        await search.fill(query);
+        await expect(cards).toHaveCount(1);
+        await expect(cards.first()).toHaveAttribute('href', root + destination);
+      }
       await search.fill('no matching option');
       await overview.getByText('No matching settings.').waitFor();
       await search.fill('');
@@ -273,8 +309,35 @@ async function checkSettingsNavigation({ page, nav, root, origin, bd }) {
     await page.locator(target === 'bd-vat' ? '.bd-vat' : '#' + target).waitFor();
     await expect(overview).toBeHidden();
   }
+  await page.goto(path + '/approval-rules');
+  const rules = page.getByRole('table', { name: 'Payment approval rules' });
+  await expect(rules.locator('tbody tr')).toHaveCount(7);
+  await expect(rules.locator('tbody select')).toHaveCount(21);
+  await expect(rules.locator('tbody input')).toHaveCount(21);
+  for (const width of [1440, 1024, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => document.fonts.ready);
+    const clipped = await rules.evaluate((table) => {
+      const bounds = table.parentElement.getBoundingClientRect();
+      return [...table.querySelectorAll('tbody :is(select,input)')].filter((field) => {
+        const box = field.getBoundingClientRect();
+        const cell = field.closest('td').getBoundingClientRect();
+        return (
+          !box.width ||
+          !box.height ||
+          box.left < Math.max(bounds.left, cell.left, 0) - 1 ||
+          box.right > Math.min(bounds.right, cell.right, innerWidth) + 1 ||
+          box.top < cell.top - 1 ||
+          box.bottom > cell.bottom + 1
+        );
+      }).length;
+    });
+    assert.equal(clipped, 0, 'Approval controls clipped at ' + width);
+  }
+  if (desktop) await page.setViewportSize(desktop);
   process.stdout.write(
-    (bd ? 'BD' : 'MY') + ' Settings search, mobile, history and bookmarks passed\n',
+    (bd ? 'BD' : 'MY') +
+      ' Settings search, mobile, history, bookmarks and approval fields passed\n',
   );
 }
 
@@ -300,6 +363,18 @@ try {
     for (const path of ['/payment-vouchers/supplier-new', '/ticketing/new-receipt'])
       assert(bd.create.includes(path), path);
     assert.deepEqual(bd, my);
+    if (process.argv.includes('--presentation')) {
+      const { reviewWorkspace } = await import('./workspace-presentation.mjs');
+      await reviewWorkspace(
+        contexts,
+        my,
+        process.argv.slice(process.argv.indexOf('--presentation') + 1),
+      );
+    }
+    if (process.argv.includes('--workspace-controls')) {
+      const { checkWorkspaceControls } = await import('./workspace-presentation.mjs');
+      for (const ctx of contexts) await checkWorkspaceControls(ctx, expect);
+    }
     if (process.argv.includes('--settings')) {
       for (const ctx of contexts) await checkSettingsNavigation(ctx);
     }

@@ -5,6 +5,7 @@ import { parse } from 'papaparse';
 import { Button } from '@erp/ui/button';
 import { normalizeBusinessInput } from '@/shared/business-input';
 import { ticketSaleDraftSchema, type TicketSaleDraft } from '@erp/contracts';
+import { ticketLimit } from './ticket-count';
 import { parseFinancialDecimal } from '@erp/financial-math';
 
 type Line = TicketSaleDraft['lines'][number];
@@ -33,6 +34,7 @@ const labels = [
 
 export function PasteTickets({
   existing,
+  group,
   append,
   open,
   panelId,
@@ -41,6 +43,7 @@ export function PasteTickets({
   open: boolean;
   panelId: string;
   close: () => void;
+  group?: boolean;
   existing: readonly Line[];
   append: (rows: Line[]) => void;
 }) {
@@ -55,9 +58,7 @@ export function PasteTickets({
         (error) =>
           'Row ' + String((error.row ?? 0) + 1) + ' — check the pasted columns and quotes.',
       );
-      const tickets = new Set(
-        existing.map((line) => line.issuer.toUpperCase() + ':' + line.ticketNumber),
-      );
+      const tickets = new Set(existing.map((line) => line.ticketNumber));
       const rows: Line[] = [];
       for (const [index, cells] of inputRows.data.entries()) {
         if (cells.every((cell) => !cell.trim())) continue;
@@ -91,17 +92,20 @@ export function PasteTickets({
           );
           continue;
         }
-        const key = parsed.data.issuer + ':' + parsed.data.ticketNumber;
-        if (tickets.has(key))
-          problems.push(rowLabel + 'This issuer and ticket number are already present.');
+        const key = parsed.data.ticketNumber;
+        if (tickets.has(key)) problems.push(rowLabel + 'This ticket number is already present.');
         tickets.add(key);
         if (parseFinancialDecimal(parsed.data.supplierTax).greaterThan(parsed.data.cost))
           problems.push(rowLabel + 'Supplier tax exceeds the supplier cost.');
         rows.push(parsed.data);
       }
       if (!rows.length && !problems.length) problems.push('Paste at least one ticket row.');
-      if (existing.length + rows.length > 60)
-        problems.push('A receipt can contain up to 60 tickets.');
+      if (existing.length + rows.length > ticketLimit(Boolean(group)))
+        problems.push(
+          group
+            ? 'A group allows up to ' + String(ticketLimit(true)) + ' tickets.'
+            : 'Choose Group to paste more than 9 tickets on this receipt.',
+        );
       setErrors(problems);
       if (problems.length) return;
       append(rows);
@@ -124,7 +128,6 @@ export function PasteTickets({
         <label>
           Spreadsheet rows
           <textarea
-            maxLength={36000}
             value={input}
             onChange={(event) => {
               setInput(event.target.value);

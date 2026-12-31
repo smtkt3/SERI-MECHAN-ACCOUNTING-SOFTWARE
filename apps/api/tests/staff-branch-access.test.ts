@@ -86,6 +86,15 @@ describe('staff branch ceiling', () => {
     await expect(fixture([branchId]).invoke(path)).resolves.toEqual({ entered: true });
     await expect(fixture(null).invoke(path)).resolves.toEqual({ entered: true });
   });
+  it('allows staff chat only while the assigned branch is available', async () => {
+    const send = { channel: 'staff', action: 'send', target: { peer: recordId, branchId } };
+    await expect(fixture([branchId]).invoke('operations/chat', 'POST', send)).resolves.toEqual({
+      entered: true,
+    });
+    await expect(fixture([]).invoke('operations/chat', 'POST', send)).rejects.toMatchObject({
+      statusCode: 403,
+    });
+  });
   it('blocks the register after the final branch is removed', async () => {
     await expect(
       fixture([]).invoke('travel/ticketing/sales-register', 'POST'),

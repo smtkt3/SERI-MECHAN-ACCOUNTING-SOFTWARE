@@ -3,8 +3,8 @@ services:
   database:
     command: !reset null
     ports: !override
-      - "127.0.0.1:${PRIVATE_DATABASE_PORT:?}:5432"
-      - "127.0.0.1:${PRIVATE_AUTH_PORT:?}:${PRIVATE_AUTH_INTERNAL:?}"
+      - '127.0.0.1:${PRIVATE_DATABASE_PORT:?}:5432'
+      - '127.0.0.1:${PRIVATE_AUTH_PORT:?}:${PRIVATE_AUTH_INTERNAL:?}'
     networks: !override [setup]
 networks:
   setup: {}

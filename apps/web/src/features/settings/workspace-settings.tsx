@@ -1,4 +1,8 @@
 'use client';
+import { ExceptionPolicyPanel } from '../workspace/exception-policy';
+import { IntegrationDirectory } from './integration-directory';
+import { SoundSettings } from './sound-settings';
+import { ReceiptPricingSettings } from './receipt-pricing-settings';
 
 import dynamic from 'next/dynamic';
 import { useState } from 'react';
@@ -25,6 +29,7 @@ import { SettingsDirectory, settingInfo, type SettingLink } from './settings-dir
 const Authenticator = dynamic(() =>
   import('@/features/auth/authenticator').then((module) => module.Authenticator),
 );
+const Branding = dynamic(() => import('./branding').then((m) => m.Branding));
 const BspEvidencePanel = dynamic(() =>
   import('@/features/finance-review/bsp-evidence').then((module) => module.BspEvidencePanel),
 );
@@ -277,6 +282,14 @@ function SettingsPanel({
 }) {
   const { caps } = useCompany();
   switch (path) {
+    case '/settings/action-centre':
+      return <ExceptionPolicyPanel />;
+    case '/settings/receipt-pricing':
+      return <ReceiptPricingSettings onVerify={onVerify} />;
+    case '/settings/branding':
+      return <Branding onVerify={onVerify} />;
+    case '/settings/sounds':
+      return <SoundSettings />;
     case '/settings/sign-in':
       return <AccountSettings base={base} onVerify={onVerify} />;
     case '/settings/client-demo':
@@ -345,13 +358,17 @@ export function WorkspaceSettings({
             subtitle={company.legalName}
             icon={<Icon aria-hidden="true" />}
           />
-          <SettingsPanel
-            base={base}
-            path={page.path}
-            onVerify={() => {
-              setStepUp(true);
-            }}
-          />
+          {page.path === '/settings/integrations' ? (
+            <IntegrationDirectory base={base} items={items} bd={isBangladesh} />
+          ) : (
+            <SettingsPanel
+              base={base}
+              path={page.path}
+              onVerify={() => {
+                setStepUp(true);
+              }}
+            />
+          )}
         </>
       )}
       {stepUp && caps.authenticator?.mode !== 'off' && (

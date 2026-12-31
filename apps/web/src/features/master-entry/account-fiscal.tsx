@@ -1,4 +1,5 @@
 'use client';
+import { CardBankEditor } from '@/features/ticketing/card-bank-editor';
 import { allowsSection } from '@erp/contracts';
 
 import { useEditorChanges } from '@/shared/use-editor-changes';
@@ -118,7 +119,21 @@ export function MasterAccounts() {
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = new FormData(event.currentTarget);
-    const subtype = input.get('subtype');
+    const card = group === 'liability' && input.get('purchaseCard') === 'on';
+    if (
+      card &&
+      (input.get('subgroup') !== 'current_liability' ||
+        (selected
+          ? !selected.isPostingAccount ||
+            selected.normalBalance !== 'credit' ||
+            selected.isControlAccount ||
+            selected.isContra
+          : input.get('balance') !== 'credit' || !input.has('posting')))
+    ) {
+      setIssue('Choose Current liability, Credit and Posting account for a company credit card.');
+      return;
+    }
+    const subtype = card ? 'credit_card' : input.get('subtype');
     const accountSubtype = subtype === '' ? null : subtype;
     const common = {
       name: input.get('name'),
@@ -133,7 +148,7 @@ export function MasterAccounts() {
           ...common,
           version: selected.version,
           reason: input.get('reason'),
-          ...(group === 'asset' &&
+          ...((group === 'asset' || card) &&
             accountSubtype !== selected.accountSubtype && { accountSubtype }),
         })
       : CreateAccountRequestSchema.safeParse({
@@ -312,6 +327,9 @@ export function MasterAccounts() {
               </Button>
             </div>
           </form>
+          {canMap && mappingAccount.accountSubtype === 'bank_account' && (
+            <CardBankEditor key={mappingAccount.id} bankId={mappingAccount.id} />
+          )}
         </Panel>
       )}
       {issue && (
@@ -420,6 +438,19 @@ export function MasterAccounts() {
                       <input type="checkbox" name="posting" defaultChecked /> Posting account
                     </label>
                   </>
+                )}
+                {group === 'liability' && (
+                  <label className="master-check">
+                    <input
+                      type="checkbox"
+                      name="purchaseCard"
+                      defaultChecked={selectedType === 'credit_card'}
+                    />
+                    Credit card · Use as purchase source
+                    <small>
+                      Current liability · Credit. Use a nickname and the last four digits only.
+                    </small>
+                  </label>
                 )}
                 {group === 'asset' && (
                   <label>

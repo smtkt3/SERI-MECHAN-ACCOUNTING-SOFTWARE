@@ -47,6 +47,7 @@ import type {
   SabreDetail,
   SabreEnsQueue,
   SabreIndex,
+  StaffChatResponse,
   TicketDashboard,
   TicketDetail,
   TicketLookups,
@@ -160,7 +161,7 @@ function ownedFixture(input: string): Fixture {
   return fixture;
 }
 
-function setupLaunch(): { child?: ChildProcess; parsed: Promise<Fixture> } {
+function setupLaunch(receiptUpgrade: boolean): { child?: ChildProcess; parsed: Promise<Fixture> } {
   const prepared = process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE;
   if (passwordTransactions && (!currencyRehearsal || process.env.ERP_LOCAL_AUTHENTICATOR !== '1'))
     throw Error('Password transactions require the owned MYR or BDT authenticator fixture.');
@@ -174,6 +175,7 @@ function setupLaunch(): { child?: ChildProcess; parsed: Promise<Fixture> } {
   const env = {
     ...process.env,
     ERP_TICKETING_TEST_API_ONLY: '1',
+    ERP_TEST_RECEIPT_UPGRADE: receiptUpgrade ? '1' : '0',
     ...(currencyRehearsal && { ERP_TEST_REFUND_POSTING: '1' }),
     ERP_BROWSER_CONTROL_KEY: randomBytes(32).toString('hex'),
     // Keep the two disposable financial-control listeners separate in paired runs.
@@ -357,7 +359,57 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       if (passwordTransactions) await setFixtureAuthenticator('off');
     }
   }
-  async function startFixture() {
+  // The suite includes January sales and current-day walk-ins. Use the owner's
+  // normal settings endpoint, with no loss grant or additional staff powers.
+  async function configureFixtureReceiptDates(company: string) {
+    if (child?.exitCode !== null || process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE)
+      throw Error('Expected a fresh owned integration fixture.');
+    const staff = sql(`BEGIN;
+      DO $fixture$
+      DECLARE u uuid; t uuid := '${fixture.tenant}'; c uuid := '${company}';
+      BEGIN
+        SELECT m.user_id INTO STRICT u FROM platform.company_memberships m
+          JOIN platform.users s ON s.id=m.user_id
+          WHERE (m.tenant_id,m.company_id)=(t,c) AND m.status='active' AND s.display_name='Demo administrator';
+        IF platform.company_owner(t,c) IS NOT NULL OR EXISTS(SELECT FROM platform.subscriptions WHERE tenant_id=t)
+          THEN RAISE EXCEPTION 'Unexpected existing owner or subscriber'; END IF;
+        INSERT INTO platform.company_owner_history(tenant_id,company_id,version,owner_id,actor_id,action)
+          VALUES(t,c,1,u,u,'enrol');
+      END $fixture$;
+      SELECT m.user_id FROM platform.company_memberships m JOIN platform.users s ON s.id=m.user_id
+        WHERE (m.tenant_id,m.company_id)=('${fixture.tenant}','${company}')
+          AND m.status='active' AND s.display_name='Demo preparer';
+      COMMIT;`);
+    expect(staff).toMatch(/^[a-f0-9-]{36}$/i);
+    const owner = await session('administrator', true);
+    const path = prefix + '/receipt-permissions';
+    expect(ok(await owner(path + '?userId=' + staff, 'GET', undefined, company))).toMatchObject({
+      mode: 'today',
+      version: 0,
+      losses: [],
+    });
+    const today = companyToday();
+    const rule = {
+      userId: staff,
+      mode: 'range',
+      pastDays: 0,
+      futureDays: 0,
+      from: date('01'),
+      to: company === fixture.company && today > date('31') ? today : date('31'),
+      losses: [],
+    };
+    expect(
+      ok(await owner(path, 'POST', { ...op(), version: 0, ...rule }, company), 201),
+    ).toMatchObject({
+      mode: 'range',
+      version: 1,
+      from: rule.from,
+      to: rule.to,
+      losses: [],
+    });
+  }
+
+  async function startFixture(receiptUpgrade = false) {
     const started = performance.now();
     const stage = (name: string) => {
       if (process.env.ERP_TEST_RELEASE_DIAGNOSTICS === '1')
@@ -372,7 +424,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         );
     };
     stage('start owned ticketing fixture');
-    const launched = setupLaunch();
+    const launched = setupLaunch(receiptUpgrade);
     child = launched.child;
     fixture = await launched.parsed;
     stage('local auth and restricted API available');
@@ -415,6 +467,10 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       cashAccount.id,
       person.id,
     ];
+    if (!receiptUpgrade && !currencyRehearsal && !process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE) {
+      await configureFixtureReceiptDates(fixture.company);
+      await configureFixtureReceiptDates(fixture.second);
+    }
     stage('required account and party mappings available');
   }
   async function stopFixture() {
@@ -424,8 +480,216 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       await exited;
     }
   }
-  beforeAll(startFixture, fixtureSetupTimeoutMs);
+  beforeAll(() => startFixture(), fixtureSetupTimeoutMs);
   afterAll(stopFixture);
+  it('keeps staff chat private, scoped, idempotent and read only after viewing', async () => {
+    const path = 'operations/chat';
+    const help = (who: Request, request: object) =>
+      who(path, 'POST', { channel: 'staff', action: 'help', request });
+    const ticket = {
+      mode: 'open',
+      requestId: randomUUID(),
+      priority: 'High',
+      title: 'Test request',
+      body: 'Synthetic message',
+    };
+    const results = await Promise.all([help(maker, ticket), help(maker, ticket)]);
+    const cases = results.map((r) => (ok(r) as StaffChatResponse).cases);
+    expect(cases[0]).toHaveLength(1);
+    expect(cases[0]).toEqual(cases[1]);
+    const supportId = cases[0]?.[0]?.id;
+    expect(supportId).toBeTruthy();
+    expect(cases[0]?.[0]?.posts).toMatchObject([{ from: 'Staff', body: ticket.body }]);
+    expect((await help(maker, { ...ticket, body: 'Changed text' })).status).toBe(409);
+    expect(
+      (await help(maker, { ...ticket, requestId: randomUUID(), internalNotes: [] })).status,
+    ).toBeGreaterThanOrEqual(400);
+    expect(ok(await help(checker, { mode: 'list' }))).toMatchObject({ cases: [] });
+    const answer = { mode: 'reply', ticket: supportId, requestId: randomUUID(), body: 'Update' };
+    expect((await help(checker, answer)).status).toBe(403);
+    expect((await help(other, answer)).status).toBe(403);
+    ok(await help(maker, answer));
+    ok(await help(maker, answer));
+    const close = { mode: 'close', ticket: supportId, requestId: randomUUID() };
+    expect(ok(await help(maker, close))).toMatchObject({ cases: [{ status: 'Closed' }] });
+    expect((await help(maker, { ...answer, requestId: randomUUID() })).status).toBe(409);
+    expect(
+      ok(await help(maker, { ...close, mode: 'reopen', requestId: randomUUID() })),
+    ).toMatchObject({ cases: [{ status: 'Open' }] });
+    const refreshed = ok(await help(maker, { mode: 'list' })) as StaffChatResponse;
+    expect(refreshed.cases?.[0]?.posts.map((p) => p.body)).toEqual([
+      ticket.body,
+      answer.body,
+      'Closed by staff',
+      'Reopened by staff',
+    ]);
+    expect(JSON.stringify(refreshed)).not.toContain('internal');
+    expect(JSON.stringify(refreshed)).not.toContain(ticket.requestId);
+    // Session authorization in this disposable fixture emulates the isolated desktop login.
+    expect(
+      sql(
+        `SELECT has_function_privilege('erp_app_runtime','reporting.local_brief()','EXECUTE'), reporting.local_brief() IS NULL`,
+      ),
+    ).toBe('f|t');
+    sql(`CREATE ROLE erp_local_support NOINHERIT NOBYPASSRLS;
+        GRANT USAGE ON SCHEMA business TO erp_local_support;
+        GRANT EXECUTE ON FUNCTION business.local_support(uuid,jsonb) TO erp_local_support;`);
+    const operator = randomUUID();
+    const inbox = (body: object) =>
+      JSON.parse(
+        sql(`SET SESSION AUTHORIZATION erp_local_support;
+      SELECT business.local_support('${operator}', '${JSON.stringify(body).replaceAll("'", "''")}'::jsonb);`),
+      ) as unknown;
+    expect(
+      sql(`SELECT has_table_privilege('erp_local_support','business.support_cases','SELECT'),
+       has_table_privilege('erp_local_support','business.staff_messages','SELECT'),
+       has_table_privilege('erp_local_support','accounting.journal_entries','SELECT'),
+       has_function_privilege('erp_app_runtime','business.local_support(uuid,jsonb)','EXECUTE')`),
+    ).toBe('f|f|f|f');
+    expect(inbox({ mode: 'list' })).toMatchObject({
+      connected: true,
+      cases: [{ title: ticket.title, notes: [] }],
+    });
+    const post = {
+      mode: 'reply',
+      ticket: supportId,
+      requestId: randomUUID(),
+      body: "We'll check it.",
+    };
+    const note = {
+      ...post,
+      mode: 'note',
+      requestId: randomUUID(),
+      body: 'Only operators see this',
+    };
+    expect(inbox(note)).toMatchObject({ cases: [{ notes: [{ body: note.body }] }] });
+    const firstReply = inbox(post);
+    expect(firstReply).toMatchObject({ cases: [{ status: 'Waiting for staff' }] });
+    expect(inbox(post)).toEqual(firstReply);
+    expect(inbox({ ...post, body: 'Replay conflict' })).toBe(false);
+    const withReply = ok(await help(maker, { mode: 'list' })) as StaffChatResponse;
+    expect(withReply.cases?.[0]?.posts.at(-1)).toMatchObject({ from: 'Support', body: post.body });
+    expect(JSON.stringify(withReply)).not.toContain(note.body);
+    expect(JSON.stringify(withReply)).not.toContain(operator);
+    expect(ok(await help(checker, { mode: 'list' }))).toMatchObject({ cases: [] });
+    expect(
+      inbox({ mode: 'status', ticket: supportId, status: 'Resolved', requestId: randomUUID() }),
+    ).toMatchObject({ cases: [{ status: 'Resolved' }] });
+    expect(inbox({ ...post, requestId: randomUUID() })).toBe(false);
+    expect(ok(await help(maker, { mode: 'list' }))).toMatchObject({
+      cases: [{ status: 'Resolved' }],
+    });
+    expect(
+      sql(
+        `SELECT count(*) FROM business.support_cases WHERE history @> '[{"actor":"${operator}","mode":"reply"}]'`,
+      ),
+    ).toBe('1');
+    sql(
+      'REVOKE EXECUTE ON FUNCTION business.local_support(uuid,jsonb) FROM erp_local_support; REVOKE USAGE ON SCHEMA business FROM erp_local_support; DROP ROLE erp_local_support;',
+    );
+
+    const identify = async (who: Request) => (ok(await who('me')) as { id: string }).id;
+    const a = await identify(maker),
+      b = await identify(checker);
+    const target = { peer: b, branchId: null };
+    const sync = { channel: 'staff', action: 'sync' };
+    const view = async (who: Request, peer: string, extra: object = {}) =>
+      ok(
+        await who(path, 'POST', { ...sync, target: { peer, branchId: null }, ...extra }),
+      ) as StaffChatResponse;
+    const data = ok(await maker(path, 'POST', sync)) as StaffChatResponse;
+    expect(data.contacts.some((row) => row.peer === b)).toBe(true);
+    expect(data.contacts.some((row) => row.peer === a)).toBe(false);
+    const msg = {
+      channel: 'staff',
+      action: 'send',
+      target,
+      clientId: randomUUID(),
+      text: 'Synthetic private message',
+    };
+    const responses = await Promise.all([maker(path, 'POST', msg), maker(path, 'POST', msg)]);
+    responses.forEach((r) => ok(r));
+    expect((await maker(path, 'POST', { ...msg, text: 'changed' })).status).toBe(409);
+    expect(
+      (await maker(path, 'POST', { ...msg, target: { peer: a, branchId: null } })).status,
+    ).toBe(403);
+    expect(
+      (await maker(path, 'POST', { ...msg, target: { peer: b, branchId: randomUUID() } })).status,
+    ).toBe(403);
+    expect(
+      (await maker(path, 'POST', { ...msg, channel: 'seri-ai' })).status,
+    ).toBeGreaterThanOrEqual(400);
+    expect((await maker(path, 'POST', { ...msg, senderId: b })).status).toBeGreaterThanOrEqual(400);
+    expect((await maker(path, 'POST', { ...msg, text: '  ' })).status).toBeGreaterThanOrEqual(400);
+    expect((await view(other, a)).messages).toHaveLength(0);
+    const incoming = await view(checker, a, { typing: true });
+    expect(incoming.messages).toMatchObject([{ text: msg.text, read: false, mine: false }]);
+    expect(incoming.contacts.find((r) => r.peer === a)?.unread).toBe(1);
+    expect((await view(maker, b)).contacts.find((r) => r.peer === b)?.typing).toBe(true);
+    ok(await maker(path, 'POST', { ...msg, clientId: randomUUID(), text: 'Newer' }));
+    const seen = await view(checker, a, { seen: incoming.messages[0]?.sequence });
+    expect(seen.contacts.find((r) => r.peer === a)?.unread).toBe(1);
+    expect((await view(maker, b)).messages).toMatchObject([
+      { mine: true, read: true },
+      { mine: true, read: false },
+    ]);
+    expect((await view(checker, a, { before: seen.messages[1]?.sequence })).messages).toHaveLength(
+      1,
+    );
+    expect((await maker(path, 'POST', sync, randomUUID())).status).toBeGreaterThanOrEqual(400);
+    const room = {
+      action: 'room',
+      channel: 'staff',
+      clientId: randomUUID(),
+      branchId: null,
+      name: 'Ops team',
+      members: [b],
+      announcement: false,
+    };
+    expect((await maker(path, 'POST', { ...room, members: [randomUUID()] })).status).toBe(403);
+    ok(await maker(path, 'POST', room));
+    const groups = (ok(await maker(path, 'POST', room)) as StaffChatResponse).contacts.filter(
+      (x) => x.group,
+    );
+    expect(groups).toHaveLength(1);
+    if (!groups[0]) throw Error('Missing staff room after creation');
+    const group = { peer: groups[0].peer, branchId: null };
+    const file = { name: 'notes.txt', type: 'text/plain', data: 'SGVsbG8=' };
+    const send = { ...msg, clientId: randomUUID(), text: 'Team only', file, target: group };
+    const sent = ok(await maker(path, 'POST', send)) as StaffChatResponse;
+    const message = sent.messages[0];
+    if (!message) throw Error('Missing staff attachment message');
+    const sequence = message.sequence;
+    expect(message.attachment).toBe('notes.txt');
+    expect(JSON.stringify(sent)).not.toContain(file.data);
+    const fetchFile = { channel: 'staff', action: 'download', target: group, sequence };
+    expect((await other(path, 'POST', fetchFile)).status).toBe(403);
+    expect((await other(path, 'POST', { ...sync, target: group })).status).toBe(403);
+    expect(ok(await checker(path, 'POST', fetchFile))).toMatchObject({ file });
+    expect(
+      (await checker(path, 'POST', { ...fetchFile, target: { peer: a, branchId: null } })).status,
+    ).toBe(403);
+    ok(await checker(path, 'POST', { ...fetchFile, action: 'react', emoji: '👍' }));
+    const received = await view(checker, group.peer, { seen: sequence });
+    expect(received.messages[0]?.reactions).toMatchObject([{ emoji: '👍', count: 1, mine: true }]);
+    expect(received.contacts.find((x) => x.peer === group.peer)?.unread).toBe(0);
+    ok(
+      await checker(path, 'POST', {
+        ...msg,
+        target: group,
+        clientId: randomUUID(),
+        reply: sequence,
+        text: 'Thanks!',
+      }),
+    );
+    expect((await view(maker, group.peer)).messages[1]?.reply).toBe('Team only');
+    expect(
+      (await maker(path, 'POST', { ...msg, clientId: randomUUID(), reply: sequence })).status,
+    ).toBe(403);
+    expect((await maker(path, 'POST', { ...msg, file: { ...file, name: 'run.exe' } })).status).toBe(
+      422,
+    );
+  });
 
   function sql(command: string, role = 'postgres') {
     return execFileSync(
@@ -450,6 +714,23 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     ).trim();
   }
   const op = () => ({ operationId: randomUUID() });
+  function enrolRehearsalOwner() {
+    if (!currencyRehearsal || process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE)
+      throw Error('Approval setup requires a fresh currency rehearsal fixture.');
+    // Bind the test maker only inside the newly allocated container. Never replace an owner.
+    sql(`DO $fixture$
+      DECLARE u uuid; t uuid := '${fixture.tenant}'; c uuid := '${fixture.company}';
+      BEGIN
+        SELECT m.user_id INTO STRICT u FROM platform.company_memberships m
+          JOIN platform.users s ON s.id=m.user_id
+          WHERE (m.tenant_id,m.company_id)=(t,c) AND m.status='active' AND s.display_name='Demo preparer';
+        IF platform.company_owner(t,c) IS NULL AND NOT EXISTS(SELECT FROM platform.subscriptions WHERE tenant_id=t) THEN
+          INSERT INTO platform.company_owner_history(tenant_id,company_id,version,owner_id,actor_id,action)
+            VALUES(t,c,1,u,u,'enrol');
+        END IF;
+        IF platform.company_owner(t,c) IS DISTINCT FROM u THEN RAISE EXCEPTION 'Unexpected fixture owner'; END IF;
+      END $fixture$;`);
+  }
   function expireTicketApproval(documentId: string) {
     // Exercise the deferred commit check under the document's actual preparer.
     // A missing actor is deliberately denied by the branch policies.
@@ -635,6 +916,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           "select sum(base_debit-base_credit) from accounting.journal_lines l join accounting.accounts a on a.id=l.account_id where a.code in ('1261','2261')",
         ),
       ).toBe('0.0000');
+      enrolRehearsalOwner();
       const policy = ok(await maker(review + 'settings')) as PaymentApprovalSettings;
       const rules = paymentApprovalKinds.map((kind) => ({
         kind,
@@ -645,7 +927,13 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         escalateAfterHours: 1,
         emailEnabled: false,
       }));
-      ok(await maker(review + 'settings', 'POST', { expectedRevision: policy.revision, rules }));
+      ok(
+        await maker(review + 'settings', 'POST', {
+          expectedRevision: policy.revision,
+          enabled: true,
+          rules,
+        }),
+      );
       await action({ kind: 'credit', sale: '10', cost: '0', tax: '0' });
       await action({ kind: 'refund', payments: [{ accountId: cash, amount: '10' }] });
       expect(
@@ -1056,6 +1344,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
             set_config('app.current_actor_id','${staff}',true),set_config('app.current_branch_id','',true);
           SELECT finance.approval_settings('${subject}','aal2'); ROLLBACK;`);
       }
+      enrolRehearsalOwner();
       const policy = ok(await maker(approval + '/settings')) as PaymentApprovalSettings;
       const staffId = (name: string) => {
         const user = policy.staff.find((candidate) => candidate.name === 'Demo ' + name);
@@ -1072,7 +1361,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         escalateAfterHours: 1,
         emailEnabled: true,
       }));
-      const settings = { expectedRevision: policy.revision, rules };
+      const settings = { expectedRevision: policy.revision, enabled: true, rules };
       const posted = () => sql('SELECT count(*) FROM accounting.journal_entries');
       expect(posted()).toBe('0');
       expect(ok(await maker(approval + '/settings', 'POST', settings))).toMatchObject({
@@ -1789,7 +2078,12 @@ describe('Phase 08 ticket sources and open-item controls', () => {
   it('reuses walk-in customers by phone and reads their numbered receipts within the company', async () => {
     const ordinary = await session('preparer', false);
     const crossCompany = await session('developer');
-    const day = sql("SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text");
+    const bd = fixtureCurrency === 'BDT';
+    const day = sql(
+      bd
+        ? "SELECT (now() AT TIME ZONE 'Asia/Dhaka')::date::text"
+        : "SELECT (now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date::text",
+    );
     const {
       customerId: _customer,
       supplierId: _supplier,
@@ -1805,7 +2099,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       if (!configured) throw Error('Walk-in test needs the confirmed-sale source');
       draft.sourceId = configured.id;
     }
-    const phone = '012-789 6543';
+    const phone = bd ? '01712-789 654' : '012-789 6543';
     const receiptPath = prefix + '/documents';
     const create = {
       ...op(),
@@ -1818,7 +2112,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       ...op(),
       draft: {
         ...create.draft,
-        customerPhone: '+60 12 789 6543',
+        customerPhone: bd ? '+880 1712 789 654' : '+60 12 789 6543',
         lines: [{ ...firstLine, ticketNumber: '0017654321002' }],
       },
     };
@@ -1846,13 +2140,17 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     expect(buyer).toBeTruthy();
     if (!buyer) throw Error('Saved walk-in receipt is missing its customer');
     const find = prefix + '/cash-customers/phone';
-    for (const value of [phone, '+60 12-7896543', '0060127896543']) {
+    const aliases = bd
+      ? ['+880 1712-789654', '008801712789654']
+      : ['+60 12-7896543', '0060127896543'];
+    for (const value of [phone, ...aliases]) {
       expect(ok(await ordinary(find, 'POST', { phone: value }))).toMatchObject({
         hasMore: false,
         items: [{ id: buyer, name: 'Synthetic Traveller', hasReceipts: true }],
       });
     }
-    expect(ok(await ordinary(find, 'POST', { phone: '+60 13 7896543' }))).toEqual({
+    const otherPhone = bd ? '+880 1812 789 654' : '+60 13 7896543';
+    expect(ok(await ordinary(find, 'POST', { phone: otherPhone }))).toEqual({
       hasMore: false,
       items: [],
     });
@@ -1885,7 +2183,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       document: { customerId: buyer },
       draft: { lines: [{ passenger: 'Guest Traveller' }] },
     });
-    for (const search of ['Synthetic Traveller', '7896543']) {
+    for (const search of ['Synthetic Traveller', bd ? '789654' : '7896543']) {
       expect(
         ok(await ordinary(prefix + '/cash-customers/search', 'POST', { search })),
       ).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ id: buyer })]) });
@@ -3936,10 +4234,17 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         (actor: Request): Request =>
         (route, method, payload) =>
           actor(route, method, payload, fixture.second);
-      const secondaryLookups = ok(await inSecond(maker)(prefix + '/lookups')) as TicketLookups;
+      const secondaryLookups = ok(await inSecond(outside)(prefix + '/lookups')) as TicketLookups;
       const secondAgent = secondaryLookups.customers.find((p) => p.kind === 'agent'),
-        secondSupplier = secondaryLookups.suppliers[0];
-      if (!secondAgent || !secondSupplier || secondaryLookups.currency !== 'SGD')
+        secondSupplier = secondaryLookups.suppliers[0],
+        secondBranch = secondaryLookups.branches?.[0]?.id;
+      if (
+        !secondAgent ||
+        !secondSupplier ||
+        !secondBranch ||
+        secondBranch === issuingBranch ||
+        secondaryLookups.currency !== 'SGD'
+      )
         throw Error('Missing independent second-company settings');
       const secondarySource = async (index: number) => {
         const draft = sale(
@@ -3951,6 +4256,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           '9',
         );
         draft.currency = secondaryLookups.currency;
+        draft.branchId = secondBranch;
         const job = await accepted(inSecond(outside), inSecond(checker), draft);
         return { name: 'second company sale', run: job.run };
       };
@@ -6363,6 +6669,43 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       expect((await historical('26')).party?.balance).toBe('0.0000');
       expect((await historical('25')).party?.balance).toBe('110.0000');
     });
+    it('requires explicit confirmation of a direct supplier correction without partial postings', async () => {
+      const sold = await post(sale('0010029897001', date('02'), direct, supplier, '2400', '1000'));
+      const item = await payableFor(sold.id);
+      const paid = await post(
+        supplierPayment([{ itemId: item, amount: '1000' }], '1000', date('10')),
+      );
+      const allocation = await allocationFor(paid.id);
+      const draft = correction(
+        paid.id,
+        [{ allocationId: allocation.id, amount: '1000' }],
+        date('15'),
+        'full_remaining',
+      );
+      const saved = await prepare(draft);
+      const before = accountingCounts();
+      const path = document(saved.id) + '/submit';
+      const confirmation = { kind: 'supplier_correction', amount: '1000.00', reason: draft.reason };
+      for (const incomplete of [{}, { ownerConfirmation: { ...confirmation, amount: '999.99' } }]) {
+        expectCode(
+          await maker(path, 'POST', { ...op(), expectedVersion: 1, ...incomplete }),
+          422,
+          'OWNER_POST_CONFIRMATION_REQUIRED',
+        );
+        expect(accountingCounts()).toBe(before);
+      }
+      const count = () => sql('SELECT count(*) FROM accounting.journal_entries');
+      const original = count();
+      const submit = { ...op(), expectedVersion: 1, ownerConfirmation: confirmation };
+      ok(await maker(path, 'POST', submit));
+      const posted = accountingCounts();
+      expect(BigInt(count())).toBe(BigInt(original) + 1n);
+      expect(await payableFor(sold.id)).toBe(item);
+      const postedDetail = ok(await maker(document(saved.id))) as TicketDetail;
+      expect(postedDetail.document.status).toBe('posted');
+      ok(await maker(path, 'POST', submit));
+      expect(accountingCounts()).toBe(posted);
+    });
   });
 
   function correction(
@@ -6553,372 +6896,6 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     }
     return snapshot;
   }
-
-  it('bounds original allocations, validates every dated cutoff, and reconciles source corrections', async () => {
-    const sold = await post(sale('0000000882401', date('02'), direct, supplier, '2400', '1000'));
-    await post(receipt([{ itemId: sold.id, amount: '2400' }], '2400', date('03'), direct));
-    const item = await payableFor(sold.id);
-    const p = await prepare(
-      supplierPayment([{ itemId: item, amount: '1000' }], '1000', date('10')),
-    );
-    await authorise(p.id);
-    const first = { ...op(), expectedVersion: 3 };
-    const payment = ok(await maker(document(p.id) + '/post', 'POST', first)) as Result;
-    const a = await allocationFor(p.id),
-      feb = year + '-02-10';
-    const draft = correction(p.id, [{ allocationId: a.id, amount: '1000' }], feb, 'full_remaining');
-    const c = await prepare(draft);
-    await authorise(c.id);
-    const request = { ...op(), expectedVersion: 3 };
-    await expectProtectedWriteDenied('preparer', document(c.id) + '/post', request);
-    const restricted = await session('reader', false);
-    expectCode(await restricted(document(c.id)), 404, 'TICKET_NOT_FOUND');
-    const denied = await maker(document(c.id), 'GET', undefined, fixture.second);
-    expectCode(denied, 404, 'TICKET_NOT_FOUND');
-    for (const field of ['document', 'allocations', 'draft', 'amount', 'correctable', 'history'])
-      expect(denied.data).not.toHaveProperty(field);
-    const corrected = await postAfterForcedRollback(c.id, request);
-    const period = 'from=' + feb + '&to=' + feb;
-    const bookPages = await cashReportPages('cash-book', period);
-    const book = verifyCashReport(bookPages, true);
-    const receipts = verifyCashReport(
-      await cashReportPages('receipts-and-payments', period),
-      false,
-      book.report,
-    );
-    for (const snapshot of [book, receipts]) {
-      expect(snapshot.rows).toContainEqual(
-        expect.objectContaining({
-          journalId: corrected.journalId,
-          adjustment: '1000.0000',
-          received: '0.0000',
-          paid: '0.0000',
-        }),
-      );
-    }
-    expect(receipts.closing).toBe(book.closing);
-    const sourceExport = await reconciledPartyExport(supplier, date('10'), feb, true);
-    expect(sourceExport.entries).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ documentId: payment.id, debit: '1000.0000' }),
-        expect.objectContaining({
-          documentId: corrected.id,
-          credit: '1000.0000',
-          kind: 'supplier_correction',
-        }),
-      ]),
-    );
-    expect(ok(await maker(prefix + '/operations/' + request.operationId))).toMatchObject({
-      outcome: 'committed',
-      journalId: corrected.journalId,
-    });
-    expect(ok(await maker(document(c.id) + '/post', 'POST', request))).toMatchObject({
-      journalId: corrected.journalId,
-      replayed: true,
-    });
-    expectCode(
-      await maker(document(c.id) + '/post', 'POST', { ...request, expectedVersion: 4 }),
-      409,
-      'TICKET_OPERATION_MISMATCH',
-    );
-    expect(ok(await maker(document(p.id) + '/post', 'POST', first))).toMatchObject({
-      journalId: payment.journalId,
-      replayed: true,
-    });
-    expect((await allocationFor(p.id)).available).toBe('0.0000');
-    const earlier = await prepare(
-      supplierPayment([{ itemId: item, amount: '1000' }], '1000', date('20')),
-    );
-    expectCode(
-      await maker(document(earlier.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      422,
-      'TICKET_OVERALLOCATION',
-    );
-    expect(
-      sql("SELECT income.amount FROM finance.ticket_open_items income WHERE id='" + item + "'"),
-    ).toBe('1000.0000');
-    const after = year + '-02-11';
-    const next = await post(supplierPayment([{ itemId: item, amount: '1000' }], '1000', after));
-    expect(next.journalId).toBeTruthy();
-    const foreignAllocation = await prepare(
-      correction(next.id, [{ allocationId: a.id, amount: '1' }], after),
-    );
-    expectCode(
-      await maker(document(foreignAllocation.id) + '/submit', 'POST', {
-        ...op(),
-        expectedVersion: 1,
-      }),
-      422,
-      'TICKET_CORRECTION_INVALID',
-    );
-    const grant =
-      "SELECT r.id,p.id FROM platform.roles r CROSS JOIN platform.permissions p WHERE r.code IN ('senior_accountant','finance_controller') AND r.is_system AND p.code='travel.ticketing.correct'";
-    expect(
-      sql(
-        'SELECT count(*) FROM platform.role_permissions WHERE (role_id,permission_id) IN (' +
-          grant +
-          ')',
-      ),
-    ).toBe('2');
-    sql('DELETE FROM platform.role_permissions WHERE (role_id,permission_id) IN (' + grant + ')');
-    try {
-      expect(
-        (
-          await maker(prefix + '/documents', 'POST', {
-            ...op(),
-            draft: correction(
-              next.id,
-              [{ allocationId: (await allocationFor(next.id)).id, amount: '1' }],
-              after,
-            ),
-          })
-        ).status,
-      ).toBe(403);
-    } finally {
-      sql('INSERT INTO platform.role_permissions(role_id,permission_id) ' + grant);
-    }
-    const invalid = await prepare(
-      correction(p.id, [{ allocationId: a.id, amount: '0.01' }], after),
-    );
-    expectCode(
-      await maker(document(invalid.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      422,
-      'TICKET_CORRECTION_LIMIT',
-    );
-    expectCode(
-      await maker(prefix + '/documents', 'POST', {
-        ...op(),
-        draft: { ...draft, originalPaymentId: c.id },
-      }),
-      422,
-      'TICKET_CORRECTION_INVALID',
-    );
-    expectCode(
-      await maker(prefix + '/documents', 'POST', {
-        ...op(),
-        draft: { ...draft, supplierId: supplier },
-      }),
-      422,
-      'VALIDATION_ERROR',
-    );
-    expectCode(
-      await maker(prefix + '/documents', 'POST', {
-        ...op(),
-        draft: { ...draft, allocations: [{ allocationId: a.id, amount: '1.00001' }] },
-      }),
-      422,
-      'VALIDATION_ERROR',
-    );
-    expectCode(
-      await maker(document(c.id), 'PATCH', { ...op(), expectedVersion: 4, draft }),
-      409,
-      'WORKFLOW_TRANSITION_INVALID',
-    );
-  });
-
-  it('corrects explicitly selected allocations, rejects stale full remaining and serialises competing corrections', async () => {
-    const x = await post(sale('0000000882402', date('02'), direct, supplier, '700', '600'));
-    const y = await post(sale('0000000882403', date('02'), direct, supplier, '500', '400'));
-    await post(
-      receipt(
-        [
-          { itemId: x.id, amount: '700' },
-          { itemId: y.id, amount: '500' },
-        ],
-        '1200',
-        date('03'),
-        direct,
-      ),
-    );
-    const xi = await payableFor(x.id),
-      yi = await payableFor(y.id);
-    const paid = await post(
-      supplierPayment(
-        [
-          { itemId: xi, amount: '600' },
-          { itemId: yi, amount: '400' },
-        ],
-        '1000',
-        date('10'),
-      ),
-    );
-    const detail = ok(await maker(document(paid.id))) as TicketDetail;
-    const a = detail.correctable?.find((r) => r.itemId === xi),
-      b = detail.correctable?.find((r) => r.itemId === yi);
-    if (!a || !b) throw Error('Expected both original allocations');
-    const partial = correction(paid.id, [{ allocationId: a.id, amount: '200' }], date('13'));
-    const all = correction(
-      paid.id,
-      [
-        { allocationId: a.id, amount: '600' },
-        { allocationId: b.id, amount: '400' },
-      ],
-      date('15'),
-      'full_remaining',
-    );
-    const stale = await prepare(all);
-    await authorise(stale.id);
-    const firstPartial = await prepare(partial);
-    // The first partial posts; a competing full-remaining command still carries the approved amounts.
-    await authorise(firstPartial.id);
-    await postApproved(firstPartial.id);
-    expectCode(
-      await maker(document(stale.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
-      422,
-      'TICKET_CORRECTION_LIMIT',
-    );
-    const wrongDate = await prepare({ ...partial, accountingDate: date('09') });
-    expectCode(
-      await maker(document(wrongDate.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      422,
-      'TICKET_CORRECTION_INVALID',
-    );
-    const limits = await allocationFor(paid.id);
-    expect(limits).toBeTruthy();
-    const remaining = correction(
-      paid.id,
-      [
-        { allocationId: a.id, amount: '400' },
-        { allocationId: b.id, amount: '400' },
-      ],
-      date('16'),
-      'full_remaining',
-    );
-    const rivals = await Promise.all([
-      prepare(remaining),
-      prepare({ ...partial, allocations: [{ allocationId: a.id, amount: '400' }] }),
-    ]);
-    for (const entry of rivals) await authorise(entry.id);
-    const results = await Promise.all(
-      rivals.map((entry) =>
-        maker(document(entry.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
-      ),
-    );
-    expect(results.map((r) => r.status).sort()).toEqual([200, 422]);
-    const hist = ok(await maker(document(paid.id))) as TicketDetail;
-    expect(hist.correctable?.find((r) => r.id === a.id)?.available).toBe('0.0000');
-    const failed = await prepare(partial);
-    expectCode(
-      await maker(document(failed.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      422,
-      'TICKET_CORRECTION_LIMIT',
-    );
-  });
-  it('revalidates correction approvals, dated replacement races and exact remaining capacity', async () => {
-    const sold = await post(sale('0000000882471', date('02'), direct, supplier, '900', '600'));
-    await post(receipt([{ itemId: sold.id, amount: '900' }], '900', date('03'), direct));
-    const item = await payableFor(sold.id);
-    const paid = await post(supplierPayment([{ itemId: item, amount: '600' }], '600', date('10')));
-    const a = await allocationFor(paid.id);
-    const first = correction(paid.id, [{ allocationId: a.id, amount: '200' }], date('13'));
-    const invalid = await prepare({
-      ...first,
-      allocations: [{ allocationId: randomUUID(), amount: '200' }],
-    });
-    expectCode(
-      await maker(document(invalid.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      422,
-      'TICKET_CORRECTION_INVALID',
-    );
-    const candidate = await prepare(first);
-    await authorise(candidate.id);
-    const route = document(candidate.id);
-    ok(await checker(route + '/withdraw', 'POST', { ...op(), expectedVersion: 3 }));
-    expectCode(
-      await maker(route + '/post', 'POST', { ...op(), expectedVersion: 4 }),
-      403,
-      'JOURNAL_EXECUTOR_INELIGIBLE',
-    );
-    ok(
-      await maker(route, 'PATCH', {
-        ...op(),
-        expectedVersion: 4,
-        draft: { ...first, evidenceReference: 'REVISED-SYNTHETIC-REFERENCE' },
-      }),
-    );
-    ok(await maker(route + '/submit', 'POST', { ...op(), expectedVersion: 5 }));
-    ok(await checker(route + '/check', 'POST', { ...op(), expectedVersion: 6 }));
-    expectCode(
-      await checker(route + '/approve', 'POST', {
-        ...op(),
-        expectedVersion: 6,
-        digest: '0'.repeat(64),
-        executor: 'preparer',
-      }),
-      409,
-      'JOURNAL_REVIEW_STALE',
-    );
-    ok(await maker(route + '/cancel', 'POST', { ...op(), expectedVersion: 6 }));
-    const exp = await prepare(first);
-    await authorise(exp.id);
-    expireTicketApproval(exp.id);
-    expectCode(
-      await maker(document(exp.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
-      409,
-      'WORKFLOW_TRANSITION_INVALID',
-    );
-    const ledger =
-      'accounting/ledger/management?view=cash-book&from=' +
-      date('01') +
-      '&to=' +
-      date('31') +
-      '&limit=1';
-    const page = ok(await maker(ledger)) as { nextCursor: string | null };
-    if (!page.nextCursor) throw Error('Expected ledger continuation');
-    const partial = await post(first);
-    if (!partial.journalId) throw Error('Posted correction has no journal');
-    expectCode(
-      await maker(ledger + '&cursor=' + encodeURIComponent(page.nextCursor)),
-      409,
-      'STALE_LEDGER_CURSOR',
-    );
-    expectCode(
-      await (
-        await session('reader', false)
-      )('accounting/ledger/journals/' + partial.journalId),
-      403,
-      'TICKET_LEDGER_COST_RESTRICTED',
-    );
-    expectCode(
-      await maker('accounting/journal-workflows/reversals', 'POST', {
-        ...op(),
-        originalJournalId: partial.journalId,
-        draft: { accountingDate: date('14'), reason },
-      }),
-      422,
-      'TICKET_SOURCE_REVERSAL_REQUIRED',
-    );
-    expect((await allocationFor(paid.id)).available).toBe('400.0000');
-    const remaining = await prepare(
-      correction(paid.id, [{ allocationId: a.id, amount: '400' }], date('16'), 'full_remaining'),
-    );
-    const payment = await prepare(
-      supplierPayment([{ itemId: item, amount: '200' }], '200', date('15')),
-    );
-    for (const doc of [remaining, payment]) await authorise(doc.id);
-    await Promise.all([postApproved(remaining.id), postApproved(payment.id)]);
-    expect((await allocationFor(paid.id)).available).toBe('0.0000');
-    expect(
-      sql(
-        "SELECT array_agg(amount ORDER BY accounting_date)::text FROM finance.ticket_supplier_corrections WHERE allocation_id='" +
-          a.id +
-          "'",
-      ),
-    ).toBe('{200.0000,400.0000}');
-    expect(
-      sql(
-        "SELECT sum(amount) FROM finance.ticket_supplier_allocations WHERE item_id='" + item + "'",
-      ),
-    ).toBe('800.0000');
-    const extra = await prepare(
-      correction(paid.id, [{ allocationId: a.id, amount: '0.01' }], date('17')),
-    );
-    expectCode(
-      await maker(document(extra.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
-      422,
-      'TICKET_CORRECTION_LIMIT',
-    );
-  });
 
   async function postApproved(id: string) {
     return ok(
@@ -7981,9 +7958,21 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     },
   );
 
-  it.skipIf(process.env.ERP_TEST_SUPPLIER_PERIODS !== '1')(
-    'pays an earlier locked period obligation only from an open payment period',
-    async () => {
+  describe.runIf(process.env.ERP_TEST_SUPPLIER_PERIODS === '1')('supplier period isolation', () => {
+    beforeAll(async () => {
+      // The correction scenario permanently locks period 1. Never reopen it
+      // or reuse its ledger for the next scenario's initial sale.
+      const firstPeriod = sql(
+        "SELECT status FROM accounting.accounting_periods WHERE company_id='" +
+          fixture.company +
+          "' AND period_number=1",
+      );
+      if (firstPeriod === 'hard_locked') {
+        await stopFixture();
+        await startFixture();
+      }
+    }, fixtureSetupTimeoutMs);
+    it('pays an earlier locked period obligation only from an open payment period', async () => {
       const sold = await post(sale('0000000889012', date('02'), direct, supplier, '200', '100'));
       await post(receipt([{ itemId: sold.id, amount: '200' }], '200', date('03'), direct));
       const item = (
@@ -8014,8 +8003,8 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           (i) => i.id === item.id,
         ),
       ).toBe(false);
-    },
-  );
+    });
+  });
 
   it.skipIf(process.env.ERP_TEST_EXCEPTION_UPGRADE !== '1')(
     'upgrades populated migration 45 without changing financial records',
@@ -8041,15 +8030,18 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         'audit.financial_posting_events',
         'integration.outbox_events',
       ];
-      const snapshot = () =>
-        tables.map((name) =>
-          sql(
-            "SELECT count(*) || ':' || md5(coalesce(string_agg(to_jsonb(r)::text,chr(10) ORDER BY r.id),'')) FROM " +
-              name +
-              ' r',
-          ),
-        );
-      const before = snapshot();
+      const snapshot = (legacy = false) =>
+        tables.map((name) => {
+          // Confirmed ticket posting adds this flag. Every existing document must remain non-direct.
+          const row =
+            legacy && name === 'travel.ticket_documents'
+              ? `('{"direct_posting":false}'::jsonb || to_jsonb(r))`
+              : 'to_jsonb(r)';
+          return sql(
+            `SELECT count(*) || ':' || md5(coalesce(string_agg(${row}::text,chr(10) ORDER BY r.id),'')) FROM ${name} r`,
+          );
+        });
+      const before = snapshot(true);
       expect(before.every((table) => !table.startsWith('0:'))).toBe(true);
       const preparedUpgrade = process.env.ERP_TEST_PREPARED_EXCEPTION_UPGRADE;
       if (preparedUpgrade) {
@@ -8200,6 +8192,8 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       expect(reminders()).toContain('verification_due:1');
       expect(snapshot()).toEqual(before);
     },
+    // Allow the owned migration replay (up to 240s) and the 40s worker check to finish.
+    300_000,
   );
 
   it.runIf(
@@ -8616,7 +8610,8 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       const inbox = 'operations/exceptions';
       const manager = await session('developer');
       const received = async () => ok(await maker(iur)) as IurPage;
-      await expect.poll(async () => (await received()).items.length).toBe(6);
+      // The worker processes seven files (including a duplicate) asynchronously.
+      await expect.poll(async () => (await received()).items.length, { timeout: 15_000 }).toBe(6);
       const archived = await received();
       const known = archived.items.filter((item) => item.record.reference === 'IUR001');
       expect(known).toHaveLength(1);
@@ -8651,7 +8646,12 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         );
       const scan = async () =>
         ok(await maker(inbox + '/scan', 'POST', {}), 201) as ExceptionScanResult;
+      // Even with a posted sale in this company, an unlinked record and a
+      // linked draft must both remain active until their own sale posts.
+      await post(sale('0010000019578', date('16'), direct, supplier, '100', '80'));
+      const beforeScan = accountingCounts();
       await scan();
+      expect(accountingCounts()).toBe(beforeScan);
       const row = (await list(maker)).find((item) => item.sourceId === unresolved.id);
       if (!row) throw Error('Expected the authorized IUR exception');
       expect(row).toMatchObject({
@@ -8785,6 +8785,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       branches: companyBranches(fixture.company),
       date: issueDay,
       total: 3,
+      bookings: { FIT: 0, GROUP: 0, unclassified: 3 },
       airlines: [
         { code: 'MH', count: 2 },
         { code: 'OD', count: 1 },
@@ -8820,6 +8821,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     expect(ok(await issuanceReader(path + providerDay))).toMatchObject({
       date: providerDay,
       total: 1,
+      bookings: { FIT: 0, GROUP: 0, unclassified: 1 },
       airlines: [{ code: 'MH', count: 1 }],
       staff: [{ label: 'Alice Tan', total: 1, airlines: [{ code: 'MH', count: 1 }] }],
     });
@@ -8827,6 +8829,7 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       branches: companyBranches(fixture.second),
       date: issueDay,
       total: 0,
+      bookings: { FIT: 0, GROUP: 0, unclassified: 0 },
       airlines: [],
       agents: [],
       staff: [],
@@ -8846,11 +8849,14 @@ describe('Phase 08 ticket sources and open-item controls', () => {
             has_function_privilege('erp_app_runtime', 'travel.ticket_issuance_summary(text,date,text)', 'EXECUTE'),
             has_function_privilege('anon', 'travel.ticket_issuance_summary(text,date,text)', 'EXECUTE'),
             has_function_privilege('authenticated', 'travel.ticket_issuance_summary(text,date,text)', 'EXECUTE'),
+            has_function_privilege('erp_app_runtime', 'travel.ticket_issuance_summary(text,date,text,text)', 'EXECUTE'),
+            has_function_privilege('anon', 'travel.ticket_issuance_summary(text,date,text,text)', 'EXECUTE'),
+            has_function_privilege('authenticated', 'travel.ticket_issuance_summary(text,date,text,text)', 'EXECUTE'),
             has_table_privilege('erp_app_runtime', 'travel.issued_ticket_occurrences', 'SELECT')
           )
         `),
       ),
-    ).toEqual([true, false, false, false]);
+    ).toEqual([true, false, false, true, false, false, false]);
     expect(accountingCounts()).toBe(state);
   });
 
@@ -8884,6 +8890,19 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     }
     expect(periods.weekly.buckets.length).toBeLessThanOrEqual(7);
     expect(periods.monthly.buckets).toHaveLength(19);
+    const buyers = (from: string) =>
+      JSON.parse(
+        sql(`
+      SELECT json_build_object('customers',count(distinct d.customer_id) filter(where p.kind='direct'),
+        'buyingAgents',count(distinct d.customer_id) filter(where p.kind='agent'))
+      FROM travel.ticket_documents d JOIN travel.ticket_parties p
+        ON (p.tenant_id,p.company_id,p.id)=(d.tenant_id,d.company_id,d.customer_id)
+      WHERE (d.tenant_id,d.company_id,d.status,d.kind)=('${fixture.tenant}','${fixture.company}','posted','sale')
+        AND d.accounting_date BETWEEN '${from}' AND '${cutoff}'
+    `),
+      ) as { customers: number; buyingAgents: number };
+    expect(periods.monthly).toMatchObject(buyers(periods.monthly.from));
+    expect(periods.monthly.buckets.at(-1)).toMatchObject(buyers(cutoff));
     expect(periods.yearly.buckets).toHaveLength(1);
     expect(periods.yearly.amount).toBe(report.sales.amount);
     expect(accountingCounts()).toBe(before);
@@ -9359,6 +9378,58 @@ describe('Phase 08 ticket sources and open-item controls', () => {
         return member.version;
       };
       const first = await assign(0, [primary]);
+      const chatPath = 'operations/chat';
+      const chatSync = { channel: 'staff', action: 'sync' };
+      const fromOwner = { peer: staffId, branchId: primary };
+      const toOwner = { peer: (ok(await owner('me')) as { id: string }).id, branchId: primary };
+      const notification = {
+        channel: 'staff',
+        action: 'send',
+        target: fromOwner,
+        clientId: randomUUID(),
+        text: 'Primary only',
+      };
+      ok(await owner(chatPath, 'POST', notification));
+      const roomCommand = {
+        channel: 'staff',
+        action: 'room',
+        name: 'Dispatch',
+        members: [staffId],
+        branchId: primary,
+        announcement: true,
+        clientId: randomUUID(),
+      };
+      const roomList = ok(await owner(chatPath, 'POST', roomCommand)) as StaffChatResponse;
+      const dispatch = roomList.contacts.find((x) => x.name === 'Dispatch');
+      if (!dispatch) throw Error('Missing branch dispatch room');
+      const primaryRoom = { peer: dispatch.peer, branchId: primary };
+      ok(
+        await owner(chatPath, 'POST', {
+          ...notification,
+          target: primaryRoom,
+          clientId: randomUUID(),
+        }),
+      );
+      expect(
+        (
+          await maker(chatPath, 'POST', {
+            ...notification,
+            target: primaryRoom,
+            clientId: randomUUID(),
+          })
+        ).status,
+      ).toBe(403);
+      expect(ok(await maker(chatPath, 'POST', { ...chatSync, target: primaryRoom }))).toMatchObject(
+        { messages: [{ text: 'Primary only' }] },
+      );
+      expect(ok(await maker(chatPath, 'POST', { ...chatSync, target: toOwner }))).toMatchObject({
+        messages: [{ text: 'Primary only', mine: false }],
+      });
+      const differentBranch = await session('administrator', true, alternate);
+      expect(ok(await differentBranch(chatPath, 'POST', chatSync))).not.toMatchObject({
+        contacts: expect.arrayContaining([expect.objectContaining({ peer: staffId })]),
+      });
+      expect((await differentBranch(chatPath, 'POST', notification)).status).toBe(403);
       expectCode(await change(0, [alternate]), 409, 'ACCESS_VERSION_CONFLICT');
       const peerBranch = await session('preparer', true, alternate);
       expectCode(await peerBranch(board), 403, 'BRANCH_ACCESS_DENIED');
@@ -9377,6 +9448,13 @@ describe('Phase 08 ticket sources and open-item controls', () => {
           expect(denied.data).not.toHaveProperty(key);
         expect(ok(await maker(board))).toMatchObject({
           sales: { count: 1, amount },
+          salesInsights: {
+            monthly: {
+              buckets: expect.arrayContaining([
+                expect.objectContaining({ date: day, tickets: 1, amount }),
+              ]),
+            },
+          },
           customerReceivables: amount,
           outstandingPayables: cost,
         });
@@ -9389,6 +9467,19 @@ describe('Phase 08 ticket sources and open-item controls', () => {
       // Reuse the same authenticated staff session throughout. A cached membership
       // must never reveal the old branch after a supervisor changes the assignment.
       const next = await assign(first, [alternate]);
+      expect((await maker(chatPath, 'POST', { ...chatSync, target: toOwner })).status).toBe(403);
+      expect((await maker(chatPath, 'POST', { ...chatSync, target: primaryRoom })).status).toBe(
+        403,
+      );
+      expect((await owner(chatPath, 'POST', notification)).status).toBe(403);
+      expect(
+        ok(
+          await maker(chatPath, 'POST', {
+            ...chatSync,
+            target: { ...toOwner, branchId: alternate },
+          }),
+        ),
+      ).toMatchObject({ messages: [] });
       await checkStaff(b.id, a.id, '220.0000', '160.0000', '380.0000');
       await all();
       const primaryView = await session('administrator', true, primary);
@@ -10181,5 +10272,409 @@ describe('Phase 08 ticket sources and open-item controls', () => {
     }
     expect((await health('ready')).status).toBe(200);
     expect((await maker(prefix + '/lookups')).status).toBe(200);
+  });
+
+  // Upgrade existing sales in an independent-review company. Enrolling an owner
+  // here would select Approval OFF and route corrections to direct confirmation.
+  describe('reviewed supplier corrections after receipt upgrade', () => {
+    let full: Result, firstSplit: Result, secondSplit: Result, replacement: Result;
+    beforeAll(async () => {
+      if (process.env.ERP_TEST_PREPARED_EXCEPTION_FIXTURE)
+        throw Error('An owned disposable database is required for this upgrade');
+      await stopFixture();
+      await startFixture(true);
+      if (!child?.connected) throw Error('Expected a fresh owned integration fixture');
+      expect(sql('SELECT count(*) FROM platform.company_owner_history')).toBe('0');
+      full = await post(sale('0000000882401', date('02'), direct, supplier, '2400', '1000'));
+      firstSplit = await post(sale('0000000882402', date('02'), direct, supplier, '700', '600'));
+      secondSplit = await post(sale('0000000882403', date('02'), direct, supplier, '500', '400'));
+      replacement = await post(sale('0000000882471', date('02'), direct, supplier, '900', '600'));
+      const before = accountingCounts();
+      const reply = once(child, 'message');
+      child.send('deploy-current-migrations');
+      expect((await reply)[0]).toEqual({ upgraded: true });
+      expect(sql("SELECT to_regclass('config.receipt_user_rules') IS NOT NULL")).toBe('t');
+      expect(accountingCounts()).toBe(before);
+      for (const entry of [full, firstSplit, secondSplit, replacement]) {
+        expect(entry.journalId).toBeTruthy();
+        expect(ok(await maker(document(entry.id)))).toMatchObject({
+          document: { status: 'posted', journalId: entry.journalId },
+        });
+      }
+    }, fixtureSetupTimeoutMs);
+    it('bounds original allocations, validates every dated cutoff, and reconciles source corrections', async () => {
+      const sold = full;
+      await post(receipt([{ itemId: sold.id, amount: '2400' }], '2400', date('03'), direct));
+      const item = await payableFor(sold.id);
+      const p = await prepare(
+        supplierPayment([{ itemId: item, amount: '1000' }], '1000', date('10')),
+      );
+      await authorise(p.id);
+      const first = { ...op(), expectedVersion: 3 };
+      const payment = ok(await maker(document(p.id) + '/post', 'POST', first)) as Result;
+      const a = await allocationFor(p.id),
+        feb = year + '-02-10';
+      const draft = correction(
+        p.id,
+        [{ allocationId: a.id, amount: '1000' }],
+        feb,
+        'full_remaining',
+      );
+      const c = await prepare(draft);
+      await authorise(c.id);
+      const request = { ...op(), expectedVersion: 3 };
+      await expectProtectedWriteDenied('preparer', document(c.id) + '/post', request);
+      const restricted = await session('reader', false);
+      expectCode(await restricted(document(c.id)), 404, 'TICKET_NOT_FOUND');
+      const denied = await maker(document(c.id), 'GET', undefined, fixture.second);
+      expectCode(denied, 404, 'TICKET_NOT_FOUND');
+      for (const field of ['document', 'allocations', 'draft', 'amount', 'correctable', 'history'])
+        expect(denied.data).not.toHaveProperty(field);
+      const corrected = await postAfterForcedRollback(c.id, request);
+      const period = 'from=' + feb + '&to=' + feb;
+      const bookPages = await cashReportPages('cash-book', period);
+      const book = verifyCashReport(bookPages, true);
+      const receipts = verifyCashReport(
+        await cashReportPages('receipts-and-payments', period),
+        false,
+        book.report,
+      );
+      for (const snapshot of [book, receipts]) {
+        expect(snapshot.rows).toContainEqual(
+          expect.objectContaining({
+            journalId: corrected.journalId,
+            adjustment: '1000.0000',
+            received: '0.0000',
+            paid: '0.0000',
+          }),
+        );
+      }
+      expect(receipts.closing).toBe(book.closing);
+      const sourceExport = await reconciledPartyExport(supplier, date('10'), feb, true);
+      expect(sourceExport.entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ documentId: payment.id, debit: '1000.0000' }),
+          expect.objectContaining({
+            documentId: corrected.id,
+            credit: '1000.0000',
+            kind: 'supplier_correction',
+          }),
+        ]),
+      );
+      expect(ok(await maker(prefix + '/operations/' + request.operationId))).toMatchObject({
+        outcome: 'committed',
+        journalId: corrected.journalId,
+      });
+      expect(ok(await maker(document(c.id) + '/post', 'POST', request))).toMatchObject({
+        journalId: corrected.journalId,
+        replayed: true,
+      });
+      expectCode(
+        await maker(document(c.id) + '/post', 'POST', { ...request, expectedVersion: 4 }),
+        409,
+        'TICKET_OPERATION_MISMATCH',
+      );
+      expect(ok(await maker(document(p.id) + '/post', 'POST', first))).toMatchObject({
+        journalId: payment.journalId,
+        replayed: true,
+      });
+      expect((await allocationFor(p.id)).available).toBe('0.0000');
+      const earlier = await prepare(
+        supplierPayment([{ itemId: item, amount: '1000' }], '1000', date('20')),
+      );
+      expectCode(
+        await maker(document(earlier.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+        422,
+        'TICKET_OVERALLOCATION',
+      );
+      expect(
+        sql("SELECT income.amount FROM finance.ticket_open_items income WHERE id='" + item + "'"),
+      ).toBe('1000.0000');
+      const after = year + '-02-11';
+      const next = await post(supplierPayment([{ itemId: item, amount: '1000' }], '1000', after));
+      expect(next.journalId).toBeTruthy();
+      const foreignAllocation = await prepare(
+        correction(next.id, [{ allocationId: a.id, amount: '1' }], after),
+      );
+      expectCode(
+        await maker(document(foreignAllocation.id) + '/submit', 'POST', {
+          ...op(),
+          expectedVersion: 1,
+        }),
+        422,
+        'TICKET_CORRECTION_INVALID',
+      );
+      const grant =
+        "SELECT r.id,p.id FROM platform.roles r CROSS JOIN platform.permissions p WHERE r.code IN ('senior_accountant','finance_controller') AND r.is_system AND p.code='travel.ticketing.correct'";
+      expect(
+        sql(
+          'SELECT count(*) FROM platform.role_permissions WHERE (role_id,permission_id) IN (' +
+            grant +
+            ')',
+        ),
+      ).toBe('2');
+      sql('DELETE FROM platform.role_permissions WHERE (role_id,permission_id) IN (' + grant + ')');
+      try {
+        expect(
+          (
+            await maker(prefix + '/documents', 'POST', {
+              ...op(),
+              draft: correction(
+                next.id,
+                [{ allocationId: (await allocationFor(next.id)).id, amount: '1' }],
+                after,
+              ),
+            })
+          ).status,
+        ).toBe(403);
+      } finally {
+        sql('INSERT INTO platform.role_permissions(role_id,permission_id) ' + grant);
+      }
+      const invalid = await prepare(
+        correction(p.id, [{ allocationId: a.id, amount: '0.01' }], after),
+      );
+      expectCode(
+        await maker(document(invalid.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+        422,
+        'TICKET_CORRECTION_LIMIT',
+      );
+      expectCode(
+        await maker(prefix + '/documents', 'POST', {
+          ...op(),
+          draft: { ...draft, originalPaymentId: c.id },
+        }),
+        422,
+        'TICKET_CORRECTION_INVALID',
+      );
+      expectCode(
+        await maker(prefix + '/documents', 'POST', {
+          ...op(),
+          draft: { ...draft, supplierId: supplier },
+        }),
+        422,
+        'VALIDATION_ERROR',
+      );
+      expectCode(
+        await maker(prefix + '/documents', 'POST', {
+          ...op(),
+          draft: { ...draft, allocations: [{ allocationId: a.id, amount: '1.00001' }] },
+        }),
+        422,
+        'VALIDATION_ERROR',
+      );
+      expectCode(
+        await maker(document(c.id), 'PATCH', { ...op(), expectedVersion: 4, draft }),
+        409,
+        'WORKFLOW_TRANSITION_INVALID',
+      );
+    });
+
+    it('corrects explicitly selected allocations, rejects stale full remaining and serialises competing corrections', async () => {
+      const x = firstSplit;
+      const y = secondSplit;
+      await post(
+        receipt(
+          [
+            { itemId: x.id, amount: '700' },
+            { itemId: y.id, amount: '500' },
+          ],
+          '1200',
+          date('03'),
+          direct,
+        ),
+      );
+      const xi = await payableFor(x.id),
+        yi = await payableFor(y.id);
+      const paid = await post(
+        supplierPayment(
+          [
+            { itemId: xi, amount: '600' },
+            { itemId: yi, amount: '400' },
+          ],
+          '1000',
+          date('10'),
+        ),
+      );
+      const detail = ok(await maker(document(paid.id))) as TicketDetail;
+      const a = detail.correctable?.find((r) => r.itemId === xi),
+        b = detail.correctable?.find((r) => r.itemId === yi);
+      if (!a || !b) throw Error('Expected both original allocations');
+      const partial = correction(paid.id, [{ allocationId: a.id, amount: '200' }], date('13'));
+      const all = correction(
+        paid.id,
+        [
+          { allocationId: a.id, amount: '600' },
+          { allocationId: b.id, amount: '400' },
+        ],
+        date('15'),
+        'full_remaining',
+      );
+      const stale = await prepare(all);
+      await authorise(stale.id);
+      const firstPartial = await prepare(partial);
+      // The first partial posts; a competing full-remaining command still carries the approved amounts.
+      await authorise(firstPartial.id);
+      await postApproved(firstPartial.id);
+      expectCode(
+        await maker(document(stale.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
+        422,
+        'TICKET_CORRECTION_LIMIT',
+      );
+      const wrongDate = await prepare({ ...partial, accountingDate: date('09') });
+      expectCode(
+        await maker(document(wrongDate.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+        422,
+        'TICKET_CORRECTION_INVALID',
+      );
+      const limits = await allocationFor(paid.id);
+      expect(limits).toBeTruthy();
+      const remaining = correction(
+        paid.id,
+        [
+          { allocationId: a.id, amount: '400' },
+          { allocationId: b.id, amount: '400' },
+        ],
+        date('16'),
+        'full_remaining',
+      );
+      const rivals = await Promise.all([
+        prepare(remaining),
+        prepare({ ...partial, allocations: [{ allocationId: a.id, amount: '400' }] }),
+      ]);
+      for (const entry of rivals) await authorise(entry.id);
+      const results = await Promise.all(
+        rivals.map((entry) =>
+          maker(document(entry.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
+        ),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 422]);
+      const hist = ok(await maker(document(paid.id))) as TicketDetail;
+      expect(hist.correctable?.find((r) => r.id === a.id)?.available).toBe('0.0000');
+      const failed = await prepare(partial);
+      expectCode(
+        await maker(document(failed.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+        422,
+        'TICKET_CORRECTION_LIMIT',
+      );
+    });
+    it('revalidates correction approvals, dated replacement races and exact remaining capacity', async () => {
+      const sold = replacement;
+      await post(receipt([{ itemId: sold.id, amount: '900' }], '900', date('03'), direct));
+      const item = await payableFor(sold.id);
+      const paid = await post(
+        supplierPayment([{ itemId: item, amount: '600' }], '600', date('10')),
+      );
+      const a = await allocationFor(paid.id);
+      const first = correction(paid.id, [{ allocationId: a.id, amount: '200' }], date('13'));
+      const invalid = await prepare({
+        ...first,
+        allocations: [{ allocationId: randomUUID(), amount: '200' }],
+      });
+      expectCode(
+        await maker(document(invalid.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+        422,
+        'TICKET_CORRECTION_INVALID',
+      );
+      const candidate = await prepare(first);
+      await authorise(candidate.id);
+      const route = document(candidate.id);
+      ok(await checker(route + '/withdraw', 'POST', { ...op(), expectedVersion: 3 }));
+      expectCode(
+        await maker(route + '/post', 'POST', { ...op(), expectedVersion: 4 }),
+        403,
+        'JOURNAL_EXECUTOR_INELIGIBLE',
+      );
+      ok(
+        await maker(route, 'PATCH', {
+          ...op(),
+          expectedVersion: 4,
+          draft: { ...first, evidenceReference: 'REVISED-SYNTHETIC-REFERENCE' },
+        }),
+      );
+      ok(await maker(route + '/submit', 'POST', { ...op(), expectedVersion: 5 }));
+      ok(await checker(route + '/check', 'POST', { ...op(), expectedVersion: 6 }));
+      expectCode(
+        await checker(route + '/approve', 'POST', {
+          ...op(),
+          expectedVersion: 6,
+          digest: '0'.repeat(64),
+          executor: 'preparer',
+        }),
+        409,
+        'JOURNAL_REVIEW_STALE',
+      );
+      ok(await maker(route + '/cancel', 'POST', { ...op(), expectedVersion: 6 }));
+      const exp = await prepare(first);
+      await authorise(exp.id);
+      expireTicketApproval(exp.id);
+      expectCode(
+        await maker(document(exp.id) + '/post', 'POST', { ...op(), expectedVersion: 3 }),
+        409,
+        'WORKFLOW_TRANSITION_INVALID',
+      );
+      const ledger =
+        'accounting/ledger/management?view=cash-book&from=' +
+        date('01') +
+        '&to=' +
+        date('31') +
+        '&limit=1';
+      const page = ok(await maker(ledger)) as { nextCursor: string | null };
+      if (!page.nextCursor) throw Error('Expected ledger continuation');
+      const partial = await post(first);
+      if (!partial.journalId) throw Error('Posted correction has no journal');
+      expectCode(
+        await maker(ledger + '&cursor=' + encodeURIComponent(page.nextCursor)),
+        409,
+        'STALE_LEDGER_CURSOR',
+      );
+      expectCode(
+        await (
+          await session('reader', false)
+        )('accounting/ledger/journals/' + partial.journalId),
+        403,
+        'TICKET_LEDGER_COST_RESTRICTED',
+      );
+      expectCode(
+        await maker('accounting/journal-workflows/reversals', 'POST', {
+          ...op(),
+          originalJournalId: partial.journalId,
+          draft: { accountingDate: date('14'), reason },
+        }),
+        422,
+        'TICKET_SOURCE_REVERSAL_REQUIRED',
+      );
+      expect((await allocationFor(paid.id)).available).toBe('400.0000');
+      const remaining = await prepare(
+        correction(paid.id, [{ allocationId: a.id, amount: '400' }], date('16'), 'full_remaining'),
+      );
+      const payment = await prepare(
+        supplierPayment([{ itemId: item, amount: '200' }], '200', date('15')),
+      );
+      for (const doc of [remaining, payment]) await authorise(doc.id);
+      await Promise.all([postApproved(remaining.id), postApproved(payment.id)]);
+      expect((await allocationFor(paid.id)).available).toBe('0.0000');
+      expect(
+        sql(
+          "SELECT array_agg(amount ORDER BY accounting_date)::text FROM finance.ticket_supplier_corrections WHERE allocation_id='" +
+            a.id +
+            "'",
+        ),
+      ).toBe('{200.0000,400.0000}');
+      expect(
+        sql(
+          "SELECT sum(amount) FROM finance.ticket_supplier_allocations WHERE item_id='" +
+            item +
+            "'",
+        ),
+      ).toBe('800.0000');
+      const extra = await prepare(
+        correction(paid.id, [{ allocationId: a.id, amount: '0.01' }], date('17')),
+      );
+      expectCode(
+        await maker(document(extra.id) + '/submit', 'POST', { ...op(), expectedVersion: 1 }),
+        422,
+        'TICKET_CORRECTION_LIMIT',
+      );
+    });
   });
 });

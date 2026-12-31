@@ -25,6 +25,9 @@ import { evidenceScope, readEvidence } from './statement-files';
 const attachmentSchema = evidenceScope.extend({
   type: z.enum(['airline-review', 'bank-review']),
   outstanding: z.number().int().nonnegative(),
+  reviewId: z.uuid().optional(),
+  revision: z.number().int().positive().optional(),
+  control: z.object({ state: z.enum(['partial', 'reconciled']) }).nullish(),
   ledgerVersion: z
     .string()
     .regex(/^(0|[1-9]\d{0,18})$/)
@@ -268,7 +271,8 @@ function CloseReviewForm({
         data.period.from > data.period.to ||
         data.period.from < dates.from ||
         data.period.to > dates.to ||
-        (data.type === 'bank-review' && !data.ledgerVersion)
+        (data.type === 'bank-review' &&
+          (!data.ledgerVersion || !!data.reviewId !== !!data.revision))
       ) {
         throw new Error(
           'The evidence must belong to this company and fall within the selected accounting period.',
@@ -293,6 +297,15 @@ function CloseReviewForm({
             to: data.period.to,
             outstanding: data.outstanding,
             ledgerVersion: data.ledgerVersion ?? null,
+            ...(data.type === 'bank-review' && data.reviewId && data.revision
+              ? {
+                  bankReview: {
+                    id: data.reviewId,
+                    revision: data.revision,
+                    state: data.control?.state ?? ('legacy' as const),
+                  },
+                }
+              : {}),
           },
         ]);
         markChanged();
@@ -354,6 +367,15 @@ function CloseReviewForm({
         </div>
       </Panel>
       <Panel title="Reconciliation evidence">
+        {saved &&
+          !saved.current &&
+          saved.periodVersion === period.version &&
+          saved.ledgerVersion === report?.ledgerVersion &&
+          !changed && (
+            <Notice title="A bank review changed" tone="warning">
+              Replace outdated evidence with the latest saved bank review before resubmitting.
+            </Notice>
+          )}
         <div className="panel-body stack">
           <label>
             Add bank or airline review exports
@@ -385,6 +407,16 @@ function CloseReviewForm({
                 {file.kind === 'bank-review' ? 'Bank' : 'Airline'} · {file.from} – {file.to}
                 {' · '}
                 {file.outstanding} open items · File {file.sha256.slice(0, 12)}
+                {file.kind === 'bank-review' &&
+                  (file.bankReview
+                    ? ' · Review ' +
+                      String(file.bankReview.revision) +
+                      (file.bankReview.state === 'partial'
+                        ? ' · Partial reconciliation. Check outstanding differences.'
+                        : file.bankReview.state === 'legacy'
+                          ? ' · Legacy review. No balance controls.'
+                          : ' · Reconciled')
+                    : ' · Legacy evidence. Bank revision unverified.')}
                 {stale(file) && ' · Ledger version changed'}
               </span>
               <button

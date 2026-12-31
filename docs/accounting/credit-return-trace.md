@@ -1,0 +1,9 @@
+# Customer and agent credit returns
+
+The two local editions use the existing ticketing credits read and command routes under ADR-063. The scope remains a single company, party, branch and liability. The register returns source advance IDs and amounts in `funding`, per-advance `remaining`, `recordedAt`, `voucherNumber`, `journalId` and an `unlinked` flag. Only managers receive source evidence. Reviewers retain their existing limited view. CPV references use the unique posted payout journal number with a CPV prefix. A CPV is a printable document for that journal and creates no second posting.
+
+Requests and applications can carry up to 100 explicit advance IDs and decimal amounts. The database checks the source amounts under the existing write lock. A request reserves its sources, a withdrawal or rejection releases them, and payment consumes the reservation once. Inline excess payments identify their own advance. A receipt that uses credit is the destination of that application.
+
+Historical evidence remains immutable. An allocation without recorded sources is attributable when only one eligible advance was available or the entire available pool was taken. Otherwise keep it at account level for review. Never infer a source by matching names, dates or similar amounts. Opening a statement from a receipt includes subsequent activity through today.
+
+An authorized operator can record the full recovery of a failed or returned payout using the existing advance command with `restorePayoutId`, receipt evidence and a reason. This requires funds back in the original accounts, the same branch, currency, beneficiary, liability and amounts and the existing payment and receipt authority. One compensation is allowed per payout on the open day. It creates a new linked journal through the accounting engine. It cannot cancel a transfer at the bank or erase the original payout.

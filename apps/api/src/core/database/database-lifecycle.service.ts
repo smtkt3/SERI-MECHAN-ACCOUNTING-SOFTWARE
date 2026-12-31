@@ -8,13 +8,15 @@ import {
   executeUnifiedPrismaTenantTransaction,
   inspectPostgresConnectionUrl,
   probeDatabaseReadiness,
+  withTenantTransaction,
   type DatabaseTenantScope,
   Prisma,
   type PrismaClient,
   type UnifiedPrismaTransactionOptions,
 } from '@erp/database';
-import type { Pool } from 'pg';
+import type { Pool, QueryResultRow } from 'pg';
 import { ApiConfigService } from '../../config/api-config.service';
+import { FairAdmission } from './fair-admission';
 import { RuntimeMetrics } from '../runtime-metrics';
 import { DomainRuleViolationError } from '../../common/errors/domain.exception';
 import { getCurrentAuthenticatedContext } from '../tenancy/authenticated-context';
@@ -26,11 +28,24 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
   private readonly prismaClient: PrismaClient | null;
   private readonly isConfigured: boolean;
   private readonly redactedTarget: string;
+  // SQL text only. Statements are prepared independently on each physical
+  // PostgreSQL connection. No binding, identity or policy result is retained.
+  private readonly policyPlans?: Map<string, string>;
+
+  readonly vouchers: FairAdmission;
+  readonly lookups: FairAdmission;
 
   constructor(
     private readonly config: ApiConfigService,
     private readonly metrics: RuntimeMetrics = new RuntimeMetrics(),
   ) {
+    // Leave pool space for permission checks, reads and readiness. Never wait
+    // inside the transaction for a permit or retry a failed command.
+    const budget = config.databasePoolMax;
+    this.vouchers = new FairAdmission(Math.max(1, Math.floor(budget / 2)), 1, 12000);
+    this.metrics.tenantLoad = (tenant) => this.vouchers.tenantLoad(tenant);
+    this.lookups = new FairAdmission(Math.max(1, Math.ceil(budget / 3)), 2, 6000, 1024, 16);
+    if (budget >= 2) FairAdmission.share(this.vouchers, this.lookups);
     const dbUrl = this.config.databaseUrl;
     this.redactedTarget = redactConnectionUrl(dbUrl);
 
@@ -45,6 +60,14 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
     }
 
     const inspection = inspectPostgresConnectionUrl(dbUrl);
+    if (
+      inspection.isLocal &&
+      inspection.preparedStatementsSupported &&
+      !inspection.pgbouncerFlagPresent &&
+      inspection.port !== 6543
+    ) {
+      this.policyPlans = new Map();
+    }
     if (inspection.mode === 'supabase_transaction_pooler' && !inspection.pgbouncerFlagPresent) {
       this.logger.warn(
         { target: this.redactedTarget },
@@ -56,6 +79,9 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
       connectionString: dbUrl,
       environment: this.config.nodeEnv,
       maxConnections: this.config.databasePoolMax,
+      // Retain prepared PostgreSQL sessions through brief gaps between bursts.
+      // This changes only idle eviction, never acquisition or query deadlines.
+      idleTimeoutMs: 180_000,
       connectTimeoutMs: this.config.databaseConnectTimeoutMs,
       statementTimeoutMs: this.config.databaseStatementTimeoutMs,
       queryTimeoutMs: this.config.databaseQueryTimeoutMs,
@@ -108,14 +134,57 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
     return this.prismaClient;
   }
 
+  private policyPlan(text: string): string | undefined {
+    const plans = this.policyPlans;
+    if (!plans) return undefined;
+    const existing = plans.get(text);
+    if (existing) return existing;
+    // The workspace policy query has a small fixed set of shapes (edition,
+    // subscription). Leave unexpected shapes unnamed after this bound.
+    if (plans.size >= 8) return undefined;
+    const name = 'erp_workspace_policy_' + String(plans.size);
+    plans.set(text, name);
+    return name;
+  }
+
+  // The guard reads one parametrised projection before it binds a request.
+  // The native helper opens a separate scoped transaction, never a nested
+  // checkout inside an interactive Prisma transaction. An already bound
+  // request still needs the operating branch and assurance recheck below.
+  async readWorkspacePolicy<TResult>(
+    scope: DatabaseTenantScope,
+    callback: (
+      query: <Row extends QueryResultRow>(sql: Prisma.Sql) => Promise<Row[]>,
+    ) => Promise<TResult>,
+  ): Promise<TResult> {
+    if (getCurrentAuthenticatedContext()) {
+      return this.runInTenantTransaction(scope, (tx) =>
+        callback(<Row extends QueryResultRow>(sql: Prisma.Sql) => tx.$queryRaw<Row[]>(sql)),
+      );
+    }
+    return this.observeTransaction(scope, undefined, () =>
+      withTenantTransaction(this.requirePool(), scope, (client) =>
+        callback(async <Row extends QueryResultRow>(sql: Prisma.Sql) => {
+          const text = sql.text;
+          const name = this.policyPlan(text);
+          const values = [...sql.values];
+          return (
+            await (name
+              ? client.query<Row>({ name, text, values })
+              : client.query<Row>(text, values))
+          ).rows;
+        }),
+      ),
+    );
+  }
+
   async runInTenantTransaction<TResult>(
     scope: DatabaseTenantScope,
     callback: (tx: Prisma.TransactionClient) => Promise<TResult>,
     options?: UnifiedPrismaTransactionOptions & { authenticatorPolicyUpdate?: boolean },
   ): Promise<TResult> {
-    const started = performance.now();
-    try {
-      const result = await executeUnifiedPrismaTenantTransaction(
+    return this.observeTransaction(scope, options, () =>
+      executeUnifiedPrismaTenantTransaction(
         this.requirePrismaClient(),
         scope,
         async (tx) => {
@@ -151,7 +220,18 @@ export class DatabaseLifecycleService implements OnModuleDestroy {
           return callback(tx);
         },
         options,
-      );
+      ),
+    );
+  }
+
+  private async observeTransaction<TResult>(
+    scope: DatabaseTenantScope,
+    options: UnifiedPrismaTransactionOptions | undefined,
+    job: () => Promise<TResult>,
+  ): Promise<TResult> {
+    const started = performance.now();
+    try {
+      const result = await job();
       this.metrics.transaction(scope, performance.now() - started, true);
       return result;
     } catch (error) {

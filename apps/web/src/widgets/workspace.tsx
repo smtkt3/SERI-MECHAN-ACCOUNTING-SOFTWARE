@@ -1,10 +1,10 @@
 'use client';
+import { WorkspaceSound } from './workspace-sound';
 import { formatEntry } from '@/shared/business-input';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { CompanyDto } from '@erp/contracts';
 import { useQuery } from '@tanstack/react-query';
 import {
-  BookOpenCheck,
   Building2,
   ChevronRight,
   LogOut,
@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
+import { FloatingChat } from '@/features/chat/floating-chat';
 import { SubscriberNotices } from '@/features/workspace/subscriber-notices';
 import { erp } from '@/shared/api';
 import { endWorkspaceSession } from '@/shared/end-workspace-session';
@@ -27,8 +28,11 @@ import { companyPath, type Profile, type Company, type Capabilities } from '@/en
 import { useSessionState } from './workspace-session';
 import { allowsPage, allowsSection, accessPath, expiredAccess } from '@erp/contracts';
 import { SectionContext } from '@/shared/section-context';
-import { WorkspaceNavigation } from './workspace-navigation';
+import { navigationIcon, WorkspaceNavigation } from './workspace-navigation';
+import { PageIcon } from '@/shared/page-icon';
 import { navigationDestinations, workspaceNavigationItem } from './workspace-destinations';
+import { CompanyIdentity, Identity } from '@/shared/company-identity';
+import { ReportIdentity } from '@/shared/print-header';
 import { RecentPages, useRecentPages } from './recent-pages';
 import { isBangladesh } from '@/shared/edition';
 import { settingsSectionKey } from '@/shared/settings-routes';
@@ -40,7 +44,9 @@ import { useParams, usePathname, useRouter } from 'next/navigation';
 import WorkspaceLink from '@/shared/workspace-link';
 import { confirmWorkspaceNavigation, hasUnsavedChanges } from '@/shared/dirty-navigation';
 import { searchPermissions } from '@/features/workspace/permissions';
+import { PayrollBell } from '@/features/payroll/payroll-tasks';
 import { ExceptionNotifications } from '@/features/workspace/exception-notifications';
+import { ReceiptLossBell } from '@/features/ticketing/receipt-loss-bell';
 import { ApprovalNotifications } from '@/features/finance-review/approval-notifications';
 import { exceptionPermission } from '@/features/workspace/exception-shared';
 const RecordSearch = dynamic(() =>
@@ -80,7 +86,7 @@ export function Workspace({
     localStorage.setItem('erp-nav-compact', collapsed ? '0' : '1');
   }
 
-  const { generation, synthetic, query, startup } = useSessionState();
+  const { generation, synthetic, query, startup, expires } = useSessionState();
   const [initial, setInitial] = useState(startup);
   const [preferredPath, setPreferredPath] = useState<string>();
   const [mobile, setMobile] = useState(false);
@@ -103,6 +109,7 @@ export function Workspace({
     };
   }, [mobile]);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [chatDock, setChatDock] = useState<HTMLDivElement | null>(null);
   const discardDialog = useRef<HTMLDialogElement>(null);
   const [signingOut, setSigningOut] = useState(false);
   useEffect(() => {
@@ -110,7 +117,9 @@ export function Workspace({
       if (event.persisted) window.location.reload();
     };
     window.addEventListener('pageshow', restore);
-    return () => window.removeEventListener('pageshow', restore);
+    return () => {
+      window.removeEventListener('pageshow', restore);
+    };
   }, []);
   const [signoutError, setSignoutError] = useState<unknown>();
   const profile = useQuery({
@@ -185,7 +194,8 @@ export function Workspace({
         : undefined,
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
-    refetchInterval: 15000,
+    refetchInterval: () => 12500 + Math.floor(Math.random() * 2500),
+    refetchIntervalInBackground: false,
     queryFn: ({ signal }) => erp<Capabilities>(generation, 'me/permissions', scope, {}, { signal }),
     enabled: !!scope && !!profile.data,
   });
@@ -204,9 +214,31 @@ export function Workspace({
     queryKey: ['company-details', generation, profile.data?.id, scope],
     queryFn: ({ signal }) =>
       erp<CompanyDto>(generation, 'companies/' + (company?.id ?? ''), scope, {}, { signal }),
-    enabled: !!scope && eligibleScope,
+    // An authenticated company locale already supplies the only detail
+    // used by the shell. Retain the lookup for older capability responses.
+    enabled: !!scope && eligibleScope && !caps.data?.companyLocale?.timezone,
   });
   const base = company ? companyPath(company) : '/workspace';
+  // Toolbar counters shouldn't occupy the first read batch ahead of the
+  // requested report. Keep the exception link usable during this short wait.
+  const notificationKey =
+    eligibleScope && hasRequestedCompany ? base + '/' + (viewBranch ?? '') : '';
+  const [readyForCounts, setReadyForCounts] = useState('');
+  useEffect(() => {
+    if (!notificationKey) return;
+    const start = performance.now();
+    let timer: ReturnType<typeof setTimeout>;
+    const ready = () => {
+      if (query.isFetching() && performance.now() - start < 4500) {
+        timer = setTimeout(ready, 350);
+      } else setReadyForCounts(notificationKey);
+    };
+    timer = setTimeout(ready, 800 + Math.floor(Math.random() * 500));
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [notificationKey, query]);
+  const showCounts = !!notificationKey && readyForCounts === notificationKey;
   const access = caps.data?.sectionAccess;
   const [section, action] = accessPath(settingsSectionKey('/' + route + '/' + (id ?? '')), access);
   const currentPage = workspaceNavigationItem(route, id);
@@ -224,6 +256,12 @@ export function Workspace({
     bangladesh: isBangladesh,
     records: generation.startsWith('records.'),
   });
+  const groupTitle = navigation.groups.find((group) =>
+    group.items.some(
+      (item) => item.path === page?.path || (item.path === '/services' && route === 'services'),
+    ),
+  )?.title;
+  const HeadingIcon = navigationIcon(page?.path ?? '', groupTitle);
   const recent = useRecentPages(
     eligibleScope && caps.data && profile.data
       ? generation + base + profile.data.id + entitlementKey(caps.data)
@@ -314,6 +352,13 @@ export function Workspace({
         )}
       </>
     );
+  const identity =
+    eligibleScope &&
+    !!profile.data &&
+    !!caps.data &&
+    !!scope &&
+    permissions.includes('platform.company.read') &&
+    (!isBangladesh || generation.startsWith('records.'));
   const shell = (
     <div
       className={'shell' + (collapsed ? ' rail-compact' : '')}
@@ -348,14 +393,8 @@ export function Workspace({
           }
         }}
       >
-        <div className="brand" title="Seri Mechan Accounting">
-          <span className="brand-icon">
-            <BookOpenCheck size={19} aria-hidden="true" />
-          </span>
-          <div>
-            <strong>Seri Mechan</strong>
-            <small>Accounting workspace</small>
-          </div>
+        <div className="brand">
+          {identity ? <CompanyIdentity /> : <Identity />}
           <button
             type="button"
             className="drawer-close"
@@ -460,7 +499,7 @@ export function Workspace({
             {eligibleScope && caps.data?.branchView && caps.data.branchView.choices.length > 0 && (
               <select
                 aria-label="Branch view"
-                style={{ width: 'auto', maxWidth: 'min(172px,29vw)' }}
+                className="branch-choice"
                 title={
                   caps.data.branchView.choices.find((b) => b.id === caps.data.branchView?.id)
                     ?.name ?? 'Consolidated reports and records'
@@ -498,10 +537,15 @@ export function Workspace({
             {editionSwitch}
           </div>
           <div className="profile">
+            <div className="seri-chat sc-dock" ref={setChatDock} />
+            {showCounts && <PayrollBell base={base} />}
+            {showCounts && <ReceiptLossBell base={base} />}
             {eligibleScope &&
               allowsSection(access, '/exceptions') &&
-              permissions.includes(exceptionPermission) && <ExceptionNotifications base={base} />}
-            {eligibleScope &&
+              permissions.includes(exceptionPermission) && (
+                <ExceptionNotifications base={base} enabled={showCounts} />
+              )}
+            {showCounts &&
               allowsSection(access, '/approvals') &&
               permissions.includes('accounting.ledger.read') &&
               permissions.includes('accounting.journal.approve') && (
@@ -522,6 +566,15 @@ export function Workspace({
                 <span>Search records</span>
                 <kbd aria-hidden="true">Ctrl K</kbd>
               </Button>
+            )}
+            {eligibleScope && profile.data && (
+              <WorkspaceSound
+                generation={generation}
+                tenantId={company.tenantId}
+                companyId={company.id}
+                actorId={profile.data.id}
+                expires={expires}
+              />
             )}
             <WorkspaceAppearance />
             {profile.data && (
@@ -578,14 +631,26 @@ export function Workspace({
         </dialog>
         <main
           className="content"
+          data-screen={route || 'dashboard'}
+          data-section={groupTitle}
           onInputCapture={formatEntry}
           onBlurCapture={formatEntry}
           id="page-content"
         >
+          {identity && <ReportIdentity fallback />}
           <div className="workspace-trail">
             <nav className="breadcrumbs" aria-label="Breadcrumb">
               <WorkspaceLink href={base}>Accounting</WorkspaceLink>
               <ChevronRight size={12} aria-hidden="true" />
+              {groupTitle &&
+                groupTitle !== 'Accounting' &&
+                groupTitle !== 'Settings' &&
+                groupTitle !== page?.title && (
+                  <>
+                    <span className="breadcrumb-group">{groupTitle}</span>
+                    <ChevronRight size={12} aria-hidden="true" />
+                  </>
+                )}
               {route === 'settings' && id && allowsSection(access, '/settings') && (
                 <>
                   <WorkspaceLink href={base + '/settings'}>Settings</WorkspaceLink>
@@ -599,7 +664,7 @@ export function Workspace({
             )}
           </div>
           {Boolean(signoutError) && <Failure error={signoutError} />}
-          {content}
+          <PageIcon.Provider value={HeadingIcon}>{content}</PageIcon.Provider>
         </main>
         {eligibleScope && <SaveNotice generation={generation} companyId={company.id} />}
       </div>
@@ -626,7 +691,23 @@ export function Workspace({
         String(access && expiredAccess(access))
       }
     >
-      <SectionContext.Provider value={access}>{shell}</SectionContext.Provider>
+      <SectionContext.Provider value={access}>
+        {shell}
+        {(!isBangladesh || generation.startsWith('records.')) &&
+          permissions.includes('platform.company.read') &&
+          !caps.data.roles.includes('external_auditor') &&
+          allowsSection(access, '/chat') && (
+            <FloatingChat
+              dock={chatDock}
+              key={generation + base + entitlementKey(caps.data) + ':' + (scope.viewBranch ?? '')}
+              current={pathname.slice(base.length) || '/'}
+              guides={[
+                ...navigation.primary.map((i) => ({ ...i, group: 'Workspace' })),
+                ...navigation.groups.flatMap((g) => g.items.map((i) => ({ ...i, group: g.title }))),
+              ]}
+            />
+          )}
+      </SectionContext.Provider>
     </CompanySession>
   );
 }

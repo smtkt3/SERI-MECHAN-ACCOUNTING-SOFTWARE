@@ -1,0 +1,135 @@
+.company-title {
+  min-width: 0;
+}
+.company-title strong,
+.company-title small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.signin-brand .company-title small {
+  font-size: 12px;
+}
+.brand-icon[data-custom='true'] {
+  background: white !important;
+  border-radius: 7px;
+}
+.brand-icon[data-custom='true'] img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: inherit;
+}
+.report-identity {
+  display: none;
+}
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  html:has(.report-identity),
+  body:has(.report-identity),
+  body .shell:has(.report-identity),
+  body .shell .content:has(.report-identity),
+  body .shell:has(.report-identity) .main {
+    background: white !important;
+  }
+  .content:has(.report-identity)
+    .table-region
+    table:has(> thead > tr > th[data-print-action]:last-child)
+    > :is(thead, tbody)
+    > tr
+    > :last-child:not([colspan]) {
+    display: none !important;
+  }
+  .content:has(.report-identity) .table-region table {
+    width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .content:has(.report-identity) .table-region tr > :is(td, th) {
+    white-space: normal;
+  }
+  .content:has(.report-identity) .table-region thead tr th {
+    background: #eef3f8 !important;
+    color: #142439 !important;
+  }
+  .content:has(.report-identity) .panel {
+    box-shadow: none;
+  }
+  .content:has(.report-identity) .master-entry .page-heading p {
+    display: none;
+  }
+  @page compact-copy {
+    size: A5 landscape;
+    margin: 8mm;
+  }
+  .report-identity {
+    display: flex;
+    align-items: center;
+    gap: 5mm;
+    break-after: avoid;
+    break-inside: avoid;
+    padding-bottom: 3mm;
+    margin-bottom: 4mm;
+    color: #172c43;
+    border-bottom: 2px solid #2f6583;
+    font-size: 14pt;
+  }
+  .report-identity small {
+    display: block;
+    margin-top: 1mm;
+    font-size: 9pt;
+  }
+  .report-identity[data-align='right'] {
+    flex-direction: row-reverse;
+    justify-content: space-between;
+  }
+  .pay-slip-brand .brand-print-logo {
+    max-width: 52mm;
+  }
+  .report-identity .brand-print-logo {
+    margin: 0;
+  }
+  .content:has(
+      :is(
+        .statement-letterhead,
+        .report-identity:not(.default-identity),
+        .svc-print,
+        .customer-print-copy,
+        .brand-sample,
+        .pay-slip-brand,
+        .rf-print-mask
+      )
+    )
+    > .default-identity {
+    display: none !important;
+  }
+  .content:has(.sale-register, .receive-voucher-register) > .default-identity {
+    page: sale-receipts;
+  }
+  .content:has(.refund-compare) > .default-identity {
+    page: refund-comparison;
+  }
+  .content:has(.table-region) .table-region tr {
+    break-inside: avoid;
+  }
+  .content .table-region thead {
+    display: table-header-group;
+  }
+  .content .table-region :is(th, td) {
+    position: static;
+    font-variant-numeric: tabular-nums;
+  }
+  .rf-paper,
+  .sale-ticket-print-copy,
+  .customer-print-copy:not(.a5-receipt) {
+    page: compact-copy;
+  }
+  .svc-print .brand-print-logo,
+  .customer-print-copy .brand-print-logo {
+    break-after: avoid;
+  }
+}

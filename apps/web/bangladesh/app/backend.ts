@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { currentSession, isCurrentSession } from '../../src/shared/server/session';
+import { workspaceFetch } from '../../src/shared/server/local-read-limit';
 import { webSettings } from '../../src/shared/server/settings';
 import {
   companyLocaleSchema,
@@ -54,31 +55,39 @@ export async function request(
   body?: unknown,
   records: boolean | 'tenant-role' = false,
   viewBranch?: string,
+  startup = false,
 ): Promise<unknown> {
   if (!(await isCurrentSession(session))) throw new ApiFailure(401, 'EXPIRED');
   if (records === 'tenant-role' && !dhakaStaffOperation(method, path, body))
     throw new ApiFailure(403, 'BD_OPERATION_UNAVAILABLE');
-  const res = await fetch(webSettings().api + '/api/v1/' + path, {
-    method,
-    cache: 'no-store',
-    // Match the workspace proxy deadline for accounting commands and reports.
-    signal: AbortSignal.timeout(23000),
-    redirect: 'error',
-    headers: {
-      'x-private-relay': z.string().min(32).parse(process.env.BD_RELAY),
-      ...(records === true && viewBranch && { 'x-workspace-branch': z.uuid().parse(viewBranch) }),
-      ...(records && { 'x-bd-mode': 'records' }),
-      'x-correlation-id': randomUUID(),
-      authorization: 'Bearer ' + session.token,
-      ...(path === 'me/companies'
-        ? {}
-        : records === 'tenant-role'
-          ? { 'x-tenant-id': tenant }
-          : scope),
-      ...(body ? { 'content-type': 'application/json' } : {}),
+  const settings = webSettings();
+  const res = await workspaceFetch(
+    settings.api + '/api/v1/' + path,
+    {
+      method,
+      cache: 'no-store',
+      // A cold membership query can use the 15s SQL deadline. Leave room for one safe read recovery.
+      signal: AbortSignal.timeout(startup && method === 'GET' ? 28000 : 23000),
+      redirect: 'error',
+      headers: {
+        'x-private-relay': z.string().min(32).parse(process.env.BD_RELAY),
+        ...(records === true && viewBranch && { 'x-workspace-branch': z.uuid().parse(viewBranch) }),
+        ...(records && { 'x-bd-mode': 'records' }),
+        'x-correlation-id': randomUUID(),
+        authorization: 'Bearer ' + session.token,
+        ...(path === 'me/companies'
+          ? {}
+          : records === 'tenant-role'
+            ? { 'x-tenant-id': tenant }
+            : scope),
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
     },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+    settings.synthetic,
+    () => isCurrentSession(session),
+    startup,
+  );
   if (!(await isCurrentSession(session))) throw new ApiFailure(401, 'EXPIRED');
   if (!res.ok) {
     const issue = problem.safeParse(await res.json().catch(() => null)).data;
@@ -111,11 +120,20 @@ export async function workspace(generation?: string): Promise<Workspace | null> 
   if (!session) return null;
   if (generation !== undefined && generation !== session.generation)
     throw new ApiFailure(401, 'EXPIRED');
+  return workspaceForSession(session);
+}
+
+// Called only with an authenticated session from the current server request.
+// Always resolve the user's company and permissions against the private API.
+export async function workspaceForSession(session: Session): Promise<Workspace | null> {
   // A server-owned development binding plus live membership, never a currency or hostname alone.
   const [membership, permissions] = await Promise.all([
-    request(session, 'me/companies'),
-    request(session, 'me/permissions'),
+    request(session, 'me/companies', 'GET', undefined, false, undefined, true),
+    request(session, 'me/permissions', 'GET', undefined, false, undefined, true),
   ]);
+  // An empty membership list is a denial, not an outage. The single active
+  // Bangladesh company must still match the server binding exactly.
+  if (z.object({ items: z.tuple([]) }).safeParse(membership).success) return null;
   const companies = z.object({ items: z.tuple([companySchema]) }).parse(membership);
   const caps = z
     .object({
@@ -156,6 +174,7 @@ export async function workspace(generation?: string): Promise<Workspace | null> 
     })
     .parse(permissions);
   if (caps.companyLocale.edition !== 'BD') throw new ApiFailure(403, 'EDITION_ACCESS_DENIED');
+  if (!(await isCurrentSession(session))) throw new ApiFailure(401, 'EXPIRED');
   return {
     session,
     capabilities: caps,

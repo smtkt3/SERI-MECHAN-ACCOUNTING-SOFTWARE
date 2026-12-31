@@ -22,7 +22,7 @@ const instrument = {
   amount,
 };
 
-export const recordChequeSchema = z.discriminatedUnion('kind', [
+const newChequeSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     ...common,
     ...instrument,
@@ -43,6 +43,33 @@ export const recordChequeSchema = z.discriminatedUnion('kind', [
     debitAccountId: accountId,
   }),
 ]);
+const action = z.enum(['clear', 'bounce', 'cancel']);
+export const chequeEventSchema = z
+  .strictObject({
+    action,
+    kind: chequeKindSchema,
+    id: z.uuid(),
+    operationId: z.uuid(),
+    date: day,
+    reference: text(100),
+    reason: text(240).min(3),
+    journalNumber: text(120).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.action === 'clear' && !v.journalNumber)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['journalNumber'],
+        message: 'Enter the posted journal number.',
+      });
+    if (v.action === 'cancel' && v.journalNumber)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['journalNumber'],
+        message: 'Only unposted cheques can be cancelled.',
+      });
+  });
+export const recordChequeSchema = z.union([newChequeSchema, chequeEventSchema]);
 export type RecordCheque = z.infer<typeof recordChequeSchema>;
 
 export const chequeRegisterQuerySchema = z
@@ -78,11 +105,35 @@ export const chequeRecordSchema = z.object({
   voucherReference: z.string(),
   note: z.string(),
   deposited: z.boolean(),
+  status: z
+    .enum(['awaiting_deposit', 'deposited', 'issued', 'cleared', 'bounced', 'cancelled'])
+    .optional(),
+  journalId: z.uuid().nullable().optional(),
+  events: z
+    .array(
+      z.object({
+        action,
+        date: day,
+        reference: z.string(),
+        reason: z.string(),
+        journalId: z.uuid().nullable(),
+      }),
+    )
+    .optional(),
 });
 export type ChequeRecord = z.infer<typeof chequeRecordSchema>;
 
 export const chequeRegisterSchema = z.object({
   items: z.array(chequeRecordSchema),
+  summary: z
+    .object({
+      outstanding: z.int().nonnegative(),
+      overdue: z.int().nonnegative(),
+      cleared: z.int().nonnegative(),
+      bounced: z.int().nonnegative(),
+      cancelled: z.int().nonnegative(),
+    })
+    .optional(),
   nextCursor: z.uuid().nullable(),
 });
 export type ChequeRegister = z.infer<typeof chequeRegisterSchema>;

@@ -1,3 +1,16 @@
+import {
+  receiptLossReportSchema,
+  receiptUserPolicySchema,
+  commissionReportSchema,
+  receiptPricingSchema,
+} from '@erp/contracts';
+import {
+  type ReceiptControlInput,
+  type CreditInstruction,
+  creditRegisterSchema,
+  receiptControlResultSchema,
+  receiptControlReportSchema,
+} from '@erp/contracts';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   commercialRecordSchema,
@@ -170,6 +183,91 @@ export class TicketingService {
     return this.repo.write(scope, 'collection-policy', null, input);
   }
 
+  cards(
+    ctx: AuthenticatedRequestContext,
+    kind: 'options' | 'settings' | 'operation' | 'register',
+    id?: string,
+  ) {
+    const scope = requireJournalCompany(
+      ctx,
+      kind === 'settings'
+        ? 'accounting.posting_config.manage'
+        : kind === 'register'
+          ? 'accounting.ledger.read'
+          : 'travel.master.read',
+    );
+    if (kind === 'register') requireJournalCompany(ctx, 'travel.ticketing.collect');
+    return this.repo.read(scope, `card-${kind}`, id ?? null, {});
+  }
+  card(ctx: AuthenticatedRequestContext, input: import('@erp/contracts').CardAction) {
+    const scope = requireJournalCompany(
+      ctx,
+      input.action === 'configure'
+        ? 'accounting.posting_config.manage'
+        : 'travel.ticketing.collect',
+      true,
+    );
+    if (input.action !== 'configure') {
+      requireJournalCompany(ctx, 'accounting.ledger.read');
+      if (
+        input.action === 'settle' ||
+        (input.action === 'exception' && ['chargeback', 'recovery'].includes(input.kind))
+      )
+        requireJournalCompany(ctx, 'accounting.journal.post', true);
+      if (input.action === 'exception' && input.kind === 'chargeback')
+        requireJournalCompany(ctx, 'travel.ticketing.pay', true);
+    }
+    return this.repo.write(scope, 'card-action', null, input);
+  }
+  async credits(ctx: AuthenticatedRequestContext) {
+    return creditRegisterSchema.parse(
+      await this.repo.read(
+        requireJournalCompany(ctx, 'accounting.ledger.read'),
+        'credits',
+        null,
+        {},
+      ),
+    );
+  }
+
+  credit(ctx: AuthenticatedRequestContext, input: CreditInstruction) {
+    const review = input.action === 'approve' || input.action === 'reject';
+    const scope = requireJournalCompany(ctx, 'accounting.ledger.read');
+    requireJournalCompany(
+      ctx,
+      review ? 'accounting.journal.approve' : 'travel.ticketing.collect',
+      true,
+    );
+    if (
+      input.action === 'pay' ||
+      input.action === 'request' ||
+      (input.action === 'receive' && input.payout)
+    )
+      requireJournalCompany(ctx, 'travel.ticketing.pay', true);
+    if (!review && input.action !== 'withdraw')
+      requireJournalCompany(ctx, 'accounting.journal.post', true);
+    return this.repo.write(scope, 'party-credit', null, input);
+  }
+
+  partyTransfers(ctx: AuthenticatedRequestContext) {
+    return this.repo.read(
+      requireJournalCompany(ctx, 'accounting.journal.approve'),
+      'party-transfers',
+      null,
+      {},
+    );
+  }
+
+  decideTransfer(ctx: AuthenticatedRequestContext, input: { decision: string }) {
+    if (input.decision === 'approve') requireJournalCompany(ctx, 'accounting.journal.post', true);
+    return this.repo.write(
+      requireJournalCompany(ctx, 'accounting.journal.approve', true),
+      'party-transfer',
+      null,
+      input,
+    );
+  }
+
   configureReceivingAccount(ctx: AuthenticatedRequestContext, input: object) {
     const scope = requireJournalCompany(
       ctx,
@@ -213,6 +311,30 @@ export class TicketingService {
   async cashCustomers(ctx: AuthenticatedRequestContext, query: CashCustomerQuery) {
     const scope = requireJournalCompany(ctx, 'travel.reporting.read');
     return cashCustomerReportSchema.parse(await this.repo.cashCustomers(scope, query));
+  }
+
+  async receiptLosses(ctx: AuthenticatedRequestContext, mode: 'report' | 'ack', input: object) {
+    const scope = requireJournalCompany(ctx, 'travel.reporting.read');
+    requireJournalCompany(ctx, 'travel.ticketing.read');
+    requireJournalCompany(ctx, 'travel.ticketing.cost');
+    return receiptLossReportSchema.parse(await this.repo.receiptPermissions(scope, mode, input));
+  }
+  async receiptPermissions(ctx: AuthenticatedRequestContext, mode: 'save' | 'read', input: object) {
+    const scope = requireJournalCompany(ctx, 'identity.role.assign', mode === 'save');
+    return receiptUserPolicySchema.parse(await this.repo.receiptPermissions(scope, mode, input));
+  }
+
+  async pricing(ctx: AuthenticatedRequestContext, input?: object) {
+    const scope = requireJournalCompany(ctx, 'platform.company.update', !!input);
+    return receiptPricingSchema.parse(
+      await this.repo.ticketPricing(scope, input ? 'save' : 'read', input ?? {}),
+    );
+  }
+  async commissionTax(ctx: AuthenticatedRequestContext, query: object) {
+    requireJournalCompany(ctx, 'travel.reporting.read');
+    requireJournalCompany(ctx, 'travel.ticketing.read');
+    const scope = requireJournalCompany(ctx, 'travel.ticketing.cost');
+    return commissionReportSchema.parse(await this.repo.ticketPricing(scope, 'statement', query));
   }
 
   async reportDefaults(ctx: AuthenticatedRequestContext) {
@@ -283,6 +405,18 @@ export class TicketingService {
         slug: 'party-profile-invalid',
         message: 'Check the party type and private profile version.',
       });
+    if (input.autoCreatePayable && (id !== null || input.kind !== 'supplier' || input.control)) {
+      throw new DomainRuleViolationError({
+        statusCode: 422,
+        code: 'PARTY_CONTROL_INVALID',
+        slug: 'party-control-invalid',
+        message:
+          'Use automatic payable creation only for a new supplier without an existing account.',
+      });
+    }
+    if (input.control || input.autoCreatePayable)
+      requireJournalCompany(ctx, 'accounting.control_account.manage', true);
+    if (input.autoCreatePayable) requireJournalCompany(ctx, 'accounting.account.create', true);
     if (id && !input.code) {
       throw new DomainRuleViolationError({
         statusCode: 422,
@@ -346,10 +480,18 @@ export class TicketingService {
       permission,
       action === 'approve' || action === 'post' || action.startsWith('party-'),
     );
-    if (action === 'correct-receipt') {
+    if (action === 'post-change') {
+      requireJournalCompany(ctx, 'travel.ticketing.post', true);
+      requireJournalCompany(ctx, 'accounting.journal.post', true);
+    }
+    if (action === 'correct-receipt' || action === 'post-change') {
       requireJournalCompany(ctx, 'travel.master.read');
       requireJournalCompany(ctx, 'travel.ticketing.read', true);
       if ('collectionPlan' in input) requireJournalCompany(ctx, 'travel.ticketing.collect');
+    }
+    if ('applyCredit' in input) {
+      requireJournalCompany(ctx, 'travel.ticketing.collect', true);
+      requireJournalCompany(ctx, 'accounting.journal.post', true);
     }
     if (action === 'post') requireJournalCompany(ctx, 'accounting.journal.post', true);
     if (action === 'create' && 'postVoucher' in input && input.postVoucher === true) {
@@ -379,6 +521,36 @@ export class TicketingService {
     return this.repo.read(requireJournalCompany(ctx, permission), view, id, input);
   }
 
+  async receiptControls(ctx: AuthenticatedRequestContext, input: object) {
+    const scope = requireJournalCompany(ctx, 'travel.ticketing.read');
+    requireJournalCompany(ctx, 'travel.ticketing.cost');
+    return receiptControlReportSchema.parse(
+      await this.repo.read(scope, 'receipt-controls', null, input),
+    );
+  }
+  async receiptControl(ctx: AuthenticatedRequestContext, input: ReceiptControlInput) {
+    const scope = requireJournalCompany(ctx, 'travel.ticketing.read', true);
+    requireJournalCompany(ctx, 'travel.ticketing.cost');
+    if (input.action === 'settings')
+      requireJournalCompany(ctx, 'accounting.posting_config.manage', true);
+    else if (input.action === 'decide' && ['approve', 'reject'].includes(input.decision))
+      requireJournalCompany(ctx, 'travel.ticketing.approve', true);
+    else {
+      requireJournalCompany(ctx, 'travel.ticketing.draft');
+      requireJournalCompany(ctx, 'travel.ticketing.post', true);
+      requireJournalCompany(ctx, 'accounting.journal.post', true);
+      if (
+        'change' in input &&
+        (input.change.kind === 'payment' ||
+          (input.change.kind === 'batch' &&
+            input.change.changes.some((part) => part.kind === 'payment')))
+      )
+        requireJournalCompany(ctx, 'travel.ticketing.collect', true);
+    }
+    return receiptControlResultSchema.parse(
+      await this.repo.write(scope, 'receipt-control', null, input),
+    );
+  }
   async ticketIssuance(ctx: AuthenticatedRequestContext, input: TicketIssuanceQuery) {
     const scope = requireJournalCompany(ctx, 'travel.reporting.read');
     return ticketIssuanceSummarySchema.parse(await this.repo.ticketIssuance(scope, input));

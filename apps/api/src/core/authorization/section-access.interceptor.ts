@@ -365,8 +365,60 @@ export class SectionAccessInterceptor implements NestInterceptor {
     } else if (path.startsWith('travel/ticketing/')) {
       const route = id;
       const resource = op;
-      if (route === 'sales-register') {
+      if (route === 'cards') {
+        if (resource === 'options') need('/ticketing');
+        else if (resource === 'settings' || b.action === 'configure')
+          need('/master-entry/account', read ? 'view' : 'edit');
+        else if (resource === 'operations') shared();
+        else {
+          if (p.scope === 'own' || !p.privateFields.includes('bankBalance')) deny();
+          need('/ticketing/new-receipt', read ? 'view' : 'post');
+          if (b.kind === 'chargeback') need('/payment-vouchers', 'post');
+        }
+      } else if (route === 'credits') {
+        if (p.scope !== 'company' || !p.privateFields.includes('customerBalance')) deny();
+        if (!read && (b.action === 'approve' || b.action === 'reject')) need('/approvals', 'post');
+        else {
+          need('/ticketing/new-receipt', read ? 'view' : 'post');
+          if (!read && (b.payout || b.action === 'pay' || b.action === 'request'))
+            need('/payment-vouchers', 'post');
+        }
+      } else if (route === 'party-transfers') {
+        need('/approvals', read ? 'view' : 'post');
+        if (
+          p.scope === 'own' ||
+          !p.privateFields.includes('cost') ||
+          !p.privateFields.includes('customerBalance')
+        )
+          deny();
+      } else if (route === 'receipt-controls') {
         need('/ticketing');
+        if (!p.privateFields.includes('cost') || !p.privateFields.includes('customerBalance'))
+          deny();
+        if (!read) {
+          if (b.action === 'settings') need('/settings#approval-rules', 'edit');
+          else if (b.action === 'decide' && (b.decision === 'approve' || b.decision === 'reject'))
+            need('/approvals', 'post');
+          else {
+            need('/ticketing', 'edit');
+            need('/ticketing', 'post');
+            if (object(b.change).kind === 'payment') {
+              need('/ticketing/new-receipt', 'edit');
+              need('/ticketing/new-receipt', 'post');
+            }
+          }
+        }
+      } else if (route === 'sales-register') {
+        need('/ticketing');
+        if ('ancillaryGroup' in b) {
+          need('/ticket-dashboard');
+          if (
+            !p.privateFields.includes('cost') ||
+            !p.privateFields.includes('profit') ||
+            !p.privateFields.includes('margin')
+          )
+            deny();
+        }
         family = 'ticket';
         if (p.scope === 'own') b.preparer = 'me';
       } else if (route === 'documents') {
@@ -379,7 +431,8 @@ export class SectionAccessInterceptor implements NestInterceptor {
           if (resource && draft.kind && draft.kind !== kind) deny();
           section = ticket(kind);
           need(section, last === 'check' ? 'post' : action);
-          if (!read && b.correctReceipt === true) {
+          if (!read && (b.correctReceipt === true || b.postChange === true)) {
+            if (kind !== 'sale') deny();
             need('/ticketing', 'edit');
             need('/ticketing', 'post');
             if (!p.privateFields.includes('cost') || !p.privateFields.includes('customerBalance'))
@@ -433,6 +486,10 @@ export class SectionAccessInterceptor implements NestInterceptor {
             : value(read ? q.kind : b.kind);
           if (entity && b.kind && b.kind !== kind) deny();
           const page = isParty ? party(kind) : master(kind);
+          if (isParty && !read && (b.control !== undefined || b.autoCreatePayable !== undefined)) {
+            need('/master-entry/account', 'edit');
+            if (b.autoCreatePayable !== undefined) need('/master-entry/account', 'create');
+          }
           if (read && !can(page) && !entity && kind === 'hotel') need('/hotel-invoices');
           else if (read && !can(page) && !entity && ['carrier', 'sector'].includes(kind))
             any('/quotations', '/tax-invoices', '/master-entry/route', '/ticketing');
@@ -470,6 +527,19 @@ export class SectionAccessInterceptor implements NestInterceptor {
       else if (route === 'statements') {
         const type = await get('party', resource);
         need(type === 'supplier' ? '/source-statement' : '/agent-statement');
+      } else if (route === 'receipt-permissions') {
+        need('/user-access/accessibility', read ? 'view' : 'edit');
+      } else if (route === 'receipt-pricing') {
+        need('/settings#receipt-pricing', read ? 'view' : 'edit');
+      } else if (route === 'commission-tax' || route === 'receipt-losses') {
+        if (
+          p.scope !== 'company' ||
+          !p.privateFields.includes('cost') ||
+          !p.privateFields.includes('margin') ||
+          !p.privateFields.includes('profit')
+        )
+          deny();
+        need(route === 'receipt-losses' ? '/ticket-dashboard' : '/commission-tax');
       } else if (route === 'reports') {
         need('/ticket-dashboard');
       } else if (route === 'sabre' || route === 'iur') {
@@ -487,6 +557,41 @@ export class SectionAccessInterceptor implements NestInterceptor {
         need('/ticketing/new-receipt');
       else if (route === 'supplier-items') need('/payment-vouchers/supplier');
       else deny();
+    } else if (path === 'operations/chat') {
+      need('/chat');
+      if (b.action === 'room') need('/chat', 'edit');
+      if (['send', 'room', 'react', 'help'].includes(value(b.action)) || b.typing === true)
+        need('/chat', 'create');
+    } else if (path.startsWith('business/controls/')) {
+      const cash = path === 'business/controls/daily-cash';
+      if (cash) {
+        if (
+          !p.privateFields.includes('bankBalance') ||
+          (p.scope !== 'company' && p.scope !== 'branch')
+        )
+          deny();
+        if ((restricted || ctx.branchView?.companyWide === false) && !ctx.branchView?.id) deny();
+      } else if (p.scope !== 'company' || ctx.branchView?.companyWide === false) deny();
+      need('/calendar');
+      if (cash) {
+        need('/cash-book');
+        if (!read) need('/journals', 'create');
+      } else if (path.endsWith('/fixed-assets'))
+        need('/master-entry/asset', read ? 'view' : 'edit');
+      else deny();
+    } else if (path.startsWith('business/expenses')) {
+      if (p.scope !== 'company' || ctx.branchView?.companyWide === false) deny();
+      need(
+        '/payment-vouchers',
+        read || b.action === 'download'
+          ? 'view'
+          : b.action === 'create' || b.action === 'preset'
+            ? 'create'
+            : b.action === 'cancel' || b.action === 'archive-preset'
+              ? 'cancel'
+              : 'edit',
+      );
+      need('/calendar');
     } else if (path.startsWith('operations/calendar')) {
       need('/calendar', action);
       if (op || id === 'worker') deny();
@@ -505,7 +610,10 @@ export class SectionAccessInterceptor implements NestInterceptor {
     else if (path === 'finance/cheques' || path === 'finance/cheques/search')
       need('/cheque-' + value(b.kind), last === 'search' ? 'view' : 'create');
     else if (path.startsWith('assets/register')) need('/master-entry/asset', action);
-    else if (path === 'integrations/portal-settings')
+    else if (path === 'integrations/portal-settings/branding') {
+      if (read && q.document !== 'settings') shared();
+      else need('/settings#branding', read ? 'view' : 'edit');
+    } else if (path === 'integrations/portal-settings')
       need('/settings#myinvois', read ? 'view' : 'edit');
     else if (path.startsWith('integrations/bsp')) {
       if (path.endsWith('/settings')) need('/settings#bsplink', read ? 'view' : 'edit');
@@ -595,7 +703,10 @@ export class SectionAccessInterceptor implements NestInterceptor {
           if (!p.privateFields.includes('cost') || !p.privateFields.includes('customerBalance')) {
             delete data.receiptEdit;
           } else {
-            if (!can('/ticketing', 'edit') || !can('/ticketing', 'post')) info.canEdit = false;
+            if (!can('/ticketing', 'edit') || !can('/ticketing', 'post')) {
+              info.canEdit = false;
+              info.canPostChange = false;
+            }
             if (!can('/ticketing/new-receipt')) {
               delete info.payments;
               delete data.collectionPlan;
@@ -623,6 +734,7 @@ export class SectionAccessInterceptor implements NestInterceptor {
             for (const item of data.items) object(item).canOpenSource = false;
         }
         if (path.endsWith('/lookups')) {
+          if (!can('/master-entry/account', 'edit')) delete data.partyControls;
           if (!can('/master-entry/source') && !can('/master-entry/supplier'))
             delete data.supplierSources;
           if (
@@ -644,6 +756,8 @@ export class SectionAccessInterceptor implements NestInterceptor {
             if (Array.isArray(arr))
               data[k] = arr.filter((v) => {
                 const kind = value(object(v).kind);
+                if (!can(party(kind)) && !(kind === 'supplier' && can('/master-entry/source')))
+                  delete object(v).control;
                 return (
                   can(party(kind)) ||
                   (kind === 'supplier'

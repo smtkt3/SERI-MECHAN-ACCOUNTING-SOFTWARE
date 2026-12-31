@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'"
+    />
+    <title>Seri Mechan · Capacity review</title>
+    <style>
+      body {
+        font: 15px/1.45 system-ui;
+        background: #f2f6fa;
+        color: #102b3e;
+        margin: auto;
+        padding: 4vw;
+        max-width: 1260px;
+      }
+      header {
+        color: #087061;
+        font-weight: 650;
+      }
+      h1 {
+        font-size: clamp(26px, 4vw, 38px);
+        letter-spacing: -0.04em;
+        margin: 0.3em 0;
+      }
+      h2 {
+        letter-spacing: -0.03em;
+        font-size: 21px;
+        margin: 6px 0 18px;
+      }
+      p {
+        max-width: 92ch;
+      }
+      section {
+        background: white;
+        border: 1px solid #dae5ed;
+        padding: clamp(12px, 2vw, 28px);
+        border-radius: 16px;
+        margin: 24px 0;
+      }
+      article {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        gap: 12px;
+      }
+      article div {
+        padding: 14px 18px;
+        background: #f3f7fa;
+        border-radius: 10px;
+        font-size: 13px;
+      }
+      small {
+        display: block;
+        color: #506678;
+        font-size: 13px;
+      }
+      article b {
+        font-size: 26px;
+        display: block;
+      }
+      table {
+        width: 100%;
+        font-size: 13px;
+        white-space: nowrap;
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
+      }
+      .scroll {
+        overflow: auto;
+        margin: 20px 0;
+      }
+      th,
+      td {
+        padding: 11px 9px;
+        border-bottom: 1px solid #dce6ed;
+        text-align: right;
+      }
+      th:first-child {
+        text-align: left;
+      }
+      thead {
+        background: #133245;
+        color: white;
+      }
+      tbody tr:nth-child(even) {
+        background: #f5f9fb;
+      }
+      td:nth-child(6) {
+        color: #04645a;
+        font-weight: 700;
+      }
+      td:nth-child(7),
+      td:nth-child(8) {
+        color: #984715;
+      }
+      @media print {
+        section {
+          break-inside: avoid;
+        }
+        th,
+        td {
+          padding: 4px;
+          font-size: 8px;
+        }
+        .scroll {
+          overflow: visible;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>Seri Mechan &nbsp; / &nbsp; Engineering review &nbsp; / &nbsp; Synthetic data</header>
+    <h1>Capacity across 500 demo agencies</h1>
+    <p>
+      <b>Hold the 1,000-user rollout.</b> Both editions must confirm and reconcile every submission.
+      The targets are 1,000 ms for posting and 300 ms for permission reads at the 95th percentile.
+    </p>
+    <p>
+      Each edition ran two API processes. The peak used 500 staff identities per edition. The paced
+      test spread new submissions over 150 seconds. Compare confirmed responses with posted journals
+      before retrying any payment.
+    </p>
+    <section>
+      <small>2026-12-29 10:57 UTC</small>
+      <h2>Combined scope setup · 4 connections per API</h2>
+      <article>
+        <div><small>Burst · ledger</small><b>442</b>of 1,000</div>
+        <div><small>Paced · ledger</small><b>1,000</b>of 1,000</div>
+        <div><small>Burst · HTTP 429</small><b>558</b>busy responses</div>
+        <div><small>Dispatch window</small><b>69</b>ms</div>
+      </article>
+      <div class="scroll" tabindex="0">
+        <table>
+          <thead>
+            <tr>
+              <th>Edition</th>
+              <th>Mode</th>
+              <th>Users</th>
+              <th>Sent</th>
+              <th>Confirmed</th>
+              <th>Ledger</th>
+              <th>Busy</th>
+              <th>Other failures</th>
+              <th>Post p95¹</th>
+              <th>Read p95¹</th>
+              <th>Read errors</th>
+              <th>Cross-agency probe</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Burst</td>
+              <td>25</td>
+              <td>25</td>
+              <td>2</td>
+              <td>2</td>
+              <td>21</td>
+              <td>2</td>
+              <td>29,651</td>
+              <td>12,240</td>
+              <td>8</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Burst</td>
+              <td>25</td>
+              <td>25</td>
+              <td>4</td>
+              <td>4</td>
+              <td>20</td>
+              <td>1</td>
+              <td>29,589</td>
+              <td>8,715</td>
+              <td>7</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Burst</td>
+              <td>50</td>
+              <td>50</td>
+              <td>35</td>
+              <td>35</td>
+              <td>15</td>
+              <td>0</td>
+              <td>23,390</td>
+              <td>968</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Burst</td>
+              <td>50</td>
+              <td>50</td>
+              <td>31</td>
+              <td>31</td>
+              <td>19</td>
+              <td>0</td>
+              <td>21,591</td>
+              <td>2,625</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Burst</td>
+              <td>125</td>
+              <td>125</td>
+              <td>0</td>
+              <td>20</td>
+              <td>32</td>
+              <td>93</td>
+              <td>52,440</td>
+              <td>19,715</td>
+              <td>85</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Burst</td>
+              <td>125</td>
+              <td>125</td>
+              <td>0</td>
+              <td>2</td>
+              <td>85</td>
+              <td>40</td>
+              <td>41,676</td>
+              <td>20,085</td>
+              <td>83</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Burst</td>
+              <td>250</td>
+              <td>250</td>
+              <td>169</td>
+              <td>169</td>
+              <td>81</td>
+              <td>0</td>
+              <td>15,601</td>
+              <td>227</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Burst</td>
+              <td>250</td>
+              <td>250</td>
+              <td>131</td>
+              <td>131</td>
+              <td>119</td>
+              <td>0</td>
+              <td>16,938</td>
+              <td>297</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Burst</td>
+              <td>500</td>
+              <td>500</td>
+              <td>251</td>
+              <td>251</td>
+              <td>249</td>
+              <td>0</td>
+              <td>18,395</td>
+              <td>2,914</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Burst</td>
+              <td>500</td>
+              <td>500</td>
+              <td>191</td>
+              <td>191</td>
+              <td>309</td>
+              <td>0</td>
+              <td>19,065</td>
+              <td>3,325</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Paced</td>
+              <td>500</td>
+              <td>500</td>
+              <td>500</td>
+              <td>500</td>
+              <td>0</td>
+              <td>0</td>
+              <td>1,285</td>
+              <td>40</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Paced</td>
+              <td>500</td>
+              <td>500</td>
+              <td>500</td>
+              <td>500</td>
+              <td>0</td>
+              <td>0</td>
+              <td>921</td>
+              <td>53</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p><b>MYR</b> &nbsp; 859 journals · 2,577 lines · 591 absent · 0 mismatched · balanced</p>
+      <p><b>BDT</b> &nbsp; 977 journals · 2,931 lines · 473 absent · 0 mismatched · balanced</p>
+      <small
+        >¹ Milliseconds, including unsuccessful requests. Peak request batches overlapped.</small
+      >
+    </section>
+    <section>
+      <small>2026-12-29 10:44 UTC</small>
+      <h2>Baseline · 8 connections per API</h2>
+      <article>
+        <div><small>Burst · ledger</small><b>0</b>of 1,000</div>
+        <div><small>Paced · ledger</small><b>946</b>of 1,000</div>
+        <div><small>Burst · HTTP 429</small><b>243</b>busy responses</div>
+        <div><small>Dispatch window</small><b>102</b>ms</div>
+      </article>
+      <div class="scroll" tabindex="0">
+        <table>
+          <thead>
+            <tr>
+              <th>Edition</th>
+              <th>Mode</th>
+              <th>Users</th>
+              <th>Sent</th>
+              <th>Confirmed</th>
+              <th>Ledger</th>
+              <th>Busy</th>
+              <th>Other failures</th>
+              <th>Post p95¹</th>
+              <th>Read p95¹</th>
+              <th>Read errors</th>
+              <th>Cross-agency probe</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>Malaysia</th>
+              <td>Burst</td>
+              <td>25</td>
+              <td>25</td>
+              <td>7</td>
+              <td>7</td>
+              <td>18</td>
+              <td>0</td>
+              <td>29,985</td>
+              <td>10,286</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Burst</td>
+              <td>25</td>
+              <td>25</td>
+              <td>7</td>
+              <td>7</td>
+              <td>17</td>
+              <td>1</td>
+              <td>30,193</td>
+              <td>8,230</td>
+              <td>2</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Burst</td>
+              <td>50</td>
+              <td>50</td>
+              <td>49</td>
+              <td>49</td>
+              <td>0</td>
+              <td>1</td>
+              <td>20,147</td>
+              <td>681</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Burst</td>
+              <td>50</td>
+              <td>50</td>
+              <td>50</td>
+              <td>50</td>
+              <td>0</td>
+              <td>0</td>
+              <td>20,423</td>
+              <td>416</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Burst</td>
+              <td>125</td>
+              <td>125</td>
+              <td>51</td>
+              <td>51</td>
+              <td>74</td>
+              <td>0</td>
+              <td>18,748</td>
+              <td>1,266</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Burst</td>
+              <td>125</td>
+              <td>125</td>
+              <td>61</td>
+              <td>61</td>
+              <td>64</td>
+              <td>0</td>
+              <td>19,706</td>
+              <td>1,397</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Burst</td>
+              <td>250</td>
+              <td>250</td>
+              <td>73</td>
+              <td>73</td>
+              <td>177</td>
+              <td>0</td>
+              <td>30,140</td>
+              <td>6,838</td>
+              <td>3</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Burst</td>
+              <td>250</td>
+              <td>250</td>
+              <td>68</td>
+              <td>68</td>
+              <td>182</td>
+              <td>0</td>
+              <td>30,784</td>
+              <td>8,446</td>
+              <td>14</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Burst</td>
+              <td>500</td>
+              <td>500</td>
+              <td>0</td>
+              <td>0</td>
+              <td>89</td>
+              <td>411</td>
+              <td>42,306</td>
+              <td>22,203</td>
+              <td>500</td>
+              <td>Inconclusive</td>
+            </tr>
+            <tr>
+              <th>Malaysia</th>
+              <td>Paced</td>
+              <td>500</td>
+              <td>500</td>
+              <td>473</td>
+              <td>473</td>
+              <td>20</td>
+              <td>7</td>
+              <td>18,550</td>
+              <td>4,720</td>
+              <td>1</td>
+              <td>Blocked</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Burst</td>
+              <td>500</td>
+              <td>500</td>
+              <td>0</td>
+              <td>0</td>
+              <td>154</td>
+              <td>346</td>
+              <td>42,991</td>
+              <td>22,251</td>
+              <td>500</td>
+              <td>Inconclusive</td>
+            </tr>
+            <tr>
+              <th>Bangladesh</th>
+              <td>Paced</td>
+              <td>500</td>
+              <td>500</td>
+              <td>473</td>
+              <td>473</td>
+              <td>20</td>
+              <td>7</td>
+              <td>15,842</td>
+              <td>2,234</td>
+              <td>0</td>
+              <td>Blocked</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p><b>MYR</b> &nbsp; 653 journals · 1,959 lines · 797 absent · 0 mismatched · balanced</p>
+      <p><b>BDT</b> &nbsp; 659 journals · 1,977 lines · 791 absent · 0 mismatched · balanced</p>
+      <small
+        >¹ Milliseconds, including unsuccessful requests. Peak request batches overlapped.</small
+      >
+    </section>
+    <section>
+      <h2>Recovery and mixed traffic</h2>
+      <p>
+        <b>22 postings lacked a success response.</b> During the 250-user stage, 2 Malaysian and 20
+        Bangladesh journals committed without a success response. Check the original operation
+        before resubmitting.
+      </p>
+      <p>
+        Across the six stages with four connections, all 1,836 posted journals balanced. The paced
+        run posted all 1,000, although Bangladesh exceeded the posting time target.
+      </p>
+      <p>
+        A separate mixed run attempted 50 writes alongside 950 permission reads. One write and ten
+        reads succeeded. The generator took 31 seconds to start the batches, so simultaneous demand
+        was unconfirmed. Both cross-agency probes timed out.
+      </p>
+    </section>
+    <p>
+      These are isolated API tests on a shared workstation. They do not certify production capacity,
+      browser login speed or hosted subscriber access. A timed-out access check is inconclusive.
+    </p>
+  </body>
+</html>

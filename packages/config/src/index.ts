@@ -25,3 +25,5 @@ export function loadEnvConfig(envFilePath?: string): AppEnvConfig {
   }
   return parseEnv(process.env);
 }
+
+export { scaleBudget, recommendation as scaleRecommendation } from './scale-budget';

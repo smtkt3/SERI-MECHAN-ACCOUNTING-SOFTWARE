@@ -1,0 +1,52 @@
+-- Inject only into the multi-source transaction on a disconnected disposable restore.
+RESET ROLE;
+SET LOCAL SESSION AUTHORIZATION erp_mail_box;
+SELECT 'MAILGROUP '||integration.mail_report(:'t',:'c',:'sub','group-receipt',:'sale',current_date,current_date)::text;
+SELECT reporting.flown_statement(:'t',:'c',:'sub',current_date,NULL) AS f \gset
+SELECT (:'f'::jsonb->>'outstanding')::numeric=(:'f'::jsonb->>'ledger')::numeric
+ AND s->>'groupName'='Winter tour' AND s->>'refundCredit' IS NOT NULL
+ AND (s->>'balance')::numeric=:expect AND jsonb_array_length(s->'lines')>=2
+ AND (s#>>'{lines,0,travel}')<>(s#>>'{lines,1,travel}') AS reconciled,
+ jsonb_build_object('operation',gen_random_uuid(),'state','cancelled','reason','Test evidence',
+ 'selected',jsonb_build_array(jsonb_build_object('sale',:'sale','line',1,'ticket',s#>>'{lines,0,ticket}',
+ 'travel',s#>>'{lines,0,travel}','version',0))) AS observation
+ FROM jsonb_array_elements(:'f'::jsonb->'sales') s WHERE s->>'sale'=:'sale' \gset
+\if :reconciled
+\echo Flight outstanding and ticket customer journals agree
+SELECT 'SAMPLE '||jsonb_build_object('sales',jsonb_build_array(s),'currency',:'ccy','outstanding',s->>'balance','day',current_date)::text
+FROM jsonb_array_elements(:'f'::jsonb->'sales') s WHERE s->>'sale'=:'sale';
+\else
+SELECT format('Ticket AR %s GL %s Receipt %s Expected %s Flight dates %s and %s',:'f'::jsonb->>'outstanding',:'f'::jsonb->>'ledger',s->>'balance',:expect,s#>>'{lines,0,travel}',s#>>'{lines,1,travel}') AS diag FROM jsonb_array_elements(:'f'::jsonb->'sales') s WHERE s->>'sale'=:'sale' \gset
+\warn :diag
+DO $$BEGIN RAISE EXCEPTION 'Flown amount or dates mismatch';END$$;
+\endif
+\if :observe
+SELECT reporting.flown_statement(:'t',:'c',:'sub',current_date,:'branch',:'observation') AS recorded \gset
+SELECT reporting.flown_statement(:'t',:'c',:'sub',current_date,:'branch',:'observation') AS replayed \gset
+SELECT jsonb_array_length(s#>'{lines,0,history}')=1 AND s#>>'{lines,0,history,0,state}'='cancelled'
+ AND s#>'{lines,1,history}'='[]' AND (s->>'balance')::numeric=:expect AND :'recorded'::jsonb=:'replayed' AS confirmed
+ FROM jsonb_array_elements(:'replayed'::jsonb->'sales') s WHERE s->>'sale'=:'sale' \gset
+\if :confirmed
+\echo Flight confirmation on one ticket and idempotent replay verified
+SELECT jsonb_set(:'observation'::jsonb,'{selected,0,version}','1')||
+ jsonb_build_object('state','flown','operation',gen_random_uuid(),'reason','Test manifest verified') AS corrected \gset
+SELECT reporting.flown_statement(:'t',:'c',:'sub',current_date,NULL,:'corrected') AS final_flight \gset
+SELECT jsonb_array_length(s#>'{lines,0,history}')=2 AND s#>>'{lines,0,history,0,state}'='flown'
+ AND s#>>'{lines,0,history,1,state}'='cancelled' AND (s->>'balance')::numeric=:expect
+ AND :'final_flight'::jsonb->>'ledger'=:'f'::jsonb->>'ledger' AS corrected_ok
+ FROM jsonb_array_elements(:'final_flight'::jsonb->'sales') s WHERE s->>'sale'=:'sale' \gset
+\if :corrected_ok
+\echo Flight evidence correction verified with no ledger change
+\else
+DO $test$BEGIN RAISE EXCEPTION 'Confirmation correction mismatch';END$test$;
+\endif
+\else
+SELECT format('Events %s, status %s, second %s, amount %s, replay %s',jsonb_array_length(s#>'{lines,0,history}'),s#>>'{lines,0,history,0,state}',s#>'{lines,1,history}',s->>'balance',:'recorded'::jsonb=:'replayed'::jsonb) AS problem FROM jsonb_array_elements(:'replayed'::jsonb->'sales') s WHERE s->>'sale'=:'sale' \gset
+\warn :problem
+DO $$BEGIN RAISE EXCEPTION 'Flown history mismatch';END$$;
+\endif
+SELECT 1/((NOT EXISTS (SELECT FROM jsonb_array_elements(reporting.flown_statement(:'t',:'c',:'sub',current_date-1,NULL)->'sales') s
+ WHERE s->>'sale'=:'sale'))::int);
+SELECT 1/((reporting.flown_statement(:'t',:'c',:'sub',current_date,gen_random_uuid())->'sales'='[]'::jsonb)::int);
+\endif
+RESET SESSION AUTHORIZATION;

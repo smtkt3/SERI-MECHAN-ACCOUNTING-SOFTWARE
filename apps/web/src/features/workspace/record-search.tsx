@@ -1,4 +1,7 @@
 'use client';
+import { transactionActivity } from '@erp/contracts';
+import { TransactionBadge } from '@/shared/transaction-badge';
+import { transactionLabel, transactionDescription } from '@erp/contracts';
 import { allowsSection } from '@erp/contracts';
 import WorkspaceLink from '@/shared/workspace-link';
 
@@ -101,7 +104,7 @@ function SearchDialog({ base, close }: { base: string; close: () => void }) {
     ...(tickets.data?.items ?? []).map((item): Result => ({
       id: item.id,
       type: 'ticket',
-      label: item.kind === 'sale' ? 'Ticket sale' : 'Receipt Voucher',
+      label: transactionLabel(item.kind),
       reference: item.documentNumber ?? 'Draft ' + item.id.slice(-6),
       description: item.customer,
       date: item.accountingDate,
@@ -110,9 +113,9 @@ function SearchDialog({ base, close }: { base: string; close: () => void }) {
     ...(journals.data?.items ?? []).map((item): Result => ({
       id: item.id,
       type: 'journal',
-      label: 'Posted journal',
+      label: transactionLabel(item),
       reference: item.journalNumber,
-      description: item.description,
+      description: transactionDescription(item),
       date: item.accountingDate,
       status: 'posted',
     })),
@@ -234,7 +237,7 @@ function SearchDialog({ base, close }: { base: string; close: () => void }) {
                 >
                   <span>
                     <small>
-                      {result.label} Â· {accountingDay(result.date)}
+                      <TransactionBadge kind={result.label} /> · {accountingDay(result.date)}
                     </small>
                     <strong>{result.reference}</strong>
                     <span>{result.description}</span>
@@ -312,7 +315,7 @@ function TicketPassport({ base, id }: { base: string; id: string }) {
       </div>
       <Fields
         values={[
-          ['Document', sale ? 'Ticket sale' : 'Receipt Voucher'],
+          ['Document', transactionLabel(document.kind)],
           ['Accounting date', accountingDay(document.accountingDate)],
           ['Billed party', document.customer],
           ['Amount', money(document.currency, document.amount)],
@@ -351,8 +354,8 @@ function TicketPassport({ base, id }: { base: string; id: string }) {
           <ul>
             {receipt.payments.map((payment, index) => (
               <li key={index}>
-                {payment.method === 'bank' ? 'Bank' : 'Cash'} Â·{' '}
-                {money(document.currency, payment.amount)} Â· {accountingDay(payment.valueDate)}
+                {payment.method === 'bank' ? 'Bank' : 'Cash'} ·{' '}
+                {money(document.currency, payment.amount)} · {accountingDay(payment.valueDate)}
               </li>
             ))}
           </ul>
@@ -363,7 +366,7 @@ function TicketPassport({ base, id }: { base: string; id: string }) {
                 <WorkspaceLink className="text-link" href={base + '/ticketing/' + row.itemId}>
                   Open sale receipt
                 </WorkspaceLink>{' '}
-                Â· {money(document.currency, row.amount)}
+                · {money(document.currency, row.amount)}
               </li>
             ))}
           </ul>
@@ -382,7 +385,7 @@ function TicketPassport({ base, id }: { base: string; id: string }) {
               .reverse()
               .map((event, index) => (
                 <li key={event.occurredAt + ':' + String(index)}>
-                  {event.action.replaceAll('_', ' ')} Â· {eventTime(event.occurredAt, timezone)}
+                  {transactionActivity(event.action)} · {eventTime(event.occurredAt, timezone)}
                 </li>
               ))}
           </ul>
@@ -406,7 +409,9 @@ function JournalEvidence({ base, id }: { base: string; id: string }) {
   const { journal, lines } = entry.data;
   return (
     <section className="passport-section stack">
-      <h4>Posted journal</h4>
+      <h4>
+        Posted journal · <TransactionBadge kind={journal} />
+      </h4>
       <WorkspaceLink className="text-link mono" href={base + '/posted/' + id}>
         {journal.journalNumber}
       </WorkspaceLink>
@@ -467,7 +472,7 @@ function RefundEvidence({
                   <WorkspaceLink className="text-link" href={base + '-' + item.id}>
                     {item.reference}
                   </WorkspaceLink>{' '}
-                  Â· {item.status}
+                  · {item.status}
                 </li>
               ))}
           </ul>

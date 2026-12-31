@@ -1,0 +1,83 @@
+.scale-panel {
+  background: white;
+  border: 1px solid #dce6ed;
+  border-radius: 12px;
+  padding: 16px;
+  margin: 14px 0;
+  min-width: 0;
+}
+.scale-panel header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.scale-panel h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.scale-panel header span,
+.scale-panel small,
+.scale-panel caption {
+  color: #53687c;
+  font-size: 12px;
+}
+.scale-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.scale-strip > div {
+  display: grid;
+  gap: 6px;
+  background: #f4f8fa;
+  border-radius: 8px;
+  padding: 12px;
+}
+.scale-strip b {
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+}
+.scale-panel p {
+  font-size: 13px;
+  margin: 10px 0 0;
+}
+.scale-panel [role='status'] {
+  color: #844500;
+}
+.scale-proof {
+  border-top: 1px solid #dce6ed;
+  padding-top: 12px;
+}
+.scale-proof summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.scale-proof .badge {
+  margin: 4px 6px;
+}
+.scale-scroll {
+  overflow: auto;
+  max-height: 380px;
+}
+.scale-proof table {
+  width: 100%;
+  min-width: 620px;
+  font-variant-numeric: tabular-nums;
+}
+.scale-proof caption {
+  text-align: left;
+  padding: 10px 0;
+}
+.scale-proof table tr > * {
+  text-align: right;
+  padding: 8px;
+  white-space: nowrap;
+}
+.scale-proof tr > *:first-child {
+  text-align: left;
+}

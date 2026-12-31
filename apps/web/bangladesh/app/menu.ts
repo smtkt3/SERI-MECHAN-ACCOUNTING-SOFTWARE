@@ -26,7 +26,8 @@ const shared: Item[] = accessSections.map(({ path, title, group, actions }) => {
   const id = aliases[path] ?? path.split(/[/#]/).at(-1) ?? '';
   return { id, title: isDirectory(id) ? directories[id] : title, group, actions };
 });
-const standard = shared.filter((item) => !Object.hasOwn(taxPages, item.id));
+// Chat is the floating workspace control, not a standalone register.
+const standard = shared.filter((item) => item.id !== 'chat' && !Object.hasOwn(taxPages, item.id));
 const regional: Item[] = Object.entries(taxPages).map(([id, title]) => ({
   id,
   title,

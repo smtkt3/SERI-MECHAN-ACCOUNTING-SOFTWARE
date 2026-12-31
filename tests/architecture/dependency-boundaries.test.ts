@@ -33,13 +33,28 @@ function collectFilesRecursive(dirPath: string, suffix: string): string[] {
   return results;
 }
 
+// Each guard examines the same immutable test-run snapshot. Reuse the parsed trees
+// so the module, SQL caller and ledger checks do not repeatedly read the API.
+const sourceFiles = new Map<string, ts.SourceFile>();
+function readSource(filePath: string): ts.SourceFile {
+  const cached = sourceFiles.get(filePath);
+  if (cached) return cached;
+  const source = ts.createSourceFile(
+    filePath,
+    readFileSync(filePath, 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  sourceFiles.set(filePath, source);
+  return source;
+}
+
 /**
  * Extracts every static import, re-export, dynamic import(), and require()
  * module specifier using the official TypeScript compiler AST (MED-04).
  */
 function extractAstModuleSpecifiers(filePath: string): string[] {
-  const sourceText = readFileSync(filePath, 'utf8');
-  const sourceFile = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
+  const sourceFile = readSource(filePath);
   const specifiers: string[] = [];
 
   const visit = (node: ts.Node): void => {
@@ -432,7 +447,7 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
 
     for (const file of allApiFiles) {
       const rel = relative(REPO_ROOT, file).replace(/\\/g, '/');
-      const content = readFileSync(file, 'utf8');
+      const content = readSource(file).text;
 
       if (content.includes('resolve_user_memberships')) {
         expect(
@@ -475,26 +490,24 @@ describe('Enterprise Architecture & Governance Guardrails (AST Enforced)', () =>
       (path) => /[/\\]src[/\\]/.test(path) && !/[/\\]node_modules[/\\]/.test(path),
     )) {
       const rel = relative(REPO_ROOT, file).replace(/\\/g, '/');
-      const source = ts.createSourceFile(
-        file,
-        readFileSync(file, 'utf8'),
-        ts.ScriptTarget.Latest,
-        true,
-      );
+      const source = readSource(file);
+      const violations: string[] = [];
       const visit = (node: ts.Node): void => {
         if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
-          expect(rawLedgerMutation.test(node.getText(source)), rel).toBe(false);
-          if (sensitiveSql.test(node.getText(source))) expect(rel).toBe(adapter);
+          const sql = node.getText(source);
+          if (rawLedgerMutation.test(sql)) violations.push(`ledger SQL at offset ${node.pos}`);
+          if (sensitiveSql.test(sql) && rel !== adapter)
+            violations.push(`gateway call at offset ${node.pos}`);
         }
         if (ts.isPropertyAccessExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-          expect(
-            delegates.has(node.expression.name.text) && mutations.test(node.name.text),
-            rel,
-          ).toBe(false);
+          if (delegates.has(node.expression.name.text) && mutations.test(node.name.text)) {
+            violations.push(`ledger mutation at offset ${node.pos}`);
+          }
         }
         ts.forEachChild(node, visit);
       };
       visit(source);
+      expect(violations, rel).toEqual([]);
     }
   });
 });

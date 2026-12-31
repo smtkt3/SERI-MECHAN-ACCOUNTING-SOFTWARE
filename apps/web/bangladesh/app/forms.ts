@@ -501,7 +501,7 @@ export const forms: Record<string, Sheet> = {
         choose('Direction', ['Receive', 'Payment'], true),
       ),
       section(
-        'Receipt voucher information',
+        'Receive Voucher information',
         text('Receipt', true),
         check('Cash'),
         day('Issue date'),
@@ -906,6 +906,27 @@ export const forms: Record<string, Sheet> = {
       read('Time zone'),
       choose('Language', ['English', 'বাংলা']),
     ),
+  ),
+  'receipt-pricing': sheet(
+    'Pricing method',
+    section(
+      'Receipt Configuration',
+      choose('Pricing method', ['Manual', 'Calculator'], true),
+      choose('Estimated AIT basis', ['Off', 'Commission', 'Eligible ticket value']),
+      percent('AIT %'),
+    ),
+  ),
+  branding: sheet(
+    'Authorised signatory',
+    section(
+      'Company artwork',
+      text('Authorised signatory'),
+      text('Designation'),
+      text('Address or contact line'),
+      text('Footer message'),
+      choose('Image size', ['Compact', 'Standard', 'Large']),
+    ),
+    section('Receipt printing', check('Logo'), check('Signature'), check('Stamp')),
   ),
   'client-demo': sheet(
     'Walkthrough',

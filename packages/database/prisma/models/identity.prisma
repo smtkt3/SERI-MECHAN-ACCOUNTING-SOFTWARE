@@ -86,6 +86,11 @@ enum PermissionSensitivity {
 }
 
 model User {
+  chequeEvents ChequeEvent[]
+  expensePlans ExpensePlan[]
+  expensePresets ExpensePreset[] @relation("presetAuthor")
+  archivedExpensePresets ExpensePreset[] @relation("presetArchiver")
+  expenseEvents ExpenseEvent[]
   authoredServiceVersions         ServiceVersion[]
   authoredServiceRevisions        ServiceRevision[]
   serviceCommands                 ServiceCommand[]
@@ -143,6 +148,7 @@ model User {
   journalEntryPostedBy         JournalEntry[]            @relation("JournalEntry_postedBy")
   financialPostingEventActor   FinancialPostingEvent[]   @relation("FinancialPostingEvent_actor")
 
+  receiptControlEvents ReceiptControlEvent[]
   receiptEdits ReceiptEdit[]
   approvedTicketDocuments TicketDocument[]    @relation("ticket_documents_approved_byTousers")
   executedTicketDocuments TicketDocument[]    @relation("ticket_documents_executor_idTousers")
@@ -155,6 +161,21 @@ model User {
   ticketMasterChanges       TicketMasterChange[]
   sabreObservations      SabreObservation[]
   sabreSaleClaims        SabreSaleClaim[]
+  cardPayouts               CardPayout[]
+  cardOperations            CardOperation[]
+
+  controlEvents ControlEvent[]
+  receiptPricingVersions ReceiptPricingVersion[]
+  creditOperations CreditOperation[]
+  partyCredits PartyCredit[]
+  actionBriefDeliveries ActionBriefDeliverie[]
+  clientWorkspaceEvents ClientWorkspaceEvent[]
+  companyOwnerHistoryCompanyOwnerHistoryActorIdTousers CompanyOwnerHistory[]         @relation("company_owner_history_actor_idTousers")
+  companyOwnerHistoryCompanyOwnerHistoryOwnerIdTousers CompanyOwnerHistory[]         @relation("company_owner_history_owner_idTousers")
+  companyOwnerHistoryCompanyOwnerHistorySuccessorTousers CompanyOwnerHistory[]         @relation("company_owner_history_successorTousers")
+  flightObservations FlightObservation[]
+  agentReviews AgentReview[]
+  supplierContacts SupplierContact[]
 
   @@index([status], map: "idx_users_status")
   @@map("users")
@@ -219,7 +240,14 @@ model CompanyAccessRevision {
 }
 
 model CompanyMembership {
+  sentMessages StaffMessage[] @relation("ChatSender")
+  receivedMessages StaffMessage[] @relation("ChatRecipient")
+  staffRooms StaffRoom[]
+  supportCases StaffSupportCase[]
+  staffPresence StaffPresence? @relation("ChatMember")
+  typingIndicators StaffPresence[] @relation("ChatTarget")
   accessChanges CompanyAccessRevision[] @relation("AccessMember")
+  postingAlertVersions StaffPostingAlertVersion[]
   accessEdits CompanyAccessRevision[] @relation("AccessEditor")
   assignedOperationalExceptions ExceptionCase[]
   id                 String           @id @default(uuid(7)) @db.Uuid
@@ -236,6 +264,11 @@ model CompanyMembership {
   tenantMembership  TenantMembership   @relation(fields: [tenantId, userId, tenantMembershipId], references: [tenantId, userId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_memberships_tenant_membership")
   user              User               @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_company_memberships_user")
   branchMemberships BranchMembership[]
+
+  receiptUserRulesReceiptUserRulesTenantIdCompanyIdOwnerIdTocompanyMemberships ReceiptUserRule[]       @relation("receipt_user_rules_tenant_id_company_id_owner_idTocompany_memberships")
+  receiptUserRulesReceiptUserRulesTenantIdCompanyIdUserIdTocompanyMemberships ReceiptUserRule[]       @relation("receipt_user_rules_tenant_id_company_id_user_idTocompany_memberships")
+  receiptLossEvents ReceiptLossEvent[]
+  receiptLossReads ReceiptLossRead[]
 
   @@unique([tenantId, companyId, userId], map: "uq_company_memberships_tenant_company_user")
   @@unique([tenantId, companyId, userId, id], map: "uq_company_memberships_tenant_company_user_id")
@@ -354,6 +387,7 @@ model RoleAssignment {
   @@index([tenantId, companyId, status], map: "idx_role_assignments_tenant_company_status")
   @@index([tenantId, companyId, branchId, status], map: "idx_role_assignments_tenant_branch_status")
   @@index([roleId], map: "idx_role_assignments_role")
+  @@index([userId, status, tenantId], map: "idx_role_assignments_user_status")
   @@map("role_assignments")
   @@schema("platform")
 }

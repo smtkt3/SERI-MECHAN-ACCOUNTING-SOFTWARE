@@ -1,0 +1,536 @@
+{
+  "runDate": "2026-12-29",
+  "gate": "failed",
+  "ledger": [
+    {
+      "profile": "erp_phase07_browser",
+      "sourceCounts": "erp_phase07_browser|0|1|1|1|25|77|25|18"
+    },
+    {
+      "profile": "seri_bd_development",
+      "sourceCounts": "seri_bd_development|0|1|1|1|1|2|1|0"
+    },
+    {
+      "profile": "BD",
+      "restored": true,
+      "journals": "1"
+    },
+    {
+      "profile": "MY",
+      "restored": true,
+      "journals": "25"
+    },
+    {
+      "profile": "BD",
+      "actors": 12,
+      "roles": "fixture-only"
+    },
+    {
+      "profile": "MY",
+      "actors": 12,
+      "roles": "fixture-only"
+    },
+    {
+      "profile": "BD",
+      "stage": 0,
+      "workers": 1,
+      "lockTimeouts": 0,
+      "transactions": 4,
+      "ms": 2181,
+      "p50ms": 322,
+      "p95ms": 1226,
+      "maxMs": 1226
+    },
+    {
+      "profile": "MY",
+      "stage": 0,
+      "workers": 1,
+      "lockTimeouts": 0,
+      "transactions": 4,
+      "ms": 2238,
+      "p50ms": 318,
+      "p95ms": 1215,
+      "maxMs": 1215
+    },
+    {
+      "profile": "both",
+      "stage": 0,
+      "peak": 2,
+      "elapsedMs": 2240
+    },
+    {
+      "profile": "BD",
+      "stage": 1,
+      "workers": 4,
+      "lockTimeouts": 0,
+      "transactions": 16,
+      "ms": 6501,
+      "p50ms": 860,
+      "p95ms": 3864,
+      "maxMs": 3864
+    },
+    {
+      "profile": "MY",
+      "stage": 1,
+      "workers": 4,
+      "lockTimeouts": 0,
+      "transactions": 16,
+      "ms": 6976,
+      "p50ms": 1210,
+      "p95ms": 3873,
+      "maxMs": 3873
+    },
+    {
+      "profile": "both",
+      "stage": 1,
+      "peak": 8,
+      "elapsedMs": 6977
+    },
+    {
+      "profile": "BD",
+      "stage": 2,
+      "workers": 12,
+      "lockTimeouts": 22,
+      "transactions": 120,
+      "ms": 37454,
+      "p50ms": 3544,
+      "p95ms": 5704,
+      "maxMs": 6041
+    },
+    {
+      "profile": "MY",
+      "stage": 2,
+      "workers": 12,
+      "lockTimeouts": 25,
+      "transactions": 120,
+      "ms": 38536,
+      "p50ms": 3684,
+      "p95ms": 5494,
+      "maxMs": 7180
+    },
+    {
+      "profile": "both",
+      "stage": 2,
+      "peak": 24,
+      "elapsedMs": 38575
+    },
+    {
+      "profile": "BD",
+      "stage": 3,
+      "workers": 12,
+      "lockTimeouts": 0,
+      "transactions": 12,
+      "ms": 2844,
+      "p50ms": 2309,
+      "p95ms": 2844,
+      "maxMs": 2844
+    },
+    {
+      "profile": "MY",
+      "stage": 3,
+      "workers": 12,
+      "lockTimeouts": 0,
+      "transactions": 12,
+      "ms": 2799,
+      "p50ms": 2248,
+      "p95ms": 2788,
+      "maxMs": 2788
+    },
+    {
+      "profile": "both",
+      "stage": 3,
+      "peak": 24,
+      "elapsedMs": 2925
+    },
+    {
+      "profile": "BD",
+      "stage": 4,
+      "workers": 12,
+      "lockTimeouts": 0,
+      "transactions": 120,
+      "ms": 33352,
+      "p50ms": 2620,
+      "p95ms": 9085,
+      "maxMs": 10640
+    },
+    {
+      "profile": "MY",
+      "stage": 4,
+      "workers": 12,
+      "lockTimeouts": 0,
+      "transactions": 120,
+      "ms": 35279,
+      "p50ms": 2829,
+      "p95ms": 8788,
+      "maxMs": 10419
+    },
+    {
+      "profile": "both",
+      "stage": 4,
+      "peak": 24,
+      "elapsedMs": 35280
+    },
+    {
+      "profile": "BD",
+      "expected": 262,
+      "missing": 22,
+      "mismatch": 0,
+      "actors": 12,
+      "operations": 240,
+      "journals": 240,
+      "uniqueNumbers": 240,
+      "journalDelta": 240,
+      "lineDelta": 720,
+      "authorizationDelta": 240,
+      "otherTickets": 0,
+      "balanced": true,
+      "currency": "BDT",
+      "payments": 118,
+      "receipts": 122,
+      "paymentValue": "12403.1900",
+      "receivedValue": "14040.4200",
+      "cashMovement": "197.4800",
+      "bankMovement": "1439.7500",
+      "debits": "26443.6100",
+      "credits": "26443.6100",
+      "retryJournals": 2,
+      "perStage": [
+        {
+          "stage": 0,
+          "reconciled": 4,
+          "missing": 0,
+          "wrong": 0,
+          "payments": 2,
+          "receipts": 2,
+          "credit": "420.1000",
+          "debit": "420.1000"
+        },
+        {
+          "stage": 1,
+          "reconciled": 16,
+          "missing": 0,
+          "wrong": 0,
+          "payments": 8,
+          "receipts": 8,
+          "credit": "1704.4000",
+          "debit": "1704.4000"
+        },
+        {
+          "stage": 2,
+          "reconciled": 98,
+          "missing": 22,
+          "wrong": 0,
+          "payments": 47,
+          "receipts": 51,
+          "credit": "10841.4900",
+          "debit": "10841.4900"
+        },
+        {
+          "stage": 3,
+          "reconciled": 2,
+          "missing": 0,
+          "wrong": 0,
+          "payments": 1,
+          "receipts": 1,
+          "credit": "211.0200",
+          "debit": "211.0200"
+        },
+        {
+          "stage": 4,
+          "reconciled": 120,
+          "missing": 0,
+          "wrong": 0,
+          "payments": 60,
+          "receipts": 60,
+          "credit": "13266.6000",
+          "debit": "13266.6000"
+        }
+      ]
+    },
+    {
+      "profile": "BD",
+      "ledgerVerified": true,
+      "uncommittedTimeouts": 22
+    },
+    {
+      "profile": "MY",
+      "expected": 262,
+      "missing": 25,
+      "mismatch": 0,
+      "actors": 12,
+      "operations": 237,
+      "journals": 237,
+      "uniqueNumbers": 237,
+      "journalDelta": 237,
+      "lineDelta": 711,
+      "authorizationDelta": 237,
+      "otherTickets": 0,
+      "balanced": true,
+      "currency": "MYR",
+      "payments": 118,
+      "receipts": 119,
+      "paymentValue": "12407.2300",
+      "receivedValue": "13699.1300",
+      "cashMovement": "47.1200",
+      "bankMovement": "1244.7800",
+      "debits": "26106.3600",
+      "credits": "26106.3600",
+      "retryJournals": 2,
+      "perStage": [
+        {
+          "stage": 0,
+          "reconciled": 4,
+          "missing": 0,
+          "wrong": 0,
+          "payments": 2,
+          "receipts": 2,
+          "credit": "420.1000",
+          "debit": "420.1000"
+        },
+        {
+          "stage": 1,
+          "reconciled": 16,
+          "missing": 0,
+          "wrong": 0,
+          "payments": 8,
+          "receipts": 8,
+          "credit": "1704.4000",
+          "debit": "1704.4000"
+        },
+        {
+          "stage": 2,
+          "reconciled": 95,
+          "missing": 25,
+          "wrong": 0,
+          "payments": 47,
+          "receipts": 48,
+          "credit": "10504.2400",
+          "debit": "10504.2400"
+        },
+        {
+          "stage": 3,
+          "reconciled": 2,
+          "missing": 0,
+          "wrong": 0,
+          "payments": 1,
+          "receipts": 1,
+          "credit": "211.0200",
+          "debit": "211.0200"
+        },
+        {
+          "stage": 4,
+          "reconciled": 120,
+          "missing": 0,
+          "wrong": 0,
+          "payments": 60,
+          "receipts": 60,
+          "credit": "13266.6000",
+          "debit": "13266.6000"
+        }
+      ]
+    },
+    {
+      "profile": "MY",
+      "ledgerVerified": true,
+      "uncommittedTimeouts": 25
+    },
+    {
+      "profile": "MY",
+      "removed": true
+    },
+    {
+      "profile": "BD",
+      "removed": true
+    },
+    {
+      "profile": "MY",
+      "unchanged": true,
+      "sourceCounts": "erp_phase07_browser|0|1|1|1|25|77|25|18"
+    },
+    {
+      "profile": "BD",
+      "unchanged": true,
+      "sourceCounts": "seri_bd_development|0|1|1|1|1|2|1|0"
+    }
+  ],
+  "browser": {
+    "builds": {
+      "MY": "3bHmKx2m4pKSJbDjUEFDl",
+      "BD": "ldOghmr1DbNMtjaoFhvao"
+    },
+    "simultaneous": [
+      {
+        "profile": "MY-staff-2",
+        "authMs": 320
+      },
+      {
+        "profile": "MY-staff-1",
+        "authMs": 347
+      },
+      {
+        "profile": "MY-admin",
+        "authMs": 354
+      },
+      {
+        "profile": "BD-staff-3",
+        "authMs": 3012
+      },
+      {
+        "profile": "BD-staff-1",
+        "authMs": 4343
+      },
+      {
+        "profile": "MY-staff-2",
+        "workspaceMs": 4594
+      },
+      {
+        "profile": "MY-admin",
+        "workspaceMs": 4610
+      },
+      {
+        "profile": "BD-staff-4",
+        "authMs": 4738
+      },
+      {
+        "profile": "BD-staff-2",
+        "authMs": 5075
+      },
+      {
+        "profile": "BD-admin",
+        "authMs": 5778
+      },
+      {
+        "profile": "BD-staff-1",
+        "workspaceMs": 7958
+      },
+      {
+        "profile": "BD-staff-2",
+        "workspaceMs": 8611
+      },
+      {
+        "profile": "MY-staff-1",
+        "workspaceMs": 8669
+      },
+      {
+        "profile": "BD-admin",
+        "workspaceMs": 9297
+      },
+      {
+        "profile": "BD-staff-4",
+        "workspaceMs": 18829
+      },
+      {
+        "profile": "BD-staff-3",
+        "workspaceMs": 24206
+      },
+      {
+        "profile": "MY-admin",
+        "stage": "pay",
+        "failures": [],
+        "error": "TimeoutError"
+      },
+      {
+        "profile": "MY-staff-1",
+        "stage": "pay",
+        "failures": [],
+        "error": "TimeoutError"
+      },
+      {
+        "profile": "MY-staff-2",
+        "stage": "pay",
+        "failures": [],
+        "error": "TimeoutError"
+      },
+      {
+        "profile": "BD-admin",
+        "stage": "pay",
+        "failures": ["relay 503 ERP_UNAVAILABLE"],
+        "error": "Error"
+      },
+      {
+        "profile": "BD-staff-2",
+        "stage": "pay",
+        "failures": [],
+        "error": "TimeoutError"
+      },
+      {
+        "profile": "BD-staff-3",
+        "stage": "pay",
+        "failures": [],
+        "error": "TimeoutError"
+      }
+    ],
+    "paced": [
+      {
+        "profile": "MY-staff-2",
+        "authMs": 226
+      },
+      {
+        "profile": "MY-admin",
+        "authMs": 227
+      },
+      {
+        "profile": "MY-staff-1",
+        "authMs": 227
+      },
+      {
+        "profile": "BD-staff-3",
+        "authMs": 1990
+      },
+      {
+        "profile": "BD-staff-2",
+        "authMs": 2082
+      },
+      {
+        "profile": "BD-staff-1",
+        "authMs": 2171
+      },
+      {
+        "profile": "BD-staff-4",
+        "authMs": 2315
+      },
+      {
+        "profile": "BD-admin",
+        "authMs": 2440
+      },
+      {
+        "profile": "BD-staff-2",
+        "workspaceMs": 5563
+      },
+      {
+        "profile": "BD-staff-1",
+        "workspaceMs": 5798
+      },
+      {
+        "profile": "BD-admin",
+        "workspaceMs": 6317
+      },
+      {
+        "profile": "MY-staff-2",
+        "workspaceMs": 6828
+      },
+      {
+        "profile": "MY-staff-1",
+        "workspaceMs": 7241
+      },
+      {
+        "profile": "MY-admin",
+        "workspaceMs": 7243
+      },
+      {
+        "profile": "BD-staff-4",
+        "workspaceMs": 9796
+      },
+      {
+        "profile": "BD-staff-3",
+        "workspaceMs": 10931
+      },
+      {
+        "profile": "BD-staff-1",
+        "stage": "verify",
+        "failures": ["relay 500 INTERNAL_SERVER_ERROR"],
+        "error": "AssertionError"
+      }
+    ]
+  }
+}

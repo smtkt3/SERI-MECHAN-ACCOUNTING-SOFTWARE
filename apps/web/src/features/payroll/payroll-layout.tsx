@@ -1,5 +1,12 @@
 'use client';
 
+import { useState } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { companyReadKey } from '@/entities/company-queries';
+import { erp } from '@/shared/api';
+import { Failure } from '@/shared/ui';
+import { paymentTotals, monthlyTotals, periodRows } from './payroll-summary';
 import {
   Banknote,
   Check,
@@ -9,7 +16,12 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import type { PayrollRun, PayrollTotals, PayrollWorkspace } from '@erp/contracts';
+import {
+  allowsSection,
+  type PayrollRun,
+  type PayrollTotals,
+  type PayrollWorkspace,
+} from '@erp/contracts';
 import { addFinancialDecimals } from '@erp/financial-math';
 import { accountingDay, exact } from '@/shared/format';
 import { Panel } from '@/shared/ui';
@@ -35,6 +47,7 @@ const metrics: [keyof PayrollTotals, string, typeof Banknote][] = [
   ['gross', 'Gross pay', Banknote],
   ['commission', 'Ticket commissions', ReceiptText],
   ['employeeContributions', 'Staff statutory deductions', ClipboardCheck],
+  ['advances', 'Advance recovery', Wallet],
   ['net', 'Net pay', Wallet],
 ];
 
@@ -62,12 +75,37 @@ const isSettled = (run: PayrollRun) =>
       run.dues.every((due) => run.payments?.some((payment) => payment.code === due.code))));
 
 export function PayrollStatus({ run }: { run: PayrollRun }) {
-  const text = isSettled(run)
-    ? 'Settled'
-    : { pending: 'Awaiting approval', posted: 'Accrual posted', rejected: 'Rejected' }[run.state];
+  const text = run.returned
+    ? 'Returned for correction'
+    : run.state === 'pending' && run.referred
+      ? 'Awaiting additional approval'
+      : isSettled(run)
+        ? 'Settled'
+        : run.state === 'posted' && run.payments?.length
+          ? 'Partly settled'
+          : {
+              pending: 'Awaiting approval',
+              posted: 'Posted · Payments open',
+              rejected: 'Rejected',
+            }[run.state];
   return <span className={'payroll-status payroll-status--' + run.state}>{text}</span>;
 }
 
+export function PaymentSummary({ run, currency }: { run: PayrollRun; currency: string }) {
+  if (run.state !== 'posted' || !run.dues || !run.payments) return null;
+  return (
+    <div className="pay-figures pay-payment-summary">
+      {Object.entries(paymentTotals(run)).map(([label, value]) => (
+        <div key={label}>
+          <small>{label}</small>
+          <strong>
+            {currency} {payrollAmount(value)}
+          </strong>
+        </div>
+      ))}
+    </div>
+  );
+}
 export function PayrollStages({ run }: { run: PayrollRun }) {
   const stages = [
     { name: 'Prepared', state: 'done', detail: 'Payroll amounts captured' },
@@ -75,9 +113,11 @@ export function PayrollStages({ run }: { run: PayrollRun }) {
       name: 'Approval',
       state: run.state === 'posted' ? 'done' : 'current',
       detail: {
-        pending: 'Waiting for finance review',
+        pending: run.referred
+          ? 'Waiting for the assigned reviewer'
+          : 'One independent payroll approval required',
         posted: 'Accrual posted',
-        rejected: 'Returned for changes',
+        rejected: run.returned ? 'Returned for correction' : 'Rejected',
       }[run.state],
     },
     {
@@ -108,58 +148,44 @@ export function PayrollStages({ run }: { run: PayrollRun }) {
 }
 
 export function PayrollOverview({ data, base }: { data: PayrollWorkspace; base: string }) {
-  const runs = data.runs ?? [];
-  const current = runs[0];
-  if (!current) {
-    return (
-      <Panel title="Set up payroll">
-        <div className="panel-body stack">
-          {data.canPrepare ? (
-            <ol className="payroll-setup">
-              <li>
-                <FileText size={18} aria-hidden="true" />
-                <span>
-                  <strong>Set payroll rules and accounts</strong>
-                  <small>
-                    Choose the statutory groups, liability accounts and settlement bank. An
-                    independent reviewer approves the policy.
-                  </small>
-                  <WorkspaceLink href={base + '/payroll/settings'} className="text-link">
-                    Open payroll settings
-                  </WorkspaceLink>
-                </span>
-              </li>
-              <li>
-                <Users size={18} aria-hidden="true" />
-                <span>
-                  <strong>Add employees and link ticketing staff</strong>
-                  <small>
-                    Enter effective salary dates, branch, statutory group and the commission agreed
-                    for each staff member.
-                  </small>
-                  <WorkspaceLink href={base + '/payroll/employees'} className="text-link">
-                    Open employees
-                  </WorkspaceLink>
-                </span>
-              </li>
-              <li>
-                <ClipboardCheck size={18} aria-hidden="true" />
-                <span>
-                  <strong>Prepare a payroll run</strong>
-                  <small>
-                    Enter the month and any adjustments. Finance posts the accrual after review,
-                    then treasury records the settlement.
-                  </small>
-                </span>
-              </li>
-            </ol>
-          ) : (
-            <p>Submitted payroll runs will appear here for review or settlement.</p>
-          )}
-        </div>
-      </Panel>
-    );
-  }
+  const workspace = useCompany();
+  const [month, setMonth] = useState(data.runs?.[0]?.period ?? data.companyDay.slice(0, 7));
+  const [branch, setBranch] = useState('');
+  const query = useCompanyQuery<PayrollWorkspace>(
+    'business/payroll',
+    { tab: 'reports', period: month },
+    !!month && !data.walkthrough && !!data.runs?.length,
+  );
+  const available = data.walkthrough ? (data.runs ?? []) : (query.data?.runs ?? []);
+  const branches = Array.from(
+    new Set(available.flatMap((r) => (r.branch ? [r.branch] : []))),
+  ).sort();
+  const runs = periodRows(available, month, branch);
+  const details = useQueries({
+    queries: runs
+      .filter((r) => r.state === 'posted' && !r.settled && !data.walkthrough)
+      .map((run) => {
+        const path = 'business/payroll/runs/' + run.id;
+        return {
+          queryKey: companyReadKey(workspace, path, {}, true, undefined, workspace.entitlement),
+          queryFn: ({ signal }: { signal: AbortSignal }) =>
+            erp<PayrollRun>(workspace.generation, path, workspace.scope, {}, { signal }),
+          retry: false,
+        };
+      }),
+  });
+  const totals = monthlyTotals(
+    runs.map((r) => details.find((d) => !d.error && d.data?.id === r.id)?.data ?? r),
+  );
+  const failed = details.find((q) => q.error);
+  const cards: [string, string | null][] = [
+    ['Employees', String(totals.employees)],
+    ['Gross salary', totals.gross],
+    ['Total deductions', totals.deductions],
+    ['Net salary', totals.net],
+    ['Salary paid', totals.paid],
+    ['Salary outstanding', totals.open],
+  ];
   return (
     <>
       {data.walkthrough && (
@@ -167,75 +193,174 @@ export function PayrollOverview({ data, base }: { data: PayrollWorkspace; base: 
           Read-only walkthrough · Sample staff, rates and amounts in BDT
         </p>
       )}
-      <Panel
-        title={
-          payrollMonth(current.period) + ' · ' + (current.branch ?? 'Company') + ' · Latest run'
-        }
-        aside={<PayrollStatus run={current} />}
-      >
-        <div className="panel-body">
-          <PayrollMetrics values={current.totals} currency={data.currency} />
-        </div>
-      </Panel>
-      <Panel title="Monthly payroll runs">
-        <div className="table-scroll">
-          <table className="data-table payroll-table">
-            <thead>
-              <tr>
-                <th scope="col">Payroll month</th>
-                <th scope="col">Staff</th>
-                <th scope="col">Status</th>
-                <th scope="col" className="payroll-number">
-                  Gross pay
-                </th>
-                <th scope="col" className="payroll-number">
-                  Commission
-                </th>
-                <th scope="col" className="payroll-number">
-                  Net pay
-                </th>
-                <th scope="col">Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((run) => (
-                <tr key={run.id}>
-                  <th scope="row">
-                    {payrollMonth(run.period)}
-                    <small>
-                      {run.branch ?? 'Company'} · {accountingDay(run.date)}
-                    </small>
-                  </th>
-                  <td>{run.employees}</td>
-                  <td>
-                    <PayrollStatus run={run} />
-                  </td>
-                  <td className="payroll-number">
-                    {data.currency} {payrollAmount(run.totals.gross)}
-                  </td>
-                  <td className="payroll-number">
-                    {data.currency} {payrollAmount(run.totals.commission)}
-                  </td>
-                  <td className="payroll-number">
-                    <strong>
-                      {data.currency} {payrollAmount(run.totals.net)}
-                    </strong>
-                  </td>
-                  <td>
-                    <WorkspaceLink
-                      className="text-link"
-                      href={base + '/payroll/' + run.id}
-                      aria-label={'View payroll for ' + payrollMonth(run.period)}
-                    >
-                      View run
-                    </WorkspaceLink>
-                  </td>
-                </tr>
+      <Panel title="Monthly payroll" aside={<span>{data.currency}</span>}>
+        <div className="pay-filters">
+          <label>
+            Payroll month
+            <input
+              aria-label="Payroll month"
+              type="month"
+              value={month}
+              onChange={(e) => {
+                setMonth(e.target.value);
+                setBranch('');
+              }}
+            />
+          </label>
+          <label>
+            Branch
+            <select
+              value={branch}
+              onChange={(e) => {
+                setBranch(e.target.value);
+              }}
+            >
+              <option value="">All accessible branches</option>
+              {branches.map((b) => (
+                <option key={b}>{b}</option>
               ))}
-            </tbody>
-          </table>
+            </select>
+          </label>
         </div>
+        {query.error ? (
+          <Failure error={query.error} />
+        ) : !month ? (
+          <p className="panel-body">Select a payroll month.</p>
+        ) : query.isLoading ? (
+          <p className="panel-body">Loading payroll…</p>
+        ) : (
+          <>
+            {failed && <Failure error={failed.error} />}
+            <div className="pay-summary">
+              {cards.map(([label, value], i) => (
+                <a key={label} href={runs.length ? '#payroll-register' : undefined}>
+                  <span>{label}</span>
+                  <strong>{value === null ? '—' : i === 0 ? value : payrollAmount(value)}</strong>
+                </a>
+              ))}
+            </div>
+            {!runs.length ? (
+              <p className="pay-caption">No payroll runs for this selection.</p>
+            ) : (
+              <>
+                <p className="pay-caption">
+                  Posted runs only · Deductions include advance recoveries. Select a run for the
+                  breakdown.
+                </p>
+                <div id="payroll-register">
+                  <div className="table-scroll">
+                    <table className="data-table payroll-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Payroll month</th>
+                          <th scope="col">Staff</th>
+                          <th scope="col">Status</th>
+                          <th scope="col" className="payroll-number">
+                            Gross pay
+                          </th>
+                          <th scope="col" className="payroll-number">
+                            Commission
+                          </th>
+                          <th scope="col" className="payroll-number">
+                            Net pay
+                          </th>
+                          <th scope="col">Details</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {runs.map((run) => (
+                          <tr key={run.id}>
+                            <th scope="row">
+                              {payrollMonth(run.period)}
+                              <small>
+                                {run.branch ?? 'Company'} · {accountingDay(run.date)}
+                              </small>
+                            </th>
+                            <td>{run.employees}</td>
+                            <td>
+                              <PayrollStatus run={run} />
+                            </td>
+                            <td className="payroll-number">
+                              {data.currency} {payrollAmount(run.totals.gross)}
+                            </td>
+                            <td className="payroll-number">
+                              {data.currency} {payrollAmount(run.totals.commission)}
+                            </td>
+                            <td className="payroll-number">
+                              <strong>
+                                {data.currency} {payrollAmount(run.totals.net)}
+                              </strong>
+                            </td>
+                            <td>
+                              <WorkspaceLink
+                                className="text-link"
+                                href={base + '/payroll/' + run.id}
+                                aria-label={'View payroll for ' + payrollMonth(run.period)}
+                              >
+                                View run
+                              </WorkspaceLink>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+          </>
+        )}
       </Panel>
+      {!data.runs?.length && (
+        <Panel title="Set up payroll">
+          <div className="panel-body stack">
+            {data.canPrepare ? (
+              <ol className="payroll-setup">
+                <li>
+                  <FileText size={18} aria-hidden="true" />
+                  <span>
+                    <strong>Set payroll rules and accounts</strong>
+                    <small>
+                      Choose the statutory groups, liability accounts and settlement bank. An
+                      independent reviewer approves the policy.
+                    </small>
+                    {allowsSection(workspace.caps.sectionAccess, '/settings#payroll') && (
+                      <WorkspaceLink href={base + '/payroll/settings'} className="text-link">
+                        Open payroll settings
+                      </WorkspaceLink>
+                    )}
+                  </span>
+                </li>
+                <li>
+                  <Users size={18} aria-hidden="true" />
+                  <span>
+                    <strong>Add employees and link ticketing staff</strong>
+                    <small>
+                      Enter effective salary dates, branch, statutory group and the commission
+                      agreed for each staff member.
+                    </small>
+                    <WorkspaceLink href={base + '/payroll/employees'} className="text-link">
+                      Open employees
+                    </WorkspaceLink>
+                  </span>
+                </li>
+                <li>
+                  <ClipboardCheck size={18} aria-hidden="true" />
+                  <span>
+                    <strong>Prepare a payroll run</strong>
+                    <small>
+                      Enter the month and any adjustments. Finance posts the accrual after review,
+                      then treasury records the settlement.
+                    </small>
+                  </span>
+                </li>
+              </ol>
+            ) : (
+              <p>Submitted payroll runs will appear here for review or settlement.</p>
+            )}
+          </div>
+        </Panel>
+      )}
     </>
   );
 }

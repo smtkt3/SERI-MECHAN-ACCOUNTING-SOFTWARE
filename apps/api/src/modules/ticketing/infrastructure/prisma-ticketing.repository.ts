@@ -39,6 +39,74 @@ import type {
 } from '../application/ticketing.port';
 
 const errors: Record<string, [number, string]> = {
+  CARD_INVALID: [
+    422,
+    'Check the credit card amount, terminal reference, charge and expected date.',
+  ],
+  CARD_MAPPING_REQUIRED: [
+    409,
+    'Configure this bank for card collections in Master Entry → Account.',
+  ],
+  CARD_REFERENCE_DUPLICATE: [
+    409,
+    'This terminal reference has already been recorded for this bank.',
+  ],
+  CARD_RECEIPT_REQUIRED: [409, 'A credit card payment requires direct receipt posting.'],
+  CARD_CAPTURE_LOCKED: [
+    409,
+    'Keep the original card payment. Use Card Settlements to record changes.',
+  ],
+  CARD_LEDGER_MISMATCH: [409, 'The clearing entry does not match this payment. Nothing was saved.'],
+  CARD_ACCOUNT_INELIGIBLE: [
+    422,
+    'Check the bank, clearing and service charge accounts for this date.',
+  ],
+  CARD_CAPTURE_UNAVAILABLE: [
+    409,
+    'Check the selected bank, payment dates and status. Refresh before continuing.',
+  ],
+  CARD_STATEMENT_MISMATCH: [
+    422,
+    'Bank statement amount must equal the selected captures less actual fees. Nothing was posted.',
+  ],
+  PAYMENT_FINAL_APPROVAL_REQUIRED: [
+    409,
+    'Your approval rules require a separate review. No bank entry was posted.',
+  ],
+  POSTING_APPROVAL_REQUIRED: [
+    409,
+    'Direct posting is unavailable for this date or user. Ask the company owner to review the posting policy.',
+  ],
+  CARD_INVALID_PAYOUT: [422, 'Check the bank date, reference, amounts and fees.'],
+  CARD_INVALID_DISPUTE: [409, 'Check the case status, date and bank evidence.'],
+  CARD_DEPOSIT_DUPLICATE: [409, 'This deposit reference already exists for this bank.'],
+  CARD_POLICY_CHANGED: [409, 'The posting rules changed. Refresh before continuing.'],
+  CARD_OPERATION_CONFLICT: [
+    409,
+    'This operation has changed. Refresh and review the saved details.',
+  ],
+  CARD_JOURNAL_MISMATCH: [409, 'The bank entry did not reconcile. Nothing was posted.'],
+  CREDIT_MAPPING: [
+    409,
+    'Set up the correct advance liability in Report Settings. Existing credit must stay on its original account.',
+  ],
+  CREDIT_INELIGIBLE: [
+    422,
+    'Choose an identified customer or agent, a matching branch and an eligible open receipt.',
+  ],
+  CREDIT_CHANGED: [
+    409,
+    'The outstanding amount, available credit or review changed. Refresh and check again.',
+  ],
+  CREDIT_DUPLICATE: [409, 'This bank reference has already been used. Check the credit history.'],
+  CREDIT_REVIEW: [
+    409,
+    'This return requires independent approval and payment by the original requester under the current rules.',
+  ],
+  CREDIT_PRECISION: [
+    422,
+    'Use positive amounts in the company currency with no fractions below one cent.',
+  ],
   TICKET_BANK_REFERENCE: [422, 'Enter the bank transaction reference.'],
   TICKET_MAPPING_DATE_FIXED: [
     409,
@@ -113,6 +181,43 @@ const errors: Record<string, [number, string]> = {
   MASTER_ENTRY_CHANGED: [409, 'This record changed. Reopen the latest version before saving.'],
   TICKET_MASTER_CODE_EXISTS: [409, 'This code already exists in the selected master list.'],
   TICKET_MASTER_UNAVAILABLE: [422, 'Select a route and source available to this legal company.'],
+  ACCOUNT_CODE_RANGE_EXHAUSTED: [
+    409,
+    'No automatic liability codes remain. Choose an available payable account.',
+  ],
+  RECEIPT_PERMISSION_CONFLICT: [
+    409,
+    'These receipt permissions changed. Refresh before saving again.',
+  ],
+  RECEIPT_PERMISSION_INVALID: [422, 'Check the employee, date range, source and limits.'],
+  OWNER_POST_CONFIRMATION_REQUIRED: [
+    422,
+    'Review the amount and confirm this posting before submitting.',
+  ],
+  RECEIPT_ENTRY_DATE: [422, 'Choose an entry date allowed by the company owner.'],
+  RECEIPT_NUMBER_REPEAT: [422, 'Use a different ticket number for each passenger.'],
+  RECEIPT_BELOW_COST: [
+    422,
+    'Sell price is below cost. Check the current source, date and authorised loss limits.',
+  ],
+  RECEIPT_TICKET_LIMIT: [422, 'Use 1–9 tickets for FIT or 1–250 for Group.'],
+  PARTY_CONTROL_INVALID: [
+    422,
+    'Choose an unused, eligible account of the right type, or the shared account.',
+  ],
+  PARTY_CONTROL_STALE: [
+    409,
+    'The account or open items changed. Refresh and review the transfer again.',
+  ],
+  PARTY_CONTROL_PENDING: [
+    409,
+    'Review the pending transfer in Approvals before changing this account.',
+  ],
+  PARTY_CONTROL_REVIEW: [403, 'A separate authorised journal reviewer must approve this transfer.'],
+  PARTY_CONTROL_DATED: [
+    422,
+    'This operation crosses an account transfer. Use a date on or after the change and check future postings.',
+  ],
   TICKET_NOT_FOUND: [404, 'The requested ticketing record was not found.'],
   TICKET_OPERATION_MISMATCH: [409, 'The operation identifier belongs to a different request.'],
   TICKET_DUPLICATE_OCCURRENCE: [
@@ -122,6 +227,10 @@ const errors: Record<string, [number, string]> = {
   TICKET_ISSUANCE_DATE_INVALID: [422, 'Choose a valid ticket issue date.'],
   TICKET_REPORT_STALE: [409, 'This report changed. Return to the first page to refresh.'],
   TICKET_CREDIT_LIMIT_EXCEEDED: [422, 'This sale exceeds the configured customer credit limit.'],
+  TICKET_AGENT_HOLD: [
+    422,
+    'New sales are on hold. Open Agent Management to review the restriction or request approval.',
+  ],
   TICKET_CORRECTION_INVALID: [
     422,
     'Choose a posted supplier payment and enter a valid reason, evidence reference and explicit positive allocations.',
@@ -192,6 +301,35 @@ const errors: Record<string, [number, string]> = {
     422,
     'Select an eligible cash or bank account for this payment method.',
   ],
+  TICKET_SERVICE_UNAVAILABLE: [
+    409,
+    'Check the active ticket, posting date, branch and direct sale policy. Refresh this receipt before continuing.',
+  ],
+  TICKET_SERVICE_DUPLICATE: [
+    409,
+    'This document number or service reference has already been used.',
+  ],
+  TICKET_SERVICE_INVALID: [
+    422,
+    'Check the ticket and additional charges. Use Refund for a credit.',
+  ],
+  TICKET_SERVICE_LOCKED: [
+    409,
+    'Preserve the posted service amounts and ticket identity. Use Reissue for another exchange.',
+  ],
+  CORRECTION_REVIEW_REQUIRED: [
+    409,
+    'Use Correct amounts or Edit payment to preview this change and request approval.',
+  ],
+  CORRECTION_STALE: [
+    409,
+    'The amounts, policy or posting date changed. Refresh and preview the correction again.',
+  ],
+  CORRECTION_DUPLICATE: [409, 'Confirm the possible duplicate payment before submitting.'],
+  CORRECTION_INELIGIBLE: [
+    422,
+    'Check the original payment, settlement status, current open period and account eligibility.',
+  ],
   RECEIPT_EDIT_CONFLICT: [
     409,
     'This receipt or its payments changed. Refresh the receipt and review the latest version.',
@@ -206,11 +344,16 @@ const errors: Record<string, [number, string]> = {
   ],
   RECEIPT_EDIT_PAYMENT: [
     422,
-    'Check the linked receipt voucher, receiving account and payment amount.',
+    'Check the linked Receive Voucher, receiving account and payment amount.',
   ],
   RECEIPT_EDIT_FINANCIAL: [
     409,
     'A financial correction requires an active correction policy and an open period.',
+  ],
+  PRICING_STALE: [409, 'Receipt pricing settings changed. Refresh and review the ticket prices.'],
+  PRICING_INVALID: [
+    422,
+    'Apply a valid fare, commission, ticket tax and selling price to each ticket.',
   ],
   RECEIPT_EDIT_EMPTY: [422, 'Change at least one receipt detail before saving.'],
   TICKET_SUPPLIER_INELIGIBLE: [422, 'Select an eligible supplier for this company.'],
@@ -407,6 +550,39 @@ export class PrismaTicketingRepository implements TicketingRepository {
     }
   }
 
+  async receiptPermissions(
+    scope: ResolvedCompanyAccountingContext,
+    mode: 'save' | 'read' | 'report' | 'ack',
+    input: object,
+  ) {
+    try {
+      const [row] = await this.db.runInTenantTransaction(this.scoped(scope), (tx) =>
+        tx.$queryRaw<{ result: unknown }[]>(
+          Prisma.sql`SELECT travel.receipt_permissions(${scope.actorSubject},${scope.mfaLevel},${scope.correlationId},${mode},${JSON.stringify(input)}::jsonb) AS result`,
+        ),
+      );
+      return row?.result ?? null;
+    } catch (error) {
+      throw failure(error);
+    }
+  }
+
+  async ticketPricing(
+    scope: ResolvedCompanyAccountingContext,
+    mode: 'save' | 'read' | 'statement',
+    input: object,
+  ) {
+    try {
+      const [row] = await this.db.runInTenantTransaction(this.scoped(scope), (tx) =>
+        tx.$queryRaw<{ result: unknown }[]>(
+          Prisma.sql`SELECT travel.receipt_pricing(${scope.actorSubject},${scope.mfaLevel},${mode},${JSON.stringify(input)}::jsonb) AS result`,
+        ),
+      );
+      return row?.result ?? null;
+    } catch (error) {
+      throw failure(error);
+    }
+  }
   async reportDefaults(scope: ResolvedCompanyAccountingContext) {
     try {
       const [row] = await this.db.runInTenantTransaction(this.scoped(scope), (tx) =>
@@ -484,6 +660,8 @@ export class PrismaTicketingRepository implements TicketingRepository {
     const query =
       mode === 'receipt-options'
         ? Prisma.sql`SELECT jsonb_build_object(
+          'receiptAccess',travel.receipt_permissions(${scope.actorSubject},${scope.mfaLevel},${scope.correlationId},'self','{}'::jsonb),
+          'pricing', travel.receipt_pricing(${scope.actorSubject},${scope.mfaLevel},'options','{}'::jsonb),
           'sources', ${master('list', { kind: 'source' })},
           'routes', ${master('list', { kind: 'route' })},
           'carriers', ${master('list', { kind: 'carrier' })},
@@ -533,6 +711,13 @@ export class PrismaTicketingRepository implements TicketingRepository {
       return await this.db.runInTenantTransaction(
         this.scoped(scope),
         async (tx) => {
+          if (action === 'card-action' && 'action' in input && typeof input.action === 'string') {
+            const [entry] = await tx.$queryRaw<{ result: TicketMutationResult }[]>(
+              Prisma.sql`SELECT finance.card_workspace(${scope.actorSubject},${scope.mfaLevel},${input.action},${JSON.stringify(input)}::jsonb) AS result`,
+            );
+            if (!entry?.result) throw new Error('Missing card result.');
+            return entry.result;
+          }
           if (masterEntry)
             await tx.$queryRaw(Prisma.sql`SELECT set_config('app.master_entry_party','on',true)`);
           return this.writeTicketCommand(tx, scope, action, id, input);
@@ -615,15 +800,21 @@ export class PrismaTicketingRepository implements TicketingRepository {
   ) {
     const [row] = await tx.$queryRaw<
       {
-        result: TicketMutationResult & { command?: unknown; receipt?: JournalPostingReceipt };
+        result: TicketMutationResult & {
+          command?: unknown;
+          receipt?: JournalPostingReceipt;
+          effects?: { command: unknown; receipt: JournalPostingReceipt }[];
+        };
       }[]
     >(Prisma.sql`SELECT travel.ticketing_write(
     ${scope.actorSubject}, ${scope.mfaLevel}, ${scope.correlationId},
     ${action}, ${id}::uuid, ${JSON.stringify(input)}::jsonb) AS result`);
     if (!row?.result) throw new Error('The ticketing command returned no result.');
-    const { command, receipt, ...safe } = row.result;
-    if (receipt) {
-      verifyJournalEffects(postingCommandSchema.parse(command), receipt);
+    const { command, receipt, effects, ...safe } = row.result;
+    for (const posted of effects ?? [])
+      verifyJournalEffects(postingCommandSchema.parse(posted.command), posted.receipt);
+    if (receipt || effects?.length) {
+      if (receipt) verifyJournalEffects(postingCommandSchema.parse(command), receipt);
       await tx.$executeRaw(
         Prisma.sql`SET CONSTRAINTS accounting.check_committed_journal, travel.ticket_document_commit IMMEDIATE`,
       );
@@ -722,7 +913,7 @@ export class PrismaTicketingRepository implements TicketingRepository {
         this.scoped(scope),
         (tx) =>
           tx.$queryRaw<{ result: unknown }[]>`SELECT travel.ticket_issuance_summary(
-          ${scope.actorSubject}, ${query.date}::date, ${query.branch ?? null}::text
+          ${scope.actorSubject}, ${query.date}::date, ${query.branch ?? null}::text, ${query.bookingType ?? null}::text
         ) AS result`,
       );
       return row?.result ?? null;
@@ -746,7 +937,9 @@ export class PrismaTicketingRepository implements TicketingRepository {
             // Prefer set joins for this aggregate and avoid compiling its small lookup subqueries.
             await tx.$executeRaw`SELECT set_config('enable_nestloop','off',true), set_config('jit','off',true)`;
           }
-          const ticketRead = Prisma.sql`travel.ticketing_read(
+          const ticketRead = view.startsWith('card-')
+            ? Prisma.sql`finance.card_workspace(${scope.actorSubject},${scope.mfaLevel},${view.slice(5)},${JSON.stringify({ id })}::jsonb)`
+            : Prisma.sql`travel.ticketing_read(
             ${scope.actorSubject}, ${scope.mfaLevel}, ${view}, ${id}::uuid, ${JSON.stringify(input)}::jsonb)`;
           if (view === 'document') {
             return tx.$queryRaw<{ result: unknown }[]>(Prisma.sql`
@@ -765,7 +958,10 @@ export class PrismaTicketingRepository implements TicketingRepository {
           }
           return tx.$queryRaw<{ result: unknown }[]>(Prisma.sql`SELECT ${ticketRead} AS result`);
         },
-        { isolationLevel: view === 'operation' ? 'ReadCommitted' : 'RepeatableRead' },
+        {
+          isolationLevel:
+            view === 'operation' || view === 'card-operation' ? 'ReadCommitted' : 'RepeatableRead',
+        },
       );
       return row?.result ?? null;
     } catch (error) {

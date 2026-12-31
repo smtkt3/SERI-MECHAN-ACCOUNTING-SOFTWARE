@@ -1,59 +1,26 @@
 'use client';
 import { edition } from '@/shared/edition';
 
-import {
-  AlertCircle,
-  AlarmClock,
-  CheckCheck,
-  ClipboardCheck,
-  Inbox,
-  ShieldAlert,
-  UserRound,
-  XCircle,
-} from 'lucide-react';
+import { AlertCircle, CheckCheck, Inbox, UserRound } from 'lucide-react';
 import type { ExceptionSummary } from '@erp/contracts';
 import { Notice } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
 import './exception-inbox.css';
 
 const metrics = [
-  { key: 'open', title: 'Open exceptions', icon: Inbox, params: { view: 'all', openOnly: 'true' } },
   {
     key: 'critical',
-    title: 'Critical exceptions',
+    title: 'Urgent',
     icon: AlertCircle,
     params: { view: 'all', severity: 'critical', openOnly: 'true' },
   },
+  { key: 'open', title: 'Needs attention', icon: Inbox, params: { view: 'all', openOnly: 'true' } },
   { key: 'assignedToMe', title: 'Assigned to me', icon: UserRound, params: { view: 'my' } },
   {
-    key: 'overdue',
-    title: 'Overdue tasks',
-    icon: AlarmClock,
-    params: { view: 'all', overdue: 'true' },
-  },
-  {
-    key: 'awaitingVerification',
-    title: 'Awaiting verification',
-    icon: ClipboardCheck,
-    params: { view: 'verification' },
-  },
-  {
     key: 'resolvedToday',
-    title: 'Verified closures today',
+    title: 'Resolved today',
     icon: CheckCheck,
     params: { view: 'resolved', disposition: 'verified', closedToday: 'true' },
-  },
-  {
-    key: 'acceptedRiskToday',
-    title: 'Accepted risks today',
-    icon: ShieldAlert,
-    params: { view: 'resolved', disposition: 'accepted_risk', closedToday: 'true' },
-  },
-  {
-    key: 'cancelledToday',
-    title: 'Cancelled cases today',
-    icon: XCircle,
-    params: { view: 'resolved', disposition: 'cancelled', closedToday: 'true' },
   },
 ] as const;
 
@@ -87,6 +54,7 @@ export function ExceptionSummaryCards({
           <button
             key={key}
             className="exception-metric"
+            data-metric={key}
             type="button"
             onClick={() => {
               select(criteria);
@@ -113,7 +81,8 @@ export function ExceptionCoverageNotice({ summary }: { summary: ExceptionSummary
     summary.detectors.length === 0 || summary.detectors.some(({ state }) => state !== 'current');
   return incomplete ? (
     <Notice title="Source coverage is limited" tone="warning">
-      Counts include currently recorded cases you can access. See Detector coverage in the Inbox.
+      Counts include currently recorded cases you can access. See source checks in the Action
+      Centre.
     </Notice>
   ) : (
     <p className="muted">Counts include currently recorded cases you can access.</p>

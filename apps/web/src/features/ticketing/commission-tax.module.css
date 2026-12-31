@@ -1,0 +1,158 @@
+.page {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+  grid-template-columns: minmax(0, 1fr);
+}
+.filters,
+.panel,
+.cards {
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #d8e1ef);
+  border-radius: 11px;
+  min-width: 0;
+}
+.actions,
+.panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+  gap: 12px;
+  padding: 16px;
+}
+.filters label,
+.cards div {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.filters select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  overflow: hidden;
+}
+.cards div {
+  padding: 16px;
+  border-inline-end: 1px solid var(--border, #dde6f2);
+  color: var(--muted, #546480);
+}
+.cards div:first-child {
+  background: color-mix(in srgb, var(--primary, #245ea3) 7%, white);
+}
+.cards strong {
+  color: var(--foreground, #1b3149);
+  font-size: clamp(17px, 1.4vw, 24px);
+  overflow-wrap: anywhere;
+}
+.cards div:last-child strong {
+  color: var(--primary, #17665c);
+}
+.panel h2 {
+  font-size: 15px;
+  font-weight: 650;
+  padding: 14px 16px 0;
+}
+.panel h2 span {
+  font-size: 12px;
+  margin-inline-start: auto;
+  font-weight: 500;
+}
+.panel p,
+.panel small {
+  color: var(--muted, #53667d);
+  font-size: 12px;
+}
+.panel p {
+  padding: 10px 16px 14px;
+  line-height: 1.6;
+}
+.scroll {
+  overflow: auto;
+  max-height: 60vh;
+}
+.panel table {
+  width: 100%;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.panel :is(td, th) {
+  padding: 11px 12px;
+  text-align: right;
+  border-block: 1px solid var(--border, #dde5ef);
+}
+.panel :is(th, td):nth-child(-n + 2) {
+  text-align: left;
+}
+.panel tfoot td:not(:first-child) {
+  text-align: right;
+}
+.panel :is(th, tfoot td) {
+  background: var(--subtle, #eef4fa);
+  font-weight: 650;
+  position: sticky;
+  top: 0;
+}
+.panel tfoot td {
+  bottom: 0;
+  top: auto;
+}
+.panel small {
+  display: block;
+  margin-top: 4px;
+}
+.panel .actions {
+  justify-content: flex-end;
+  margin: 10px 14px;
+}
+.panel tbody tr:hover {
+  background: color-mix(in srgb, var(--primary, #2367bf) 4%, white);
+}
+@media print {
+  .actions,
+  .filters {
+    display: none;
+  }
+  .scroll {
+    overflow: visible;
+    max-height: none;
+  }
+  .panel table,
+  .panel small {
+    font-size: 7pt;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .panel :is(td, th) {
+    padding: 4px;
+    position: static;
+  }
+  .panel tr {
+    break-inside: avoid;
+  }
+  .panel table {
+    table-layout: fixed;
+  }
+  .panel :is(th, td):nth-child(-n + 2) {
+    width: 14%;
+  }
+  .page {
+    display: block;
+    page: commission;
+  }
+}
+@page commission {
+  size: A4 landscape;
+  margin: 8mm;
+}

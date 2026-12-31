@@ -187,6 +187,7 @@ model Currency {
   ticketDocuments       TicketDocument[]
   chequeEntries         ChequeEntry[]
   assetRegister         AssetRegisterRevision[]
+  cardCaptures          CardCapture[]
 
   @@index([status], map: "idx_currencies_status")
   @@map("currencies")
@@ -230,6 +231,30 @@ model CompanyFinancialProfile {
   @@schema("config")
 }
 
+model SplitReceiptCompany {
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "split_receipt_scope")
+  installedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("installed_at") @db.Timestamptz(6)
+  authorityRef String @map("authority_ref")
+
+  @@id([tenantId, companyId])
+  @@map("split_receipt_companies")
+  @@schema("config")
+}
+
+model SplitPaymentCompany {
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "split_payment_scope")
+  installedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("installed_at") @db.Timestamptz(6)
+  authorityRef String @map("authority_ref")
+
+  @@id([tenantId, companyId])
+  @@map("split_payment_companies")
+  @@schema("config")
+}
+
 model VoucherPostingRule {
   id String @id @default(uuid(7)) @db.Uuid
   tenantId String @map("tenant_id") @db.Uuid
@@ -250,7 +275,21 @@ model VoucherPostingRule {
   @@schema("config")
 }
 
+model LocalTicketSourcePolicy {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  policyId  String   @map("policy_id") @db.Uuid
+  dbName    String   @map("db_name")
+  enabledAt DateTime @default(dbgenerated("transaction_timestamp()")) @map("enabled_at") @db.Timestamptz(6)
+  policy    AccountingPolicyVersion @relation(fields: [tenantId, companyId, policyId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, companyId, policyId])
+  @@map("local_ticket_source_policies")
+  @@schema("config")
+}
+
 model AccountingPolicyVersion {
+  localTicketSources LocalTicketSourcePolicy[]
   id                      String                   @id @default(uuid(7)) @db.Uuid
   tenantId                String                   @map("tenant_id") @db.Uuid
   companyId               String                   @map("company_id") @db.Uuid

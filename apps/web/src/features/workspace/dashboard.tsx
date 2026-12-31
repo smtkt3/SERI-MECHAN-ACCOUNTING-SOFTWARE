@@ -28,11 +28,13 @@ export function Dashboard({ base, readinessOnly }: { base: string; readinessOnly
   const ledger =
     caps.permissions.includes('accounting.ledger.read') &&
     allowsSection(caps.sectionAccess, '/cash-book');
+  // The complete cash book includes ticket costs. Keep restricted reviewers on their work queue.
+  const showCash = ledger && !readinessOnly && caps.permissions.includes('travel.ticketing.cost');
   const [today, setDay] = useState(() => localDay(timezone));
   const cash = useCompanyQuery<LedgerManagementReport>(
     'accounting/ledger/management',
     { view: 'cash-book', from: today, to: today, limit: '1' },
-    ledger && !readinessOnly,
+    showCash,
   );
   const approvals =
     caps.permissions.includes('accounting.journal.approve') &&
@@ -56,7 +58,7 @@ export function Dashboard({ base, readinessOnly }: { base: string; readinessOnly
           ) : undefined
         }
       />
-      {ledger && !readinessOnly && (
+      {showCash && (
         <Panel title="Cash & Bank Balance">
           <label>
             Balance as of

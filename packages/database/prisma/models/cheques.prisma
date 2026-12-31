@@ -1,4 +1,5 @@
 model ChequeEntry {
+  chequeEvents ChequeEvent[]
   id                  String   @id @default(uuid(7)) @db.Uuid
   tenantId            String   @map("tenant_id") @db.Uuid
   companyId           String   @map("company_id") @db.Uuid
@@ -37,5 +38,33 @@ model ChequeEntry {
   @@index([tenantId, companyId, kind, id(sort: Desc)], map: "cheque_register_idx")
   @@index([tenantId, companyId, financialYearId], map: "cheque_financial_year_idx")
   @@map("cheque_entries")
+  @@schema("finance")
+}
+
+model ChequeEvent {
+  id            String @id @default(uuid(7)) @db.Uuid
+  tenantId      String @map("tenant_id") @db.Uuid
+  companyId     String @map("company_id") @db.Uuid
+  entryId       String @map("entry_id") @db.Uuid
+  actorId       String @map("actor_id") @db.Uuid
+  operationId   String @map("operation_id") @db.Uuid
+  action        String
+  happenedOn    DateTime @map("happened_on") @db.Date
+  reference     String @db.VarChar(100)
+  reason        String @db.VarChar(240)
+  journalId     String? @map("journal_id") @db.Uuid
+  lineId        String? @map("line_id") @db.Uuid
+  request       Json
+  correlationId String @map("correlation_id") @db.VarChar(128)
+  createdAt     DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+
+  cheque ChequeEntry @relation(fields:[tenantId,companyId,entryId], references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
+  actor User @relation(fields:[actorId], references:[id],onDelete:Restrict,onUpdate:Restrict)
+  journal JournalEntry? @relation(fields:[tenantId,companyId,journalId], references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
+  line JournalLine? @relation(fields:[tenantId,companyId,lineId], references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
+  @@unique([tenantId,companyId,actorId,operationId])
+  @@unique([tenantId,companyId,entryId,action])
+  @@unique([tenantId,companyId,lineId])
+  @@map("cheque_events")
   @@schema("finance")
 }

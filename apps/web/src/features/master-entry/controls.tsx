@@ -140,7 +140,9 @@ export function RegisterTable({
         <thead>
           <tr>
             {headings.map((heading) => (
-              <th key={heading}>{heading}</th>
+              <th data-print-action={heading === 'Actions' || undefined} key={heading}>
+                {heading}
+              </th>
             ))}
           </tr>
         </thead>

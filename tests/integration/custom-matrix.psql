@@ -1,0 +1,116 @@
+-- company-owner.sql runs only on disconnected, rollback-only restores.
+-- Staff create, a separate reviewer approves, and only the maker accrues usage.
+SAVEPOINT staff_review;
+\if :{?check_notices}
+SET LOCAL test.notice_mode=:'check_notices';
+\endif
+INSERT INTO platform.role_permissions(role_id,permission_id)
+ SELECT :'extra',id FROM platform.permissions WHERE code='accounting.journal.create' ON CONFLICT DO NOTHING;
+SELECT account_id as bank FROM config.ticketing_cash_accounts WHERE company_id=:'c' AND method='bank' LIMIT 1 \gset
+SELECT id AS income FROM accounting.accounts WHERE company_id=:'c' AND classification='income' AND is_posting_account AND NOT is_control_account AND status='active' LIMIT 1 \gset
+SET LOCAL test.bank=:'bank';
+SET LOCAL test.income=:'income';
+SET LOCAL ROLE erp_app_runtime;
+DO $case$
+DECLARE s text:=current_setting('test.owner_sub'); who text:=current_setting('test.reviewer_sub');
+ owner_id uuid:=platform.current_actor_id(); staff uuid:=current_setting('test.successor')::uuid;
+ rules jsonb; cmd jsonb; entry_data jsonb; draft jsonb; wf uuid; k text; v jsonb; task jsonb; result jsonb;
+BEGIN
+ SELECT jsonb_agg(jsonb_build_object('kind',kind,'primaryId',current_setting('test.backup'),'fallbackId',current_setting('test.delegate'),
+  'escalateAfterHours',1,'emailEnabled',false,'secondFrom',NULL,'secondId',NULL,
+  'staffRules',CASE WHEN kind IN ('refund','supplier_correction') THEN '[]'::jsonb ELSE
+   jsonb_build_array(jsonb_build_object('staffId',staff,'decision',jsonb_build_object('mode','limit','limit','10','dailyLimit','12'))) END))
+ INTO rules FROM unnest(ARRAY['payment','contra','journal','supplier_payment','supplier_correction','refund','supplier_bill',
+ 'sale','receipt','receive','advance','apply','ancillary','reissue']) kind;
+ cmd:=jsonb_build_object('expectedRevision',9,'enabled',false,'mode','standard','rules',rules,
+  'templates','[{"name":"Synthetic rules","decisions":{"payment":{"mode":"review"}}}]'::jsonb);
+ FOREACH v IN ARRAY ARRAY[
+  jsonb_set(cmd,'{rules,0,staffRules,0,decision,dailyLimit}','"-1"'),
+  jsonb_set(cmd,'{rules,0,staffRules,0,staffId}',to_jsonb(gen_random_uuid())),
+  jsonb_set(cmd,'{rules,5,notifyOwner}','"yes"'),
+  jsonb_set(cmd,'{rules,0,staffRules}',(rules#>'{0,staffRules}')||(rules#>'{0,staffRules}'))] LOOP
+  BEGIN
+   PERFORM finance.approval_settings(s,'aal2',v);
+   RAISE EXCEPTION 'Invalid or out-of-scope rule accepted';
+  EXCEPTION WHEN check_violation THEN IF SQLERRM<>'PAYMENT_APPROVAL_RULE_INVALID' THEN RAISE; END IF; END;
+ END LOOP;
+ result:=finance.approval_settings(s,'aal2',cmd);
+ IF result->>'mode' IS DISTINCT FROM 'standard' THEN RAISE EXCEPTION 'Draft enabled'; END IF;
+ result:=finance.approval_settings(s,'aal2',jsonb_build_object('action','activation','expectedRevision',10,'enabled',true,
+  'mode',CASE WHEN current_setting('test.notice_mode',true)='strict' THEN 'strict' ELSE 'custom' END));
+ IF current_setting('test.notice_mode',true) IN ('custom','strict') THEN
+  IF result->>'mode' IS DISTINCT FROM current_setting('test.notice_mode') THEN RAISE EXCEPTION 'Incorrect active mode'; END IF;
+  PERFORM finance.approval_settings(s,'aal2',jsonb_build_object('action','notification_rules','expectedRevision',result->'revision',
+    'expectedAlertVersion',result#>'{offAlerts,version}','staffId',NULL,
+    'choices','{"payment":{"inbox":true,"email":"instant","minimum":"10.01"},
+      "contra":{"inbox":true,"email":"daily","minimum":"10.02"},
+      "supplier_bill":{"inbox":true,"email":"daily","minimum":null}}'::jsonb));
+ END IF;
+ IF result#>>'{templates,0,name}' IS DISTINCT FROM 'Synthetic rules' OR result->'rules' IS DISTINCT FROM rules THEN RAISE EXCEPTION 'Draft lost during activation'; END IF;
+ FOREACH k IN ARRAY ARRAY['payment','receive','contra','journal'] LOOP
+  SET CONSTRAINTS accounting.check_committed_journal DEFERRED;
+  PERFORM set_config('app.current_actor_id',staff::text,true);
+  result:=finance.approval_settings(who,'aal2');
+  IF result->'templates'<>'[]' OR result->'usage'<>'[]' OR (result#>'{rules,0}')?'staffRules'
+    THEN RAISE EXCEPTION 'Leaked staff limits'; END IF;
+  entry_data:=CASE WHEN k='receive' THEN
+   jsonb_build_object('accountId',current_setting('test.income'),'direction','credit','classification','income','payer','QA')
+   WHEN k='contra' THEN jsonb_build_object('accountId',current_setting('test.bank'),'direction','debit','classification','asset')
+   ELSE jsonb_build_object('accountId',current_setting('test.debit'),'direction','debit','classification','expense','payee','QA') END;
+  draft:=jsonb_build_object('description','Staff review '||k,'businessDate',current_date,'accountingDate',current_date,'voucherKind',k,
+   'lines',jsonb_build_array(entry_data||jsonb_build_object('currency',current_setting('test.cur'),'amount','10.01'),
+   jsonb_build_object('accountId',current_setting('test.cash'),'currency',current_setting('test.cur'),'amount','10.01',
+   'direction',CASE WHEN k='receive' THEN 'debit' ELSE 'credit' END,'classification','asset')));
+  IF k='journal' THEN draft:=(draft-'voucherKind')#-'{lines,0,payee}'; END IF;
+  result:=accounting.manage_journal_workflow(who,'aal2','centre','create',NULL,jsonb_build_object('operationId',gen_random_uuid(),'draft',draft));
+  wf:=(result#>>'{workflow,id}')::uuid;
+  PERFORM accounting.manage_journal_workflow(who,'aal2','centre','submit',wf,jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',1));
+  IF current_setting('test.notice_mode',true) IN ('custom','strict') AND k='payment' THEN
+    PERFORM set_config('app.current_actor_id',owner_id::text,true);
+    IF jsonb_array_length(finance.approval_archive(s,NULL,NULL,false,'notifications')->'items')<>0
+     THEN RAISE EXCEPTION 'Premature notification'; END IF;
+  END IF;
+  PERFORM set_config('app.current_actor_id',current_setting('test.backup'),true);
+  SELECT entry INTO STRICT task FROM jsonb_array_elements(finance.service_approval_inbox(current_setting('test.backup_sub'),NULL)->'items') entry WHERE entry->>'sourceId'=wf::text;
+  IF task->>'kind' IS DISTINCT FROM k OR task->>'state'<>'pending' THEN RAISE EXCEPTION 'Routing mismatch %',k; END IF;
+  task:=finance.service_approval_inbox(current_setting('test.backup_sub'),(task->>'id')::uuid);
+  v:=jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',task->'version','digest',task->>'digest','decision','approve','reason','Staff test');
+  result:=finance.decide_payment_approval(current_setting('test.backup_sub'),'aal2','centre',(task->>'id')::uuid,v);
+  IF result->>'state' IS DISTINCT FROM 'posted' THEN RAISE EXCEPTION 'Staff posting %',k; END IF;
+  PERFORM set_config('app.current_actor_id',owner_id::text,true);
+  IF NOT EXISTS(SELECT FROM jsonb_array_elements(finance.approval_settings(s,'aal2')->'usage') u
+    WHERE u->>'kind'=k AND u->>'staffId'=staff::text AND (u->>'amount')::numeric=10.01)
+    THEN RAISE EXCEPTION 'Usage mismatch %',k; END IF;
+ END LOOP;
+ SET CONSTRAINTS accounting.check_committed_journal DEFERRED;
+ cmd:=jsonb_build_object('operationId',gen_random_uuid(),'draft',jsonb_build_object('kind','incentive','entryDate',current_date,
+   'name','Synthetic incentive','paymentReported',false,'lines',jsonb_build_array(
+    jsonb_build_object('description','Test fee','quantity','1','unitAmount','25.00','taxAmount','0.00'))));
+ result:=finance.submit_invoice_for_approval(s,'aal2','test',cmd);
+ wf:=(result->>'workflowId')::uuid;
+ PERFORM set_config('app.current_actor_id',current_setting('test.backup'),true);
+ SELECT entry INTO STRICT task FROM jsonb_array_elements(finance.service_approval_inbox(current_setting('test.backup_sub'),NULL)->'items') entry WHERE entry->>'sourceId'=wf::text;
+ IF task->>'kind' IS DISTINCT FROM 'supplier_bill' THEN RAISE EXCEPTION 'Invoice routing'; END IF;
+ task:=finance.service_approval_inbox(current_setting('test.backup_sub'),(task->>'id')::uuid);
+ v:=jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',task->'version','digest',task->>'digest','decision','approve','reason','Invoice review');
+ result:=finance.decide_payment_approval(current_setting('test.backup_sub'),'aal2','centre',(task->>'id')::uuid,v);
+ IF result->>'state' IS DISTINCT FROM 'posted' THEN RAISE EXCEPTION 'Invoice posting'; END IF;
+ PERFORM set_config('app.current_actor_id',owner_id::text,true);
+ PERFORM set_config('test.invoice',task->>'id',true);
+END $case$;
+RESET ROLE;
+SELECT 1/((count(DISTINCT u.journal_id)=1 AND sum(l.base_debit)=25 AND sum(l.base_credit)=25)::int)
+ FROM finance.payment_approval_requests p JOIN audit.approval_usage u ON u.journal_id=p.journal_id JOIN accounting.journal_lines l ON l.journal_id=u.journal_id
+ WHERE p.id=current_setting('test.invoice')::uuid AND u.kind='supplier_bill' AND u.maker=:'actor';
+\echo Invoice approval and ledger balanced
+SELECT 1/((count(DISTINCT u.kind)=4 AND sum(l.base_debit)=40.04 AND sum(l.base_credit)=40.04)::int)
+ FROM audit.approval_usage u JOIN accounting.journal_lines l ON l.journal_id=u.journal_id WHERE u.maker=:'other';
+\if :{?check_notices}
+SELECT 1/((count(*)=1 AND bool_and(u.kind='payment' AND u.direct_decision IS NULL AND n.email='instant'
+  AND n.state='waiting' AND n.inbox AND u.maker=:'other'))::int)
+ FROM integration.owner_posting_notifications n JOIN audit.approval_usage u USING(tenant_id,company_id,journal_id);
+\echo Final approval only, staff attribution, owner exclusion and threshold passed
+\endif
+ROLLBACK TO staff_review;
+RELEASE SAVEPOINT staff_review;
+\echo Staff payments, receive, contra and journal approvals, posting and daily usage balanced

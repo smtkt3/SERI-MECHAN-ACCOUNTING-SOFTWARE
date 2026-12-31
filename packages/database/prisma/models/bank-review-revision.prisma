@@ -16,8 +16,39 @@ model BankReviewRevision {
   account  Account  @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_review_account")
   unit     Currency @relation(fields: [currency], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_review_currency")
   preparer User     @relation(fields: [preparedBy], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "bank_review_revisions_prepared_by_fkey")
+  control  BankReviewControl?
 
+  @@unique([tenantId, companyId, id], map: "uq_bank_review_owner")
   @@unique([tenantId, companyId, accountId, statementHash, revision], map: "uq_bank_review_revision")
   @@map("bank_review_revisions")
+  @@schema("finance")
+}
+
+model BankReviewControl {
+  vouchers BankStatementVoucher[]
+  tenantId  String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reviewId  String @map("review_id") @db.Uuid
+  evidence  Json
+  review    BankReviewRevision @relation(fields: [tenantId, companyId, reviewId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_bank_review_control")
+
+  @@id([tenantId, companyId, reviewId])
+  @@map("bank_review_controls")
+  @@schema("finance")
+}
+
+model BankStatementVoucher {
+  tenantId   String @map("tenant_id") @db.Uuid
+  companyId  String @map("company_id") @db.Uuid
+  workflowId String @map("workflow_id") @db.Uuid
+  reviewId   String @map("review_id") @db.Uuid
+  token      String @db.VarChar(108)
+  attempt    Int
+  workflow   JournalWorkflow @relation(fields: [tenantId, companyId, workflowId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "bank_voucher_workflow")
+  review     BankReviewControl @relation(fields: [tenantId, companyId, reviewId], references: [tenantId, companyId, reviewId], onDelete: Restrict, onUpdate: Restrict, map: "bank_voucher_review")
+
+  @@id([tenantId, companyId, workflowId])
+  @@unique([tenantId, companyId, token, attempt], map: "bank_statement_voucher_once")
+  @@map("bank_statement_vouchers")
   @@schema("finance")
 }

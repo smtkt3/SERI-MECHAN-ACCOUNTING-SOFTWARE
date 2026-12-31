@@ -6,7 +6,15 @@ import { Button } from '@erp/ui/button';
 import { Download } from 'lucide-react';
 import { useCompany } from '@/entities/company-session';
 import { Notice, Panel } from '@/shared/ui';
-import { downloadFile, exportEvidence, importStatement, type Statement } from './statement-files';
+import {
+  bankSignedColumns,
+  bankSplitColumns,
+  isBankStatement,
+  downloadFile,
+  exportEvidence,
+  importStatement,
+  type Statement,
+} from './statement-files';
 
 export function StatementInput<T extends { reference: string }>({
   title,
@@ -29,6 +37,7 @@ export function StatementInput<T extends { reference: string }>({
 }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const bank = isBankStatement(schema);
   async function loadStatement(file: File) {
     onChange(null);
     setError('');
@@ -48,23 +57,57 @@ export function StatementInput<T extends { reference: string }>({
     <Panel
       title={title}
       aside={
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => {
-            downloadFile(
-              title.toLowerCase().replaceAll(' ', '-') + '-template.csv',
-              columns.join(',') + '\n',
-              'text/csv',
-            );
-          }}
-        >
-          <Download size={15} /> CSV template
-        </Button>
+        bank ? (
+          <div className="actions">
+            {(
+              [
+                ['signed', 'Signed amount CSV', bankSignedColumns],
+                ['split', 'Debit / credit CSV', bankSplitColumns],
+              ] as const
+            ).map(([name, label, keys]) => (
+              <Button
+                key={name}
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  downloadFile(
+                    'bank-statement-' + name + '-template.csv',
+                    keys.join(',') + '\r\n',
+                    'text/csv;charset=utf-8',
+                  );
+                }}
+              >
+                <Download size={15} />
+                {label}
+              </Button>
+            ))}
+          </div>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              downloadFile(
+                title.toLowerCase().replaceAll(' ', '-') + '-template.csv',
+                columns.join(',') + '\n',
+                'text/csv',
+              );
+            }}
+          >
+            <Download size={15} /> CSV template
+          </Button>
+        )
       }
     >
       <div className="panel-body stack">
         <p className="muted">{help}</p>
+        {bank && (
+          <p className="muted">
+            Use YYYY-MM-DD dates and a currency code such as MYR or BDT. For split columns, enter a
+            deposit in Credit or a withdrawal in Debit. Leave the other blank or zero. Ledger
+            references are optional.
+          </p>
+        )}
         <label>
           {title} CSV {optional && '(optional)'}
           <input

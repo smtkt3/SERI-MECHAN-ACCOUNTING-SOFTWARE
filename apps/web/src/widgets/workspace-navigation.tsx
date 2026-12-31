@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { allowsSection, servicePath, type SectionAccess, type ServiceMenu } from '@erp/contracts';
 import {
   Banknote,
@@ -12,6 +12,15 @@ import {
   History,
   Inbox,
   Landmark,
+  Mail,
+  FilePenLine,
+  Clock3,
+  Send,
+  MailWarning,
+  MailPlus,
+  Mails,
+  FileText,
+  Contact,
   LayoutDashboard,
   Plus,
   ReceiptText,
@@ -24,6 +33,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useCompanyQuery } from '@/entities/company-session';
+import { useApprovalInbox } from '@/features/finance-review/approval-notifications';
 import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
 import WorkspaceLink from '@/shared/workspace-link';
 import {
@@ -40,6 +50,7 @@ import './workspace-shortcuts.css';
 export { workspaceNavigationItem };
 
 const icons = {
+  'Mail Centre': Mail,
   Ticketing: Ticket,
   Invoices: ReceiptText,
   Collections: Wallet,
@@ -55,11 +66,29 @@ const icons = {
 };
 const primaryIcons: Record<string, typeof Ticket> = {
   '': LayoutDashboard,
+
+  '/settings': Settings2,
   '/calendar': CalendarDays,
   '/exceptions': Inbox,
   '/approvals': FileCheck2,
 };
+export function navigationIcon(path: string, group?: NavigationGroup['title']) {
+  return group ? icons[group] : (primaryIcons[path] ?? BookOpen);
+}
+const mailIcons: Record<string, typeof Mail> = {
+  '/mail': LayoutDashboard,
+  '/mail/compose': MailPlus,
+  '/mail/drafts': FilePenLine,
+  '/mail/scheduled': Clock3,
+  '/mail/sent': Send,
+  '/mail/failed': MailWarning,
+  '/mail/contacts': Contact,
+  '/mail/bulk': Mails,
+  '/mail/templates': FileText,
+  '/mail/test-mailbox': Inbox,
+};
 const categories: Record<NavigationGroup['title'], string> = {
+  'Mail Centre': '',
   Ticketing: 'Sales',
   Invoices: 'Sales',
   Collections: 'Finance',
@@ -129,6 +158,16 @@ function CompanyNavigation({
   const router = useRouter();
   const current = workspaceNavigationItem(route, id);
   const { primary, groups } = navigation;
+  const approvals = useApprovalInbox(primary.some((item) => item.path === '/approvals'));
+  const issues = useCompanyQuery<{ open: number }>(
+    'operations/exceptions/summary',
+    {},
+    primary.some((i) => i.path === '/exceptions'),
+    () => 60000,
+    undefined,
+    () => 15000,
+  );
+  const awaiting = approvals.data?.items.filter((row) => row.needsDecision).length;
   const pages = [...primary, ...groups.flatMap((group) => group.items)];
   const menu = useCompanyQuery<ServiceMenu>(
     servicePath,
@@ -186,15 +225,44 @@ function CompanyNavigation({
   }
   const favoriteItems = resolveShortcuts(favorites, [...pages, ...services]);
   const shortcuts = open === 'Create' ? create : open === 'Favorites' ? favoriteItems : recent;
+  const moneyPage = pages.find((item) => item.title === 'Receive Voucher');
+  const payMode = useSearchParams().get('pay');
+  const paymentPage = pages.find((i) => i.title === 'Payment Voucher');
+  const mode = useSearchParams().get('receive');
+  const historyPage = pages.find((i) => i.title === 'Receive Register');
+  const paymentHistory = pages.find((i) => i.title === 'Payment Register');
+  const moneyMode =
+    (route === 'credits' && (mode === 'advance' || mode === 'history')) ||
+    (route === 'cheque-receive' && (mode === 'cheque' || mode === 'history')) ||
+    (route === 'ticketing' && id === 'refund' && mode === 'supplier');
   const selected =
-    route === 'services' && id && services.some((item) => item.path === '/services/' + id)
-      ? '/services/' + id
-      : current?.path === '/ticketing/new-receipt' && !allowsSection(access, current.path, 'create')
-        ? '/ticketing/receipt-vouchers'
-        : current?.path;
+    (payMode === 'history' || (route === 'payment-vouchers' && (!id || id === 'supplier'))) &&
+    paymentHistory
+      ? paymentHistory.path
+      : (mode === 'history' ||
+            (route === 'ticketing' && id === 'receipt-vouchers') ||
+            (route === 'receive-vouchers' && !id)) &&
+          historyPage
+        ? historyPage.path
+        : (route === 'payment-vouchers' ||
+              (payMode && ['credits', 'expenses', 'cheque-payment'].includes(route))) &&
+            paymentPage
+          ? paymentPage.path
+          : (moneyMode || current?.title === 'Receive Voucher') && moneyPage
+            ? moneyPage.path
+            : route === 'services' && id && services.some((item) => item.path === '/services/' + id)
+              ? '/services/' + id
+              : current?.path === '/ticketing/new-receipt' &&
+                  !allowsSection(access, current.path, 'create')
+                ? '/ticketing/receipt-vouchers'
+                : current?.path;
   function pageLink(item: NavigationItem, shortcut?: string) {
     const PrimaryIcon = primaryIcons[item.path];
-    const active = !shortcut && selected === item.path ? 'page' : undefined;
+    const MailIcon = mailIcons[item.path];
+    const active =
+      !shortcut && (selected === item.path || (item.path === '/settings' && route === 'settings'))
+        ? 'page'
+        : undefined;
     const label = shortcut ? shortcut + ' · ' + item.title : item.title;
     const pinned = favorites.includes(item.path);
     const toggle = (pinned ? 'Remove from favorites' : 'Add to favorites') + ' · ' + item.title;
@@ -213,7 +281,22 @@ function CompanyNavigation({
           }}
         >
           {PrimaryIcon && !shortcut ? <PrimaryIcon size={17} aria-hidden="true" /> : null}
-          <span>{item.title}</span>
+          {MailIcon && !shortcut ? (
+            <span className="mail-folder-label">
+              <MailIcon size={14} aria-hidden="true" />
+              <span>{item.title}</span>
+            </span>
+          ) : (
+            <span>
+              {item.title}
+              {!shortcut && item.path === '/exceptions' && !issues.error && !!issues.data?.open && (
+                <b className="ac-sidebar-count" aria-hidden="true">
+                  {' '}
+                  · {issues.data.open > 99 ? '99+' : issues.data.open}
+                </b>
+              )}
+            </span>
+          )}
         </WorkspaceLink>
         {shortcut !== 'Create' && (
           <button
@@ -282,7 +365,55 @@ function CompanyNavigation({
           )}
         </div>
       </div>
-      {primary.map((item) => pageLink(item))}
+      {primary.map((item) =>
+        item.path !== '/approvals' ? (
+          pageLink(item)
+        ) : (
+          <details key={item.path} className="workspace-nav-group" open={route === 'approvals'}>
+            <summary
+              title="Approvals"
+              aria-label="Approvals"
+              onClick={() => {
+                onExpandRail();
+              }}
+            >
+              <FileCheck2 size={17} aria-hidden="true" />
+              <span>Approvals{awaiting ? ' · ' + String(awaiting) : ''}</span>
+              <ChevronDown size={14} className="workspace-nav-chevron" aria-hidden="true" />
+            </summary>
+            <ul>
+              {[
+                ['', 'Approval Overview'],
+                ['pending', 'Pending Approvals'],
+                ['mine', 'My Requests'],
+                ['history', 'Approval History'],
+                ...(approvals.data?.isOwner &&
+                permissions.includes('accounting.configuration.read') &&
+                allowsSection(access, '/settings#approval-rules')
+                  ? [
+                      ['settings', 'Approval Settings'],
+                      ['notifications', 'Notification Settings'],
+                    ]
+                  : []),
+              ].map(([part, title]) => (
+                <li key={part}>
+                  <div className="nav-destination">
+                    <WorkspaceLink
+                      href={base + '/approvals' + (part ? '/' + part : '')}
+                      onNavigate={onSectionNavigate}
+                      aria-current={
+                        route === 'approvals' && (id ?? '') === part ? 'page' : undefined
+                      }
+                    >
+                      {title}
+                    </WorkspaceLink>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ),
+      )}
       {groups.map((group, index) => {
         const Icon = icons[group.title];
         const category = categories[group.title];
@@ -290,13 +421,20 @@ function CompanyNavigation({
         const active = group.items.some(
           (item) => item.path === selected || (item.path === '/services' && route === 'services'),
         );
+        if (group.title === 'Settings' && group.items.some((i) => i.path === '/settings')) {
+          return (
+            <div className="nav-division" key={group.title}>
+              {pageLink({ path: '/settings', title: 'Settings' })}
+            </div>
+          );
+        }
         const payroll =
           group.title === 'Payroll' &&
           route !== 'payroll' &&
           group.items.some((item) => item.path === '/payroll');
         return (
           <div key={group.title} className="nav-division">
-            {(!previous || categories[previous.title] !== category) && (
+            {category && (!previous || categories[previous.title] !== category) && (
               <div className="nav-section-title">{category}</div>
             )}
             <details className="workspace-nav-group" open={active}>

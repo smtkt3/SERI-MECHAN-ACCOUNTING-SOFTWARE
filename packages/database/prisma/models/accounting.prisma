@@ -225,6 +225,8 @@ model AccountGroup {
 }
 
 model Account {
+  expensePayments ExpensePayment[]
+  expenseAccruals ExpenseAccrual[]
   staffAdvances PayrollAdvance[] @relation("AdvanceAsset")
   staffAdvancePayments PayrollAdvance[] @relation("AdvanceFunding")
   id                   String                      @id @default(uuid(7)) @db.Uuid
@@ -272,6 +274,18 @@ model Account {
   debitedCheques        ChequeEntry[] @relation("ChequeDebit")
   creditedAssets        AssetRegisterRevision[] @relation("AssetRegisterCredit")
   debitedAssets         AssetRegisterRevision[] @relation("AssetRegisterDebit")
+  cardBankSetting       CardBankSetting? @relation("CardSettingBank")
+  cardClearingSettings  CardBankSetting[] @relation("CardSettingClearing")
+  cardExpenseSettings   CardBankSetting[] @relation("CardSettingExpense")
+  cardBankCaptures      CardCapture[] @relation("CardCaptureBank")
+  cardClearingCaptures  CardCapture[] @relation("CardCaptureClearing")
+  cardExpenseCaptures   CardCapture[] @relation("CardCaptureExpense")
+  cardPayouts           CardPayout[]
+
+  registerJournals RegisterJournal[]
+  partyControlEventsPartyControlEventsTenantIdCompanyIdAccountIdToaccounts PartyControlEvent[]      @relation("party_control_events_tenant_id_company_id_account_idToaccounts")
+  partyControlEventsPartyControlEventsTenantIdCompanyIdPreviousIdToaccounts PartyControlEvent[]      @relation("party_control_events_tenant_id_company_id_previous_idToaccounts")
+  partyCredits PartyCredit[]
 
   @@unique([tenantId, companyId, id], map: "uq_accounts_tenant_company_id")
   @@unique([tenantId, companyId, code], map: "uq_accounts_company_code")

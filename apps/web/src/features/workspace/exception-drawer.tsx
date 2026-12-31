@@ -29,7 +29,15 @@ export function ExceptionDetailDrawer({
   id,
   base,
   onClose,
+  onSource,
+  recheck,
+  checking,
+  scanText,
 }: {
+  onSource: () => void;
+  recheck?: (() => void) | undefined;
+  checking: boolean;
+  scanText: string;
   id: string;
   base: string;
   onClose: () => void;
@@ -111,6 +119,10 @@ export function ExceptionDetailDrawer({
         ) : (
           <ExceptionDetails
             row={row}
+            onSource={onSource}
+            recheck={recheck}
+            checking={checking}
+            scanText={scanText}
             base={base}
             onDenied={() => {
               setDenied(true);

@@ -317,7 +317,7 @@ async function setDisclosureOpen(summary, open) {
 }
 async function openReceiptPaymentPlan() {
   if (await A('Actual payer').isVisible()) return;
-  const voucher = B('Receipt voucher');
+  const voucher = B('Receive Voucher');
   await voucher.click();
   await expect(voucher).toHaveAttribute('aria-expanded', 'true');
   await expect(A('Actual payer')).toBeVisible();

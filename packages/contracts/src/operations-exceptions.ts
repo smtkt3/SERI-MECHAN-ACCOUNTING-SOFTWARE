@@ -69,6 +69,14 @@ const activeFilter = z
 export const exceptionListQuerySchema = z.strictObject({
   view: exceptionViewSchema.default('all'),
   search: z.string().trim().min(1).max(100).optional(),
+  grouped: activeFilter,
+  cluster: z
+    .string()
+    .regex(/^[a-f0-9]{32}$/)
+    .optional(),
+  rule: key.optional(),
+  repeating: activeFilter,
+  waiting: activeFilter,
   category: key.optional(),
   severity: exceptionSeveritySchema.optional(),
   overdue: activeFilter,
@@ -176,11 +184,21 @@ export const exceptionRowSchema = z.strictObject({
     .regex(/^[A-Z]{3}$/)
     .nullable(),
   recommendedAction: z.string(),
+  rule: key.optional(),
+  recurrence: z.number().int().positive().optional(),
+  groupId: z
+    .string()
+    .regex(/^[a-f0-9]{32}$/)
+    .optional(),
+  groupCount: z.number().int().positive().optional(),
+  groupAmount: decimal.nullable().optional(),
+  groupShared: z.boolean().optional(),
   version,
 });
 
 export const exceptionPageSchema = z.strictObject({
   items: z.array(exceptionRowSchema),
+  caseTotal: count.optional(),
   total: count,
   page: z.number().int().positive(),
   pageSize: z.number().int().min(1).max(100),
@@ -188,6 +206,27 @@ export const exceptionPageSchema = z.strictObject({
 
 export const exceptionSummarySchema = z.strictObject({
   open: count,
+  briefing: z
+    .object({
+      day: z.iso.date(),
+      unassigned: count,
+      recurred: count,
+      topics: z.array(
+        z.object({
+          rule: key,
+          category: key,
+          label: z.string(),
+          currency: z.string().nullable(),
+          amount: decimal.nullable(),
+          count,
+          urgent: count,
+          overdue: count,
+          recurring: count,
+        }),
+      ),
+      email: z.string().nullable().optional(),
+    })
+    .optional(),
   critical: count,
   assignedToMe: count,
   overdue: count,
@@ -244,13 +283,41 @@ export type ExceptionSummary = z.output<typeof exceptionSummarySchema>;
 export type ExceptionExport = z.output<typeof exceptionExportSchema>;
 
 const intervalDays = z.number().int().min(1).max(365);
+export const actionRulesSchema = z.strictObject({
+  routes: z
+    .array(
+      z.strictObject({
+        category: z.enum([
+          'ticketing',
+          'receivables',
+          'payables',
+          'approvals',
+          'recovery',
+          'reconciliations',
+          'cheques',
+          'integrations',
+        ]),
+        staff: id.nullable(),
+        priority: z.enum(['critical', 'high']).nullable(),
+      }),
+    )
+    .max(8)
+    .refine((r) => new Set(r.map((x) => x.category)).size === r.length),
+  escalateAfter: intervalDays.nullable(),
+  dailyEmail: z.boolean(),
+  hour: z.number().int().min(0).max(23),
+});
+export type ActionRules = z.output<typeof actionRulesSchema>;
 const policyValues = {
+  actionRules: actionRulesSchema.optional(),
   followUpDays: intervalDays.nullable(),
   upcomingDays: intervalDays,
   longRunningDays: intervalDays,
   remindersEnabled: z.boolean(),
 };
 export const exceptionPolicySchema = z.strictObject({
+  staff: z.array(z.strictObject({ id, name: z.string() })).optional(),
+  owner: z.boolean().optional(),
   version: z.number().int().nonnegative(),
   ...policyValues,
 });

@@ -1,12 +1,14 @@
 'use client';
+import { TransactionBadge } from '@/shared/transaction-badge';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useState } from 'react';
-import { ArrowRight, FilePlus2 } from 'lucide-react';
+import { ArrowRight, FilePlus2, BookOpenCheck } from 'lucide-react';
 import type { JournalWorkflowSummary, LedgerPage } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { workflowPath } from '@/entities/workspace';
-import { accountingDay } from '@/shared/format';
+import { useDebouncedValue } from '@/shared/use-debounced-value';
+import { accountingDay, exact } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { Grid } from '@/shared/table';
 
@@ -22,9 +24,12 @@ export function WorkflowList({
   const { caps } = useCompany();
   const [cursors, setCursors] = useState<string[]>([]);
   const [limit, setLimit] = useState('25');
+  const [filter, setFilter] = useState('');
+  const search = useDebouncedValue(filter.trim());
   const cursor = cursors.at(-1);
   const data = useCompanyQuery<LedgerPage<JournalWorkflowSummary>>(workflowPath, {
     limit,
+    ...(voucher === 'payment' && search && { paymentSearch: search }),
     ...(cursor && { cursor }),
     ...(approvals && { status: 'submitted' }),
     ...(!approvals && { voucherKind: voucher ?? 'journal' }),
@@ -40,18 +45,21 @@ export function WorkflowList({
   const detailPath = (item: JournalWorkflowSummary) =>
     base + (item.voucherKind ? '/' + item.voucherKind + '-vouchers/' : '/journals/') + item.id;
   return (
-    <div className="stack">
+    <div className={approvals ? 'stack approval-journals' : 'stack workflow-register'}>
       {approvals ? (
-        <h2>Submitted journals awaiting independent review</h2>
-      ) : (
+        <header className="panel-heading">
+          <h2>
+            <BookOpenCheck size={17} aria-hidden="true" />
+            Submitted journals awaiting independent review
+          </h2>
+        </header>
+      ) : voucher === 'payment' ? null : (
         <PageHeading
           title={title}
           subtitle={
             voucher === 'contra'
               ? 'Track internal transfers between cash and bank accounts.'
-              : voucher === 'payment'
-                ? 'Track payments through approval and posting.'
-                : 'Prepare, review and track company journal workflows'
+              : 'Prepare, review and track company journal workflows'
           }
           actions={
             caps.permissions.includes('accounting.journal.create') &&
@@ -66,6 +74,20 @@ export function WorkflowList({
         />
       )}
       <div className="workflow-tools register-size">
+        {voucher === 'payment' && (
+          <label>
+            Find payment
+            <input
+              maxLength={100}
+              placeholder="Payee, voucher, date or reference"
+              value={filter}
+              onChange={(e) => {
+                setFilter(e.target.value);
+                setCursors([]);
+              }}
+            />
+          </label>
+        )}
         <label>
           Rows per page
           <select
@@ -112,18 +134,35 @@ export function WorkflowList({
                 key: approvals ? 'type' : 'number',
                 label: approvals ? 'Type' : 'Voucher no.',
                 render: (item) =>
-                  !approvals
-                    ? (item.journalNumber ?? 'Pending posting')
-                    : item.voucherKind === 'receive'
-                      ? 'Receive voucher'
-                      : item.voucherKind === 'payment'
-                        ? 'Payment voucher'
-                        : item.voucherKind === 'contra'
-                          ? 'Contra voucher'
-                          : item.kind === 'reverse'
-                            ? 'Reversal'
-                            : 'Manual',
+                  !approvals ? (
+                    (item.journalNumber ?? 'Pending posting')
+                  ) : (
+                    <TransactionBadge
+                      kind={item.voucherKind ?? (item.kind === 'reverse' ? 'reverse' : 'journal')}
+                    />
+                  ),
               },
+              ...(voucher === 'payment'
+                ? [
+                    {
+                      key: 'payee',
+                      label: 'Payee',
+                      render: (item: JournalWorkflowSummary) => item.payees ?? '—',
+                    },
+                    {
+                      key: 'funds',
+                      label: 'Paid from',
+                      render: (item: JournalWorkflowSummary) => item.fundingAccounts ?? '—',
+                    },
+                    {
+                      key: 'paid',
+                      label: 'Amount',
+                      amount: true,
+                      render: (item: JournalWorkflowSummary) =>
+                        item.paymentTotal ? exact(item.paymentTotal) : '—',
+                    },
+                  ]
+                : []),
               { key: 'status', label: 'Status', render: (item) => <Status value={item.status} /> },
               { key: 'revision', label: 'Revision', render: (item) => item.revision },
               {

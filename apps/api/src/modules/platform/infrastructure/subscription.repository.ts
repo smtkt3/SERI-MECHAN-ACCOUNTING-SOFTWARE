@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@erp/database';
-import type { SubscriptionRequest } from '@erp/contracts';
+import {
+  clientWorkspace,
+  clientLookupResult,
+  type ClientRequest,
+  type SubscriptionRequest,
+} from '@erp/contracts';
+import { clientConnectors, checkClientConnector } from './client-connectors';
 import { z } from 'zod';
 import { DatabaseLifecycleService } from '../../../core/database/database-lifecycle.service';
 import { ApiConfigService } from '../../../config/api-config.service';
@@ -70,6 +76,67 @@ export class SubscriptionRepository implements SubscriptionPort {
         process.env.CORS_ALLOWED_ORIGINS !== process.env.ERP_SUBSCRIBER_ORIGIN)
     )
       throw new Error('Subscriber service configuration is incomplete.');
+  }
+  async workspace(ctx: AuthenticatedRequestContext, req: ClientRequest) {
+    const run = (request: ClientRequest, outcome: string | null = null) =>
+      this.db.runInTenantTransaction(toDatabaseTenantScope(ctx), async (tx) => {
+        const [row] = await tx.$queryRaw<{ result: unknown }[]>(
+          Prisma.sql`SELECT platform.client_workspace(${ctx.externalSubject},${ctx.mfaLevel},${JSON.stringify(request)}::jsonb,${outcome}::text) AS result`,
+        );
+        const err = z.strictObject({ error: z.string() }).safeParse(row?.result);
+        if (err.success) subscriptionError(err.data.error);
+        const state = clientWorkspace.parse(row?.result);
+        if (state.id !== req.id) subscriptionError('Incorrect client scope.', 403);
+        return state;
+      });
+    const { change } = req;
+    const providers = clientConnectors(req.id);
+    let outcome: string | null = null;
+    let result;
+    if (change.type === 'test' || change.type === 'lookup' || change.type === 'publish') {
+      const before = await run({ ...req, change: { type: 'read' } });
+      if (before.version !== req.version || !before.active)
+        subscriptionError('Refresh the business and check subscription access.');
+      if (change.type === 'publish') {
+        if (
+          before.connectors.some(
+            (c) => before.sandbox?.settings[c.kind] && (!providers[c.kind] || c.last !== 'passed'),
+          )
+        )
+          subscriptionError('Configure and successfully test every enabled API before activation.');
+      } else {
+        if (
+          !before.live[change.kind] &&
+          !(change.type === 'test' && before.sandbox?.settings[change.kind])
+        )
+          subscriptionError('Connector unavailable.', 403);
+        const response = await checkClientConnector(
+          before.id,
+          change.kind,
+          change.type === 'lookup' ? change.reference : undefined,
+        );
+        outcome = response ? 'passed' : 'failed';
+        if (response && 'reference' in response) result = response;
+      }
+    }
+    const state = await run(req, outcome);
+    if (change.type === 'simulate')
+      result = clientLookupResult.parse({
+        kind: change.kind,
+        reference: change.kind === 'booking' ? 'DEMO-B01' : 'DEMO-P01',
+        status: change.kind === 'booking' ? 'confirmed' : 'settled',
+      });
+    return {
+      ...state,
+      connectors: state.connectors.map((c) => ({ ...c, configured: !!providers[c.kind] })),
+      result,
+      notice:
+        outcome === 'failed'
+          ? 'Connection failed. Check the registered endpoint and credentials.'
+          : outcome === 'passed'
+            ? 'Connection verified.'
+            : undefined,
+    };
   }
   async portal(ctx: AuthenticatedRequestContext) {
     return this.db.runInTenantTransaction(toDatabaseTenantScope(ctx), async (tx) => {
@@ -142,12 +209,14 @@ export class SubscriptionRepository implements SubscriptionPort {
     return deliverInvitation(this.settings, message);
   }
   private async sendStaging(message: Parameters<typeof deliverInvitation>[1]) {
+    const mailAuth = process.env.ERP_MAIL_AUTH;
+    if (!mailAuth) return { status: 'failed' as const, reason: 'unavailable' as const };
     try {
       const result = await fetch('http://seritrip-private-edge-gate-1:8108/MY/invite', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          authorization: 'Bearer ' + process.env.ERP_MAIL_AUTH,
+          authorization: 'Bearer ' + mailAuth,
         },
         body: JSON.stringify(message),
         redirect: 'error',

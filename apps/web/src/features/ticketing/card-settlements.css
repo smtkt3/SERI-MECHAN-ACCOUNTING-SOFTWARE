@@ -1,0 +1,176 @@
+.payout-page {
+  min-width: 0;
+  scroll-margin-top: 5rem;
+  font-variant-numeric: tabular-nums;
+}
+.payout-page .payout-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr));
+  align-items: start;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.payout-page .payout-filters {
+  grid-template-columns:
+    minmax(180px, 1.3fr) minmax(210px, 1.6fr) repeat(3, minmax(132px, 1fr))
+    auto;
+  align-items: end;
+}
+.payout-page .payout-fields > label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.payout-page .payout-fields :is(input, select) {
+  min-width: 0;
+  width: 100%;
+}
+.payout-page .payout-fields small,
+.payout-page td small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  margin-top: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.payout-page .payout-scope {
+  padding: 0 16px 10px;
+  font-size: 13px;
+}
+.payout-page .payout-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  border-top: 1px solid var(--border);
+  background: var(--subtle, #f6f9fc);
+}
+.payout-page .payout-kpis > div {
+  padding: 12px 16px;
+  border-inline-end: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.payout-page .payout-kpis > div:last-child {
+  border: none;
+}
+.payout-page .payout-kpis dt {
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 12px;
+}
+.payout-page .payout-kpis dd {
+  font-size: 19px;
+  font-weight: 700;
+  margin: 3px 0 0;
+}
+.payout-page .payout-controls,
+.payout-page .payout-summary,
+.payout-page .payout-history > div,
+.payout-page .payout-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  font-size: 13px;
+}
+.payout-page .payout-controls {
+  justify-content: flex-end;
+}
+.payout-page .payout-empty {
+  justify-content: center;
+  padding: 36px 14px;
+  color: var(--muted);
+  text-align: center;
+}
+.payout-page .payout-selection {
+  margin-inline-end: auto;
+  color: var(--muted);
+}
+.payout-page .payout-summary {
+  justify-content: space-between;
+  background: var(--subtle, #f6f9fc);
+  border-block: 1px solid var(--border);
+}
+.payout-page .payout-summary strong {
+  font-size: 15px;
+}
+.payout-page .payout-review .payout-controls {
+  border-top: 1px solid var(--border);
+}
+.payout-page .payout-history {
+  background: var(--subtle, #f6f9fc);
+  border-inline-start: 3px solid var(--primary, #205bab);
+  border-radius: 4px;
+}
+.payout-page .payout-history > div {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.payout-page .payout-history > div + div {
+  border-top: 1px solid var(--border);
+}
+.payout-page .table-region {
+  overflow: auto;
+  max-width: 100%;
+}
+.payout-page table :is(th, td) {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.payout-page .payout-number {
+  text-align: right;
+}
+.payout-page td.payout-number input {
+  width: 124px;
+  text-align: right;
+}
+.payout-page td input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  margin: 2px 0;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.payout-page td input:disabled {
+  cursor: not-allowed;
+}
+.payout-page tr.payout-selected td {
+  background: color-mix(in srgb, var(--primary, #205bab) 7%, var(--surface, #fff));
+}
+.payout-page .payout-match,
+.payout-page .payout-fields .payout-match {
+  color: #087252;
+}
+.payout-page .payout-warning,
+.payout-page .payout-fields .payout-warning,
+.payout-page small[role='alert'] {
+  color: var(--error, #af2820);
+}
+@media (max-width: 1370px) {
+  .payout-page .payout-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 820px) {
+  .payout-page .payout-filters,
+  .payout-page .payout-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .payout-page .payout-kpis > div {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .payout-page .payout-kpis dd {
+    font-size: 16px;
+  }
+}
+@media (max-width: 490px) {
+  .payout-page .payout-filters {
+    grid-template-columns: 1fr;
+  }
+  .payout-page .payout-controls > button {
+    flex: 1 1 auto;
+  }
+}

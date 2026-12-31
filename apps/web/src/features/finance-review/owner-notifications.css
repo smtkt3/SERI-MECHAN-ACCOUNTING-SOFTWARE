@@ -1,0 +1,105 @@
+.on-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.on-toolbar label {
+  display: grid;
+  gap: 5px;
+  min-width: min(240px, 100%);
+  max-width: 100%;
+}
+.on-toolbar input,
+.on-toolbar select {
+  max-width: min(100%, 340px);
+}
+.on-toolbar small {
+  align-self: center;
+}
+.on-table {
+  overflow-x: auto;
+  border: 1px solid var(--border, #ccd7e4);
+  border-radius: 9px;
+}
+.on-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.on-table tbody th {
+  position: static;
+  z-index: auto;
+  text-align: left;
+  font-weight: 550;
+  color: inherit;
+  background: transparent;
+}
+.shell .content .on-table:has(table[aria-label='Owner notification rules']) {
+  max-height: none;
+}
+.on-table :is(td, th) {
+  padding: 6px 13px;
+  vertical-align: middle;
+}
+.on-table tr:not(:last-child) > th {
+  border-bottom: 1px solid var(--border, #ccd7e4);
+}
+.on-table tbody tr:focus-within {
+  background: color-mix(in srgb, var(--primary, #2663aa) 5%, transparent);
+}
+.on-table svg {
+  vertical-align: middle;
+  display: inline;
+}
+.on-table input:not([type='checkbox']),
+.on-table select {
+  min-height: 32px;
+  height: 32px;
+  width: 100%;
+  min-width: 125px;
+  max-width: 190px;
+  padding: 3px 8px;
+}
+.on-table :is(input:not([type='checkbox']), .on-money) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.on-table input[type='checkbox'] {
+  accent-color: var(--primary, #2663aa);
+  height: 17px;
+  width: 17px;
+  min-height: 0;
+  margin: 0 0 0 12px;
+  cursor: pointer;
+}
+.on-table small {
+  display: block;
+  font-weight: 400;
+}
+.on-table small[role='alert'],
+.on-state:is([data-state='failed'], [data-state='unknown']) {
+  color: var(--destructive, #b42318);
+}
+.on-actions {
+  align-items: center;
+  position: sticky;
+  bottom: 6px;
+  background: var(--card, #fff);
+  border-top: 1px solid var(--border, #ccd7e4);
+  padding: 10px 0 4px;
+}
+.on-actions span {
+  margin-right: auto;
+  font-size: 0.82rem;
+}
+@media (max-width: 700px) {
+  .on-actions {
+    position: static;
+  }
+  .on-actions span {
+    width: 100%;
+  }
+  .on-table :is(th, td) {
+    padding: 6px;
+  }
+}

@@ -1,4 +1,13 @@
 @import './workspace-dark.css';
+@import './workspace-design.css' screen;
+@import './workspace-sections.css' screen;
+@media print {
+  .page-heading-icon:has(.section-mark),
+  .breadcrumb-group,
+  .breadcrumb-group + svg {
+    display: none;
+  }
+}
 
 @media screen {
   .workspace-loading {
@@ -209,7 +218,7 @@
     min-width: 0;
     border-radius: 8px;
   }
-  .shell .profile > .button:is(.exception-bell, .appearance-trigger),
+  .shell .profile > .button:is(.exception-bell, .appearance-trigger, .sound-trigger),
   .shell .topbar .rail-toggle {
     padding-inline: 0;
     min-width: 36px;
@@ -222,6 +231,9 @@
   .shell .profile:has(.appearance-panel:popover-open) .appearance-trigger {
     background: var(--soft-accent);
     color: var(--primary-dark);
+  }
+  .shell .topbar .profile > .initial {
+    flex-shrink: 0;
   }
   .shell .profile > .workspace-search-button {
     border-color: var(--border);
@@ -460,8 +472,17 @@
   }
 }
 @media screen and (min-width: 1321px) and (max-width: 1540px) {
-  .shell .topbar:has(.bd-view-switch) .workspace-search-button :is(span, kbd) {
+  .shell .topbar .profile .workspace-search-button :is(span, kbd) {
     display: none;
+  }
+}
+@media screen and (min-width: 1081px) and (max-width: 1540px) {
+  .shell .topbar .profile {
+    gap: 5px;
+  }
+  .shell .topbar .profile .workspace-search-button {
+    min-width: 36px;
+    padding-inline: 0;
   }
 }
 @media screen and (max-width: 1080px) {
@@ -621,4 +642,18 @@
   .appearance-panel {
     display: none !important;
   }
+}
+
+.shell .profile .session-warning {
+  position: fixed;
+  z-index: 50;
+  top: 60px;
+  right: 16px;
+  padding: 10px 14px;
+  max-width: calc(100vw - 32px);
+  background: var(--soft-accent);
+  color: var(--primary-dark);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  white-space: normal;
 }

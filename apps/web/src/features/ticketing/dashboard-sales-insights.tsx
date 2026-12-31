@@ -20,6 +20,8 @@ const monthLabel = new Intl.DateTimeFormat(edition.locale, { month: 'short', tim
 const weekdayLabel = new Intl.DateTimeFormat(edition.locale, { weekday: 'short', timeZone: 'UTC' });
 const count = (n: number) => n.toLocaleString(edition.locale);
 
+const ticketCount = (n: number) => count(n) + (n === 1 ? ' ticket' : ' tickets');
+
 function bucketLabel(date: string, period: Period) {
   return (period === 'yearly' ? monthLabel : dayLabel).format(new Date(date + 'T00:00:00Z'));
 }
@@ -53,7 +55,7 @@ function SalesTrend({
             <strong>
               {currency} {summaryMoney(active.amount, currency)}
             </strong>
-            <span>{count(active.tickets)} tickets</span>
+            <span>{ticketCount(active.tickets)}</span>
           </>
         )}
       </div>
@@ -84,8 +86,7 @@ function SalesTrend({
                   ' ' +
                   summaryMoney(b.amount, currency) +
                   ', ' +
-                  count(b.tickets) +
-                  ' tickets'
+                  ticketCount(b.tickets)
                 }
                 onClick={() => {
                   setSelected(b.date);
@@ -156,7 +157,7 @@ function Rankings({
                   />
                 </div>
                 <small>
-                  {count(row.tickets)} tickets · {row.share}%
+                  {ticketCount(row.tickets)} · {row.share}%
                 </small>
               </div>
             </li>
@@ -216,7 +217,7 @@ function AirlineMix({ rows, currency }: { rows: Slice[]; currency: string }) {
                 <span>{row.label}</span>
                 <strong>{row.share}%</strong>
                 <small>
-                  {currency} {summaryMoney(row.amount, currency)} · {count(row.tickets)} tickets
+                  {currency} {summaryMoney(row.amount, currency)} · {ticketCount(row.tickets)}
                 </small>
               </li>
             ))}
@@ -227,45 +228,45 @@ function AirlineMix({ rows, currency }: { rows: Slice[]; currency: string }) {
   );
 }
 
-export function DashboardSalesCharts({
-  insights,
+export function SalesPeriods({
+  period,
+  setPeriod,
+}: {
+  period: Period;
+  setPeriod: (p: Period) => void;
+}) {
+  return (
+    <div className="insight-periods" role="group" aria-label="Sales period">
+      {(Object.keys(periods) as Period[]).map((p) => (
+        <button
+          type="button"
+          key={p}
+          aria-pressed={period === p}
+          onClick={() => {
+            setPeriod(p);
+          }}
+        >
+          {periods[p]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function SalesAnalytics({
+  data,
   currency,
+  period,
   sample = false,
 }: {
-  insights: DashboardSalesInsights;
+  data: SalesInsightPeriod;
   currency: string;
+  period: Period;
   sample?: boolean;
 }) {
-  const [period, setPeriod] = useState<Period>('weekly');
-  const data = insights[period];
   return (
-    <section className="sales-insights" aria-labelledby="sales-insights-title">
-      <div className="insight-heading">
-        <div>
-          <h2 id="sales-insights-title">
-            <BarChart3 size={19} aria-hidden="true" />
-            Ticket sales insights
-          </h2>
-          <p>
-            {accountingDay(data.from)} – {accountingDay(data.to)} · {sample ? 'Sample' : 'Posted'}{' '}
-            ticket selling value before refunds
-          </p>
-        </div>
-        <div className="insight-periods" role="group" aria-label="Sales period">
-          {(Object.keys(periods) as Period[]).map((p) => (
-            <button
-              type="button"
-              key={p}
-              aria-pressed={period === p}
-              onClick={() => {
-                setPeriod(p);
-              }}
-            >
-              {periods[p]}
-            </button>
-          ))}
-        </div>
-      </div>
+    <>
+      {' '}
       <dl className="insight-kpis">
         <div>
           <dt>Ticket sales · {currency}</dt>
@@ -274,6 +275,13 @@ export function DashboardSalesCharts({
         <div>
           <dt>Tickets sold</dt>
           <dd>{count(data.tickets)}</dd>
+          {data.fitTickets !== undefined && data.groupTickets !== undefined && (
+            <small>
+              FIT {count(data.fitTickets)} · Group {count(data.groupTickets)}
+              {data.tickets > data.fitTickets + data.groupTickets &&
+                ' · Unclassified ' + count(data.tickets - data.fitTickets - data.groupTickets)}
+            </small>
+          )}
         </div>
         <div>
           <dt>Average sale per ticket · {currency}</dt>
@@ -302,22 +310,59 @@ export function DashboardSalesCharts({
         />
         <AirlineMix rows={data.airlines} currency={currency} />
       </div>
-      <div className="insight-pair">
-        <Rankings
-          title="Top B2B agents"
-          color="#007e73"
-          rows={data.agents}
-          currency={currency}
-          empty="No ranked agents"
-        />
-        <Rankings
-          title="Top issuing staff"
-          color="#9453b6"
-          rows={data.staff}
-          currency={currency}
-          empty="No ranked staff"
-        />
+    </>
+  );
+}
+
+export function SalesRankings({ data, currency }: { data: SalesInsightPeriod; currency: string }) {
+  return (
+    <div className="insight-pair">
+      <Rankings
+        title="Top B2B agents"
+        color="#007e73"
+        rows={data.agents}
+        currency={currency}
+        empty="No ranked agents"
+      />
+      <Rankings
+        title="Top issuing staff"
+        color="#9453b6"
+        rows={data.staff}
+        currency={currency}
+        empty="No ranked staff"
+      />
+    </div>
+  );
+}
+
+export function DashboardSalesCharts({
+  insights,
+  currency,
+  sample = false,
+}: {
+  insights: DashboardSalesInsights;
+  currency: string;
+  sample?: boolean;
+}) {
+  const [period, setPeriod] = useState<Period>('weekly');
+  const data = insights[period];
+  return (
+    <section className="sales-insights" aria-labelledby="sales-insights-title">
+      <div className="insight-heading">
+        <div>
+          <h2 id="sales-insights-title">
+            <BarChart3 size={19} aria-hidden="true" />
+            Ticket sales insights
+          </h2>
+          <p>
+            {accountingDay(data.from)} – {accountingDay(data.to)} · {sample ? 'Sample' : 'Posted'}{' '}
+            ticket selling value before refunds
+          </p>
+        </div>
+        <SalesPeriods period={period} setPeriod={setPeriod} />
       </div>
+      <SalesAnalytics data={data} currency={currency} period={period} sample={sample} />
+      <SalesRankings data={data} currency={currency} />
     </section>
   );
 }

@@ -1,0 +1,95 @@
+// Runtime access is limited to business.staff_chat. The two partial-query
+// paths are covered by the participant indexes and the SQL-only unread index.
+model StaffMessage {
+  id String @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  sequence BigInt @unique @default(autoincrement())
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  branchId String? @map("branch_id") @db.Uuid
+  senderId String @map("sender_id") @db.Uuid
+  recipientId String? @map("recipient_id") @db.Uuid
+  clientId String @map("client_id") @db.Uuid
+  roomId String? @map("room_id") @db.Uuid
+  replyTo BigInt? @map("reply_to")
+  media Json?
+  reactions Json @default("{}")
+  room StaffRoom? @relation(fields:[tenantId,companyId,roomId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  @@index([tenantId,companyId,roomId,sequence(sort:Desc)],map:"staff_room_feed")
+  body String @db.VarChar(2000)
+  sentAt DateTime @default(dbgenerated("clock_timestamp()")) @map("sent_at") @db.Timestamptz(6)
+  readAt DateTime? @map("read_at") @db.Timestamptz(6)
+  company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:NoAction)
+  branch Branch? @relation(fields:[tenantId,companyId,branchId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  sender CompanyMembership @relation("ChatSender",fields:[tenantId,companyId,senderId],references:[tenantId,companyId,userId],onDelete:Restrict,onUpdate:NoAction)
+  recipient CompanyMembership? @relation("ChatRecipient",fields:[tenantId,companyId,recipientId],references:[tenantId,companyId,userId],onDelete:Restrict,onUpdate:NoAction)
+
+  @@unique([tenantId,companyId,senderId,clientId])
+  @@index([tenantId,companyId,recipientId,senderId,branchId,sequence(sort:Desc)],map:"staff_inbox")
+  @@index([tenantId,companyId,senderId,recipientId,branchId,sequence(sort:Desc)],map:"staff_outbox")
+  @@map("staff_messages")
+  @@schema("business")
+}
+
+model StaffPresence {
+  id String @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  activeAt DateTime @map("active_at") @db.Timestamptz(6)
+  typingTo String? @map("typing_to") @db.Uuid
+  typingBranch String? @map("typing_branch") @db.Uuid
+  typingUntil DateTime? @map("typing_until") @db.Timestamptz(6)
+  company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:NoAction)
+  branch Branch? @relation(fields:[tenantId,companyId,typingBranch],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  member CompanyMembership @relation("ChatMember",fields:[tenantId,companyId,userId],references:[tenantId,companyId,userId],onDelete:Restrict,onUpdate:NoAction)
+  target CompanyMembership? @relation("ChatTarget",fields:[tenantId,companyId,typingTo],references:[tenantId,companyId,userId],onDelete:Restrict,onUpdate:NoAction)
+
+  @@unique([tenantId,companyId,userId])
+  @@map("staff_presence")
+  @@schema("business")
+}
+
+model StaffSupportCase {
+ id String @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+ serialNo BigInt @unique @default(autoincrement()) @map("serial_no")
+ tenantId String @map("tenant_id") @db.Uuid
+ companyId String @map("company_id") @db.Uuid
+ branchId String? @map("branch_id") @db.Uuid
+ authorId String @map("author_id") @db.Uuid
+ requestId String @map("request_id") @db.Uuid
+ title String @db.VarChar(100)
+ status String @default("Open")
+ priority String
+ createdAt DateTime @map("created_at") @default(now()) @db.Timestamptz(6)
+ updatedAt DateTime @map("updated_at") @default(now()) @db.Timestamptz(6)
+ history Json @default("[]")
+ internalNotes Json @map("internal_notes") @default("[]")
+ company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:NoAction)
+ author CompanyMembership @relation(fields:[tenantId,companyId,authorId],references:[tenantId,companyId,userId],onDelete:Restrict,onUpdate:NoAction)
+ branch Branch? @relation(fields:[tenantId,companyId,branchId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+ @@unique([tenantId,companyId,authorId,requestId])
+ @@index([tenantId,companyId,authorId,branchId,updatedAt(sort:Desc)],map:"staff_cases")
+ @@map("support_cases")
+ @@schema("business")
+}
+
+model StaffRoom {
+ id String @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+ tenantId String @map("tenant_id") @db.Uuid
+ companyId String @map("company_id") @db.Uuid
+ branchId String? @map("branch_id") @db.Uuid
+ creator String @db.Uuid
+ clientId String @map("client_id") @db.Uuid
+ name String @db.VarChar(64)
+ members String[] @db.Uuid
+ announcement Boolean
+ receipts Json @default("{}")
+ company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:NoAction)
+ owner CompanyMembership @relation(fields:[tenantId,companyId,creator],references:[tenantId,companyId,userId],onDelete:Restrict,onUpdate:NoAction)
+ branch Branch? @relation(fields:[tenantId,companyId,branchId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+ posts StaffMessage[]
+ @@unique([tenantId,companyId,id])
+ @@unique([tenantId,companyId,creator,clientId])
+ @@map("staff_rooms")
+ @@schema("business")
+}

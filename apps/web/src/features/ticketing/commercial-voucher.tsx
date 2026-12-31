@@ -1,4 +1,6 @@
 'use client';
+import { AgencyFeeField, useFeePrice } from '@/shared/agency-fee-field';
+import { unmatchedSchemaMessage } from '@/shared/form-validation';
 import { edition, isBangladesh } from '@/shared/edition';
 import { useCommandVerification } from '@/features/auth/command-verification';
 import { DecimalInput } from '@/shared/decimal-input';
@@ -419,7 +421,7 @@ function VoucherForm({
   const router = useRouter();
   const taxInvoice = kind === 'tax-invoice';
   const travelDocument = kind === 'quotation' || taxInvoice;
-  const direct = useDirectVoucher(kind, !record && !travelDocument, editable && !travelDocument);
+
   const DocumentIcon = documentIcons[kind];
   const advanceField = taxInvoice ? 'advanceAmount' : 'proposedAdvance';
   const today = localDay(timezone);
@@ -518,6 +520,16 @@ function VoucherForm({
       : value(get('taxAmount'));
   const afterDiscount = subtractFinancialDecimals(gross, value(get('discount')));
   const net = addFinancialDecimals(afterDiscount, tax);
+  const direct = useDirectVoucher(
+    kind,
+    !record && !travelDocument,
+    editable && !travelDocument,
+    kind === 'hotel'
+      ? value(fields.sellingAmount ?? '')
+          .plus(value(fields.costAmount ?? ''))
+          .toFixed()
+      : net.toFixed(),
+  );
   const balance = subtractFinancialDecimals(net, value(get(advanceField)));
   const taxPercentage =
     taxInvoice && afterDiscount.gt('0')
@@ -528,13 +540,29 @@ function VoucherForm({
     new Date(get('checkIn') + 'T00:00:00Z').getTime();
 
   function get(key: string) {
-    if (direct.active && kind === 'hotel') {
+    if (
+      (key === 'costAccountId' || key === 'sellingAccountId') &&
+      direct.active &&
+      kind === 'hotel'
+    ) {
       if (key === 'costAccountId') return direct.accounts?.hotelCost ?? '';
-      if (key === 'sellingAccountId') return direct.accounts?.hotelIncome ?? '';
+      return direct.accounts?.hotelIncome ?? '';
     }
     return fields[key] ?? '';
   }
+  const pricing = useFeePrice(
+    { cost: get('costAmount'), sell: get('sellingAmount') },
+    ({ cost, sell }) => {
+      setFields({ ...fields, costAmount: cost, sellingAmount: sell });
+      setChanged(true);
+      setIssue('');
+    },
+  );
   function change(key: string, text: string) {
+    if (kind === 'hotel' && (key === 'costAmount' || key === 'sellingAmount')) {
+      pricing.change(key === 'costAmount' ? 'cost' : 'sell', text);
+      return;
+    }
     setFields({ ...fields, [key]: text });
     setChanged(true);
     setIssue('');
@@ -555,6 +583,7 @@ function VoucherForm({
         {label}
         {format === 'notes' ? (
           <textarea
+            data-validation-field={key}
             value={get(key)}
             maxLength={maxLength}
             rows={2}
@@ -564,6 +593,7 @@ function VoucherForm({
           />
         ) : (
           <DateInput
+            data-validation-field={key}
             type={format === 'decimal' || format === 'whole' ? 'text' : format}
             inputMode={
               format === 'decimal' ? 'decimal' : format === 'whole' ? 'numeric' : undefined
@@ -588,6 +618,7 @@ function VoucherForm({
       <label>
         {label}
         <select
+          data-validation-field={key}
           value={get(key)}
           onChange={(event) => {
             change(key, event.target.value);
@@ -703,6 +734,7 @@ function VoucherForm({
       prepareInvoice ? { ...input, status: 'ready_for_review' } : input,
     );
     if (!parsed.success) {
+      if (!unmatchedSchemaMessage(event.currentTarget, parsed.error.issues)) return;
       const problem = parsed.error.issues[0];
       const fieldName = String(problem?.path[0] ?? '').replace(/([a-z])([A-Z])/g, '$1 $2');
       setIssue(
@@ -1018,6 +1050,7 @@ function VoucherForm({
                   postingAccounts.filter((account) => account.classification === 'income'),
                 )
               )}
+              <AgencyFeeField {...pricing.field} label="Hotel agency fee" />
               <div className="commercial-wide">{field('note', 'Note', 'notes', 1000)}</div>
             </fieldset>
           </Panel>

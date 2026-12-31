@@ -147,9 +147,11 @@ function run() {
     });
   }
   if (process.argv.includes('--check')) {
-    const saved = JSON.parse(read('../../../apps/web/src/features/payroll/sample-results.json'));
-    assert.deepEqual(output, saved, 'Reconcile payroll results with the sample view');
-    process.stdout.write('MY and BD payroll matched the sample view for all three months.\n');
+    const saved = JSON.parse(read('expected.json'));
+    assert.deepEqual(output, saved, 'Reconcile payroll results with the verified payroll fixture');
+    process.stdout.write(
+      'MY and BD payroll matched the verified payroll fixture for all three months.\n',
+    );
     return;
   }
   process.stdout.write(JSON.stringify(output, null, 2) + '\n');

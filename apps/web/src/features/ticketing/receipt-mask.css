@@ -1,0 +1,5 @@
+@media print {
+  .receipt-screen-only {
+    display: none !important;
+  }
+}

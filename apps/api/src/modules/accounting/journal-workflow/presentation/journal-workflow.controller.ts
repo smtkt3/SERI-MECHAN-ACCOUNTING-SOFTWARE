@@ -262,7 +262,9 @@ export class JournalWorkflowController {
 
   @Get('receive-options')
   @RequirePermission('accounting.ledger.read')
-  @ApiOperation({ summary: 'Find accounts and preparers used on scoped Receive Vouchers' })
+  @ApiOperation({
+    summary: 'Find scoped receipt accounts, preparers and splitAllowed for multi-account receipts',
+  })
   receiveOptions(@CurrentAuth() ctx: AuthenticatedRequestContext) {
     return this.service.receiveOptions(ctx);
   }

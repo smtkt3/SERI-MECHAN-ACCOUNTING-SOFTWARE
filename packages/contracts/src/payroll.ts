@@ -190,6 +190,25 @@ export const payrollReviewSchema = z
   .refine((value) => value.decision !== 'reject' || value.reason !== undefined, {
     error: 'Supply a rejection reason.',
   });
+export const payrollRunReviewSchema = z
+  .strictObject({
+    operationId: id,
+    digest: z.string().regex(/^[a-f0-9]{64}$/),
+    decision: z.enum(['approve', 'reject', 'return', 'refer', 'confirm']),
+    reason: text(500).min(10).optional(),
+    reviewerId: id.optional(),
+  })
+  .refine((v) => (v.decision === 'refer') === (v.reviewerId !== undefined), {
+    error: 'Choose an additional reviewer only when requesting a second review.',
+  })
+  .refine((v) => !['return', 'reject', 'refer'].includes(v.decision) || !!v.reason, {
+    error: 'Give a reason of at least 10 characters.',
+  });
+export interface PayrollTask {
+  kind: 'policy' | 'review' | 'additional' | 'returned' | 'payment' | 'advance' | 'disburse';
+  id?: string;
+  period?: string;
+}
 export const payrollSettlementSchema = z.strictObject({
   operationId: id,
   code: z.union([z.literal('SALARY'), payrollSchemeSchema]),
@@ -243,7 +262,7 @@ export const payrollPathSchema = z.strictObject({ id });
 export const payrollViewSchema = z
   .strictObject({
     tab: z
-      .enum(['overview', 'employees', 'settings', 'batch', 'advances', 'reports'])
+      .enum(['tasks', 'overview', 'employees', 'settings', 'batch', 'advances', 'reports'])
       .default('overview'),
     period: z
       .string()
@@ -300,6 +319,12 @@ export interface PayrollSlip extends PayrollTotals {
 }
 
 export interface PayrollRun {
+  referred?: boolean;
+  returned?: boolean;
+  reviewNote?: string | null;
+  reviewers?: { id: string; name: string }[];
+  assignedName?: string | null;
+  reviewRequestedAt?: string | null;
   people?: Pick<PayrollSlip, 'name' | 'code' | 'commission' | 'advances' | 'gross' | 'net'>[];
   branch?: string | null;
   id: string;

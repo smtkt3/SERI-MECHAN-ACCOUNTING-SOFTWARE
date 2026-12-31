@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Post, HttpCode } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  clientRequest,
+  type ClientRequest,
   subscriptionRequestSchema,
   editionRehearsalRequestSchema,
   type SubscriptionRequest,
@@ -35,6 +37,36 @@ export class SubscriptionController {
   })
   overview(@CurrentAuth() ctx: AuthenticatedRequestContext) {
     return this.service.run(ctx);
+  }
+  @Post('client-control')
+  @HttpCode(200)
+  @RequirePermission('platform.tenant.manage')
+  @RequireMinScope('tenant')
+  @RequireMfa()
+  @ApiOperation({
+    summary:
+      'Manage versioned subscriber add-ons, synthetic sandboxes and time-limited support requests',
+  })
+  workspace(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(clientRequest)) req: ClientRequest,
+  ) {
+    return this.service.workspace(ctx, req, false);
+  }
+  @Post('client-portal')
+  @HttpCode(200)
+  @RequirePermission('platform.company.read')
+  @RequireMinScope('company')
+  @RequireMfa()
+  @ApiOperation({
+    summary:
+      'Subscriber owner approval, withdrawal, activity and authorised read-only connector lookups',
+  })
+  ownerWorkspace(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Body(new ZodValidationPipe(clientRequest)) req: ClientRequest,
+  ) {
+    return this.service.workspace(ctx, req, true);
   }
   @Get('portal')
   @RequirePermission('platform.company.read')
@@ -80,7 +112,7 @@ export class SubscriptionController {
   @ApiOperation({
     summary: 'Provision a business or apply an audited, versioned subscription change',
     description:
-      'Desktop operatorPanel shows team and monitoring history. TeamInvite and TeamChange are owner-only. BackupEvidence records an external outcome. Planned domains do not control routing. ' +
+      'Owner browse with MFA includes 15-minute replica-local activity, queue and latency counters per returned agency. Desktop operatorPanel shows team and monitoring history. TeamInvite and TeamChange are owner-only. BackupEvidence records an external outcome. Planned domains do not control routing. ' +
       'Settings saves a complete, versioned operator preferences snapshot and reason under MFA. Browse settings for the latest five revisions, delivery for provider activity. CheckDelivery checks the operator binding without sending a message. Payment accepts a configured method. ' +
       'Create accepts MY. Only the disposable local edition rehearsal also accepts BD, with synthetic contacts and operator MFA. Plan prices use MYR. Browse returns scoped pages, usage and company counts. Use capacityHistory or capacityStaff with an agency target for changes and eligible staff. Capacity changes seats, branches, nullable storageMiB, uploadsPaused and staffPaused without changing billing. StaffAccess sets an individual hold by staffId. Both require verified operator MFA, agency id, version and reason. Security actions never expose a password. Create provisions the first administrator. Invite issues a replacement. Check invitation.status for provider acceptance, failure or an uncertain outcome. Only loopback installations return a local token. A duplicate request ID does not send again.',
   })

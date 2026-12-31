@@ -1,4 +1,6 @@
 'use client';
+import { ReissuePrice, reissueQuote } from './service-pricing';
+import { unmatchedSchemaMessage } from '@/shared/form-validation';
 
 import { useRef, useState, type SubmitEvent } from 'react';
 import {
@@ -11,6 +13,7 @@ import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { useCommandVerification } from '@/features/auth/command-verification';
 import { erp } from '@/shared/api';
 import { DateInput } from '@/shared/date-input';
+import { LinkedTicket } from './linked-ticket';
 import { DecimalInput } from '@/shared/decimal-input';
 import { accountingDay, localDay, summaryMoney } from '@/shared/format';
 import { Failure, Notice, Panel } from '@/shared/ui';
@@ -21,6 +24,71 @@ const labels = {
   emd: 'Extra service (EMD)',
 } as const;
 
+function ChangePrices({ kind }: { kind: keyof typeof labels }) {
+  const [values, set] = useState({
+    fareDifference: '0',
+    taxDifference: '0',
+    airlinePenalty: '0',
+    agencyFee: '0',
+    penaltyBearer: 'customer',
+  });
+  return (
+    <>
+      {(['fareDifference', 'taxDifference', 'airlinePenalty'] as const).map((key, i) => (
+        <label key={key}>
+          {
+            [
+              kind === 'emd' ? 'Service charge' : 'Fare difference',
+              'Tax difference',
+              'Airline penalty',
+            ][i]
+          }
+          <DecimalInput
+            name={key}
+            required
+            value={values[key]}
+            onChange={(e) => {
+              set({ ...values, [key]: e.currentTarget.value });
+            }}
+          />
+        </label>
+      ))}
+      <label>
+        Penalty paid by
+        <select
+          name="penaltyBearer"
+          value={values.penaltyBearer}
+          onChange={(e) => {
+            set({ ...values, penaltyBearer: e.currentTarget.value });
+          }}
+        >
+          <option value="customer">Customer</option>
+          <option value="agency">Agency</option>
+        </select>
+      </label>
+      {kind === 'void' ? (
+        <label>
+          Agency fee
+          <DecimalInput name="agencyFee" defaultValue="0" required />
+        </label>
+      ) : (
+        <ReissuePrice
+          named
+          {...reissueQuote(
+            values.fareDifference,
+            values.taxDifference,
+            values.airlinePenalty,
+            values.penaltyBearer === 'agency',
+          )}
+          fee={values.agencyFee}
+          onChange={(agencyFee) => {
+            set({ ...values, agencyFee });
+          }}
+        />
+      )}
+    </>
+  );
+}
 export function TicketChangeDrafts({ saleId, sale }: { saleId: string; sale: TicketSaleView }) {
   const { caps, generation, scope, timezone } = useCompany();
   const verification = useCommandVerification();
@@ -44,7 +112,7 @@ export function TicketChangeDrafts({ saleId, sale }: { saleId: string; sale: Tic
       linkedTicket: fields.get('linkedTicket') ?? '',
     });
     if (!data.success) {
-      setValidation(data.error.issues[0]?.message ?? 'Review the draft details.');
+      setValidation(unmatchedSchemaMessage(event.currentTarget, data.error.issues));
       return;
     }
     if (!verification.authorize()) return;
@@ -144,7 +212,7 @@ export function TicketChangeDrafts({ saleId, sale }: { saleId: string; sale: Tic
               {kind !== 'void' && (
                 <label>
                   {kind === 'emd' ? 'EMD number' : 'Replacement ticket'}
-                  <input name="linkedTicket" required inputMode="numeric" pattern="[0-9]{8,13}" />
+                  <LinkedTicket />
                 </label>
               )}
               <label>
@@ -160,29 +228,7 @@ export function TicketChangeDrafts({ saleId, sale }: { saleId: string; sale: Tic
                 Airline or GDS evidence reference
                 <input name="reference" required maxLength={120} />
               </label>
-              <label>
-                {kind === 'emd' ? 'Service charge' : 'Fare difference'}
-                <DecimalInput name="fareDifference" defaultValue="0" required />
-              </label>
-              <label>
-                Tax difference
-                <DecimalInput name="taxDifference" defaultValue="0" required />
-              </label>
-              <label>
-                Airline penalty
-                <DecimalInput name="airlinePenalty" defaultValue="0" required />
-              </label>
-              <label>
-                Penalty paid by
-                <select name="penaltyBearer">
-                  <option value="customer">Customer</option>
-                  <option value="agency">Agency</option>
-                </select>
-              </label>
-              <label>
-                Agency fee
-                <DecimalInput name="agencyFee" defaultValue="0" required />
-              </label>
+              <ChangePrices kind={kind} key={kind} />
             </fieldset>
             {validation && (
               <Notice title="Review the ticket change" tone="error">

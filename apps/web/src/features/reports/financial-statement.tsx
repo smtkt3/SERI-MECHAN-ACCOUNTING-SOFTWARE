@@ -1,4 +1,6 @@
 'use client';
+import { transactionLabel } from '@erp/contracts';
+import { EmailAction } from '@/features/mail/mail-centre';
 import { isBangladesh } from '@/shared/edition';
 
 import { useSearchParams } from 'next/navigation';
@@ -270,14 +272,23 @@ function StatementReport({ base, kind, synthetic }: StatementProps) {
           icon={kind === 'position' ? <Scale size={21} /> : <ChartNoAxesCombined size={21} />}
           subtitle={company.legalName}
           actions={
-            <Button
-              disabled={!report || !checks || checks.mismatched || dirty || query.isFetching}
-              onClick={() => {
-                window.print();
-              }}
-            >
-              <Printer size={16} /> Print / Save PDF
-            </Button>
+            <>
+              <EmailAction
+                kind={kind === 'position' ? 'balance' : 'cash'}
+                label={kind === 'position' ? 'Email balance sheet' : 'Email cash and bank summary'}
+                from={applied.from}
+                until={applied.to}
+                disabled={!report || !checks || checks.mismatched || dirty || query.isFetching}
+              />
+              <Button
+                disabled={!report || !checks || checks.mismatched || dirty || query.isFetching}
+                onClick={() => {
+                  window.print();
+                }}
+              >
+                <Printer size={16} /> Print / Save PDF
+              </Button>
+            </>
           }
         />
         <Panel title="Reporting dates">
@@ -413,7 +424,9 @@ function StatementDocument({
         className="statement-amount"
         aria-expanded={active}
         aria-label={line.label + ' · ' + dateRange(report[period]) + ' · ' + value}
-        onClick={() => select(active ? undefined : { key, period })}
+        onClick={() => {
+          select(active ? undefined : { key, period });
+        }}
       >
         {value}
       </button>
@@ -449,7 +462,9 @@ function StatementDocument({
                 period={selection.period}
                 title={line.label + ' · ' + dateRange(report[selection.period])}
                 expected={line[selection.period]}
-                close={() => select(undefined)}
+                close={() => {
+                  select(undefined);
+                }}
               />
             </td>
           </tr>
@@ -652,11 +667,23 @@ function Activity({
         </span>
         {pages > 1 && (
           <span>
-            <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>
+            <button
+              type="button"
+              disabled={page === 1}
+              onClick={() => {
+                setPage(page - 1);
+              }}
+            >
               Previous
             </button>{' '}
             {page} / {pages}{' '}
-            <button type="button" disabled={page === pages} onClick={() => setPage(page + 1)}>
+            <button
+              type="button"
+              disabled={page === pages}
+              onClick={() => {
+                setPage(page + 1);
+              }}
+            >
               Next
             </button>
           </span>
@@ -668,7 +695,7 @@ function Activity({
           <WorkspaceLink className="text-link" href={base + '/posted/' + item.id}>
             {item.number}
           </WorkspaceLink>
-          <span>{item.source.replaceAll('_', ' ')}</span>
+          <span>{transactionLabel(item.transactionKind ?? item.source)}</span>
           <strong>{money(item.amount)}</strong>
         </div>
       ))}

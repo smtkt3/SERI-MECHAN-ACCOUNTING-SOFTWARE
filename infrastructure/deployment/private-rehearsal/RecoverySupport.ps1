@@ -76,7 +76,9 @@ function Invoke-EmptyRestore([string]$country,[string]$runId,[string]$image,[str
     }
     if (!$ready) { throw 'restore server did not start' }
     # NOLOGIN placeholders only. Database passwords and production roles are never exported.
-    'CREATE ROLE erp_migrator NOLOGIN; CREATE ROLE erp_app_runtime NOLOGIN; CREATE ROLE hq_auth NOLOGIN; CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;' |
+    # Local support grants may be restored, but never the desktop login or password.
+    $deskRole=if($country -in 'bd-local','my-local'){'CREATE ROLE erp_mail_box NOLOGIN NOINHERIT NOBYPASSRLS; CREATE ROLE erp_mail_relay NOLOGIN NOINHERIT NOBYPASSRLS; CREATE ROLE erp_local_support NOLOGIN NOINHERIT NOBYPASSRLS; CREATE ROLE erp_local_brief NOLOGIN NOINHERIT NOBYPASSRLS; CREATE ROLE erp_history_bd NOLOGIN NOINHERIT NOBYPASSRLS; CREATE ROLE erp_history_my NOLOGIN NOINHERIT NOBYPASSRLS; CREATE ROLE erp_history_admin NOLOGIN NOINHERIT NOBYPASSRLS;'}else{''}
+    ('CREATE ROLE erp_migrator NOLOGIN; CREATE ROLE erp_app_runtime NOLOGIN; CREATE ROLE hq_auth NOLOGIN; CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;'+$deskRole) |
       docker --context $context exec -i $id psql -X -q -w -U postgres -v ON_ERROR_STOP=1
     if ($LASTEXITCODE) { throw 'Cannot initialize disposable roles' }
     & $verify $id

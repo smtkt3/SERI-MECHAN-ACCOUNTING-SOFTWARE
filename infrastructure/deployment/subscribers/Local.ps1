@@ -8,6 +8,16 @@ $marker=Join-Path $private 'desktop.active'
 $console=Join-Path $PSScriptRoot 'Console.ps1'
 $container='seri-subscriber-local'
 $image='seri-subscriber-local:settings2-20261216'
+# The installer records a verified digest only after the separate workspace migration.
+$workspaceImage=Join-Path $private 'client-workspace.image'
+if(Test-Path -LiteralPath $workspaceImage -PathType Leaf){
+  $digest=(Get-Content -LiteralPath $workspaceImage -Raw).Trim()
+  if ($digest -cnotmatch '^sha256:[a-f0-9]{64}$') {throw 'Invalid client workspace image marker.'}
+  $image='seri-subscriber-local:client-workspace-20270101'
+  if ($Action -eq 'Start' -and (docker --context desktop-linux image inspect $image --format '{{.Id}}') -cne $digest) {
+    throw 'Unverified client workspace build.'
+  }
+}
 $site='http://127.0.0.1:54877'
 function Read-SubscriberValue([string]$name) {
   $encrypted=(Get-Content -LiteralPath (Join-Path $private "$name.dpapi") -Raw).Trim()
@@ -48,6 +58,9 @@ if (!$running -and $Action -eq 'Start') {
     DATABASE_URL="postgresql://erp_app_runtime.$($ref):$([Uri]::EscapeDataString($password))@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
     ERP_SUPABASE_CA_B64=[Convert]::ToBase64String([IO.File]::ReadAllBytes($certificate))
     MASTER_ENTRY_PROFILE_KEY=(Read-SubscriberValue profile).Substring(0,64)
+  }
+  if (Test-Path -LiteralPath (Join-Path $private 'client-connectors.dpapi') -PathType Leaf) {
+    $config['ERP_CLIENT_CONNECTORS']=Read-SubscriberValue 'client-connectors'
   }
   # Supply secrets only to the local container, never as arguments or console environment.
   $flags=@()

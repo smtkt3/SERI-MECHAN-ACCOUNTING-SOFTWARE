@@ -1,5 +1,6 @@
 'use client';
 
+import { transactionLabel } from '@erp/contracts';
 import {
   exceptionActionSchema,
   type ExceptionAction,
@@ -17,6 +18,8 @@ import { summaryMoney } from '@/shared/format';
 import { DateInput } from '@/shared/date-input';
 import { Failure, Notice, Panel } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
+import { caseAdvice } from './action-insights';
+import { Sparkles, RefreshCw } from 'lucide-react';
 import {
   companyDateInput,
   companyDateInstant,
@@ -35,7 +38,15 @@ export function ExceptionDetails({
   row,
   base,
   onDenied,
+  onSource,
+  recheck,
+  checking,
+  scanText,
 }: {
+  onSource?: () => void;
+  recheck?: (() => void) | undefined;
+  checking?: boolean;
+  scanText?: string;
   row: ExceptionDetail | undefined;
   base: string;
   onDenied: () => void;
@@ -57,6 +68,28 @@ export function ExceptionDetails({
   const [original, observed, difference] = evidenceLabels[row.evidenceKind ?? 'default'];
   return (
     <>
+      <section className="ac-advice">
+        <strong>
+          <Sparkles size={16} /> Seri AI · Suggested next step
+        </strong>
+        <p>{caseAdvice(row)}</p>
+        <div className="actions">
+          {href && (
+            <Button asChild>
+              <WorkspaceLink href={href} onNavigate={() => onSource?.()}>
+                {row.sourceLinkKind === 'record' ? 'Open ' + document : 'Open source workspace'}
+              </WorkspaceLink>
+            </Button>
+          )}
+          {recheck && !row.disposition && (
+            <Button variant="outline" disabled={checking} onClick={recheck}>
+              <RefreshCw size={14} />
+              {checking ? 'Checking…' : 'Recheck'}
+            </Button>
+          )}
+        </div>
+        {scanText && <small role="status">{scanText}</small>}
+      </section>
       <p>{row.description}</p>
       {row.disposition === 'accepted_risk' && row.sourceCondition !== 'cleared' && (
         <Notice title="Accepted risk" tone="warning">
@@ -68,31 +101,36 @@ export function ExceptionDetails({
           The assigned employee no longer has the access needed to work on this case.
         </Notice>
       )}
-      <dl className="exception-details-list">
-        <Fact label="Priority" value={label(row.severity)} />
-        <Fact label="Task status" value={exceptionStatus(row)} />
-        <Fact label="Source condition" value={sourceConditionLabels[row.sourceCondition]} />
-        <Fact label="Department" value={row.department} />
-        <Fact
-          label="Assigned employee"
-          value={
-            row.assigneeName ??
-            (row.reassignmentRequired ? 'Previous assignee unavailable' : 'Unassigned')
-          }
-        />
-        <Fact label="Follow-up deadline" value={exceptionDate(row.deadline, timezone)} />
-        <Fact label="Source due date" value={exceptionDate(row.sourceDueDate, timezone)} />
-        {row.snoozedUntil && (
-          <Fact label="Snoozed until" value={exceptionDate(row.snoozedUntil, timezone)} />
-        )}
-        <Fact label="First detected" value={exceptionDate(row.detectedAt, timezone)} />
-        <Fact label="Last observed" value={exceptionDate(row.lastObservedAt, timezone)} />
-        <Fact label="Amount" value={exceptionAmount(row)} />
-      </dl>
+      <details>
+        <summary>
+          Case details · {exceptionStatus(row)} · {row.assigneeName ?? 'Unassigned'}
+        </summary>
+        <dl className="exception-details-list">
+          <Fact label="Priority" value={label(row.severity)} />
+          <Fact label="Task status" value={exceptionStatus(row)} />
+          <Fact label="Source condition" value={sourceConditionLabels[row.sourceCondition]} />
+          <Fact label="Department" value={row.department} />
+          <Fact
+            label="Assigned employee"
+            value={
+              row.assigneeName ??
+              (row.reassignmentRequired ? 'Previous assignee unavailable' : 'Unassigned')
+            }
+          />
+          <Fact label="Follow-up deadline" value={exceptionDate(row.deadline, timezone)} />
+          <Fact label="Source due date" value={exceptionDate(row.sourceDueDate, timezone)} />
+          {row.snoozedUntil && (
+            <Fact label="Snoozed until" value={exceptionDate(row.snoozedUntil, timezone)} />
+          )}
+          <Fact label="First detected" value={exceptionDate(row.detectedAt, timezone)} />
+          <Fact label="Last observed" value={exceptionDate(row.lastObservedAt, timezone)} />
+          <Fact label="Amount" value={exceptionAmount(row)} />
+        </dl>
+      </details>
       <Panel title="Source evidence">
         <div className="panel-body stack">
           <dl className="exception-details-list">
-            <Fact label="Source" value={label(row.sourceType)} />
+            <Fact label="Source" value={transactionLabel(row.sourceType)} />
             {row.sourceReference && <Fact label="Related document" value={row.sourceReference} />}
             {hasEvidenceValues && (
               <>
@@ -102,16 +140,7 @@ export function ExceptionDetails({
               </>
             )}
           </dl>
-          <p>{row.recommendedAction}</p>
-          {href && (
-            <div>
-              <Button asChild variant="outline">
-                <WorkspaceLink href={href}>
-                  {row.sourceLinkKind === 'record' ? 'Open ' + document : 'Open source workspace'}
-                </WorkspaceLink>
-              </Button>
-            </div>
-          )}
+          {caseAdvice(row) !== row.recommendedAction && <p>{row.recommendedAction}</p>}
         </div>
       </Panel>
       {riskRefresh && (

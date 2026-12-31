@@ -1,11 +1,16 @@
 'use server';
 import { setClientDemo } from '../../src/shared/server/client-demo';
-import { checkLocal, workspace } from '../app/backend';
+import { ApiFailure, checkLocal, workspaceForSession } from '../app/backend';
+import {
+  AuthDependencyFailure,
+  recordFailure,
+  traceServerAction,
+} from '../../src/shared/server/request-trace';
 import {
   accountAction,
   accountActions,
   completeRecovery,
-  signIn,
+  beginVerifiedSignIn,
   logout,
   currentSession,
   isCurrentSession,
@@ -44,26 +49,46 @@ export async function accessAccount(generation: string, raw: unknown) {
     return null;
   return accountAction(input, current.generation);
 }
-// Authentication is the only private service used by the isolated UI.
 export async function enter(login: string, password: string) {
   await checkLocal(true);
   const username = staffUsername(login);
   if (!username || typeof password !== 'string' || !password || password.length > 128) return false;
-  const result = await signIn(username + staffDomain, password);
-  if (!result) return false;
-  try {
-    const context = await workspace(result.generation);
-    if (context?.session.generation === result.generation) {
-      // The landing view is session-specific. All record access still uses verified company grants.
-      if (username === 'bd-admin') await showCompanyRecords(result.generation);
-      return true;
+  return traceServerAction('bd.session.signin', async () => {
+    let generation: string | undefined;
+    try {
+      const result = await beginVerifiedSignIn(username + staffDomain, password);
+      if (!result) return false;
+      generation = result.generation;
+      const context = await workspaceForSession(result);
+      if (context?.session.generation === result.generation) {
+        // The landing view is session-specific. All record access still uses verified company grants.
+        if (
+          username === 'bd-admin' ||
+          username === 'bd-payroll-reviewer' ||
+          username === 'bd-payroll-treasury'
+        ) {
+          await showCompanyRecords(result.generation);
+          return { tenantId: context.company.tenantId, companyId: context.company.id };
+        }
+        return { walkthrough: true };
+      }
+    } catch (error) {
+      if (generation) await logout(generation).catch(() => false);
+      if (error instanceof ApiFailure && [401, 403].includes(error.status)) return false;
+      const limited =
+        (error instanceof AuthDependencyFailure && error.providerStatus === 429) ||
+        (error instanceof ApiFailure && error.status === 429);
+      const code = limited
+        ? ('RATE_LIMITED' as const)
+        : error instanceof AuthDependencyFailure
+          ? ('AUTH_UNAVAILABLE' as const)
+          : ('ERP_UNAVAILABLE' as const);
+      recordFailure(limited ? 429 : 503, code, error);
+      return code;
     }
-  } catch {
-    await logout(result.generation);
+    await logout(generation).catch(() => false);
     return false;
-  }
-  await logout(result.generation);
-  return false;
+  });
 }
 export async function sessionGeneration() {
   await checkLocal();

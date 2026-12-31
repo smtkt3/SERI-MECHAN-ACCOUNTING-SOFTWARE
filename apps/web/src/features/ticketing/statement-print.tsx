@@ -1,3 +1,5 @@
+import { ReportIdentity } from '@/shared/print-header';
+import { transactionLabel } from '@erp/contracts';
 import type { TicketStatement } from '@erp/contracts';
 import { accountingDay, exact } from '@/shared/format';
 
@@ -14,6 +16,7 @@ export function StatementPrint({
   const title = party ? 'Counterparty statement' : 'Ticket balance ranking';
   return (
     <article className="full-ticket-print" aria-label="Full report print copy">
+      <ReportIdentity />
       <h1>{title}</h1>
       <h2>
         {company} · {report.currency}
@@ -69,7 +72,7 @@ export function StatementPrint({
               <tr key={row.id} data-entry-id={row.id}>
                 <td>{row.date ? accountingDay(row.date) : 'Unavailable'}</td>
                 <td>{row.documentNumber}</td>
-                <td>{row.kind.replaceAll('_', ' ')}</td>
+                <td>{transactionLabel(row.kind)}</td>
                 <td>{exact(row.debit)}</td>
                 <td>{exact(row.credit)}</td>
                 <td>{exact(row.remaining)}</td>

@@ -11,6 +11,13 @@ export const CloseReviewEvidenceSchema = z.strictObject({
   to: IsoDateStringSchema,
   outstanding: z.number().int().min(0).max(200_000),
   ledgerVersion: ledgerVersion.nullable(),
+  bankReview: z
+    .strictObject({
+      id: z.uuid(),
+      revision: z.number().int().positive().max(2147483647),
+      state: z.enum(['partial', 'reconciled', 'legacy']),
+    })
+    .optional(),
 });
 
 export const CloseReviewDraftSchema = z.strictObject({

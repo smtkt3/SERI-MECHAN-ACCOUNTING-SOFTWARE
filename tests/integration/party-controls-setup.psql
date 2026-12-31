@@ -1,0 +1,76 @@
+-- Disposable, transaction-scoped data only. Reuse the existing receipt rehearsal actors.
+RESET ROLE;
+DO $$ BEGIN
+ IF current_setting('listen_addresses')<>'' OR current_database() NOT IN ('seri_bd_development','qa_card_bd','erp_phase07_browser')
+ THEN RAISE EXCEPTION 'Use a disposable socket-only local copy'; END IF;
+END $$;
+-- Undo just the membership inserted above to exercise company-only account administration.
+DELETE FROM platform.branch_memberships WHERE tenant_id=:'t' AND company_id=:'c' AND user_id=:'actor'
+ AND branch_id=:'branch' AND updated_at=transaction_timestamp();
+SELECT gen_random_uuid() AS custom_ar,gen_random_uuid() AS custom_ap,gen_random_uuid() AS custom_agent,gen_random_uuid() AS ap2 \gset
+INSERT INTO accounting.accounts(id,tenant_id,company_id,code,name,classification,reporting_subcategory,normal_balance,is_posting_account,updated_at)
+ VALUES(:'custom_ar',:'t',:'c','129921','QA direct','asset','current_asset','debit',true,now()),
+       (:'custom_agent',:'t',:'c','129922','QA agent','asset','current_asset','debit',true,now()),
+       (:'custom_ap',:'t',:'c','219921','QA dedicated supplier','liability','current_liability','credit',true,now()),
+       (:'ap2',:'t',:'c','219922','QA second payable','liability','current_liability','credit',true,now());
+SELECT v.policy_payload#>>ARRAY['ticketDirectSaleV1','sources',:'other','supplierId'] AS party_ap
+ FROM config.accounting_policy_versions v WHERE v.id=:'policy' \gset
+CREATE FUNCTION pg_temp.link_party(sub text,p uuid,acct uuid)
+ RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE info jsonb; who jsonb; body jsonb;
+BEGIN
+ info:=travel.ticketing_read(sub,'aal2','lookups',null,'{"supplierDirectory":true}');
+ SELECT value INTO STRICT who FROM jsonb_array_elements((info->'customers')||(info->'suppliers')) WHERE value->>'id'=p::text;
+ IF acct IS NOT NULL AND NOT EXISTS(SELECT FROM jsonb_array_elements(info#>'{partyControls,choices}') a WHERE a->>'id'=acct::text AND a->>'kind'=who->>'kind')
+  THEN RAISE EXCEPTION 'Missing party choice %',who->>'kind';END IF;
+ body:=jsonb_build_object('operationId',gen_random_uuid(),'code',who->>'code','kind',who->>'kind','name',who->>'name',
+   'termsDays',who->'termsDays','control',jsonb_build_object('accountId',acct,'previous',who#>>'{control,id}','reason','QA dedicated account'));
+ PERFORM travel.ticketing_write(sub,'aal2','qa','party-edit',p,body);
+ RETURN p;
+END $$;
+SET LOCAL ROLE erp_app_runtime;
+-- Test dedicated selection on creation and prevent another customer from claiming it.
+SAVEPOINT dedicated_create;
+SELECT travel.ticketing_read(:'sub','aal2','lookups',null,'{"supplierDirectory":true}')#>>'{partyControls,shared,direct,id}' AS shared_direct \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','party-create',null,jsonb_build_object('operationId',gen_random_uuid(),
+  'kind','direct','code','NEWDED','name','Test dedicated customer','termsDays',0,
+  'control',jsonb_build_object('previous',:'shared_direct','accountId',:'custom_ar','reason','Initial dedicated account')))->>'id' AS created \gset
+CREATE FUNCTION pg_temp.check_reserved(sub text,p uuid,prev uuid,acct uuid) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+ PERFORM travel.ticketing_write(sub,'aal2','qa','party-edit',p,jsonb_build_object('operationId',gen_random_uuid(),
+   'code','SVCFIXTURE','kind','direct','name','Service Example','termsDays',0,
+   'control',jsonb_build_object('previous',prev,'accountId',acct,'reason','Should be rejected')));
+ RAISE EXCEPTION 'Account was not protected';
+EXCEPTION WHEN check_violation THEN
+ IF SQLERRM<>'PARTY_CONTROL_INVALID' THEN RAISE; END IF;
+END $$;
+SELECT pg_temp.check_reserved(:'sub',:'customer',:'shared_direct',:'custom_ar');
+SELECT pg_temp.check_reserved(:'sub',:'customer',:'shared_direct',:'cash');
+SELECT 1/(EXISTS(SELECT FROM jsonb_array_elements(travel.ticketing_read(:'sub','aal2','lookups',null,'{"supplierDirectory":true}')->'customers') j
+ WHERE j->>'id'=:'created' AND j#>>'{control,id}'=:'custom_ar'))::int;
+ROLLBACK TO dedicated_create;
+\echo Creation verified. Reused control and cash account rejected.
+SELECT pg_temp.link_party(:'sub',:'customer',:'custom_ar') IS NOT NULL;
+SELECT pg_temp.link_party(:'sub',:'party_ap',:'custom_ap') IS NOT NULL;
+SELECT travel.ticketing_read(:'sub','aal2','party-transfers',null,'{}')->0->>'id' AS original_request \gset
+\if :{?original_request}
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT travel.ticketing_write(:'checker','aal2','qa','party-transfer',NULL,jsonb_build_object('requestId',:'original_request','operationId',gen_random_uuid(),'decision','approve'))->>'state';
+RESET ROLE;
+SELECT count(*) AS initial FROM accounting.journal_entries \gset
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'actor';
+\endif
+\if :{?agent}
+SELECT pg_temp.link_party(:'sub',:'agent',:'custom_agent') IS NOT NULL;
+SAVEPOINT check_agent;
+SELECT jsonb_set(jsonb_set(:'booking','{draft,customerId}',to_jsonb(:'agent'::text)),'{operationId}',to_jsonb(gen_random_uuid())) AS agent_booking \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','create',null,:'agent_booking')->>'id' AS agent_sale \gset
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT 1/(count(*)>0 AND sum(base_debit-base_credit)=250)::int FROM accounting.journal_lines WHERE account_id=:'custom_agent';
+SELECT 1/(count(*)=1 AND bool_and(control_account_id=:'custom_agent'))::int FROM finance.current_ticket_open_items WHERE party_id=:'agent' AND document_id=:'agent_sale';
+ROLLBACK TO check_agent;
+\echo Dedicated agent sale, split collection and 250 due verified
+
+\endif

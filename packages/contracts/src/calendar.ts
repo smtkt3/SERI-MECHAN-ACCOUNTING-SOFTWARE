@@ -99,6 +99,7 @@ export const calendarAccountsSchema = z.object({
 });
 export const calendarVersionSchema = z.object({ version: z.string().nullable() });
 export const calendarEntrySchema = z.object({
+  controlArea: z.enum(['collections', 'fixed-assets', 'credits']).optional(),
   id,
   version: z.number().int().positive(),
   kind: calendarKindSchema,

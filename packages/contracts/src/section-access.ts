@@ -42,13 +42,14 @@ const accessCatalogue: AccessSection[] = [
   ...group('Workspace', [
     ['/', 'Dashboard', ''],
     ['/calendar', 'Calendar', company, 'create edit cancel'],
+    ['/chat', 'Staff chat', company, 'create edit'],
     ['/payroll', 'Payroll', company, 'create edit post print'],
-    ['/exceptions', 'Exception Inbox', 'operations.exceptions.read', 'create edit print'],
+    ['/exceptions', 'Action Centre', 'operations.exceptions.read', 'create edit print'],
   ]),
   ...group('Ticketing', [
     ['/ticketing/compare', 'Compare', cost, 'print'],
     ['/ticketing', 'Receipt', read, voucher],
-    ['/ticketing/new-receipt', 'Receipt Voucher', read + ' travel.ticketing.collect', voucher],
+    ['/ticketing/new-receipt', 'Receive Voucher', read + ' travel.ticketing.collect', voucher],
     ['/ticketing/refund', 'Refund', cost, voucher],
     ['/ticketing/refund-compare', 'Refund Compare', cost, 'print'],
     ['/ticketing/sabre', 'Sabre Imports', read, 'create edit'],
@@ -84,12 +85,18 @@ const accessCatalogue: AccessSection[] = [
     ['/posted', 'Posted journals', ledger, 'print'],
     ['/ledger', 'General Ledger', ledger, 'print'],
     ['/trial-balance', 'Trial Balance', ledger, 'print'],
+    ['/commission-tax', 'Commission & Tax Statement', reports + ' ' + cost, 'print'],
     ['/ticket-dashboard', 'Ticket reporting', reports, 'print'],
   ]),
   ...group('Finance review', [
     ['/approvals', 'Approvals', 'accounting.journal.approve', 'post'],
     ['/airline-review', 'BSP and airline reconciliation', cost, manage],
-    ['/bank-review', 'Bank Reconciliation', ledger + ' accounting.account.read', manage],
+    [
+      '/bank-review',
+      'Bank Reconciliation',
+      ledger + ' accounting.account.read',
+      'create edit print',
+    ],
     [
       '/close-review',
       'Month-end close',
@@ -104,7 +111,7 @@ const accessCatalogue: AccessSection[] = [
       'platform.branch.read identity.membership.manage identity.role.assign identity.user.read',
     ],
     ['/master-entry/account', 'Account', 'accounting.account.read', form],
-    ['/master-entry/agent', 'Agent Info', master, form],
+    ['/master-entry/agent', 'Agent Management', master, form],
     ['/master-entry/asset', 'Asset Info', ledger, form],
     ['/master-entry/carrier', 'Carriers Info', master, form],
     ['/master-entry/customer', 'Customer Info', master, form],
@@ -164,6 +171,8 @@ const accessCatalogue: AccessSection[] = [
     ['/settings#refund-rules', 'Refund rules', company, 'edit post'],
     ['/report-settings', 'Accounting settings', 'accounting.configuration.read', 'edit'],
     ['/settings#myinvois', 'MyInvois', company, 'edit'],
+    ['/settings#receipt-pricing', 'Receipt Configuration', 'platform.company.update', 'edit'],
+    ['/settings#branding', 'Company Branding & Printing', 'platform.company.update', 'edit'],
     ['/settings#bsplink', 'BSPlink', company, 'edit'],
     ['/settings#sabre', 'Sabre', read],
     ['/settings#client-demo', 'Client walkthrough', company],
@@ -313,7 +322,7 @@ export function sectionAvailable(policy: AccessPolicy, path: string) {
   if (!row || path === '/master-entry/branch') return false;
   if (
     (policy.scope === 'own' || policy.scope === 'assigned') &&
-    !['/', '/calendar', '/ticketing', '/settings#sign-in'].includes(path) &&
+    !['/', '/calendar', '/chat', '/ticketing', '/settings#sign-in'].includes(path) &&
     !(
       policy.scope === 'own' &&
       [

@@ -1,5 +1,6 @@
 'use client';
 import { edition } from '@/shared/edition';
+import { ClientWorkspaceButton, ClientWorkspacePanel } from '@/shared/client-workspace';
 import { useEffect, useRef, useState } from 'react';
 import './subscriber-notices.css';
 import { Megaphone } from 'lucide-react';
@@ -20,6 +21,7 @@ export function SubscriberNotices({
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [enabled, setEnabled] = useState(false);
+  const [workspace, manage] = useState(false);
   useEffect(() => {
     setEnabled(window.location.origin === 'http://127.0.0.1:54877');
   }, []);
@@ -82,10 +84,47 @@ export function SubscriberNotices({
         aria-label="Subscriber notices"
         onClose={() => {
           setPortal(undefined);
+          manage(false);
         }}
         className="subscriber-notices"
       >
         <h2>Subscriber notices</h2>
+        {portal?.owner &&
+          (workspace ? (
+            <ClientWorkspacePanel
+              key={tenantId + companyId + generation}
+              tenant={tenantId}
+              owner
+              back={() => {
+                manage(false);
+              }}
+              send={async (request) => {
+                const response = await fetch('/api/subscriber', {
+                  method: 'POST',
+                  cache: 'no-store',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'x-workspace-session': generation,
+                    'x-erp-action': 'same-origin',
+                  },
+                  body: JSON.stringify({ action: 'workspace', tenantId, companyId, request }),
+                });
+                if (!response.ok)
+                  throw Error(
+                    response.status === 409
+                      ? 'Workspace changed. Refresh to continue.'
+                      : 'Verify your owner session with an authenticator and try again.',
+                  );
+                return response.json();
+              }}
+            />
+          ) : (
+            <ClientWorkspaceButton
+              open={() => {
+                manage(true);
+              }}
+            />
+          ))}
         {portal?.owner && portal.pendingEmail && (
           <form
             onSubmit={(e) => {

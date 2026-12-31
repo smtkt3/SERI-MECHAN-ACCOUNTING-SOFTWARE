@@ -356,7 +356,7 @@ export function Editor({
             prefetch={false}
             href={href('receipt-voucher') + (initial ? '&draft=' + initial.id : '')}
           >
-            Receipt voucher <ArrowRight size={14} />
+            Receive Voucher <ArrowRight size={14} />
           </Link>
         )}
         {s.name === 'Route pricing' && lines.length > 1 && (

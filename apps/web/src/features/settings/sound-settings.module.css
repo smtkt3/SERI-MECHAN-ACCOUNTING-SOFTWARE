@@ -1,0 +1,141 @@
+.controls,
+.toggle,
+.slider,
+.heading,
+.row,
+.row label,
+.preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.controls {
+  gap: 16px 24px;
+  flex-wrap: wrap;
+}
+.controls .toggle,
+.controls .slider,
+.group .row label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin: 0;
+  cursor: pointer;
+}
+.toggle {
+  color: var(--primary-dark);
+  font-weight: 650;
+}
+.slider {
+  flex: 1 1 220px;
+  max-width: 420px;
+}
+.slider span {
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.controls input[type='range'] {
+  accent-color: var(--primary);
+  padding: 0;
+  flex: 1;
+  min-width: 64px;
+  width: 100%;
+  cursor: pointer;
+  box-shadow: none;
+}
+.controls input[type='checkbox'],
+.group input[type='checkbox'] {
+  accent-color: var(--primary);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+}
+.note {
+  padding: 0 16px 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.group {
+  overflow: hidden;
+}
+.heading {
+  background: var(--surface-subtle);
+  padding: 11px 14px;
+}
+.heading h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: normal;
+  color: var(--ink);
+}
+.heading span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.heading button {
+  margin-left: auto;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.row {
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--border);
+}
+.row label {
+  font-size: 13px;
+  flex: 1;
+  min-height: 32px;
+}
+.preview {
+  background: transparent;
+  font: inherit;
+  color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  gap: 5px;
+  padding: 7px 9px;
+  cursor: pointer;
+}
+.preview:hover:enabled {
+  background: var(--soft-accent);
+}
+.preview:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: default;
+}
+@media (min-width: 1290px) {
+  .groups {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .group:nth-child(-n + 2) {
+    grid-row: 1 / span 3;
+  }
+  .group:nth-child(n + 3) {
+    grid-column: 3;
+  }
+}
+@media (max-width: 520px) {
+  .controls .slider {
+    flex-basis: 100%;
+  }
+  .controls {
+    gap: 12px;
+  }
+  .row {
+    padding-inline: 10px;
+  }
+}

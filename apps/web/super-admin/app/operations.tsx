@@ -118,11 +118,48 @@ export function Resource({
       <small>
         {u.files} {u.files === 1 ? 'file' : 'files'} · {bytes(u.reservedBytes)} pending
       </small>
+      {b.performance && (
+        <details>
+          <summary>
+            Performance · {b.performance.users} active · {b.performance.queued} queued
+          </summary>
+          <small>This API replica · last 15 minutes</small>
+          <small>
+            {b.performance.requests} requests ·{' '}
+            {b.performance.p95Ms === null ? 'No timing' : String(b.performance.p95Ms) + ' ms p95'} ·{' '}
+            {b.performance.errors} service errors
+          </small>
+          <small>
+            {b.performance.databaseMs.toLocaleString('en-US')} ms in transactions ·{' '}
+            {b.performance.posting} posting now · {b.performance.postingFailures} unsuccessful
+            voucher requests
+          </small>
+          {b.performance.queued > 0 ||
+          b.performance.errors > 0 ||
+          (b.performance.p95Ms ?? 0) > 1000 ? (
+            <strong>Review capacity</strong>
+          ) : null}
+        </details>
+      )}
       {expanded && (
         <>
           <p>
-            {u.staff} / {b.seats} staff · {u.branches} / {b.branches} branches
+            {u.staff} / {b.seats} staff seats · {Math.max(0, b.seats - u.staff)} available ·{' '}
+            {u.branches} / {b.branches} branches
           </p>
+          <small>
+            Company Owner · {b.owner} · {b.linked ? 'Linked' : 'Awaiting activation'}
+          </small>
+          <small>
+            {u.reservedSeats === undefined ? (
+              'Current plan includes the owner in staff usage.'
+            ) : (
+              <>
+                {u.staff - u.reservedSeats} active · {u.reservedSeats} invitations reserved · Owner
+                included separately
+              </>
+            )}
+          </small>
           <small>
             Selected records ·{' '}
             {u.rowBytes === null ? 'Estimate unavailable' : bytes(u.rowBytes) + ' estimated'} ·

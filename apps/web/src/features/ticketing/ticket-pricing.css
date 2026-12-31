@@ -1,0 +1,88 @@
+.ticket-sale-editor .ticket-rail-fields.price-rail {
+  --receipt-control-height: 34px;
+  gap: 7px 11px;
+  align-items: end;
+}
+.ticket-rail-fields .price-wide {
+  grid-column: 1/-1;
+}
+.ticket-sale-editor .ticket-sale-form .price-rail label.price-apply {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.price-rail .price-details summary {
+  width: fit-content;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--receipt-ink);
+  line-height: 22px;
+}
+.price-rail .price-details dl {
+  margin: 4px 0;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--receipt-readonly);
+}
+.price-rail .price-details dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.price-rail .price-details dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.price-rail .price-details small {
+  overflow-wrap: anywhere;
+}
+.price-rail .button.price-wide {
+  min-height: 36px;
+  font-size: 12px;
+}
+.price-rail .price-alert {
+  color: #98420c;
+}
+.price-rail .price-foot,
+.price-rail .price-checks label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.price-rail .price-checks {
+  max-height: 144px;
+  overflow: auto;
+}
+.price-rail .price-checks label {
+  justify-content: flex-start;
+  min-height: 28px;
+}
+.price-rail .price-checks input {
+  width: auto;
+}
+.price-rail label {
+  min-width: 0;
+}
+.price-rail select {
+  width: 100%;
+}
+.sale-ticket-line[data-pricing-active='true'] {
+  box-shadow: inset 3px 0 currentColor;
+  background: var(--accent-soft, #edf4fc);
+}
+.price-rail .price-foot {
+  min-height: 20px;
+}
+@media (pointer: coarse) {
+  .ticket-sale-editor .ticket-rail-fields.price-rail {
+    --receipt-control-height: 40px;
+  }
+}

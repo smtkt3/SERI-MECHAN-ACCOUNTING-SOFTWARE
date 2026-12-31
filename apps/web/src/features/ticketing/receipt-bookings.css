@@ -1,0 +1,316 @@
+.booking-sections {
+  container-type: inline-size;
+  padding: 8px 12px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #d4dfef);
+  border-radius: 9px;
+  min-width: 0;
+}
+.booking-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.booking-bar button:last-child {
+  margin-left: auto;
+}
+.booking-sections fieldset {
+  margin: 8px 0 0;
+  min-width: 0;
+  border: 1px solid var(--border, #d4dfef);
+  border-radius: 7px;
+  padding: 10px;
+}
+.booking-sections legend {
+  font-size: 13px;
+  font-weight: 650;
+  padding: 0 6px;
+}
+.booking-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.4fr) minmax(0, 1.65fr) minmax(0, 1.15fr) minmax(0, 1fr) minmax(90px, 0.72fr)
+    minmax(151px, 1fr);
+  align-items: end;
+  gap: 8px 9px;
+  margin-bottom: 12px;
+}
+.booking-grid > * {
+  min-width: 0;
+}
+.booking-grid label {
+  display: grid;
+  gap: 5px;
+  font-weight: 600;
+  font-size: 12px;
+  min-width: 0;
+}
+.booking-grid input {
+  width: 100%;
+  min-width: 0;
+}
+.booking-grid input[readonly] {
+  background: var(--receipt-readonly, var(--surface-muted));
+}
+@container (max-width: 980px) {
+  .booking-grid {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.25fr) minmax(155px, 1fr);
+  }
+}
+@container (max-width: 540px) {
+  .booking-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .booking-grid > :first-child,
+  .booking-grid > :last-child {
+    grid-column: 1/-1;
+  }
+  .booking-sections .booking-bar button {
+    margin-left: 0;
+  }
+}
+@container (max-width: 325px) {
+  .booking-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ticket-booking-tag {
+  display: block;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--primary, #255895);
+  margin-top: 3px;
+}
+div.ticket-booking-tag {
+  padding: 5px 10px;
+  background: var(--surface-muted, #eff4fa);
+  border-radius: 5px;
+}
+.receipt-source-control {
+  position: relative;
+  min-width: 0;
+}
+.receipt-source-control .add-ticket-source,
+.source-assign button:not(.button) {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  color: var(--primary, #255895);
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.receipt-source-control .add-ticket-source {
+  position: absolute;
+  inset: 0 0 auto auto;
+  line-height: 1.25;
+}
+.receipt-source-control .add-ticket-source:hover,
+.source-assign button:hover {
+  text-decoration: underline;
+}
+.source-assign {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 6px 10px;
+  padding: 7px 10px;
+  background: var(--receipt-heading);
+  font-size: 12px;
+  border-radius: 6px;
+}
+.ticket-sale-form .source-assign label,
+.ticket-sale-editor .ticket-source-grid .sale-ticket-line .sale-ticket-serial {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  margin: 0;
+}
+.ticket-sale-form .source-assign select {
+  width: min(216px, 100%);
+  min-height: 32px;
+  height: 32px;
+}
+.ticket-sale-editor .ticket-source-grid .sale-ticket-serial input[type='checkbox'],
+.ticket-sale-form .source-assign input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  cursor: pointer;
+}
+.source-assign [role='alert'] {
+  width: 100%;
+  color: var(--danger, #ab2424);
+}
+.ticket-sale-editor .ticket-sale-form .ticket-sale-grid.ticket-source-grid {
+  --ticket-columns: 41px minmax(64px, 0.7fr) minmax(112px, 1.18fr) minmax(128px, 1.5fr)
+    minmax(60px, 0.68fr) minmax(92px, 1.36fr) minmax(60px, 0.82fr) minmax(53px, 0.74fr)
+    minmax(53px, 0.74fr) minmax(100px, 1.16fr);
+}
+.ticket-source-grid .ticket-source-cell select {
+  width: 100%;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.ticket-source-grid .ticket-source-cell[data-changed='true'] select {
+  border-color: var(--primary);
+  background-color: var(--receipt-heading);
+}
+.ticket-source-grid .ticket-source-cell .source-ticket-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.receipt-source-check {
+  min-width: 0;
+  margin-top: 4px;
+}
+.receipt-source-check .panel-heading {
+  padding: 7px 12px;
+  min-height: 32px;
+}
+.ticket-sale-form .receipt-source-check label.source-review {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 5px 9px;
+  margin: 8px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  border: 1px solid var(--receipt-divider);
+  background: var(--receipt-heading);
+}
+.ticket-sale-form .source-review input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.ticket-sale-form .receipt-source-check label.source-review:has(:checked) {
+  border-color: var(--primary);
+}
+.ticket-sale-form .receipt-source-check label.source-review:has([aria-invalid='true']) {
+  border-color: var(--error);
+  background: color-mix(in srgb, var(--error) 7%, var(--surface));
+  color: var(--error);
+}
+.ticket-sale-form .source-review .inline-field-error {
+  grid-column: 2;
+}
+.ticket-sale-form .ticket-source-summary {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ticket-sale-form .ticket-source-summary :is(th, td) {
+  padding: 8px;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--receipt-divider);
+}
+.ticket-sale-form .ticket-source-summary th:first-child {
+  width: 48%;
+  text-align: left;
+}
+.ticket-source-summary tfoot {
+  font-weight: 700;
+  background: var(--receipt-heading);
+}
+@container ticket-receipt (691px <= width < 1210px) {
+  .ticket-sale-editor .ticket-sale-form .ticket-sale-grid .sale-ticket-headings {
+    display: none;
+  }
+  .ticket-sale-editor .ticket-sale-form .ticket-sale-grid .sale-ticket-line {
+    grid-template-columns:
+      28px minmax(100px, 1fr) minmax(138px, 1.35fr)
+      minmax(100px, 1fr) minmax(130px, 1.65fr);
+    align-items: end;
+    row-gap: 8px;
+    padding: 10px;
+  }
+  .ticket-sale-editor .ticket-sale-form .ticket-sale-grid.ticket-source-grid .sale-ticket-line {
+    grid-template-columns:
+      42px minmax(87px, 0.9fr) minmax(125px, 1.2fr) minmax(135px, 1.45fr)
+      minmax(64px, 0.7fr) minmax(100px, 1.3fr);
+  }
+  .ticket-sale-editor .ticket-sale-grid .sale-ticket-serial {
+    grid-row: span 2;
+    align-self: start;
+    padding-top: 21px;
+  }
+  .ticket-sale-editor .ticket-sale-form .ticket-sale-grid .sale-ticket-line label,
+  .ticket-sale-editor .ticket-sale-grid :is(.sale-ticket-prefix, .sale-ticket-type)::before {
+    display: grid;
+    line-height: 1.28;
+    font-size: 11px;
+    gap: 4px;
+    font-weight: 600;
+  }
+  .ticket-sale-grid .sale-ticket-prefix::before {
+    content: 'Prefix';
+    margin-bottom: 4px;
+  }
+  .ticket-sale-grid .sale-ticket-type::before {
+    content: 'Type';
+    margin-bottom: 4px;
+  }
+  .ticket-sale-editor .ticket-source-grid .sale-ticket-line > :last-child {
+    grid-column: -3 / -1;
+  }
+  .ticket-sale-editor .ticket-sale-grid .sale-ticket-row-actions {
+    justify-content: flex-end;
+  }
+}
+.supplier-review {
+  min-width: 0;
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.supplier-review legend {
+  font-weight: 650;
+  padding-inline: 6px;
+}
+.supplier-review .sr-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  align-items: end;
+  gap: 10px;
+  margin-block: 8px;
+}
+.supplier-review .sr-fields label {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.supplier-review .sr-info {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.supplier-review .sr-info span {
+  margin-inline-start: auto;
+}

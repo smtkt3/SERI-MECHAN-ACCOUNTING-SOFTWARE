@@ -1,4 +1,5 @@
 'use client';
+import { CardNotice } from '@/features/ticketing/card-notice';
 import { edition } from '@/shared/edition';
 import { allowsSection } from '@erp/contracts';
 
@@ -12,7 +13,10 @@ import {
   type CalendarSave,
   type CalendarVersion,
 } from '@erp/contracts';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams, useRouter } from 'next/navigation';
+import { useExpenses } from '@/features/expenses/commitments';
+import { status as expenseStatus, remaining } from '@/features/expenses/model';
+import { exact as expenseAmount } from '@/shared/format';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { useCommandVerification } from '@/features/auth/command-verification';
 import { erp } from '@/shared/api';
@@ -88,7 +92,11 @@ export function CompanyCalendar({ base }: { base: string }) {
   const [view, setView] = useState<View>('Month');
   const [cursor, setCursor] = useState(today);
   const [chosenDate, setChosenDate] = useState<string>();
-  const [filter, setFilter] = useState<'all' | CalendarSave['kind']>('all');
+  const [filter, setFilter] = useState<
+    'all' | 'expenses' | 'payroll' | 'collections' | 'meetings' | CalendarSave['kind']
+  >('all');
+  const router = useRouter();
+  const expenses = useExpenses();
   const [draft, setDraft] = useState<CalendarSave>();
   const [original, setOriginal] = useState<CalendarSave>();
   const [submitting, setSubmitting] = useState(false);
@@ -136,9 +144,39 @@ export function CompanyCalendar({ base }: { base: string }) {
   const may = (action: 'create' | 'edit' | 'cancel') =>
     !auditor && allowsSection(workspace.caps.sectionAccess, '/calendar', action);
   const readOnly = !may('create');
-  const entries = list.data?.items ?? [];
+  const charges = new Map(expenses.data?.items.map((i) => [i.id, i]));
+  const contracts = new Map(expenses.data?.plans.map((p) => [p.noticeId, p]));
+  const entries = (list.data?.items ?? []).map((entry) => {
+    const bill = charges.get(entry.id),
+      contract = contracts.get(entry.id);
+    if (bill) {
+      const state = expenseStatus(bill, today);
+      return {
+        ...entry,
+        expenseStatus: state,
+        title:
+          bill.rule.name +
+          ' · ' +
+          (state === 'paid' ? 'Paid' : expenseAmount(remaining(bill).toFixed()) + ' · ' + state),
+      };
+    }
+    return contract
+      ? { ...entry, expenseStatus: 'soon', title: 'Review · ' + contract.rule.name }
+      : entry;
+  });
   const focused = focusId ? entries.find((entry) => entry.id === focusId) : undefined;
-  const visible = entries.filter((entry) => filter === 'all' || entry.kind === filter);
+  const visible = entries.filter((entry) => {
+    if (filter === 'all') return true;
+    if (charges.has(entry.id) || contracts.has(entry.id)) return filter === 'expenses';
+    if (filter === 'payroll') return /^payroll/i.test(entry.title);
+    if (filter === 'collections')
+      return (
+        entry.controlArea === 'collections' ||
+        /^(payment follow-up|credit return ·)/i.test(entry.title)
+      );
+    if (filter === 'meetings') return /^meeting/i.test(entry.title);
+    return entry.kind === filter;
+  });
   const agendaDate = chosenDate ?? (view === 'Day' ? cursor : undefined);
   const agenda = agendaDate
     ? visible.filter((entry) => entry.dueDate === agendaDate)
@@ -162,30 +200,48 @@ export function CompanyCalendar({ base }: { base: string }) {
   }, [version, loadedVersion, reload]);
   const assignees = list.data?.assignees ?? [];
   const payrollReminder = search.get('payrollReminder') === '1';
+  const receipt = search.get('collection') ?? '';
+  const collection = /^[A-Za-z0-9][A-Za-z0-9_./-]{0,79}$/.test(receipt) ? receipt : '';
+  const requestedDay = search.get('callOn') ?? '';
+  const callOn =
+    /^\d{4}-\d{2}-\d{2}$/.test(requestedDay) &&
+    requestedDay >= today &&
+    requestedDay <= shiftDay(today, 730) &&
+    Number.isFinite(Date.parse(requestedDay)) &&
+    new Date(requestedDay).toISOString().slice(0, 10) === requestedDay
+      ? requestedDay
+      : today;
   const reminderOpened = useRef(false);
   const payrollUser = assignees.find((user) => user.id === workspace.profile.id)?.id;
   useEffect(() => {
-    if (!payrollReminder || reminderOpened.current || readOnly || !payrollUser || draft) return;
+    if (
+      (!payrollReminder && !collection) ||
+      reminderOpened.current ||
+      readOnly ||
+      !payrollUser ||
+      draft
+    )
+      return;
     reminderOpened.current = true;
     const reminder: CalendarSave = {
       operationId: crypto.randomUUID(),
       kind: 'task',
-      title: 'Payroll payment',
+      title: collection ? 'Payment follow-up · ' + collection : 'Payroll payment',
       notes: '',
-      dueDate: shiftDay(today, 1),
+      dueDate: collection ? callOn : shiftDay(today, 1),
       dueTime: null,
       assigneeId: payrollUser,
       billId: null,
       accountId: null,
       state: 'open',
-      remind: true,
-      reminderDays: [1],
+      remind: !collection,
+      reminderDays: collection ? [] : [1],
     };
     setOriginal(reminder);
     setDraft(reminder);
     setChosenDate(reminder.dueDate);
     setCursor(reminder.dueDate);
-  }, [payrollReminder, readOnly, payrollUser, today, draft]);
+  }, [payrollReminder, readOnly, payrollUser, today, draft, collection, callOn]);
   const selectedAssignee = assignees.find(({ id }) => id === draft?.assigneeId);
   const missingAssigneeEmail = draft?.remind && selectedAssignee?.hasEmail === false;
   const editedEntry = draft?.id ? entries.find(({ id }) => id === draft.id) : undefined;
@@ -250,6 +306,22 @@ export function CompanyCalendar({ base }: { base: string }) {
 
   function edit(entry: CalendarEntry) {
     if (submitting) return;
+    if (entry.controlArea) {
+      if (!changed || window.confirm('Discard unsaved calendar changes?'))
+        router.push(base + '/' + entry.controlArea + '?task=' + entry.id);
+      return;
+    }
+    if (charges.has(entry.id) || contracts.has(entry.id)) {
+      if (!changed || window.confirm('Discard unsaved calendar changes?'))
+        router.push(
+          base +
+            '/expenses?' +
+            (charges.has(entry.id)
+              ? 'item=' + entry.id
+              : 'plan=' + (contracts.get(entry.id)?.id ?? '')),
+        );
+      return;
+    }
     if (!may('edit')) {
       selectDate(entry.dueDate);
       return;
@@ -397,6 +469,10 @@ export function CompanyCalendar({ base }: { base: string }) {
                 }}
               >
                 <option value="all">All entries</option>
+                {expenses.enabled && <option value="expenses">Regular expenses</option>}
+                <option value="payroll">Payroll</option>
+                <option value="collections">Collections</option>
+                <option value="meetings">Meetings</option>
                 <option value="note">Notes</option>
                 <option value="task">Tasks</option>
                 <option value="bill">Bills</option>
@@ -737,6 +813,7 @@ export function CompanyCalendar({ base }: { base: string }) {
                 )
               }
             >
+              <CardNotice base={base} date={agendaDate} calendar />
               <CalendarAgenda
                 entries={agendaEntries}
                 today={today}
@@ -814,7 +891,12 @@ function AgendaEntry({
 }) {
   const completion = entry.bill?.settled ? 'Settled' : entry.state === 'done' ? 'Done' : null;
   return (
-    <article className="calendar-agenda-entry" data-kind={entry.kind} data-entry-id={entry.id}>
+    <article
+      className="calendar-agenda-entry"
+      data-kind={entry.kind}
+      data-entry-id={entry.id}
+      data-expense={'expenseStatus' in entry ? String(entry.expenseStatus) : undefined}
+    >
       <button
         type="button"
         className="calendar-agenda-title"
@@ -826,7 +908,9 @@ function AgendaEntry({
         <span>{entry.title}</span>
       </button>
       <div className="calendar-agenda-meta">
-        <span className="calendar-agenda-kind">{kindLabel[entry.kind]}</span>
+        <span className="calendar-agenda-kind">
+          {'expenseStatus' in entry ? 'Expense' : kindLabel[entry.kind]}
+        </span>
         {entry.dueTime && (
           <time dateTime={entry.dueDate + 'T' + entry.dueTime + ':00' + edition.offset}>
             {entry.dueTime} {edition.zoneLabel}

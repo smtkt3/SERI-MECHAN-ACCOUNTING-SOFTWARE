@@ -74,6 +74,14 @@ export function SaleReceiptPostingDetails({
             <dl>
               <Detail icon={UserRound} label="Billed customer">
                 {doc.customer}
+                {draft.kind === 'sale' && draft.bookingType && (
+                  <span>
+                    {draft.bookingType === 'GROUP' ? (draft.groupName ?? 'Group') : 'FIT'}
+                  </span>
+                )}
+                {draft.kind === 'sale' && draft.secondaryPhone && (
+                  <span className="receipt-customer-phone">{draft.secondaryPhone}</span>
+                )}
                 {customerPhone && <span className="receipt-customer-phone">{customerPhone}</span>}
               </Detail>
               <Detail icon={CalendarDays} label="Accounting date">

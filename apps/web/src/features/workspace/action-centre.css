@@ -1,0 +1,342 @@
+.exception-inbox .exception-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 0;
+  gap: 12px;
+}
+.exception-inbox .exception-metric {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  padding: 14px 17px;
+  border-radius: 12px;
+  box-shadow: 0 2px 5px #14254106;
+}
+.exception-inbox .exception-metric > div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 4px;
+}
+.exception-inbox .exception-metric-count {
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.exception-inbox .exception-metric .muted {
+  font-size: 13px;
+  font-weight: 500;
+}
+.exception-inbox .exception-metric-icon,
+.ac-symbol {
+  height: 36px;
+  width: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--primary);
+  background: var(--selected);
+}
+.exception-inbox [data-metric='critical'] .exception-metric-icon,
+.ac-critical {
+  background: #fff0ef;
+  color: #b52a24;
+}
+.exception-inbox [data-metric='open'] .exception-metric-icon,
+.ac-high {
+  background: #fff5df;
+  color: #8f5008;
+}
+.exception-inbox [data-metric='resolvedToday'] .exception-metric-icon {
+  background: #def8ef;
+  color: #086346;
+}
+.ac-brief,
+.ac-advice {
+  background: linear-gradient(
+    115deg,
+    color-mix(in srgb, var(--primary) 7%, var(--paper)),
+    var(--paper) 82%
+  );
+  border: 1px solid color-mix(in srgb, var(--primary) 20%, var(--border));
+  border-radius: 12px;
+  padding: 15px 18px;
+}
+.ac-line,
+.ac-health,
+.ac-toolbar,
+.ac-search,
+.ac-ask form,
+.ac-filters form,
+.ac-advice strong,
+.ac-flags .text-link,
+.ac-line .text-link {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ac-symbol {
+  color: var(--paper);
+  background: var(--primary);
+  margin-right: 4px;
+}
+.ac-grow {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.ac-grow strong,
+.ac-advice strong {
+  color: var(--primary);
+  font-size: 15px;
+}
+.ac-grow p,
+.ac-advice p,
+.ac-ask p {
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+.ac-advice .actions {
+  margin-top: 12px;
+}
+.ac-brief small,
+.ac-health,
+.ac-line2,
+.ac-issue span {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.ac-brief small,
+.ac-health span {
+  margin-left: 12px;
+}
+.ac-health {
+  margin: 7px 0 0 50px;
+  gap: 5px;
+}
+.ac-ask {
+  padding-top: 13px;
+  margin: 14px 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 12px;
+}
+.ac-ask input {
+  flex: 1;
+  min-width: 10rem;
+}
+.ac-chip,
+.ac-toolbar .exception-tabs button {
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 7px 11px;
+  font-weight: 500;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ac-chip:hover,
+.ac-toolbar .exception-tabs button:hover {
+  color: var(--primary);
+  background: var(--selected);
+}
+.ac-toolbar .exception-tabs {
+  flex: 1;
+  gap: 3px;
+  min-width: fit-content;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+  background: var(--paper);
+  flex-grow: 0;
+}
+.ac-toolbar .exception-tabs button {
+  border-radius: 7px;
+  border: 0;
+  font-weight: 600;
+  min-height: 31px;
+  font-size: 13px;
+  padding-inline: 13px;
+}
+.ac-toolbar .exception-tabs [aria-pressed='true'],
+.ac-toolbar .exception-tabs [aria-pressed='true']:hover {
+  background: var(--primary);
+  color: white;
+}
+.ac-search {
+  margin-left: auto;
+  position: relative;
+  flex: 1;
+  min-width: 170px;
+  max-width: 310px;
+}
+.ac-search input {
+  width: 100%;
+  padding-right: 32px;
+}
+.ac-search button {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  position: absolute;
+  right: 4px;
+  display: flex;
+  color: var(--primary);
+  padding: 8px;
+}
+.ac-toolbar > select {
+  width: auto;
+  max-width: 220px;
+}
+.ac-filters {
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+.ac-filters form {
+  align-items: end;
+}
+.ac-filters label {
+  min-width: 120px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.ac-filters label:has(input) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: unset;
+}
+.ac-flags {
+  font-size: 13px;
+}
+.ac-issue {
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  padding: 2px 0;
+  white-space: normal;
+}
+.ac-issue:hover strong {
+  color: var(--primary);
+  text-decoration: underline;
+}
+.ac-issue span,
+.ac-line2 {
+  display: block;
+  margin-top: 4px;
+}
+.ac-level {
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ac-level:before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.ac-medium {
+  background: var(--selected);
+  color: var(--primary);
+}
+.ac-low {
+  background: var(--canvas);
+  color: var(--muted);
+}
+.exception-inbox table:has(.ac-issue) :is(th, td):last-child {
+  text-align: right;
+}
+.exception-inbox table:has(.ac-issue) :is(th, td) {
+  padding-inline: 16px;
+}
+.exception-inbox .exception-page-size {
+  white-space: nowrap;
+  margin-inline-start: auto;
+}
+.exception-inbox .exception-page-size select {
+  width: 5.5rem;
+}
+.ac-policy {
+  max-width: 1140px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 14px;
+}
+.ac-policy > :is(h2, p, section, div) {
+  grid-column: 1/-1;
+}
+.ac-policy section {
+  padding-block: 14px 0;
+  border-top: 1px solid var(--border);
+}
+.ac-policy h2 {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  margin: 0 0 6px;
+}
+.ac-policy p {
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+.ac-policy select {
+  max-width: 320px;
+}
+.ac-policy td {
+  width: 33%;
+}
+.ac-policy .table-region {
+  margin-top: 10px;
+}
+@media (max-width: 1150px) {
+  .ac-toolbar .exception-tabs {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .ac-search {
+    margin-left: 0;
+    max-width: none;
+  }
+}
+@media (max-width: 785px) {
+  .exception-inbox .exception-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .exception-inbox .exception-metric {
+    padding: 11px;
+  }
+  .exception-inbox .exception-metric .muted {
+    font-size: 12px;
+  }
+  .ac-line .ac-symbol {
+    display: none;
+  }
+  .ac-health {
+    margin-left: 0;
+  }
+  .ac-brief {
+    padding: 12px;
+  }
+  .ac-policy {
+    grid-template-columns: 1fr;
+  }
+  .ac-toolbar .exception-tabs button {
+    font-size: 12px;
+    padding-inline: 9px;
+    flex: 1;
+  }
+  .ac-brief small {
+    margin-left: 3px;
+  }
+}

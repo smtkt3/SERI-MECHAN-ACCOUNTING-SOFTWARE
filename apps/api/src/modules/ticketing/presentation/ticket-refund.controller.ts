@@ -150,7 +150,9 @@ export class TicketRefundController {
 
   @Get('sources/:id')
   @RequirePermission('travel.ticketing.cost')
-  @ApiOperation({ summary: 'Load the original receipt and issued ticket rows' })
+  @ApiOperation({
+    summary: 'Load ticket-only balances and separately refundable services for each issued ticket',
+  })
   source(@CurrentAuth() ctx: AuthenticatedRequestContext, @Param(idPipe) path: { id: string }) {
     return this.service.refund(ctx, 'source', path.id);
   }
@@ -178,7 +180,11 @@ export class TicketRefundController {
 
   @Post()
   @RequirePermission('travel.ticketing.draft')
-  @ApiOperation({ summary: 'Save an unposted refund draft linked to a posted receipt' })
+  @ApiOperation({
+    summary: 'Save an unposted refund draft linked to a posted receipt',
+    description:
+      'Use pricing.plan and the current sale stamp for mixed bookings. Lines identify the ticket and optional serviceIndex, expected recovery and confirmed supplierCredit. Send confirmed payouts individually. Link later settlements with parentId. The legacy single-service format remains readable.',
+  })
   create(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Body(savePipe) input: z.output<typeof ticketRefundSaveSchema>,

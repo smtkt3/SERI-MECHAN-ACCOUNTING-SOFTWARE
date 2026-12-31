@@ -16,6 +16,7 @@ export interface PostedJournal {
   readonly financialYearId: string;
   readonly postedById: string;
   readonly sourceModule: string;
+  readonly transactionKind?: string | null;
   readonly sourceDocumentType?: string;
   readonly sourceDocumentId: string;
 }
@@ -58,6 +59,7 @@ export interface LedgerMovement extends PostedJournalLine {
   readonly journalNumber: string;
   readonly accountingDate: string;
   readonly runningBalance: string;
+  readonly transactionKind?: string | null;
   readonly sourceDocumentType?: string;
   readonly reversesId?: string | null;
 }

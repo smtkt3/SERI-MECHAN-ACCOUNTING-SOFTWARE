@@ -18,12 +18,51 @@ import {
   type NavigationRights,
 } from './workspace-destinations';
 
+it.each([true, false])(
+  'places payroll settings and operational pages in separate groups, BD %s',
+  (bangladesh) => {
+    const { groups } = menu({ bangladesh });
+    expect(groups.find((g) => g.title === 'Payroll')?.items.map((i) => i.path)).toEqual([
+      '/payroll',
+      '/payroll/employees',
+      '/payroll/attendance',
+      '/payroll/advances',
+      '/payroll/new',
+      '/payroll/payments',
+      '/payroll/payslips',
+      '/payroll/reports',
+    ]);
+    expect(
+      groups.find((g) => g.title === 'Settings')?.items.some((i) => i.path === '/payroll/settings'),
+    ).toBe(true);
+    expect(menu({ bangladesh, permissions: ['payroll.run.release'] }).paths).not.toContain(
+      '/payroll/settings',
+    );
+  },
+);
 const all = [
   ...accessSections.flatMap((section) => section.requires),
   ...payrollPermissions,
   'travel.ticketing.draft',
+  'operations.exceptions.configure',
   'accounting.journal.create',
 ];
+it.each([false, true])(
+  'only offers Action Centre Settings to a configurator, BD %s',
+  (bangladesh) => {
+    const rights = { bangladesh, records: bangladesh };
+    const permissions = ['platform.company.read', 'operations.exceptions.read'];
+    const reader = menu({ ...rights, permissions });
+    expect(reader.paths).toContain('/exceptions');
+    expect(reader.paths).not.toContain('/settings/action-centre');
+    expect(
+      menu({
+        ...rights,
+        permissions: [...permissions, 'operations.exceptions.configure'],
+      }).paths,
+    ).toContain('/settings/action-centre');
+  },
+);
 function menu(options: Partial<NavigationRights> = {}) {
   const rights = {
     permissions: all,
@@ -58,6 +97,8 @@ describe('workspace navigation', () => {
       expect(staff.paths).toContain('/trial-balance');
       expect(staff.paths).toContain('/cash-book');
       expect(staff.paths).toContain('/calendar');
+      expect(staff.paths).not.toContain('/mail');
+      expect(staff.paths).not.toContain('/settings/email');
       expect(menu({ access: limitToBranches(undefined, []) }).paths).not.toContain('/ticketing');
     },
   );
@@ -88,43 +129,113 @@ describe('workspace navigation', () => {
         .success,
     ).toBe(false);
   });
-  it('keeps every active section and only one destination per page', () => {
-    const { paths } = menu();
-    const expected = accessSections.map(({ path }) => {
-      if (path === '/') return '';
-      if (path === '/settings#payroll') return '/payroll/settings';
-      return path.replace('/settings#', '/settings/');
-    });
-    expect(paths.sort()).toEqual(
-      [
-        ...expected,
-        ...[
-          'employees',
-          'attendance',
-          'advances',
-          'commission',
-          'new',
-          'payments',
-          'payslips',
-          'reports',
-        ].map((id) => '/payroll/' + id),
-      ].sort(),
-    );
-    expect(new Set(paths).size).toBe(paths.length);
-  });
+  it.each(['MY', 'BD'])(
+    'keeps one destination per sidebar page and Staff Chat floating in %s',
+    (edition) => {
+      const bangladesh = edition === 'BD';
+      const { paths, create } = menu({ bangladesh, records: bangladesh });
+      // Chat has a section grant so access can be revoked independently of navigation.
+      expect(accessSections.filter(({ path }) => path === '/chat')).toEqual([
+        expect.objectContaining({ title: 'Staff chat', requires: ['platform.company.read'] }),
+      ]);
+      expect(paths).not.toContain('/chat');
+      expect(create).not.toContain('/chat');
+      // Both receipt permissions remain distinct even though there is one entry point.
+      expect(paths).toContain('/ticketing/new-receipt');
+      expect(paths).toContain('/ticketing/receipt-vouchers');
+      expect(paths).not.toContain('/receive-vouchers');
+      expect(workspaceNavigationItem('receive-vouchers', 'new')?.title).toBe('Receive Voucher');
+      expect(paths.filter((p) => p.startsWith('/payment-vouchers'))).toEqual([
+        '/payment-vouchers/new',
+        '/payment-vouchers',
+      ]);
+      expect(create.filter((p) => p.startsWith('/payment-vouchers'))).toEqual([
+        '/payment-vouchers/new',
+      ]);
+      expect(workspaceNavigationItem('payment-vouchers', 'supplier')?.title).toBe(
+        'Payment Voucher',
+      );
+      expect(
+        resolveShortcuts(
+          ['/payment-vouchers/supplier', '/payment-vouchers'],
+          menu({ bangladesh, records: bangladesh }).pages,
+        ).map((i) => i.path),
+      ).toEqual(['/payment-vouchers/new', '/payment-vouchers']);
+      const expected = accessSections
+        .filter(
+          ({ path }) =>
+            path !== '/chat' &&
+            path !== '/receive-vouchers' &&
+            path !== '/master-entry/source' &&
+            path !== '/payment-vouchers/supplier',
+        )
+        .map(({ path }) => {
+          if (path === '/payment-vouchers') return '/payment-vouchers/new';
+          if (path === '/') return '';
+          if (path === '/settings#payroll') return '/payroll/settings';
+          if (bangladesh && path === '/settings#myinvois') return '/settings/bd-vat';
+          return path.replace('/settings#', '/settings/');
+        });
+      expect(paths.sort()).toEqual(
+        [
+          ...expected,
+          '/settings/integrations',
+          '/settings/action-centre',
+          '/settings/sounds',
+          '/payment-vouchers',
+          '/ticketing/receipt-vouchers',
+          '/expense-dashboard',
+          '/expenses',
+          '/expense-templates',
+          '/expense-analysis',
+          '/banking',
+          '/daily-cash',
+          '/collections',
+          '/credits',
+          '/card-settlements',
+          '/fixed-assets',
+          '/profit-leakage',
+          '/flown-statement',
+          '/mail',
+          ...[
+            'compose',
+            'drafts',
+            'scheduled',
+            'sent',
+            'failed',
+            'contacts',
+            'bulk',
+            'templates',
+            'test-mailbox',
+          ].map((folder) => '/mail/' + folder),
+          '/settings/email',
+          ...['employees', 'attendance', 'advances', 'new', 'payments', 'payslips', 'reports'].map(
+            (id) => '/payroll/' + id,
+          ),
+        ].sort(),
+      );
+      expect(new Set(paths).size).toBe(paths.length);
+    },
+  );
 
   it.each([
     ['/master-entry/source', 'Sources Info'],
-    ['/master-entry/supplier', 'Supplier Info'],
-  ] as const)('shows %s only under Master Entry with its own section grant', (path, title) => {
+    ['/master-entry/supplier', 'Supplier Management'],
+    ['/master-entry/customer', 'Customer Management'],
+  ] as const)('shows %s only under Contacts with its own section grant', (path, title) => {
     const access: SectionAccess = {
       ...emptyAccess(),
       version: 1,
-      privateFields: path === '/master-entry/supplier' ? ['supplierBalance'] : [],
+      privateFields:
+        path === '/master-entry/supplier'
+          ? ['supplierBalance']
+          : path === '/master-entry/customer'
+            ? ['customerBalance']
+            : [],
       sections: { [path]: ['view'] },
     };
     const { groups, pages } = menu({ access });
-    expect(groups.map((group) => group.title)).toEqual(['Master Entry']);
+    expect(groups.map((group) => group.title)).toEqual(['Contacts']);
     expect(resolveShortcuts([path], pages)).toMatchObject([{ path, title }]);
     expect(menu({ access, permissions: [] }).paths).not.toContain(path);
   });
@@ -132,12 +243,15 @@ describe('workspace navigation', () => {
   it('keeps the same business workflows in both editions with their own tax page', () => {
     const malaysia = menu();
     const bangladesh = menu({ bangladesh: true });
-    expect(bangladesh.paths).toEqual(
+    const records = menu({ bangladesh: true, records: true });
+    expect(records.paths).toEqual(
       malaysia.paths.map((path) => (path === '/settings/myinvois' ? '/settings/bd-vat' : path)),
     );
     expect(bangladesh.create).toEqual(malaysia.create);
-    const records = menu({ bangladesh: true, records: true });
-    expect(records.paths).toEqual(bangladesh.paths);
+    expect(records.paths).toContain('/credits');
+    expect(bangladesh.paths).toEqual(
+      records.paths.filter((path) => path !== '/credits' && path !== '/card-settlements'),
+    );
     expect(records.create).toEqual(malaysia.create);
     expect(records.paths).toContain('/services');
     expect(records.paths).toContain('/payroll/employees');
@@ -186,10 +300,11 @@ describe('workspace navigation', () => {
       '/settings/bsplink',
     ]);
     access.sections = { '/settings': ['view'] };
-    expect(menu({ access }).paths).toEqual(['/settings']);
+    expect(menu({ access }).paths).toEqual(['/settings', '/settings/integrations']);
+    expect(menu({ access }).paths).not.toContain('/settings/myinvois');
     access.scope = 'own';
     access.sections = { '/settings#sign-in': ['view'], '/settings#staff': ['view'] };
-    expect(menu({ access }).paths).toEqual(['/settings/sign-in']);
+    expect(menu({ access }).paths).toEqual(['/settings/sign-in', '/settings/sounds']);
   });
 
   it('migrates pinned settings and resolves them against current permissions', () => {
@@ -212,6 +327,32 @@ describe('workspace navigation', () => {
     ]);
   });
 
+  it.each([false, true])(
+    'merges only authorised receipt links and old pins, BD=%s',
+    (bangladesh) => {
+      const access: SectionAccess = {
+        ...emptyAccess(),
+        version: 1,
+        privateFields: [...privacyKeys],
+        sections: { '/receive-vouchers': ['view'] },
+      };
+      const ledger = menu({ access, bangladesh });
+      expect(ledger.paths).toContain('/receive-vouchers');
+      expect(ledger.create).toEqual([]);
+      access.sections['/receive-vouchers']?.push('create');
+      expect(menu({ access, bangladesh }).create).toEqual(['/receive-vouchers/new']);
+      access.sections['/ticketing/new-receipt'] = ['view', 'create'];
+      const both = menu({ access, bangladesh });
+      expect(both.create).toEqual(['/ticketing/new-receipt']);
+      expect(
+        resolveShortcuts(['/receive-vouchers', '/ticketing/new-receipt'], both.pages).map(
+          (item) => item.path,
+        ),
+      ).toEqual(['/ticketing/new-receipt']);
+      expect(resolveShortcuts(['/receive-vouchers'], [])).toEqual([]);
+    },
+  );
+
   it('honours create, cost and direct-post scope and a voucher-only cashier', () => {
     const access: SectionAccess = {
       ...emptyAccess(),
@@ -227,7 +368,10 @@ describe('workspace navigation', () => {
     expect(scoped.paths).toEqual([
       '/ticketing',
       '/ticketing/receipt-vouchers',
+      '/credits',
+      '/payment-vouchers/supplier-new',
       '/payment-vouchers/supplier',
+      '/card-settlements',
     ]);
     expect(scoped.create).toEqual(['/payment-vouchers/supplier-new']);
     access.sections['/ticketing']?.push('post');
@@ -238,6 +382,7 @@ describe('workspace navigation', () => {
       '/payment-vouchers/supplier-new',
     ]);
     access.privateFields = [];
+    expect(menu({ access }).paths).not.toContain('/credits');
     expect(menu({ access }).create).toEqual(['/ticketing/new-receipt']);
     access.expiresAt = '2000-01-01T00:00:00Z';
     expect(menu({ access }).paths).toEqual([]);

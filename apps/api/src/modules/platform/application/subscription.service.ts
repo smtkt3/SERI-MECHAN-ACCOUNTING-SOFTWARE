@@ -1,6 +1,10 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { RuntimeMetrics } from '../../../core/runtime-metrics';
+
+import { Injectable, Inject, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
+  clientWorkspace,
+  type ClientRequest,
   operatorPanelSchema,
   subscriberPortalSchema,
   editionRehearsalOverviewSchema,
@@ -56,6 +60,7 @@ export type NativeInvitation =
   | { status: 'accepted'; subject: string }
   | Extract<NonNullable<SubscriptionResult['invitation']>, { status: 'failed' | 'unknown' }>;
 export interface SubscriptionPort {
+  workspace(ctx: AuthenticatedRequestContext, request: ClientRequest): Promise<unknown>;
   portal(ctx: AuthenticatedRequestContext): Promise<unknown>;
   verifyOwner(subject: string, email: string): Promise<boolean>;
   recoverOwner(email: string): Promise<NonNullable<SubscriptionResult['invitation']>>;
@@ -87,7 +92,42 @@ export class SubscriptionService {
   constructor(
     @Inject(SUBSCRIPTIONS) private readonly store: SubscriptionPort,
     private readonly auth: AuthorizationPolicyService,
+    @Optional() private readonly stats?: RuntimeMetrics,
   ) {}
+  async workspace(ctx: AuthenticatedRequestContext, req: ClientRequest, company: boolean) {
+    const { type } = req.change;
+    this.auth.assertAuthorized(ctx, {
+      permission: company ? 'platform.company.read' : 'platform.tenant.manage',
+      isWrite: type !== 'read',
+      requireMfa: true,
+    });
+    const allowed = company
+      ? ctx.scopeLevel === 'company' &&
+        ctx.tenantId === req.id &&
+        !ctx.isPlatformAdmin &&
+        ['read', 'review', 'consent', 'revoke', 'lookup', 'export'].includes(type)
+      : ctx.scopeLevel === 'tenant' &&
+        ctx.isPlatformAdmin &&
+        ctx.roleCodes.includes('platform_super_admin') &&
+        [
+          'read',
+          'save',
+          'simulate',
+          'discard',
+          'submit',
+          'publish',
+          'suspend',
+          'request',
+          'revoke',
+          'inspect',
+          'test',
+        ].includes(type);
+    if (this.store.delivery.mode !== 'supabase' || ctx.mfaLevel !== 'aal2' || !allowed)
+      subscriptionError('Verified workspace access required.', 403);
+    const value = clientWorkspace.parse(await this.store.workspace(ctx, req));
+    if (value.id !== req.id) subscriptionError('Incorrect client scope.', 403);
+    return value;
+  }
   async portal(ctx: AuthenticatedRequestContext) {
     this.auth.assertAuthorized(ctx, { permission: 'platform.company.read', isWrite: false });
     if (ctx.scopeLevel !== 'company') subscriptionError('Select a company.', 403);
@@ -265,7 +305,19 @@ export class SubscriptionService {
           rehearsal: true,
         };
       }
-      return { ...subscriptionOverviewSchema.parse(data), delivery: this.store.delivery };
+      const overview = subscriptionOverviewSchema.parse(data);
+      // The SQL page is already restricted to the verified operator's subscriptions.
+      // A client cannot provide a tenant to inspect or request raw diagnostics.
+      for (const business of overview.businesses) {
+        delete business.performance;
+        if (ctx.mfaLevel === 'aal2' && command?.action === 'browse' && this.stats) {
+          business.performance = {
+            ...this.stats.agency(business.id),
+            ...this.stats.tenantLoad(business.id),
+          };
+        }
+      }
+      return { ...overview, delivery: this.store.delivery };
     }
     if (data.error) subscriptionError(data.error);
     if (!data.replay && (req.command.action === 'reset' || req.command.action === 'syncEmail')) {

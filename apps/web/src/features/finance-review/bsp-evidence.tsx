@@ -1,4 +1,5 @@
 'use client';
+import { playFeedback } from '@/shared/sound-feedback';
 import { useEffect, useRef, useState } from 'react';
 import {
   BSP_MAX_BYTES,
@@ -438,6 +439,7 @@ function Contents({ settings }: { settings: boolean }) {
                           link.href = url;
                           link.download = file.digest + '.bsp';
                           link.click();
+                          playFeedback('exported');
                           setTimeout(() => {
                             URL.revokeObjectURL(url);
                           }, 1000);

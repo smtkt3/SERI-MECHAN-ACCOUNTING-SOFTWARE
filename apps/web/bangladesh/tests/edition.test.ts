@@ -25,7 +25,11 @@ describe('Bangladesh display rules', () => {
 describe('Bangladesh preview', () => {
   it('represents each shared page once and replaces country-specific tax labels', () => {
     const replacedTaxPaths = ['/tax-invoices', '/settings#myinvois'];
-    const shared = accessSections.filter((item) => !replacedTaxPaths.includes(item.path));
+    const shared = accessSections.filter(
+      (item) => item.path !== '/chat' && !replacedTaxPaths.includes(item.path),
+    );
+    expect(menu.some((item) => item.id === 'chat')).toBe(false);
+    expect(menu.filter((item) => item.id === 'branding')).toHaveLength(1);
     expect(menu).toHaveLength(shared.length + Object.keys(taxPages).length + 2);
     for (const id of Object.keys(taxPages)) expect(menu.filter((i) => i.id === id)).toHaveLength(1);
     expect(new Set(menu.map((i) => i.id)).size).toBe(menu.length);

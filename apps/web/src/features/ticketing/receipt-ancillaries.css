@@ -1,0 +1,174 @@
+.native-dialog.ancillary-dialog {
+  width: min(680px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  padding: 0;
+  border: 1px solid var(--border, #d8e2ee);
+  border-radius: 14px;
+  color: inherit;
+}
+.ancillary-dialog form {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  font-size: 13px;
+}
+.ancillary-dialog :is(header, footer, .ancillary-tools) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ancillary-dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+  margin: 0;
+}
+.ancillary-dialog fieldset {
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border, #d8e2ee);
+  border-radius: 8px;
+}
+.ancillary-dialog legend {
+  padding: 0 5px;
+  font-weight: 650;
+}
+.ancillary-passengers {
+  max-height: 160px;
+  overflow: auto;
+  display: grid;
+  gap: 3px;
+  margin-top: 10px;
+}
+.ancillary-dialog :is(.ancillary-tools, .ancillary-passengers) label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.ancillary-passengers label:has(:checked) {
+  background: var(--receipt-heading, #eff5fc);
+}
+.ancillary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.ancillary-grid label {
+  display: grid;
+  gap: 5px;
+  font-weight: 600;
+}
+.ancillary-dialog :is(input:not([type='checkbox']), select) {
+  min-width: 0;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--input-border, #acbfd7);
+  border-radius: 6px;
+  font-weight: 400;
+  font-size: 14px;
+  min-height: 38px;
+}
+.ancillary-dialog .ancillary-tools input[type='search'] {
+  max-width: 240px;
+}
+.ancillary-dialog input[inputmode='decimal'] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ancillary-dialog small {
+  display: block;
+  font-size: 12px;
+  opacity: 0.8;
+}
+.ancillary-dialog [role='alert'] {
+  color: var(--danger, #a41c25);
+}
+.ancillary-dialog footer {
+  border-top: 1px solid var(--border, #d8e2ee);
+  padding-top: 14px;
+}
+.ancillary-dialog footer strong {
+  font-size: 17px;
+}
+.ancillary-lines {
+  margin: 0 10px 10px;
+  border-radius: 6px;
+  background: var(--receipt-heading, #edf3ff);
+}
+.ancillary-lines span:last-of-type {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.ancillary-lines .button {
+  min-height: 28px;
+  padding-inline: 5px;
+}
+@media (max-width: 620px) {
+  .ancillary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ancillary-dialog form {
+    padding: 12px;
+    gap: 10px;
+  }
+  .ancillary-passengers {
+    max-height: 110px;
+  }
+}
+
+.native-dialog.ancillary-dialog
+  :is(.ancillary-tools, .ancillary-passengers)
+  input[type='checkbox'] {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0 3px;
+}
+.ancillary-dialog .ancillary-tools label {
+  white-space: nowrap;
+}
+.ancillary-passengers label {
+  border-radius: 5px;
+  padding: 5px 6px;
+  justify-content: flex-start;
+}
+
+.ancillary-dialog .ancillary-passengers label:hover {
+  background: var(--receipt-heading, #eff5fc);
+}
+.ancillary-lines summary {
+  padding: 9px 10px;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ancillary-lines summary + div {
+  max-height: 235px;
+  overflow: auto;
+}
+.ancillary-lines summary + div > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  padding: 5px 10px;
+  overflow-wrap: anywhere;
+}
+.ancillary-lines summary + div > div + div {
+  border-top: 1px solid var(--receipt-divider, #d8e2ee);
+}
+@media (max-width: 620px) {
+  .ancillary-dialog .ancillary-tools input[type='search'] {
+    max-width: 100%;
+  }
+}

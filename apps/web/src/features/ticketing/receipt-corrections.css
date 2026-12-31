@@ -1,0 +1,132 @@
+.receipt-corrections {
+  margin: auto;
+  width: min(900px, 95vw);
+  max-height: 90dvh;
+  padding: 0;
+  color: inherit;
+  border: 1px solid var(--border, #c7d5e5);
+  border-radius: 14px;
+  background: var(--surface, #fff);
+  box-shadow: 0 24px 65px #12234530;
+}
+.receipt-corrections::backdrop {
+  background: #10274760;
+}
+.rc-body {
+  padding: 16px 20px 20px;
+}
+.rc-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border, #ccd9e8);
+  position: sticky;
+  top: 0;
+  background: inherit;
+  z-index: 1;
+}
+.rc-heading h2 {
+  font-size: 1rem;
+  font-weight: 650;
+}
+.rc-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+}
+.rc-body fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.rc-body label,
+.rc-grid label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+label.rc-checkbox {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.rc-record {
+  border: 1px solid var(--border, #ccd9e8);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.rc-record summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.rc-record[open] summary {
+  margin-bottom: 12px;
+}
+.rc-fields > div {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr auto 1.35fr;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border, #ccd9e8);
+}
+.rc-body td,
+.rc-record td {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 620px) {
+  .rc-fields > div {
+    grid-template-columns: 1fr auto 1fr;
+  }
+  .rc-fields strong {
+    grid-column: 1/-1;
+  }
+  .rc-body {
+    padding: 12px;
+  }
+}
+.rc-payments {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.posted-card-note {
+  display: block;
+  margin: 8px 12px;
+  color: var(--muted);
+}
+.posted-card-summary {
+  display: grid;
+  gap: 4px;
+  margin: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.posted-card-summary strong {
+  color: var(--primary);
+}
+.posted-card-summary small {
+  color: var(--muted);
+}
+.rc-payments summary {
+  overflow-wrap: anywhere;
+}
+.rc-payments label.rc-checkbox {
+  margin: 8px 12px;
+}
+.rc-payments .voucher-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ticket-sale-main .rc-record {
+  margin: 8px 12px;
+}
+.ticket-sale-main .rc-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+}

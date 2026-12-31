@@ -11,3 +11,17 @@ model CompanyPortalSettings {
   @@map("company_portal_settings")
   @@schema("integration")
 }
+
+model CompanyPrintProfile {
+  id String @id @default(uuid(7)) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  version Int
+  profile Json
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  createdBy String @map("created_by") @db.Uuid
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_print_company")
+  @@unique([tenantId,companyId,version], map: "uq_print_version")
+  @@map("company_print_profiles")
+  @@schema("integration")
+}

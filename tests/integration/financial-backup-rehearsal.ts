@@ -154,6 +154,36 @@ async function expectedRestoredCheck(client: PoolClient, original: CatalogEntry)
   }
 }
 
+// pg_dump emits a flat AND list when the policy's original SQL used a row
+// comparison. Reparse the original WITH CHECK on a temporary shape and
+// compare every field of the resulting policy, including roles and command.
+async function restoredBankPolicy(client: PoolClient, source: string) {
+  const policy = JSON.parse(source) as { tablename: string; cmd: string; with_check: string };
+  if (policy.tablename !== 'bank_review_controls' || policy.cmd !== 'INSERT' || !policy.with_check)
+    throw Error('Unexpected source bank policy');
+  await client.query('CREATE TEMP TABLE bank_review_controls (LIKE finance.bank_review_controls)');
+  try {
+    // The expression comes from the disposable read-only catalog snapshot.
+    await client.query(
+      'CREATE POLICY restored_check ON pg_temp.bank_review_controls FOR INSERT WITH CHECK (' +
+        policy.with_check +
+        ')',
+    );
+    const parsed = await client.query<{ definition: string }>(
+      `SELECT jsonb_set($1::jsonb,'{with_check}',to_jsonb(p.with_check))::text AS definition
+       FROM pg_policies p JOIN pg_namespace n ON n.nspname=p.schemaname
+       WHERE n.oid=pg_my_temp_schema() AND p.tablename='bank_review_controls'
+         AND p.policyname='restored_check'`,
+      [source],
+    );
+    const row = parsed.rows[0];
+    if (!row) throw Error('Temporary bank policy missing');
+    return row.definition;
+  } finally {
+    await client.query('DROP TABLE pg_temp.bank_review_controls');
+  }
+}
+
 export async function assertRestoredCatalog(
   destination: PoolClient,
   sourceCatalog: CatalogEntry[],
@@ -171,6 +201,17 @@ export async function assertRestoredCatalog(
       restored.definition !== original.definition
     ) {
       const definition = await expectedRestoredCheck(destination, original);
+      expectedCatalog.push({ ...original, definition });
+    } else if (
+      original.kind === 'policy' &&
+      original.schema_name === 'finance' &&
+      original.object_name === 'bank_control_append' &&
+      restored?.kind === original.kind &&
+      restored.schema_name === original.schema_name &&
+      restored.object_name === original.object_name &&
+      restored.definition !== original.definition
+    ) {
+      const definition = await restoredBankPolicy(destination, original.definition);
       expectedCatalog.push({ ...original, definition });
     } else {
       expectedCatalog.push(original);
@@ -496,8 +537,90 @@ export async function rehearseErpBackupRestore(
       '20261219160000_staff_branch_access',
       '20261219170000_operating_branch_scope',
       '20261219190000_payroll_advances',
+      '20261221033000_private_mail_history',
+      '20261221050000_subscription_mail_window',
+      '20261221122000_branch_lookup_plans',
+      '20261222123500_staff_chat',
+      '20261222133500_staff_groups',
+      '20261222142500_staff_support',
+      '20261222150000_local_support_operator',
+      '20261222162000_sales_buyer_counts',
+      '20261222173000_local_brief',
+      '20261222175500_local_brief_identity',
+      '20261222195000_local_seri_history',
+      '20261222210000_receipt_ticket_services',
+      '20261223100000_receipt_booking_details',
+      '20261223103000_receipt_country_lookup',
+      '20261223120000_release_receipt_booking_helper',
+      '20261223130000_receipt_ancillary',
+      '20261223131000_receipt_ancillary_balances',
+      '20261223132000_ancillary_supplier_recovery',
+      '20261223170000_receipt_payment_corrections',
+      '20261223180000_receipt_phone_scope',
+      '20261223190000_exception_linked_sale',
+      '20261224180000_receipt_combined_edit',
+      '20261224200000_multi_source_print',
+      '20261224220000_receipt_source_corrections',
+      '20261224230000_paid_supplier_receipt_corrections',
+      '20261224233000_supplier_payment_branch_authority',
+      '20261225010000_receipt_billing_and_purchases',
+      '20261225020000_receipt_refund_workbench',
+      '20261225021000_refund_lookup_plans',
+      '20261225030000_party_control_accounts',
+      '20261226130000_local_correspondence',
+      '20261226150000_flown_statement',
+      '20261226170000_receipt_groups',
+      '20261226180000_group_receipt_mail',
+      '20261226190000_ticket_source_readiness',
+      '20261226200000_receipt_pricing',
+      '20261227110000_route_agency_fees',
+      '20261227153000_payroll_review_routing',
+      '20261228110000_regular_expenses',
+      '20261229100000_expense_workspace',
+      '20261230120000_business_controls',
+      '20261231100000_party_credits',
+      '20261231120000_credit_receipt_evidence',
+      '20261231140000_credit_payback_trace',
+      '20261231160000_receive_money_split',
+      '20261231170000_pay_money_split',
+      '20270101010000_client_workspaces',
+      '20270101020000_agent_centre',
+      '20270101020100_agent_centre_scope',
+      '20270101020200_agent_centre_staff',
+      '20270101030000_supplier_centre',
+      '20270101040000_customer_centre',
+      '20270101050000_supplier_distribution',
+      '20270101060000_ticket_sourcing',
+      '20270101070000_company_owner',
+      '20270101071000_subscription_seat_breakdown',
+      '20270101071500_owner_voucher_routing',
+      '20270101072000_company_scale_reads',
+      '20270101080000_approval_centre',
+      '20270101081000_voucher_statement_plans',
+      '20270101090000_approval_modes',
+      '20270101100000_strict_operations',
+      '20270101101500_live_membership_query',
+      '20270101110000_custom_matrix',
+      '20270101120000_all_transaction_controls',
+      '20270101120000_card_settlements',
+      '20270101130000_owner_approval_off',
+      '20270101130000_supplier_payables',
+      '20270101140000_staff_approval_off',
+      '20270101150000_receipt_controls',
+      '20270101161000_banking_cash_accuracy',
+      '20270101163000_owner_notifications',
+      '20270101173000_document_identity',
+      '20270101180000_bank_card_evidence',
+      '20270101181000_banking_cheque_events',
+      '20270101182000_banking_statement_controls',
+      '20270101183000_banking_statement_vouchers',
+      '20270101183500_banking_review_branch',
+      '20270101184000_banking_branch_counts',
+      '20270101195000_action_centre',
+      '20270101200000_receipt_correction_preview',
+      '20270101201000_voucher_posting_plans',
     ]);
-    expect(directories).toHaveLength(111);
+    expect(directories).toHaveLength(193);
     expect(history.rows).toEqual(
       directories.map((migration_name) => ({
         migration_name,

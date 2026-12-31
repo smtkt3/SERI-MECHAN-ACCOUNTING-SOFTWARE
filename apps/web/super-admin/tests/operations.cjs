@@ -1,3 +1,10 @@
+const assistantOnly = process.argv.includes('--local-assistant');
+const clientCheck = process.argv.includes('--workspace') ? require('./client-workspace.cjs') : null;
+const testOrigin = process.argv.includes('--candidate')
+  ? 'http://127.0.0.1:49767'
+  : assistantOnly
+    ? 'http://127.0.0.1:3776'
+    : 'http://127.0.0.1:4867';
 // No operator login, email or database writes. Intercept every control call in the test browser.
 const { chromium } = require('@playwright/test');
 const { randomUUID } = require('node:crypto');
@@ -115,6 +122,8 @@ async function run() {
       serviceWorkers: 'block',
     });
     let delegate = false;
+    let modelCalls = 0;
+    const threads = new Map();
     let expired = false;
     const testPanel = {
       role: 'Owner',
@@ -148,13 +157,53 @@ async function run() {
       detail: '10 staff → 12 staff · Increase for peak season',
     };
     page.on('pageerror', (e) => errors.push(e.name));
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(clientCheck ? 18000 : 5000);
     await page.route('**/*', async (route) => {
       const req = route.request();
       const url = new URL(req.url());
-      if (url.origin !== 'http://127.0.0.1:4867') return route.abort();
+      if (url.origin !== testOrigin) return route.abort();
       if (url.pathname === '/api/control') {
         const payload = req.postDataJSON();
+        if (clientCheck && payload.action === 'workspace')
+          return route.fulfill({ json: clientCheck.respond(payload.request, fake.id) });
+        if (payload.action === 'localHistory') {
+          assert.equal(delegate, false);
+          const cmd = payload.command;
+          if (cmd.op === 'list')
+            return route.fulfill({ json: { status: 'ok', chats: [...threads.values()] } });
+          assert.equal(cmd.op, 'append');
+          const row = threads.get(cmd.id) ?? {
+            id: cmd.id,
+            revision: 0,
+            title: 'Sample operator chat',
+            archived: false,
+            pinned: false,
+            updated: new Date().toISOString(),
+            turns: [],
+          };
+          assert.equal(cmd.revision, row.revision);
+          row.turns.push(cmd.turn);
+          row.revision++;
+          threads.set(cmd.id, row);
+          return route.fulfill({ json: { status: 'ok', chats: [row] } });
+        }
+        if (payload.action === 'localConversation') {
+          modelCalls++;
+          assert.equal(delegate, false);
+          assert.deepEqual(payload.turn.words, ['how', 'many', 'requests', 'are', 'open']);
+          return route.fulfill({ json: { result: { topic: 'support', ms: 1234 } } });
+        }
+        if (payload.action === 'localBriefing') {
+          assert.equal(delegate, false);
+          assert.ok(!Object.hasOwn(payload, 'recipient'));
+          return route.fulfill({
+            json: {
+              schedule: payload.schedule ?? { BD: [], MY: [], Admin: [] },
+              running: true,
+              last: { BD: null, MY: null, Admin: null },
+            },
+          });
+        }
         if (payload.action === 'sessionStatus' && expired)
           return route.fulfill({ status: 401, json: { error: 'Sign in to continue.' } });
         if (payload.action === 'sessionStatus')
@@ -202,6 +251,11 @@ async function run() {
             return route.fulfill({ json: { ...result, events: [history] } });
           return route.fulfill({ json: result });
         }
+        if (payload.action === 'countrySupport') {
+          assert.equal(payload.command.mode, 'list');
+          return route.fulfill({ json: { connected: true, cases: [] } });
+        }
+        assert.equal(payload.action, 'commit');
         commands.push(payload.request.command);
         const command = payload.request.command;
         if (command.action === 'teamChange') {
@@ -253,8 +307,131 @@ async function run() {
           ),
         });
     };
-    await page.goto('http://127.0.0.1:4867/');
+    await page.goto(testOrigin + '/');
     await page.getByRole('heading', { name: 'Platform overview' }).waitFor();
+    if (clientCheck) {
+      await clientCheck.check({ page, dialog, button, side });
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (assistantOnly) {
+      const card = page
+        .locator('details')
+        .filter({ hasText: 'Seri AI · Subscriber overview' })
+        .first();
+      await card.locator('summary').first().click();
+      await card.getByRole('button', { name: 'Active businesses', exact: true }).click();
+      await card
+        .locator('[data-figure]')
+        .filter({ hasText: 'Active businesses' })
+        .locator('dd')
+        .filter({ hasText: /^1 of 1$/ })
+        .waitFor();
+      await card.getByRole('button', { name: 'Subscription health', exact: true }).click();
+      await card
+        .locator('[data-figure]')
+        .filter({ hasText: 'Suspended' })
+        .locator('dd')
+        .filter({ hasText: /^0$/ })
+        .waitFor();
+      await card.getByRole('button', { name: 'Subscription trend', exact: true }).click();
+      await card
+        .getByText(/Two monthly summaries|Latest dashboard months/)
+        .first()
+        .waitFor();
+      await card.getByLabel('Ask about subscriptions').fill('How many are unpaid?');
+      await card.getByRole('button', { name: 'Ask', exact: true }).click();
+      await card.getByText(/Businesses with unpaid balances/).waitFor();
+      assert.equal(await card.getByText(/Qwen3 1.7B/).count(), 0);
+      await card.getByLabel('Ask about subscriptions').fill('How many requests are open?');
+      await card.getByRole('button', { name: 'Ask', exact: true }).click();
+      await card.getByText(/Open console support tickets/).waitFor();
+      assert.equal(modelCalls, 0, 'Known admin questions use the instant path');
+      await card.getByRole('button', { name: 'Top plans', exact: true }).click();
+      await card
+        .locator('[data-figure]')
+        .filter({ hasText: 'Starter' })
+        .locator('dd')
+        .filter({ hasText: /^1$/ })
+        .waitFor();
+      await card.getByRole('button', { name: 'Risk review', exact: true }).click();
+      await card
+        .locator('[data-figure]')
+        .filter({ hasText: 'Businesses near storage limit' })
+        .locator('dd')
+        .filter({ hasText: /^1$/ })
+        .waitFor();
+      await card.getByRole('button', { name: 'Daily priorities', exact: true }).click();
+      await card.getByText(/Check storage for 1/).waitFor();
+      await card.getByRole('button', { name: 'Helpful', exact: true }).click();
+      await card.getByText('Marked helpful for this answer.').waitFor();
+      await card.getByRole('button', { name: 'Refine answer', exact: true }).click();
+      assert.equal(
+        await card.getByLabel('Ask about subscriptions').inputValue(),
+        'Daily priorities',
+      );
+      const thread = card.locator('[data-seri-history]');
+      await thread
+        .locator('[data-seri-question]')
+        .filter({ hasText: 'How many are unpaid?' })
+        .waitFor();
+      await card.locator('summary').filter({ hasText: 'Conversation ·' }).click();
+      await card.getByLabel('Find previous messages').fill('requests are open');
+      assert.equal(await thread.locator('article').count(), 1);
+      await card.getByLabel('Find previous messages').fill('');
+      await card.getByLabel('Ask about subscriptions').fill('Where do I invite an admin?');
+      await card.getByRole('button', { name: 'Ask', exact: true }).click();
+      await card.getByText(/administrator list to invite/).waitFor();
+      await card.getByLabel('Ask about subscriptions').fill('Draft a management summary');
+      await card.getByRole('button', { name: 'Ask', exact: true }).click();
+      await card.locator('[role=status] [data-figure]').filter({ hasText: 'Suspended' }).waitFor();
+      await card.getByText('Daily briefing and email preview').click();
+      await card.getByRole('button', { name: 'Preview briefing' }).click();
+      await card.getByText('Daily subscriber briefing').waitFor();
+      assert.equal(await card.getByText('Tickets today').count(), 0);
+      await card.getByText('Test email delivery', { exact: true }).click();
+      await card.getByText('Local worker online').waitFor();
+      await card
+        .locator('fieldset')
+        .filter({ hasText: 'Dhaka' })
+        .getByRole('checkbox', { name: '09:00' })
+        .check();
+      await card.getByRole('button', { name: 'Save email times' }).click();
+      await card.getByText('Schedule saved.').waitFor();
+      await card.getByRole('button', { name: 'Turn all off' }).click();
+      await card
+        .locator('fieldset')
+        .filter({ hasText: 'Dhaka' })
+        .getByRole('checkbox', { name: '09:00', checked: false })
+        .waitFor();
+      await card.getByText('Assistant settings', { exact: true }).click();
+      await card.getByText(/questions this session/).waitFor();
+      await card.getByRole('button', { name: 'Expand chat' }).click();
+      await card.getByRole('button', { name: 'Collapse chat' }).press('Escape');
+      await card.getByRole('button', { name: 'Expand chat' }).waitFor();
+      await card.getByRole('button', { name: 'New chat' }).click();
+      await card.getByRole('button', { name: 'History', exact: true }).click();
+      await card.getByLabel('Search all chats').fill('requests are open');
+      await card.getByText('Sample operator chat', { exact: true }).click();
+      await thread
+        .locator('[data-seri-question]')
+        .filter({ hasText: 'How many are unpaid?' })
+        .waitFor();
+      assert.equal(threads.size, 1);
+      Object.assign(testPanel, {
+        role: 'Auditor',
+        name: 'Test auditor',
+        clients: [fake],
+        team: [],
+      });
+      delegate = true;
+      await page.reload();
+      await page.getByRole('heading', { name: testPanel.name }).waitFor();
+      assert.equal(await page.getByText(/Seri AI/).count(), 0);
+      assert.deepEqual(errors, []);
+      process.stdout.write('Subscriber overview, preview and delegated isolation passed.\n');
+      return;
+    }
     await shot('overview');
     await side('Usage & storage');
     await page.locator('progress').waitFor();

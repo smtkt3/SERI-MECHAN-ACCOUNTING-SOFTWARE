@@ -1,3 +1,4 @@
+import { receiptRateSchema } from './receipt-pricing';
 import { z } from 'zod';
 import { IsoDateStringSchema } from './accounting';
 import { NonNegativeMonetaryAmountStringSchema } from './money';
@@ -12,6 +13,13 @@ const contact = {
   address: text(500).optional(),
 };
 
+export const routeFeeSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('auto') }),
+  z.strictObject({ mode: z.literal('fixed'), amount: NonNegativeMonetaryAmountStringSchema }),
+  z.strictObject({ mode: z.literal('percentage'), rate: receiptRateSchema }),
+]);
+export type RouteFee = z.infer<typeof routeFeeSchema>;
+
 export const masterDetailsSchema = z.strictObject({
   fullName: text(140).optional(),
   ...contact,
@@ -20,6 +28,10 @@ export const masterDetailsSchema = z.strictObject({
   carrierId: z.uuid().optional(),
   costPrice: NonNegativeMonetaryAmountStringSchema.optional(),
   sellPrice: NonNegativeMonetaryAmountStringSchema.optional(),
+  routeFee: routeFeeSchema.optional(),
+  commissionRate: receiptRateSchema.optional(),
+  sourceCommissions: z.record(z.uuid(), receiptRateSchema).optional(),
+  referenceFare: NonNegativeMonetaryAmountStringSchema.optional(),
   taxAmount: NonNegativeMonetaryAmountStringSchema.optional(),
   taxPercent: percentage.optional(),
   flightType: z.enum(['domestic', 'international']).optional(),

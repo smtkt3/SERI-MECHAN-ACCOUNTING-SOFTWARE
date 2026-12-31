@@ -13,6 +13,37 @@ import { scenario, testCompany } from '../ui-test/scenario';
 import { GET, POST, PATCH, PUT, DELETE } from '../app/api/[...blocked]/route';
 import { localDay } from '../../src/shared/format';
 describe('Bangladesh isolated UI', () => {
+  it('offers an empty flight report without accepting evidence or mail commands', () => {
+    const read = { action: 'flight', asOf: '2026-12-26' };
+    expect(screenData('local/mail', 'POST', {}, read)).toEqual({
+      flight: { rows: [], asOf: read.asOf, currency: 'BDT', canVerify: false, outstanding: '0' },
+    });
+    expect(
+      screenData(
+        'local/mail',
+        'POST',
+        {},
+        {
+          ...read,
+          confirm: {
+            state: 'flown',
+            operation: testCompany.id,
+            reason: 'Test manifest',
+            selected: [
+              {
+                sale: testCompany.id,
+                ticket: '9999999999999',
+                line: 1,
+                version: 0,
+                travel: read.asOf,
+              },
+            ],
+          },
+        },
+      ),
+    ).toBeUndefined();
+    expect(screenData('local/mail', 'POST', {}, { action: 'view' })).toBeUndefined();
+  });
   it('never handles a command or simulates a successful posting', () => {
     for (const path of [
       'accounting/journal-workflows/direct',

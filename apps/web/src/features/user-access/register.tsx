@@ -1,4 +1,7 @@
 'use client';
+import { OwnerSummary } from '../finance-review/company-owner';
+import { paymentApprovalsPath } from '../finance-review/approval-notifications';
+import type { PaymentApprovalSettings } from '@erp/contracts';
 import { edition } from '@/shared/edition';
 
 import { unmatchedSchemaMessage } from '@/shared/form-validation';
@@ -37,6 +40,12 @@ export function RegisterPage() {
     page: String(page),
     limit: '25',
   });
+  const policy = useCompanyQuery<PaymentApprovalSettings>(
+    paymentApprovalsPath + '/settings',
+    {},
+    caps.permissions.includes('accounting.configuration.read'),
+  );
+  const info = policy.data?.ownership;
   const canWrite = !caps.roles.includes('external_auditor');
   const canInvite = canWrite && caps.permissions.includes('identity.user.invite');
   const canCancel = canWrite && caps.permissions.includes('identity.invitation.cancel');
@@ -62,6 +71,7 @@ export function RegisterPage() {
     }
     const saved = await mutation.submit<InvitationDto>('invitations', parsed.data);
     if (saved) {
+      if (info) void policy.refetch();
       setEmail('');
       setRoleId('');
       setExpiry('');
@@ -76,6 +86,7 @@ export function RegisterPage() {
 
   async function cancel(item: InvitationDto) {
     if (await mutation.submit<InvitationDto>('invitations/' + item.id + '/cancel', {})) {
+      if (info) void policy.refetch();
       setCancelId(undefined);
       mutation.setNotice('Invitation cancelled.');
     }
@@ -84,6 +95,17 @@ export function RegisterPage() {
   return (
     <div className="stack access-page">
       <PageHeading title="Users" subtitle={company.legalName} />
+      {info && (
+        <>
+          <OwnerSummary info={info} />
+          {info.seats !== null && info.active + info.reserved >= info.seats && (
+            <Notice title="All staff seats are in use">
+              Cancel an unused invitation or increase the staff allowance before inviting another
+              person.
+            </Notice>
+          )}
+        </>
+      )}
       {mutation.feedback}
       {roles.error && <Failure error={roles.error} />}
       {canInvite && (

@@ -1,8 +1,11 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { dhakaBspDefaults } from '@erp/contracts';
-import { recordsRequest } from '../records/actions';
+import { recordsReadBatch, recordsRequest } from '../records/actions';
+import * as records from '../records/actions';
 import { company as companyId, tenant as tenantId } from '../app/backend';
 import { erp } from '../ui-test/transport';
+import { currentSession } from '../../src/shared/server/session';
+import { AuthDependencyFailure } from '../../src/shared/server/request-trace';
 
 vi.mock('../ui-test/identity', () => ({}));
 vi.mock('../ui-test/scenario', () => ({}));
@@ -13,7 +16,7 @@ vi.mock('next/headers', () => ({
   headers: async () => new Headers({ host: '127.0.0.1:4868', origin: 'http://127.0.0.1:4868' }),
 }));
 vi.mock('../../src/shared/server/session', () => ({
-  currentSession: async () => ({ token: 'test', generation: 'test' }),
+  currentSession: vi.fn(async () => ({ token: 'test', generation: 'test' })),
   isCurrentSession: async () => true,
 }));
 vi.mock('../../src/shared/server/settings', () => ({
@@ -48,8 +51,111 @@ describe('Bangladesh private records relay', () => {
     send.mockReset().mockImplementation(async () => Response.json({}));
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it('groups only bounded reads and preserves scope, order and individual decisions', async () => {
+    const batch = (values: object[]) => recordsReadBatch('records.test', values);
+    for (const values of [
+      [read, create],
+      [read, { ...read, body: {} }],
+      Array(5).fill(read),
+      [{ ...read, path: 'local/history' }],
+    ]) {
+      expect(await batch(values)).toEqual([]);
+    }
+    expect(send).not.toHaveBeenCalled();
+    const path = 'travel/ticketing/masters/receipt-options';
+    const replies = await batch([
+      { ...read, path, scope: company },
+      { ...read, path: 'unknown' },
+    ]);
+    expect(replies).toMatchObject([{ ok: true }, { ok: false, status: 403 }]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(new Headers(send.mock.calls[0]?.[1]?.headers).get('x-company-id')).toBe(companyId);
+    expect(await recordsReadBatch('records.other', [read])).toMatchObject([
+      { ok: false, status: 401 },
+    ]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('batches browser reads in fours and drops a cancelled request before dispatch', async () => {
+    vi.stubGlobal('window', {});
+    const batch = vi.spyOn(records, 'recordsReadBatch');
+    const path = 'travel/ticketing/masters/receipt-options';
+    const abort = new AbortController();
+    const cancelled = erp('records.test', path, company, {}, { signal: abort.signal });
+    const kept = Array.from({ length: 6 }, () => erp('records.test', path, company));
+    queueMicrotask(() => {
+      abort.abort();
+    });
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(Promise.all(kept)).resolves.toHaveLength(6);
+    expect(
+      batch.mock.calls.map(([, values]) => (Array.isArray(values) ? values.length : 0)),
+    ).toEqual([4, 2]);
+    expect(send).toHaveBeenCalledTimes(6);
+  });
+
+  it('preserves a provider rate limit without retrying or expiring the identity', async () => {
+    const session = vi.mocked(currentSession);
+    session.mockClear().mockRejectedValueOnce(new AuthDependencyFailure('user', 429));
+    await expect(
+      erp('records.test', 'travel/ticketing/masters/receipt-options', company),
+    ).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED' });
+    expect(session).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('stops the browser retry when provider verification already recovered once and failed', async () => {
+    const session = vi.mocked(currentSession);
+    session.mockClear().mockRejectedValueOnce(new AuthDependencyFailure('user', 0, true));
+    await expect(
+      erp('records.test', 'travel/ticketing/masters/receipt-options', company),
+    ).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+    expect(session).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the same receipt session after a slow verification failure, then loads the sources', async () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const session = vi.mocked(currentSession);
+    session.mockClear().mockImplementationOnce(async () => {
+      now = 8400;
+      throw new AuthDependencyFailure('user', 503);
+    });
+    const path = 'travel/ticketing/masters/receipt-options';
+    await expect(erp('records.test', path, company)).resolves.toEqual({});
+    expect(session).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]).toContain(path);
+    expect(new Headers(send.mock.calls[0]?.[1]?.headers).get('x-company-id')).toBe(companyId);
+  });
+
+  it('bounds queued reads, stops after two failures and never repeats token rotation', async () => {
+    const path = 'travel/ticketing/masters/receipt-options';
+    const session = vi.mocked(currentSession);
+    session.mockClear().mockRejectedValueOnce(new AuthDependencyFailure('refresh', 503));
+    await expect(erp('records.test', path, company)).rejects.toMatchObject({ status: 503 });
+    expect(session).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    send.mockImplementation(async () => {
+      now += 8500;
+      throw new TypeError('Disconnected');
+    });
+    await expect(erp('records.test', path, company)).rejects.toMatchObject({ status: 503 });
+    expect(send).toHaveBeenCalledTimes(2);
+    send.mockImplementationOnce(async () => {
+      now += 31000;
+      throw new TypeError('Disconnected');
+    });
+    await expect(erp('records.test', path, company)).rejects.toMatchObject({ status: 503 });
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it('relays only the three authorized Master Entry party operations for this company', async () => {

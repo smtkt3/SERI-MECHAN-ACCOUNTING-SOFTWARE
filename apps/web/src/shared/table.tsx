@@ -122,7 +122,12 @@ export function Grid<T>({
           <thead>
             <tr>
               {cells.map((col) => (
-                <th key={col.key} scope="col" className={col.className}>
+                <th
+                  key={col.key}
+                  data-print-action={col.label === 'Actions' || undefined}
+                  scope="col"
+                  className={col.className}
+                >
                   {col.label}
                 </th>
               ))}

@@ -8,6 +8,7 @@ import {
   payrollPathSchema,
   payrollPolicyApprovalSchema,
   payrollPolicySchema,
+  payrollRunReviewSchema,
   payrollReviewSchema,
   payrollRunInputSchema,
   payrollSettlementSchema,
@@ -180,11 +181,15 @@ export class PayrollController {
   @HttpCode(200)
   @RequirePermission('payroll.run.approve')
   @RequireMfa()
-  @ApiOperation({ summary: 'Review a payroll batch and post its approved accrual' })
+  @ApiOperation({
+    summary:
+      'Approve and post payroll, refer for one independent review, confirm, return or reject',
+  })
   review(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Param(idPipe) { id }: { id: string },
-    @Body(new ZodValidationPipe(payrollReviewSchema)) input: z.infer<typeof payrollReviewSchema>,
+    @Body(new ZodValidationPipe(payrollRunReviewSchema))
+    input: z.infer<typeof payrollRunReviewSchema>,
   ) {
     return this.payroll.execute(ctx, 'review', id, input);
   }

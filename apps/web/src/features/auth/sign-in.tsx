@@ -1,11 +1,12 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { isBangladesh, edition } from '@/shared/edition';
 import './country-login.css';
-import { ArrowRight, BookOpenCheck, Eye, EyeOff, Plane, ShieldCheck } from 'lucide-react';
+import { SignInIdentity } from '@/shared/company-identity';
+import { ArrowRight, Eye, EyeOff, Plane, ShieldCheck } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import { session } from '@/shared/api';
 import { PasswordHelp, type RecoveryResult } from './password-help';
@@ -15,8 +16,11 @@ const credentials = z.object({
   username: z.string().trim().min(1, 'Enter your username or email address.').max(254),
   password: z.string().min(1, 'Enter your password.'),
 });
+const landing = z.strictObject({ tenantId: z.uuid(), companyId: z.uuid() });
 export function SignIn({ returnTo, expired }: { returnTo: string; expired: boolean }) {
-  const { register, handleSubmit, formState, resetField } = useForm<z.input<typeof credentials>>({
+  const { register, handleSubmit, formState, resetField, setValue } = useForm<
+    z.input<typeof credentials>
+  >({
     resolver: zodResolver(credentials),
     defaultValues: { username: '', password: '' },
   });
@@ -24,38 +28,76 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
   const [show, setShow] = useState(false);
   const market = isBangladesh ? 'Bangladesh' : 'Malaysia';
   const [security, setSecurity] = useState('');
+  // Hold the lock through the document navigation. React Hook Form finishes
+  // before the workspace arrives, so a second Enter can otherwise replace the session.
+  const submitting = useRef(false);
+  const [opening, setOpening] = useState('');
+  const [openLink, setOpenLink] = useState(false);
+  useEffect(() => {
+    if (!opening) return;
+    const timer = window.setTimeout(() => {
+      setOpenLink(true);
+    }, 8000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [opening]);
   const [ready, setReady] = useState(false);
   useEffect(() => {
     setSecurity(new URLSearchParams(window.location.search).get('security') ?? '');
-    setReady(true);
-  }, []);
-  const submit = handleSubmit(async (values) => {
-    setError(undefined);
-    try {
-      await session('', { action: 'signin', ...values });
-      if ('BroadcastChannel' in window) {
-        const channel = new BroadcastChannel('erp-session');
-        channel.postMessage('changed');
-        channel.close();
-      }
-      window.location.replace(returnTo);
-    } catch (issue) {
-      setError(issue);
-      setShow(false);
+    const restore = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      submitting.current = false;
+      setOpenLink(false);
+      setOpening('');
       resetField('password');
-    }
-  });
+    };
+    window.addEventListener('pageshow', restore);
+    setReady(true);
+    return () => {
+      window.removeEventListener('pageshow', restore);
+    };
+  }, [resetField]);
+  const submit = handleSubmit(
+    async (values) => {
+      setError(undefined);
+      try {
+        const result = await session('', { action: 'signin', ...values });
+        try {
+          if ('BroadcastChannel' in window) {
+            const channel = new BroadcastChannel('erp-session');
+            channel.postMessage('changed');
+            channel.close();
+          }
+        } catch {
+          // Cross-tab notification is optional. The session is already established.
+        }
+        const scope =
+          isBangladesh && returnTo === '/workspace' ? landing.safeParse(result).data : undefined;
+        const destination = scope
+          ? '/workspace/' + scope.tenantId + '/' + scope.companyId
+          : returnTo;
+        resetField('password');
+        setShow(false);
+        setOpening(destination);
+        window.location.replace(destination);
+      } catch (issue) {
+        submitting.current = false;
+        setOpening('');
+        setError(issue);
+        setShow(false);
+        resetField('password');
+      }
+    },
+    () => {
+      submitting.current = false;
+    },
+  );
   return (
     <main className="sign-in country-login" data-region={edition.edition}>
       <section className="country-art">
         <div className="signin-brand">
-          <div className="brand-icon">
-            <BookOpenCheck aria-hidden="true" />
-          </div>
-          <div>
-            <strong>Seri Mechan</strong>
-            <span>Accounting workspace</span>
-          </div>
+          <SignInIdentity />
         </div>
         <div className="country-copy">
           <span>
@@ -82,18 +124,7 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
             {[124, 171, 247, 349].map((h) => (
               <path
                 key={h}
-                d={
-                  'M' +
-                  (370 - Math.sqrt(388 ** 2 - (500 - h) ** 2)) +
-                  ' ' +
-                  h +
-                  ' Q370 ' +
-                  (h + 115) +
-                  ' ' +
-                  (370 + Math.sqrt(388 ** 2 - (500 - h) ** 2)) +
-                  ' ' +
-                  h
-                }
+                d={`M${String(370 - Math.sqrt(388 ** 2 - (500 - h) ** 2))} ${String(h)} Q370 ${String(h + 115)} ${String(370 + Math.sqrt(388 ** 2 - (500 - h) ** 2))} ${String(h)}`}
                 opacity=".42"
               />
             ))}
@@ -121,7 +152,19 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
         <form
           method="post"
           className="signin-form panel"
-          onSubmit={(event) => void submit(event)}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!ready || submitting.current) return;
+            submitting.current = true;
+            // A password manager or a fast user can populate the actual inputs
+            // before React has attached change handlers on a busy machine.
+            const fields = new FormData(event.currentTarget);
+            const username = fields.get('username');
+            const password = fields.get('password');
+            setValue('username', typeof username === 'string' ? username : '');
+            setValue('password', typeof password === 'string' ? password : '');
+            void submit(event);
+          }}
           aria-label="Sign in"
           noValidate
         >
@@ -130,7 +173,7 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
           </div>
           <small>{market} workspace</small>
           <h1>Sign in</h1>
-          <p>Enter your Seri Mechan account details.</p>
+          <p>Enter your workspace account details.</p>
           {security === 'changed' && <p role="status">Password updated. Sign in again.</p>}
           {security === 'ended' && <p role="status">Signed out on all devices.</p>}
           {security === 'check' && (
@@ -169,7 +212,9 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
                 type="button"
                 aria-label={show ? 'Hide password' : 'Show password'}
                 aria-pressed={show}
-                onClick={() => setShow(!show)}
+                onClick={() => {
+                  setShow(!show);
+                }}
               >
                 {show ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
@@ -181,10 +226,15 @@ export function SignIn({ returnTo, expired }: { returnTo: string; expired: boole
             </span>
           )}
           <PasswordHelp send={(body) => session<RecoveryResult>('', body)} />
-          <Button type="submit" disabled={!ready || formState.isSubmitting}>
-            {formState.isSubmitting ? 'Signing in…' : 'Sign in'}
+          <Button type="submit" disabled={!ready || formState.isSubmitting || !!opening}>
+            {opening ? 'Opening workspace…' : formState.isSubmitting ? 'Signing in…' : 'Sign in'}
             <ArrowRight size={16} />
           </Button>
+          {opening && openLink && (
+            <a className="text-link" href={opening}>
+              Open workspace
+            </a>
+          )}
         </form>
       </section>
     </main>

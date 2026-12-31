@@ -1,0 +1,122 @@
+model ExpensePreset {
+  id String @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  author User @relation("presetAuthor", fields:[actorId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:NoAction)
+  rule Json
+  operationId String @map("operation_id") @db.Uuid
+  createdAt DateTime @map("created_at") @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  archivedBy String? @map("archived_by") @db.Uuid
+  archiver User? @relation("presetArchiver", fields:[archivedBy],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(6)
+  archiveOperation String? @map("archive_operation") @db.Uuid
+  @@unique([tenantId,companyId,operationId])
+  @@unique([tenantId,companyId,archiveOperation])
+  @@map("expense_presets")
+  @@schema("business")
+}
+model ExpenseAccrual {
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  itemId String @map("item_id") @db.Uuid
+  workflowId String @id @map("workflow_id") @db.Uuid
+  accountId String @map("account_id") @db.Uuid
+  state String
+  item ExpenseItem @relation(fields:[tenantId,companyId,itemId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  account Account @relation(fields:[tenantId,companyId,accountId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  workflow JournalWorkflow @relation(fields:[tenantId,companyId,workflowId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  @@map("expense_accruals")
+  @@schema("business")
+}
+model ExpensePlan {
+  id String @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  creatorId String @map("creator_id") @db.Uuid
+  rule Json
+  version Int @default(1)
+  state String @default("active")
+  nextIndex Int @default(0) @map("next_index")
+  noticeId String? @map("notice_id") @db.Uuid
+  creator User @relation(fields:[creatorId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:NoAction)
+  notice CalendarEntry? @relation(fields:[tenantId,companyId,noticeId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  items ExpenseItem[]
+  events ExpenseEvent[]
+  files ExpenseFile[]
+  @@unique([tenantId,companyId,id])
+  @@map("expense_plans")
+  @@schema("business")
+}
+model ExpenseItem {
+  accruals ExpenseAccrual[]
+  id String @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  planId String @map("plan_id") @db.Uuid
+  plan ExpensePlan @relation(fields:[tenantId,companyId,planId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  ordinal Int
+  original DateTime @db.Date
+  due DateTime @db.Date
+  rule Json
+  amount Decimal @db.Decimal(20,4)
+  confirmed Boolean
+  reference String @default("")
+  state String @default("open")
+  version Int @default(1)
+  paid Decimal @default(0) @db.Decimal(20,4)
+  reserved Decimal @default(0) @db.Decimal(20,4)
+  calendar CalendarEntry @relation(fields:[tenantId,companyId,id],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  payments ExpensePayment[]
+  files ExpenseFile[]
+  @@unique([tenantId,companyId,id])
+  @@unique([tenantId,companyId,planId,id])
+  @@index([tenantId,companyId,due],map:"expense_dates")
+  @@map("expense_items")
+  @@schema("business")
+}
+model ExpensePayment {
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  itemId String @map("item_id") @db.Uuid
+  workflowId String @id @map("workflow_id") @db.Uuid
+  amount Decimal @db.Decimal(20,4)
+  fundingId String @map("funding_id") @db.Uuid
+  state String
+  item ExpenseItem @relation(fields:[tenantId,companyId,itemId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  funding Account @relation(fields:[tenantId,companyId,fundingId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  workflow JournalWorkflow @relation(fields:[tenantId,companyId,workflowId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  @@index([tenantId,companyId,itemId],map:"expense_payment_item")
+  @@map("expense_payments")
+  @@schema("business")
+}
+model ExpenseFile {
+  id String @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  planId String @map("plan_id") @db.Uuid
+  plan ExpensePlan @relation(fields:[tenantId,companyId,planId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  itemId String? @map("item_id") @db.Uuid
+  name String
+  item ExpenseItem? @relation(fields:[tenantId,companyId,planId,itemId],references:[tenantId,companyId,planId,id],onDelete:Restrict,onUpdate:NoAction)
+  @@map("expense_files")
+  @@schema("business")
+}
+model ExpenseEvent {
+  id String @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  planId String @map("plan_id") @db.Uuid
+  plan ExpensePlan @relation(fields:[tenantId,companyId,planId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction)
+  actorId String @map("actor_id") @db.Uuid
+  actor User @relation(fields:[actorId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  operationId String @map("operation_id") @db.Uuid
+  command Json
+  result Json
+  recordedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("recorded_at") @db.Timestamptz(6)
+  @@unique([tenantId,companyId,operationId])
+  @@map("expense_events")
+  @@schema("audit")
+}

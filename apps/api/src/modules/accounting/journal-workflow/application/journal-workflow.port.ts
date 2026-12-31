@@ -30,6 +30,7 @@ export type WorkflowAction =
   | 'reconcile';
 
 export interface WorkflowPageQuery {
+  readonly paymentSearch?: string;
   readonly limit?: number;
   readonly cursor?: string;
   readonly status?: 'submitted';

@@ -7,9 +7,14 @@ import {
 import { ledgerDateRangeSchema } from './journal-management';
 import type { ReportContext } from './journal-ledger';
 
-export const ledgerManagementQuerySchema = ledgerDateRangeSchema.safeExtend({
-  view: z.enum(['balance-sheet', 'profit-loss', 'cash-book', 'receipts-and-payments']),
-});
+export const ledgerManagementQuerySchema = ledgerDateRangeSchema
+  .safeExtend({
+    accountId: z.uuid().optional(),
+    view: z.enum(['balance-sheet', 'profit-loss', 'cash-book', 'receipts-and-payments']),
+  })
+  .refine((query) => !query.accountId || query.view === 'cash-book', {
+    message: 'Account filtering requires Cash Book.',
+  });
 export type LedgerManagementQuery = z.output<typeof ledgerManagementQuerySchema>;
 export type LedgerManagementView = LedgerManagementQuery['view'];
 
@@ -90,7 +95,14 @@ export interface FinancialStatementsReport extends ReportContext {
   activity?: {
     count: number;
     total: string;
-    rows: { id: string; number: string; date: string; source: string; amount: string }[];
+    rows: {
+      id: string;
+      number: string;
+      date: string;
+      source: string;
+      transactionKind?: string | null;
+      amount: string;
+    }[];
   } | null;
   exceptions: { id: string; number: string; date: string; amount: string }[];
 }
@@ -105,6 +117,9 @@ export const trialBalanceQuerySchema = ledgerDateRangeSchema.safeExtend({
 export type TrialBalanceQuery = z.output<typeof trialBalanceQuerySchema>;
 
 export interface ManagementAccount {
+  /** Posted bank lines without a confirmed match in the requested period. Bank Review access only. */
+  unmatchedBankLines?: number;
+  cashKind?: 'cash' | 'bank';
   key: string;
   accountId: string;
   code: string;
@@ -120,6 +135,9 @@ export interface ManagementAccount {
 }
 
 export interface CashReportMovement {
+  bankMatched?: boolean | null;
+  transactionKind?: string | null;
+  sourceDocumentType?: string | null;
   key: string;
   journalId: string;
   number: string;
@@ -135,6 +153,7 @@ export interface CashReportMovement {
 
 export interface LedgerManagementReport extends ReportContext {
   readonly accountGroupBreakdown?: readonly AccountGroupBalance[];
+  cashOpening?: string;
   cashClosing?: string;
   items: (ManagementAccount | CashReportMovement)[];
   groups: ManagementAccount[];

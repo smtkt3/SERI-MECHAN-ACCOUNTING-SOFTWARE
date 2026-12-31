@@ -45,6 +45,10 @@ export type TicketRefundAction =
   | 'post'
   | 'withdraw';
 export type TicketWrite =
+  | 'card-action'
+  | 'party-credit'
+  | 'receipt-control'
+  | 'party-transfer'
   | 'receiving-account'
   | 'collection-policy'
   | 'party-create'
@@ -53,6 +57,7 @@ export type TicketWrite =
   | 'create'
   | 'revise'
   | 'correct-receipt'
+  | 'post-change'
   | 'check'
   | 'submit'
   | 'approve'
@@ -60,6 +65,13 @@ export type TicketWrite =
   | 'withdraw'
   | 'cancel';
 export type TicketRead =
+  | 'party-transfers'
+  | 'card-options'
+  | 'card-settings'
+  | 'card-register'
+  | 'card-operation'
+  | 'credits'
+  | 'receipt-controls'
   | 'document'
   | 'documents'
   | 'operation'
@@ -77,6 +89,7 @@ export interface TicketMutationResult {
   id: string;
   documentNumber?: string;
   journalId?: string;
+  approvalRequestId?: string;
   replayed?: boolean;
 }
 export interface TicketingRepository {
@@ -131,6 +144,16 @@ export interface TicketingRepository {
   ticketIssuance(
     scope: ResolvedCompanyAccountingContext,
     query: TicketIssuanceQuery,
+  ): Promise<unknown>;
+  receiptPermissions(
+    scope: ResolvedCompanyAccountingContext,
+    mode: 'save' | 'read' | 'report' | 'ack',
+    input: object,
+  ): Promise<unknown>;
+  ticketPricing(
+    scope: ResolvedCompanyAccountingContext,
+    mode: 'save' | 'read' | 'statement',
+    input: object,
   ): Promise<unknown>;
   reportDefaults(scope: ResolvedCompanyAccountingContext): Promise<unknown>;
   compare(

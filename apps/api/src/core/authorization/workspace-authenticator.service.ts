@@ -40,9 +40,9 @@ export class WorkspaceAuthenticatorService {
       expectedEdition && (ctx.scopeLevel === 'company' || ctx.scopeLevel === 'branch')
         ? expectedEdition
         : undefined;
-    const policies = await this.db.runInTenantTransaction(
+    const policies = await this.db.readWorkspacePolicy(
       toDatabaseTenantScope(ctx),
-      async (tx) => {
+      async (query) => {
         // Fetch in the existing policy round trip under the verified transaction scope.
         const locale = checkEdition
           ? Prisma.sql`(SELECT jsonb_build_object('edition', e.edition, 'baseCurrency', c.base_currency, 'timezone', c.timezone)
@@ -56,19 +56,17 @@ export class WorkspaceAuthenticatorService {
         const access = subscriptionsEnabled
           ? Prisma.sql`platform.subscription_access()`
           : Prisma.sql`'active'`;
-        const [row] = await tx.$queryRaw<
-          {
-            database: string;
-            locale: unknown;
-            cutoff: string | null;
-            access: string;
-            state: unknown;
-            policy: unknown;
-            branches: string[] | null;
-            choices: BranchView['choices'];
-            version: number;
-          }[]
-        >(
+        const [row] = await query<{
+          database: string;
+          locale: unknown;
+          cutoff: string | null;
+          access: string;
+          state: unknown;
+          policy: unknown;
+          branches: string[] | null;
+          choices: BranchView['choices'];
+          version: number;
+        }>(
           Prisma.sql`SELECT current_database() AS database, ${locale} AS locale, ${cutoff} AS cutoff, ${access} AS access, platform.workspace_authenticator_state() AS state, profile.policy, profile.version, platform.staff_branch_ids() AS branches,
           coalesce((SELECT jsonb_agg(jsonb_build_object('id',b.id,'code',b.code,'name',b.name) ORDER BY b.code)
             FROM platform.branches b WHERE b.tenant_id=${ctx.tenantId}::uuid AND b.company_id=${ctx.companyId}::uuid AND b.status='active'),'[]'::jsonb) AS choices

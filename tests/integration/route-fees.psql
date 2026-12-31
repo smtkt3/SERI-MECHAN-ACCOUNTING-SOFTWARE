@@ -1,0 +1,51 @@
+-- Included inside the socket-only settlement rehearsal. Exercise the actual
+-- route gateway and feed the resulting included prices to the sale below.
+CREATE FUNCTION pg_temp.price_routes(subject text, booking jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $fee$
+DECLARE
+ command jsonb; saved jsonb; item jsonb; old_list jsonb; new_list jsonb;
+ rule jsonb; price numeric; line jsonb; amount numeric; base numeric; i int;
+ seen text[]:='{}'; label text;
+BEGIN
+ old_list:=travel.ticket_master(subject,'aal2','fees','list','{"kind":"route","includeInactive":"true"}');
+ FOR i IN 0..2 LOOP
+   rule:=(ARRAY['{"mode":"fixed","amount":"200"}','{"mode":"percentage","rate":"40"}','{"mode":"auto"}'])[i+1]::jsonb;
+   line:=booking#>ARRAY['draft','lines',i::text];
+   command:=jsonb_build_object('operationId',gen_random_uuid(),'kind','route','code','RTE-QA-'||i,
+    'name','QA fee '||i,'sector','DAC/KUL','details',jsonb_build_object(
+      'referenceFare',((line->>'cost')::numeric+50)::text,'taxAmount',((line->>'cost')::numeric-450)::text,
+      'commissionRate','10','costPrice',line->>'cost','sellPrice',line->>'sell','routeFee',rule));
+   saved:=travel.ticket_master(subject,'aal2','fees','create',command);
+   IF travel.ticket_master(subject,'aal2','fees','create',command)->>'id' IS DISTINCT FROM saved->>'id'
+   THEN RAISE EXCEPTION 'Route retry created a new route'; END IF;
+   SELECT x INTO STRICT item FROM jsonb_array_elements(travel.ticket_master(subject,'aal2','fees','list',
+     '{"kind":"route","search":"QA fee"}')) x WHERE x->>'id'=saved->>'id';
+   label:=item->>'displayCode';
+   IF label IS NULL OR label !~ '^RT-[0-9]{4,}$' OR label=ANY(seen)
+      OR jsonb_array_length(travel.ticket_master(subject,'aal2','fees','list',jsonb_build_object('kind','route','search',label)))<>1
+      OR item#>'{details,routeFee}' IS DISTINCT FROM rule
+   THEN RAISE EXCEPTION 'Route number, lookup or fee mismatch'; END IF;
+   seen:=array_append(seen,label);
+   base:=(item#>>'{details,referenceFare}')::numeric-(item#>>'{details,taxAmount}')::numeric;
+   amount:=CASE rule->>'mode' WHEN 'percentage' THEN round(base*(rule->>'rate')::numeric/100,4)
+     WHEN 'fixed' THEN (rule->>'amount')::numeric ELSE (item#>>'{details,sellPrice}')::numeric-(line->>'cost')::numeric END;
+   price:=(line->>'cost')::numeric+amount;
+   IF base<>500 OR price IS DISTINCT FROM (line->>'sell')::numeric THEN RAISE EXCEPTION 'Included fee charged incorrectly'; END IF;
+   booking:=jsonb_set(booking,ARRAY['draft','lines',i::text,'sell'],to_jsonb(price::text));
+ END LOOP;
+ new_list:=travel.ticket_master(subject,'aal2','fees','list','{"kind":"route","includeInactive":"true"}');
+ IF EXISTS(SELECT FROM jsonb_array_elements(old_list) old WHERE NOT new_list @> jsonb_build_array(old))
+ THEN RAISE EXCEPTION 'Existing route changed'; END IF;
+ PERFORM travel.ticket_master(subject,'aal2','fees','edit',command||jsonb_build_object('id',item->>'id','code',item->>'code',
+   'expectedVersion',item->'version','operationId',gen_random_uuid(),'details',jsonb_build_object('routeFee','{"mode":"fixed","amount":"0"}'::jsonb)));
+ IF travel.ticket_master(subject,'aal2','fees','list',jsonb_build_object('kind','route','search',label))#>>'{0,details,routeFee,amount}' IS DISTINCT FROM '0'
+ THEN RAISE EXCEPTION 'Route edit lost'; END IF;
+ BEGIN
+   PERFORM travel.ticket_master(subject,'aal2','fees','create',command||jsonb_build_object('operationId',gen_random_uuid(),
+     'details','{"routeFee":{"mode":"percentage","rate":"101"}}'::jsonb));
+   RAISE EXCEPTION 'Invalid rate accepted';
+ EXCEPTION WHEN check_violation THEN IF SQLERRM<>'TICKET_MASTER_INVALID' THEN RAISE; END IF; END;
+ RETURN booking;
+END $fee$;
+SELECT pg_temp.price_routes(:'sub',:'booking') AS booking \gset
+\echo Short codes, route fees, search, edit, validation and replay passed

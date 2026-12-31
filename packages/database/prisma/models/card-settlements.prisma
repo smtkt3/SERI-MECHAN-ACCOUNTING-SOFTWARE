@@ -1,0 +1,155 @@
+// ADR-068. Only the scoped SQL gateways write these tables. PostgreSQL also
+// enforces monetary checks, normalized evidence uniqueness, partial indexes,
+// and branch isolation in 20270101120000_card_settlements.
+
+model CardBankSetting {
+  tenantId   String  @map("tenant_id") @db.Uuid
+  companyId  String  @map("company_id") @db.Uuid
+  bankId     String  @map("bank_id") @db.Uuid
+  clearingId String  @map("clearing_id") @db.Uuid
+  expenseId  String  @map("expense_id") @db.Uuid
+  enabled    Boolean
+  feeRate    Decimal @map("fee_rate") @db.Decimal(8, 4)
+  delayDays  Int     @map("delay_days")
+  version    Int
+
+  bank     Account @relation("CardSettingBank", fields: [tenantId, companyId, bankId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  clearing Account @relation("CardSettingClearing", fields: [tenantId, companyId, clearingId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  expense  Account @relation("CardSettingExpense", fields: [tenantId, companyId, expenseId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([tenantId, companyId, bankId])
+  @@map("card_bank_settings")
+  @@schema("finance")
+}
+
+model CardCapture {
+  id         String   @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  branchId   String?  @map("branch_id") @db.Uuid
+  bankId     String   @map("bank_id") @db.Uuid
+  clearingId String   @map("clearing_id") @db.Uuid
+  expenseId  String   @map("expense_id") @db.Uuid
+  currency   String   @db.Char(3)
+  amount     Decimal  @db.Decimal(20, 4)
+  fee        Decimal  @db.Decimal(20, 4)
+  feeRate    Decimal? @map("fee_rate") @db.Decimal(7, 4)
+  brand      String?
+  expectedOn DateTime @map("expected_on") @db.Date
+  capturedOn DateTime @map("captured_on") @db.Date
+  reference  String   @db.VarChar(120)
+  voucherId  String   @map("voucher_id") @db.Uuid
+  saleId     String   @map("sale_id") @db.Uuid
+  lineNumber Int      @map("line_number")
+  createdAt  DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+
+  company             Company              @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  branch              Branch?              @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  bank                Account              @relation("CardCaptureBank", fields: [tenantId, companyId, bankId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  clearing            Account              @relation("CardCaptureClearing", fields: [tenantId, companyId, clearingId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  expense             Account              @relation("CardCaptureExpense", fields: [tenantId, companyId, expenseId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  transactionCurrency Currency             @relation(fields: [currency], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  sale                TicketDocument       @relation("CardCaptureSale", fields: [tenantId, companyId, saleId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  voucher             TicketDocument       @relation("CardCaptureVoucher", fields: [tenantId, companyId, voucherId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  payment             TicketReceiptPayment @relation(fields: [tenantId, companyId, voucherId, lineNumber], references: [tenantId, companyId, documentId, lineNumber], onDelete: Restrict, onUpdate: Restrict)
+  exceptions          CardException[]
+  payoutLine          CardPayoutLine?
+
+  // Expression index card_captures_bank_reference uses upper(btrim(reference)).
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, voucherId, lineNumber])
+  @@index([tenantId, companyId, saleId], map: "card_captures_sale")
+  @@index([tenantId, companyId, branchId, expectedOn, id], map: "card_captures_due")
+  @@map("card_captures")
+  @@schema("finance")
+}
+
+model CardOperation {
+  tenantId    String   @map("tenant_id") @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  operationId String   @map("operation_id") @db.Uuid
+  actorId     String   @map("actor") @db.Uuid
+  kind        String
+  details     Json     @db.JsonB
+  result      Json     @db.JsonB
+  createdAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+
+  company Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  actor   User    @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  // SQL filters the card_reschedules expression index by kind.
+  @@id([tenantId, companyId, operationId])
+  @@map("card_operations")
+  @@schema("finance")
+}
+
+model CardException {
+  tenantId    String   @map("tenant_id") @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  captureId   String   @map("capture_id") @db.Uuid
+  operationId String   @map("operation_id") @db.Uuid
+  kind        String
+  happenedOn  DateTime @map("happened_on") @db.Date
+  reference   String
+  reason      String
+  journalId   String?  @map("journal_id") @db.Uuid
+  createdAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+
+  capture CardCapture   @relation(fields: [tenantId, companyId, captureId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  journal JournalEntry? @relation(fields: [tenantId, companyId, journalId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  // SQL enforces card_exception_evidence only for posted exceptions.
+  @@id([tenantId, companyId, operationId])
+  @@index([tenantId, companyId, captureId, createdAt(sort: Desc)], map: "card_exception_history")
+  @@map("card_exceptions")
+  @@schema("finance")
+}
+
+model CardPayout {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  branchId    String?  @map("branch_id") @db.Uuid
+  bankId      String   @map("bank_id") @db.Uuid
+  currency    String
+  paidOn      DateTime @map("paid_on") @db.Date
+  gross       Decimal  @db.Decimal(20, 4)
+  fee         Decimal  @db.Decimal(20, 4)
+  net         Decimal  @db.Decimal(20, 4)
+  reference   String
+  actorId     String   @map("actor") @db.Uuid
+  operationId String   @map("operation_id") @db.Uuid
+  fingerprint String
+  journalId   String   @unique @map("journal_id") @db.Uuid
+  createdAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+
+  company Company          @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  branch  Branch?          @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  bank    Account          @relation(fields: [tenantId, companyId, bankId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  actor   User             @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  journal JournalEntry     @relation(fields: [tenantId, companyId, journalId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  lines   CardPayoutLine[]
+
+  // SQL enforces the normalized card_bank_deposit_ref expression.
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, operationId])
+  @@index([tenantId, companyId, paidOn], map: "card_payout_period")
+  @@map("card_payouts")
+  @@schema("finance")
+}
+
+model CardPayoutLine {
+  tenantId  String  @map("tenant_id") @db.Uuid
+  companyId String  @map("company_id") @db.Uuid
+  payoutId  String  @map("payout_id") @db.Uuid
+  captureId String  @map("capture_id") @db.Uuid
+  fee       Decimal @db.Decimal(20, 4)
+
+  payout  CardPayout  @relation(fields: [tenantId, companyId, payoutId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+  capture CardCapture @relation(fields: [tenantId, companyId, captureId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([tenantId, companyId, captureId])
+  @@index([tenantId, companyId, payoutId], map: "card_payout_batch")
+  @@map("card_payout_lines")
+  @@schema("finance")
+}

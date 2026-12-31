@@ -1,5 +1,7 @@
 'use client';
-import { edition } from '@/shared/edition';
+import { TransactionBadge } from '@/shared/transaction-badge';
+import { parseFinancialDecimal } from '@erp/financial-math';
+import { EmailAction } from '@/features/mail/mail-centre';
 import { DateInput } from '@/shared/date-input';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -7,33 +9,27 @@ import dynamic from 'next/dynamic';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
   ArrowRight,
+  Plane,
   Filter,
   RefreshCw,
-  Landmark,
-  Users,
-  WalletCards,
   X,
-  Scale,
   Ticket,
-  Banknote,
   ListChecks,
   TrendingUp,
-  Plus,
-  ReceiptText,
-  type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
+import { allowsSection, ancillaryGroups, type TicketSaleRegister } from '@erp/contracts';
 import type { TicketDashboard, TicketBalanceRow, TicketStatement } from '@erp/contracts';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { PendingReceipts } from '@/entities/pending-receipts';
 import { ApiError } from '@/shared/api';
 import { accountingDay, exact, localDay, summaryMoney } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
-import { DebtExport, DebtReconciliation } from './debt-reconciliation';
-import { CashBreakdown } from './cash-breakdown';
-import { DashboardSalesCharts, SalesChartPlaceholder } from './dashboard-sales-insights';
+import { DebtExport } from './debt-reconciliation';
+import { ReceiptLossLink } from './receipt-loss-bell';
+import { BusinessDashboard } from './business-dashboard';
 import { ticketPath } from './ticketing-data';
-import { RecentSales } from './recent-sales';
+import { ticketReportQuerySchema } from '@erp/contracts';
 
 const DashboardTicketSummary = dynamic(
   () => import('./dashboard-ticket-summary').then((module) => module.DashboardTicketSummary),
@@ -78,11 +74,121 @@ function DashboardReportDialog({
   );
 }
 
-function MetricSymbol({ icon: Icon }: { icon: LucideIcon }) {
+function AncillaryReport({ today, currency }: { today: string; currency: string }) {
+  const [group, groupBy] = useState<(typeof ancillaryGroups)[number]>('Service');
+  const [from, setFrom] = useState(today.slice(0, 8) + '01');
+  const [to, setTo] = useState(today);
+  const valid = Boolean(from && to && from <= to);
+  const report = useCompanyQuery<TicketSaleRegister>(
+    ticketPath + '/sales-register',
+    {},
+    valid,
+    undefined,
+    { from, to, ancillaryGroup: group, status: 'posted', includeSnapshot: false, pageSize: '25' },
+  );
+  const rows = report.data?.ancillaryReport;
   return (
-    <span className="metric-symbol">
-      <Icon size={17} aria-hidden="true" />
-    </span>
+    <div className="stack">
+      <div className="report-filters">
+        <label>
+          From
+          <DateInput
+            type="date"
+            value={from}
+            max={to}
+            onChange={(e) => {
+              setFrom(e.target.value);
+            }}
+          />
+        </label>
+        <label>
+          To
+          <DateInput
+            type="date"
+            value={to}
+            min={from}
+            onChange={(e) => {
+              setTo(e.target.value);
+            }}
+          />
+        </label>
+        <label>
+          Group by
+          <select
+            value={group}
+            onChange={(e) => {
+              groupBy(e.target.value as typeof group);
+            }}
+          >
+            {ancillaryGroups.map((g) => (
+              <option key={g}>{g}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <small>
+        {currency} · Services added at issue, grouped by receipt date. Profit includes posted refund
+        credits and supplier recoveries to date.
+      </small>
+      {!valid ? (
+        <Notice title="Choose a valid receipt date range" />
+      ) : report.error ? (
+        <Failure error={report.error} />
+      ) : !rows ? (
+        <Notice title="Loading services" />
+      ) : (
+        <div className="table-region">
+          <table aria-label="Ancillary profitability">
+            <thead>
+              <tr>
+                <th>{group}</th>
+                {['Items', 'Sales', 'Fees included', 'Cost', 'Refunded', 'Recovered', 'Profit'].map(
+                  (k) => (
+                    <th className="amount" key={k}>
+                      {k}
+                    </th>
+                  ),
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.label}>
+                  <th scope="row">{row.label}</th>
+                  <td className="amount">{row.count}</td>
+                  {(['sell', 'fees', 'cost', 'refunded', 'recovered', 'profit'] as const).map(
+                    (key) => (
+                      <td className="amount" key={key}>
+                        {summaryMoney(
+                          key === 'sell'
+                            ? parseFinancialDecimal(row.sell, {
+                                name: 'Ancillary sales',
+                                precision: 26,
+                                scale: 4,
+                                maxIntegerDigits: 22,
+                                allowNegative: true,
+                                allowZero: true,
+                              })
+                                .plus(row.fees)
+                                .toFixed(4)
+                            : row[key],
+                          currency,
+                        )}
+                      </td>
+                    ),
+                  )}
+                </tr>
+              ))}
+              {!rows.length && (
+                <tr>
+                  <td colSpan={8}>No posted ancillaries for these dates.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -106,6 +212,7 @@ function BalanceRows({
   dates: Dates;
   label: string;
 }) {
+  const credit = useCreditIndex();
   if (!rows.length)
     return (
       <div className="ticket-inset">
@@ -135,7 +242,10 @@ function BalanceRows({
                 <br />
                 <small className="muted">{row.code}</small>
               </td>
-              <td className="amount">{exact(row.balance)}</td>
+              <td className="amount">
+                {exact(row.balance)}
+                <CreditAmount base={base} party={row.id} amount={credit.parties.get(row.id)} />
+              </td>
               <td className="amount">{exact(row.overdue)}</td>
             </tr>
           ))}
@@ -144,7 +254,21 @@ function BalanceRows({
     </div>
   );
 }
-export function TicketReports({ base, id }: { base: string; id?: string }) {
+import { CreditNotice, CreditActivity, CreditAmount, useCreditIndex } from './party-credits';
+const ReceiptLossPage = dynamic(
+  () => import('./receipt-loss-report').then((m) => m.ReceiptLossPage),
+  { loading: () => <Notice title="Loading Loss Sales Report" /> },
+);
+
+export function TicketReports(props: { base: string; id?: string }) {
+  const report = usePathname().endsWith('/ticket-dashboard');
+  const params = useSearchParams();
+  if (report && !props.id && params.get('view') === 'losses')
+    return <ReceiptLossPage base={props.base} />;
+  return <TicketReportsBody {...props} />;
+}
+
+function TicketReportsBody({ base, id }: { base: string; id?: string }) {
   const { caps, timezone, company } = useCompany();
   const params = useSearchParams();
   const detailedReport = usePathname().endsWith('/ticket-dashboard');
@@ -156,14 +280,16 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
   }));
   const [dates, setDates] = useState(fields);
   const [cursors, setCursors] = useState<string[]>([]);
-  const [afterPayables, setAfterPayables] = useState(false);
-  const [showCash, setShowCash] = useState(false);
-  const [openReport, setOpenReport] = useState<'tickets' | 'due' | null>(null);
+  const [dateError, setDateError] = useState('');
+  const [openReport, setOpenReport] = useState<'tickets' | 'due' | 'services' | null>(null);
   const allowed = caps.permissions.includes('travel.reporting.read');
   const dashboard = useCompanyQuery<TicketDashboard>(
     ticketPath + '/reports/dashboard',
     { ...dates },
     allowed && !id,
+    undefined,
+    undefined,
+    () => 10_000,
   );
   const reportView =
     id === 'receivables' || id === 'payables' ? '/reports/' + id : '/statements/' + (id ?? '');
@@ -190,27 +316,146 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
         : id
           ? 'Counterparty statement'
           : 'Dashboard';
-  const amount = (value: string | null) =>
-    !data?.configured
-      ? 'Incomplete'
-      : value === null
-        ? data.cashBankBalance === null
-          ? 'Restricted'
-          : 'Unavailable'
-        : summaryMoney(value, currency);
-  return (
-    <div className={id ? 'stack ticket-paged-report balance-report' : 'stack balance-report'}>
-      {id && (
-        <WorkspaceLink className="text-link" href={base + '/ticket-dashboard' + queryString(dates)}>
-          ← Dashboard
-        </WorkspaceLink>
+  const filters = (
+    <details className="dashboard-details" open={Boolean(id) || detailedReport}>
+      <summary>
+        Reporting dates
+        <span className="applied-dashboard-range">
+          {accountingDay(dates.from)} – {accountingDay(dates.to)} · As of{' '}
+          {accountingDay(dates.asOf)}
+        </span>
+      </summary>
+      <form
+        className="report-filters"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!ticketReportQuerySchema.safeParse(fields).success) {
+            setDateError(
+              'Choose an activity start on or before the end date, and a balance date on or after that.',
+            );
+            return;
+          }
+          setDateError('');
+          if (
+            fields.from === dates.from &&
+            fields.to === dates.to &&
+            fields.asOf === dates.asOf &&
+            !cursors.length
+          )
+            void state.refetch();
+          setDates(fields);
+          setCursors([]);
+        }}
+      >
+        <label>
+          Balance as of
+          <DateInput
+            type="date"
+            required
+            value={fields.asOf}
+            onChange={(event) => {
+              setDateError('');
+              setFields({ ...fields, asOf: event.target.value });
+            }}
+          />
+        </label>
+        <label>
+          Activity from
+          <DateInput
+            type="date"
+            required
+            value={fields.from}
+            onChange={(event) => {
+              setDateError('');
+              setFields({ ...fields, from: event.target.value });
+            }}
+          />
+        </label>
+        <label>
+          Activity to
+          <DateInput
+            type="date"
+            required
+            value={fields.to}
+            onChange={(event) => {
+              setDateError('');
+              setFields({ ...fields, to: event.target.value });
+            }}
+          />
+        </label>
+        <Button type="submit">
+          <Filter size={15} /> Apply dates
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setDateError('');
+            setFields({ from: today, to: today, asOf: today });
+          }}
+        >
+          Today
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setDateError('');
+            setFields({ from: today.slice(0, 8) + '01', to: today, asOf: today });
+          }}
+        >
+          Month to date
+        </Button>
+        {dateError && <p role="alert">{dateError}</p>}
+      </form>
+    </details>
+  );
+  const feedback = (
+    <>
+      {' '}
+      {state.isFetching && !state.isPending && !state.error && (
+        <div role="status" className="route-progress">
+          Updating report for the selected dates…
+        </div>
       )}
-      <PageHeading
-        title={title}
-        subtitle={company.legalName + ' · ' + currency}
-        actions={
-          !id && (
+      {state.isPending && id && <Notice title="Loading balances" />}
+      {state.error &&
+        (state.error instanceof ApiError && state.error.code === 'TICKET_REPORT_STALE' ? (
+          <Notice title="The report changed" tone="warning">
+            <p>New financial activity changed this report.</p>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setCursors([]);
+                void state.refetch();
+              }}
+            >
+              <RefreshCw size={15} /> Refresh from first page
+            </Button>
+          </Notice>
+        ) : (
+          <Failure error={state.error} />
+        ))}
+    </>
+  );
+  if (!id)
+    return (
+      <>
+        <BusinessDashboard
+          base={base}
+          data={data}
+          dates={dates}
+          filters={filters}
+          feedback={feedback}
+          loading={dashboard.isPending}
+          refreshing={dashboard.isFetching}
+          onRefresh={() => void dashboard.refetch()}
+          openTickets={() => {
+            setOpenReport('tickets');
+          }}
+          reportActions={
             <>
+              {' '}
               <Button
                 type="button"
                 variant="outline"
@@ -231,435 +476,146 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
               >
                 <ListChecks size={16} aria-hidden="true" /> Due List
               </Button>
-              {['travel.ticketing.read', 'travel.ticketing.draft', 'travel.ticketing.cost'].every(
-                (permission) => caps.permissions.includes(permission),
-              ) && (
-                <Button asChild>
-                  <WorkspaceLink href={base + '/ticketing/new-sale'}>
-                    <Plus size={16} aria-hidden="true" /> New Receipt
-                  </WorkspaceLink>
-                </Button>
-              )}
+              {!caps.sectionAccess &&
+                caps.branchView?.companyWide !== false &&
+                caps.permissions.includes('travel.master.read') &&
+                caps.permissions.includes('travel.ticketing.read') && (
+                  <Button asChild variant="outline">
+                    <WorkspaceLink href={base + '/flown-statement?asOf=' + dates.asOf}>
+                      <Plane size={16} />
+                      Flown Statement
+                    </WorkspaceLink>
+                  </Button>
+                )}
+              <ReceiptLossLink base={base} />
+              <EmailAction kind="sales" from={localDay(timezone)} label="Email summary" />
+              {caps.permissions.includes('travel.ticketing.read') &&
+                caps.permissions.includes('travel.ticketing.cost') &&
+                allowsSection(caps.sectionAccess, '/ticketing') &&
+                allowsSection(caps.sectionAccess, '/ticket-dashboard') &&
+                (!caps.sectionAccess ||
+                  (caps.sectionAccess.privateFields.includes('cost') &&
+                    caps.sectionAccess.privateFields.includes('margin') &&
+                    caps.sectionAccess.privateFields.includes('profit'))) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      setOpenReport('services');
+                    }}
+                  >
+                    <TrendingUp size={16} />
+                    Ancillary profit
+                  </Button>
+                )}
             </>
-          )
-        }
-      />
-      {!id && (
-        <nav className="dashboard-shortcuts" aria-label="Quick actions">
-          {caps.permissions.includes('accounting.ledger.read') && (
-            <Button asChild variant="outline">
-              <WorkspaceLink href={base + '/payment-vouchers'}>
-                <Banknote size={16} /> Payment vouchers
-              </WorkspaceLink>
-            </Button>
-          )}
-          {caps.permissions.includes('travel.ticketing.read') && (
-            <Button asChild variant="outline">
-              <WorkspaceLink href={base + '/ticketing'}>
-                <ReceiptText size={16} /> Receipt history
-              </WorkspaceLink>
-            </Button>
-          )}
-          {['travel.ticketing.read', 'travel.ticketing.cost'].every((permission) =>
-            caps.permissions.includes(permission),
-          ) && (
-            <Button asChild variant="outline">
-              <WorkspaceLink href={base + '/ticketing/refund'}>
-                <WalletCards size={16} /> Refunds
-              </WorkspaceLink>
-            </Button>
-          )}
-          {caps.permissions.includes('accounting.journal.approve') && (
-            <Button asChild variant="outline">
-              <WorkspaceLink href={base + '/approvals'}>
-                <ListChecks size={16} /> Review approvals
-              </WorkspaceLink>
-            </Button>
-          )}
-        </nav>
-      )}
-      {!id && openReport && (
-        <DashboardReportDialog
-          title={openReport === 'tickets' ? 'Ticket Summary' : 'Due List'}
-          close={() => {
-            setOpenReport(null);
-          }}
-        >
-          {openReport === 'tickets' ? (
-            <DashboardTicketSummary today={today} />
-          ) : dashboard.error ? (
-            <Failure error={dashboard.error} />
-          ) : data ? (
-            <DashboardDueList
-              key={data.companyId + data.version + data.asOf}
-              base={base}
-              data={data}
-            />
-          ) : (
-            <Notice title="Loading due list" />
-          )}
-        </DashboardReportDialog>
-      )}
-      <details className="dashboard-details" open={Boolean(id) || detailedReport}>
-        <summary>
-          Reporting dates
-          <span className="applied-dashboard-range">
-            {accountingDay(dates.from)} – {accountingDay(dates.to)} · As of{' '}
-            {accountingDay(dates.asOf)}
-          </span>
-        </summary>
-        <form
-          className="report-filters"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (
-              fields.from === dates.from &&
-              fields.to === dates.to &&
-              fields.asOf === dates.asOf &&
-              !cursors.length
+          }
+          balances={
+            data && (
+              <div className="split ticket-ranks">
+                <Panel
+                  title="Top 100 Receivables"
+                  aside={
+                    <WorkspaceLink
+                      className="text-link"
+                      href={base + '/ticket-dashboard/receivables' + queryString(dates)}
+                    >
+                      View all <ArrowRight size={13} />
+                    </WorkspaceLink>
+                  }
+                >
+                  <BalanceRows
+                    rows={data.receivables}
+                    base={base}
+                    dates={dates}
+                    currency={currency}
+                    label="Top customer balances"
+                  />
+                </Panel>
+                <Panel
+                  title="Top 15 Payables"
+                  aside={
+                    <WorkspaceLink
+                      className="text-link"
+                      href={base + '/ticket-dashboard/payables' + queryString(dates)}
+                    >
+                      View all <ArrowRight size={13} />
+                    </WorkspaceLink>
+                  }
+                >
+                  <BalanceRows
+                    rows={data.payables}
+                    base={base}
+                    dates={dates}
+                    currency={currency}
+                    label="Top supplier balances"
+                  />
+                </Panel>
+              </div>
             )
-              void state.refetch();
-            setDates(fields);
-            setCursors([]);
-          }}
-        >
-          <label>
-            Balance as of
-            <DateInput
-              type="date"
-              required
-              value={fields.asOf}
-              onChange={(event) => {
-                setFields({ ...fields, asOf: event.target.value });
-              }}
-            />
-          </label>
-          <label>
-            Activity from
-            <DateInput
-              type="date"
-              required
-              value={fields.from}
-              onChange={(event) => {
-                setFields({ ...fields, from: event.target.value });
-              }}
-            />
-          </label>
-          <label>
-            Activity to
-            <DateInput
-              type="date"
-              required
-              value={fields.to}
-              onChange={(event) => {
-                setFields({ ...fields, to: event.target.value });
-              }}
-            />
-          </label>
-          <Button type="submit">
-            <Filter size={15} /> Apply dates
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              setFields({ from: today, to: today, asOf: today });
+          }
+        />
+        {data?.collections && (
+          <CreditActivity
+            base={base}
+            collections={data.collections.amount}
+            from={dates.from}
+            to={dates.to}
+          />
+        )}
+        {!id && openReport && (
+          <DashboardReportDialog
+            title={
+              openReport === 'tickets'
+                ? 'Ticket Summary'
+                : openReport === 'services'
+                  ? 'Ancillary profitability'
+                  : 'Due List'
+            }
+            close={() => {
+              setOpenReport(null);
             }}
           >
-            Today
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              setFields({ from: today.slice(0, 8) + '01', to: today, asOf: today });
-            }}
-          >
-            Month to date
-          </Button>
-        </form>
-      </details>
-      {state.isFetching && !state.isPending && !state.error && (
-        <div role="status" className="route-progress">
-          Updating report for the selected dates…
-        </div>
-      )}
-      {state.isPending &&
-        (id || detailedReport ? (
-          <Notice title="Loading balances" />
-        ) : (
-          <SalesChartPlaceholder loading />
-        ))}
-      {state.error &&
-        (state.error instanceof ApiError && state.error.code === 'TICKET_REPORT_STALE' ? (
-          <Notice title="The report changed" tone="warning">
-            <p>New financial activity changed this report.</p>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setCursors([]);
-                void state.refetch();
-              }}
-            >
-              <RefreshCw size={15} /> Refresh from first page
-            </Button>
-          </Notice>
-        ) : (
-          <Failure error={state.error} />
-        ))}
-      {!id && <PendingReceipts base={base} />}
+            {openReport === 'services' ? (
+              <AncillaryReport currency={currency} today={today} />
+            ) : openReport === 'tickets' ? (
+              <DashboardTicketSummary today={today} />
+            ) : dashboard.error ? (
+              <Failure error={dashboard.error} />
+            ) : data ? (
+              <DashboardDueList
+                key={data.companyId + data.version + data.asOf}
+                base={base}
+                data={data}
+              />
+            ) : (
+              <Notice title="Loading due list" />
+            )}
+          </DashboardReportDialog>
+        )}
+      </>
+    );
+  return (
+    <div className="stack ticket-paged-report balance-report">
+      <WorkspaceLink className="text-link" href={base + '/ticket-dashboard' + queryString(dates)}>
+        ← Dashboard
+      </WorkspaceLink>
+      <PageHeading title={title} subtitle={company.legalName + ' · ' + currency} />
+      {filters}
+      {feedback}
       {page?.party && (
         <PendingReceipts
           base={base}
           filters={{ customerId: page.party.id, from: dates.from, to: dates.to }}
         />
       )}
-      {!id && data && (
-        <>
-          <dl className="dashboard-totals" aria-label="Ticket activity and balances">
-            {(
-              [
-                ['Tickets issued', Ticket, data.sales.count.toLocaleString(edition.locale)],
-                [
-                  'Ticket sales',
-                  TrendingUp,
-                  currency + ' ' + summaryMoney(data.sales.amount, currency),
-                ],
-                [
-                  'Payments received',
-                  Banknote,
-                  currency + ' ' + summaryMoney(data.collections.amount, currency),
-                ],
-                [
-                  'Receivables due',
-                  Users,
-                  currency + ' ' + summaryMoney(data.customerReceivables, currency),
-                ],
-                [
-                  'Outstanding payables',
-                  WalletCards,
-                  currency + ' ' + summaryMoney(data.outstandingPayables, currency),
-                ],
-              ] as const
-            ).map(([label, Icon, value]) => (
-              <div key={label}>
-                <dt>
-                  <Icon size={15} aria-hidden="true" />
-                  {label}
-                </dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-          {data.salesInsights ? (
-            <DashboardSalesCharts insights={data.salesInsights} currency={currency} />
-          ) : (
-            <SalesChartPlaceholder />
-          )}
-          {!detailedReport && caps.permissions.includes('travel.ticketing.read') && (
-            <RecentSales base={base} />
-          )}
-          <details className="dashboard-details" open={detailedReport}>
-            <summary>
-              Financial overview and reconciliation
-              {!data.configured || !data.complete ? ' · Review needed' : ''}
-            </summary>
-            {Object.values(data.debtCoverage).some(
-              (s) => s.numerical === 'classification_conflict',
-            ) && (
-              <Notice title="Control classification requires review" tone="warning">
-                One or more accounts have incompatible control purposes.
-              </Notice>
-            )}
-            {!data.configured && (
-              <Notice title="Reporting configuration incomplete" tone="warning">
-                {data.missing.join(', ')}
-              </Notice>
-            )}
-            {Object.values(data.debtCoverage).some((s) => s.numerical === 'unavailable') && (
-              <Notice
-                title={
-                  data.debtAccounts === null
-                    ? 'Ledger reconciliation restricted'
-                    : 'Ledger reconciliation unavailable'
-                }
-                tone="warning"
-              >
-                An account comparison is unavailable for this view.
-              </Notice>
-            )}
-            {Object.values(data.debtCoverage).some((s) => s.numerical === 'difference') && (
-              <Notice title="Control reconciliation difference" tone="warning">
-                Review the customer and supplier account differences below.
-              </Notice>
-            )}
-            <div className="metric-section-heading">
-              <h2>Financial overview</h2>
-              <small>
-                {currency} · As of {accountingDay(data.asOf)}
-              </small>
-            </div>
-            <div className="ticket-metrics financial-overview">
-              <Panel title="Cash & Bank Balance" aside={<MetricSymbol icon={Landmark} />}>
-                <div className="ticket-metric" data-testid="ticket-cash">
-                  {data.cashBankBalance === null
-                    ? 'Restricted'
-                    : summaryMoney(data.cashBankBalance, currency)}
-                </div>
-                <div className="ticket-inset muted">
-                  Company cash, petty cash and bank posting accounts through{' '}
-                  {accountingDay(data.asOf)}.
-                </div>
-                {data.cashBankBalance !== null && (
-                  <Button
-                    variant="outline"
-                    aria-expanded={showCash}
-                    onClick={() => {
-                      setShowCash(!showCash);
-                    }}
-                  >
-                    {showCash ? 'Hide account breakdown' : 'View account breakdown'}
-                  </Button>
-                )}
-              </Panel>
-              <Panel title="Customer Receivables" aside={<MetricSymbol icon={Users} />}>
-                <div className="ticket-metric" data-testid="ticket-ar">
-                  {summaryMoney(data.customerReceivables, currency)}
-                </div>
-                <div className="ticket-inset muted">
-                  Identified ticket debt of billed customers and external B2B agents.
-                </div>
-              </Panel>
-              <Panel title="Outstanding Payables" aside={<MetricSymbol icon={WalletCards} />}>
-                <div className="ticket-metric" data-testid="ticket-ap">
-                  {summaryMoney(data.outstandingPayables, currency)}
-                </div>
-                <div className="ticket-inset muted">
-                  Identified outstanding ticket supplier items.
-                </div>
-              </Panel>
-              <Panel
-                title={afterPayables ? 'Net After Payables' : 'Total Balance'}
-                aside={<MetricSymbol icon={Scale} />}
-              >
-                <div className="ticket-metric" data-testid="ticket-total">
-                  {amount(afterPayables ? data.netAfterPayables : data.totalBalance)}
-                </div>
-                <div className="ticket-switch" role="group" aria-label="Balance view">
-                  <button
-                    type="button"
-                    aria-pressed={!afterPayables}
-                    onClick={() => {
-                      setAfterPayables(false);
-                    }}
-                  >
-                    Before Payables
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={afterPayables}
-                    onClick={() => {
-                      setAfterPayables(true);
-                    }}
-                  >
-                    After Payables
-                  </button>
-                </div>
-                <div className="ticket-inset muted">
-                  {afterPayables
-                    ? 'Company cash & bank + ticket receivables − ticket supplier payables'
-                    : 'Company cash & bank + ticket receivables'}
-                </div>
-              </Panel>
-            </div>
-            <div className="metric-section-heading">
-              <h2>Transaction activity</h2>
-              <small>
-                {currency} · {accountingDay(data.from)} – {accountingDay(data.to)}
-              </small>
-            </div>
-            <div className="ticket-metrics activity-metrics">
-              <Panel title="Total Ticket Sales" aside={<MetricSymbol icon={Ticket} />}>
-                <div className="ticket-metric" data-testid="ticket-selling">
-                  {summaryMoney(data.sales.amount, currency)}
-                </div>
-                <div className="ticket-inset">
-                  <strong data-testid="ticket-count">{data.sales.count}</strong> issued tickets ·
-                  Activity dates
-                </div>
-              </Panel>
-              <Panel title="Cash collection activity" aside={<MetricSymbol icon={Banknote} />}>
-                <div className="ticket-metric" data-testid="ticket-collected">
-                  {summaryMoney(data.collections.amount, currency)}
-                </div>
-                <div className="ticket-inset">
-                  <strong>{data.collections.count}</strong> posted cash and bank vouchers · Activity
-                  dates
-                </div>
-              </Panel>
-            </div>
-            {showCash && data.cashBankBalance !== null && (
-              <CashBreakdown
-                key={data.companyId + data.version + data.from + data.asOf}
-                data={data}
-                base={base}
-                company={company.legalName}
-              />
-            )}
-            <p>
-              Rankings show positive outstanding ticket items for identified parties. Unattributed
-              balances and valuation accounts are shown in the ledger reconciliation.
-            </p>
-            <div className="split ticket-ranks">
-              <Panel
-                title="Top 100 Receivables"
-                aside={
-                  <WorkspaceLink
-                    className="text-link"
-                    href={base + '/ticket-dashboard/receivables' + queryString(dates)}
-                  >
-                    View all <ArrowRight size={13} />
-                  </WorkspaceLink>
-                }
-              >
-                <BalanceRows
-                  rows={data.receivables}
-                  base={base}
-                  dates={dates}
-                  currency={currency}
-                  label="Top customer balances"
-                />
-              </Panel>
-              <Panel
-                title="Top 15 Payables"
-                aside={
-                  <WorkspaceLink
-                    className="text-link"
-                    href={base + '/ticket-dashboard/payables' + queryString(dates)}
-                  >
-                    View all <ArrowRight size={13} />
-                  </WorkspaceLink>
-                }
-              >
-                <BalanceRows
-                  rows={data.payables}
-                  base={base}
-                  dates={dates}
-                  currency={currency}
-                  label="Top supplier balances"
-                />
-              </Panel>
-            </div>
-            <p className="muted">Management measures · {data.inclusion}</p>
-            <DebtReconciliation
-              key={data.companyId + data.version + data.from + data.asOf}
-              data={data}
-              base={base}
-              onFailure={() => void dashboard.refetch()}
-            />
-          </details>
-        </>
-      )}
       {id && page && (
         <>
+          <CreditNotice base={base} partyId={page.party?.id ?? id} asOf={page.asOf} />
+          {page.party && (
+            <CreditActivity base={base} partyId={page.party.id} from={page.from} to={page.to} />
+          )}
           <DebtExport
             key={page.companyId + page.version + page.asOf + page.from + page.to + id}
             report={page}
@@ -681,6 +637,11 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
           {page.party ? (
             <Panel title={page.party.name} aside={<span className="muted">{page.party.code}</span>}>
               <div className="ticket-customer-strip">
+                {page.party.supplierCredit && /[1-9]/.test(page.party.supplierCredit) && (
+                  <span>
+                    Available supplier credit <b>{exact(page.party.supplierCredit)}</b>
+                  </span>
+                )}
                 <span>
                   Opening{' '}
                   <b>{typeof page.opening === 'string' ? exact(page.opening) : 'Unavailable'}</b>
@@ -741,7 +702,9 @@ export function TicketReports({ base, id }: { base: string; id?: string }) {
                               {row.documentNumber}
                             </WorkspaceLink>
                           </td>
-                          <td>{row.kind}</td>
+                          <td>
+                            <TransactionBadge kind={row.kind} />
+                          </td>
                           <td>{accountingDay(row.dueDate)}</td>
                           <td className="amount">{exact(row.debit)}</td>
                           <td className="amount">{exact(row.credit)}</td>

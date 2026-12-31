@@ -29,6 +29,8 @@ const controlsPath = 'accounting/control-accounts';
 const mappingsPath = 'accounting/posting-configuration';
 const display = (value: string) => value.replaceAll('_', ' ');
 const controls = [
+  { purpose: 'customer_advances', label: 'Customer advances', classification: 'liability' },
+  { purpose: 'agent_wallet_liabilities', label: 'Agent credits', classification: 'liability' },
   { purpose: 'retained_earnings', label: 'Retained earnings', classification: 'equity' },
   { purpose: 'tax_payable', label: 'Tax liability', classification: 'liability' },
 ] as const;

@@ -1,11 +1,18 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { CompanyPortalSettings, UpdateCompanyPortalSettings } from '@erp/contracts';
+import type {
+  CompanyPrinting,
+  BrandQuery,
+  CompanyPortalSettings,
+  UpdateCompanyPortalSettings,
+} from '@erp/contracts';
 import { DomainRuleViolationError } from '../../../common/errors/domain.exception';
 import type { AuthenticatedRequestContext } from '../../../core/tenancy/authenticated-context';
 
 export const PORTAL_SETTINGS_REPOSITORY = Symbol('PORTAL_SETTINGS_REPOSITORY');
 
 export interface PortalSettingsRepository {
+  printing(ctx: AuthenticatedRequestContext, query: BrandQuery): Promise<CompanyPrinting>;
+  savePrinting(ctx: AuthenticatedRequestContext, input: CompanyPrinting): Promise<CompanyPrinting>;
   get(ctx: AuthenticatedRequestContext): Promise<CompanyPortalSettings>;
   update(
     ctx: AuthenticatedRequestContext,
@@ -38,6 +45,17 @@ export class PortalSettingsService {
     }
   }
 
+  printing(ctx: AuthenticatedRequestContext, query: BrandQuery) {
+    this.authorize(
+      ctx,
+      query.document === 'settings' ? 'platform.company.update' : 'platform.company.read',
+    );
+    return this.repository.printing(ctx, query);
+  }
+  savePrinting(ctx: AuthenticatedRequestContext, input: CompanyPrinting) {
+    this.authorize(ctx, 'platform.company.update');
+    return this.repository.savePrinting(ctx, input);
+  }
   get(ctx: AuthenticatedRequestContext) {
     this.authorize(ctx, 'platform.company.read');
     return this.repository.get(ctx);

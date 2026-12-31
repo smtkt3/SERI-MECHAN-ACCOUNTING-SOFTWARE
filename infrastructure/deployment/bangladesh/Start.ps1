@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('Install','Start','Build','Verify','Measure','Test','TestUI','Infrastructure','Password','StopWeb','Pause','VoucherSetup','TestVouchers','CheckVouchers','AdminSetup','PostingSetup','PasswordTestSetup')][string]$Action='Start',
+  [ValidateSet('Install','Start','Build','Verify','Measure','Test','TestUI','Infrastructure','Password','StopWeb','Pause','VoucherSetup','TestVouchers','CheckVouchers','AdminSetup','PostingSetup','SecondSourceSetup','PasswordTestSetup')][string]$Action='Start',
   [switch]$Rehearsal,
   [switch]$VoucherRehearsal,
   [ValidateSet('bd-admin','bd-payroll-reviewer','bd-payroll-treasury','bd-voucher-reviewer-1','bd-voucher-reviewer-2')][string]$StaffUsername='bd-admin'
@@ -9,7 +9,7 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $localDir = Join-Path $env:LOCALAPPDATA 'Seri Mechan Accounting\Bangladesh-Development'
 $project='seri-bd-development'
 if ($VoucherRehearsal -and $Rehearsal) { throw 'Select one rehearsal environment.' }
-if ($Action -in 'AdminSetup','PostingSetup','PasswordTestSetup' -and ($VoucherRehearsal -or $Rehearsal)) {throw 'Use only the installed local Bangladesh development company.'}
+if ($Action -in 'AdminSetup','PostingSetup','SecondSourceSetup','PasswordTestSetup' -and ($VoucherRehearsal -or $Rehearsal)) {throw 'Use only the installed local Bangladesh development company.'}
 if ($Action -eq 'TestVouchers' -and !$VoucherRehearsal) { throw 'Only the isolated voucher rehearsal can submit test transactions.' }
 if ($VoucherRehearsal) { $project += '-voucher-rehearsal'; $localDir += '-Voucher-Rehearsal' }
 if ($Rehearsal) { $project += '-rehearsal'; $localDir += '-Rehearsal' }
@@ -91,7 +91,7 @@ try {
       try { corepack pnpm --filter @erp/database prisma:migrate:deploy; Confirm-BangladeshStep } finally {Remove-Item Env:DIRECT_DATABASE_URL}
       if ($Action -eq 'Infrastructure') {return}
     }
-    if ($Action -in 'AdminSetup','PostingSetup','PasswordTestSetup') {
+    if ($Action -in 'AdminSetup','PostingSetup','SecondSourceSetup','PasswordTestSetup') {
       $port=docker compose -p $project -f (Join-Path $PSScriptRoot compose.yaml) port database 5432
       if ($LASTEXITCODE -ne 0 -or $port -ne '127.0.0.1:54886') {throw 'Unexpected Bangladesh database.'}
       node infrastructure/deployment/bangladesh/install.cjs $Action

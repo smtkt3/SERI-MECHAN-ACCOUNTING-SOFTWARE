@@ -1,5 +1,8 @@
 import { Module, type DynamicModule } from '@nestjs/common';
+import { StaffChatModule } from './modules/staff-chat/staff-chat.module';
 import { CalendarModule } from './modules/calendar/calendar.module';
+import { ExpensesModule } from './modules/expenses/expenses.module';
+import { ControlsModule } from './modules/business-controls/controls.module';
 import { PayrollModule } from './modules/payroll-hr/payroll.module';
 import type { AppEnvConfig } from '@erp/config';
 import { createPinoLoggerOptions } from '@erp/observability';
@@ -53,6 +56,9 @@ export class AppModule {
         IntegrationsModule,
         OperationalExceptionsModule,
         CalendarModule,
+        ExpensesModule,
+        ControlsModule,
+        StaffChatModule,
         PayrollModule,
       ],
     };

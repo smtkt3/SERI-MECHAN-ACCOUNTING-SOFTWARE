@@ -58,3 +58,91 @@
     }
   }
 }
+
+@media screen {
+  .cheque-workspace .cheque-summary {
+    display: flex;
+    gap: 8px 24px;
+    flex-wrap: wrap;
+    padding: 10px 16px;
+    background: var(--canvas);
+    font-variant-numeric: tabular-nums;
+  }
+  .cheque-workspace .cheque-state {
+    display: inline-flex;
+    color: #24527d;
+    background: #e9f1fb;
+    padding: 4px 9px;
+    font-size: 12px;
+    border-radius: 8px;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .cheque-workspace .cheque-state[data-state='cleared'] {
+    color: #076047;
+    background: #def7ed;
+  }
+  .cheque-workspace .cheque-state[data-state='bounced'] {
+    color: #9c201c;
+    background: #ffe9e7;
+  }
+  .cheque-workspace .cheque-state[data-state='cancelled'] {
+    color: #465769;
+    background: #edf1f5;
+  }
+  .cheque-workspace .cheque-history {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .cheque-workspace .cheque-history li {
+    display: flex;
+    align-items: baseline;
+    gap: 6px 18px;
+    flex-wrap: wrap;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .cheque-workspace .cheque-history span {
+    flex: 1 1 230px;
+    overflow-wrap: anywhere;
+  }
+  .cheque-workspace .cheque-history time {
+    color: var(--muted);
+  }
+  .cheque-workspace .cheque-history b {
+    min-width: 80px;
+  }
+  .cheque-workspace .cheque-filter-actions {
+    display: flex;
+    gap: 8px;
+    align-items: end;
+  }
+  .cheque-workspace .cheque-fields legend {
+    font-weight: 600;
+  }
+}
+
+@media print {
+  .cheque-workspace > :not(:has(.cheque-print-region)),
+  .cheque-print-region > :not(.statement-export) {
+    display: none !important;
+  }
+  .cheque-print-region .statement-title {
+    overflow-wrap: anywhere;
+  }
+  .cheque-print-region .cheque-print-table {
+    width: 100%;
+    min-width: 0;
+  }
+  .cheque-print-region .cheque-print-table small {
+    display: block;
+    margin-top: 2px;
+  }
+  .cheque-print-region .cheque-print-table tr.statement-total {
+    break-before: avoid;
+  }
+  .cheque-print-region .statement-notes {
+    break-inside: avoid;
+  }
+}

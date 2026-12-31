@@ -24,6 +24,7 @@ import { DomainRuleViolationError } from '../../../../common/errors/domain.excep
 import { DatabaseLifecycleService } from '../../../../core/database/database-lifecycle.service';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 import type { GeneralLedgerRepository } from '../application/general-ledger.port';
+import { transactionKind } from './transaction-kind.sql';
 import { managementQuery } from './management-report.sql';
 import { financialStatementsQuery } from './financial-statements.sql';
 import { accountGroupBreakdown } from './account-group-breakdown.sql';
@@ -33,7 +34,7 @@ const header = Prisma.sql`j.id, j.journal_number AS "journalNumber",
   j.description, j.base_currency AS "baseCurrency", j.branch_id AS "branchId", j.reverses_id AS "reversesId",
   j.reversal_reason AS "reversalReason", j.policy_version_id AS "policyVersionId", j.period_id AS "periodId",
   j.financial_year_id AS "financialYearId", j.posted_by_id AS "postedById",
-  j.source_module AS "sourceModule", j.source_document_type AS "sourceDocumentType", j.source_document_id AS "sourceDocumentId"`;
+  j.source_module AS "sourceModule", ${transactionKind} AS "transactionKind", j.source_document_type AS "sourceDocumentType", j.source_document_id AS "sourceDocumentId"`;
 
 const detail = Prisma.sql`l.id, l.line_number AS "lineNumber", l.account_id AS "accountId",
   l.account_classification::text AS "accountClassification", l.direction::text AS direction,
@@ -234,7 +235,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
       const rows = await tx.$queryRaw<LedgerMovement[]>(Prisma.sql`WITH movements AS (
         SELECT ${detail}, j.id AS "journalId", j.journal_number AS "journalNumber",
           to_char(j.accounting_date,'YYYY-MM-DD') AS "accountingDate",
-          j.source_document_type AS "sourceDocumentType", j.reverses_id AS "reversesId",
+          ${transactionKind} AS "transactionKind", j.source_document_type AS "sourceDocumentType", j.reverses_id AS "reversesId",
           (${balances.opening}::numeric + sum(l.base_debit-l.base_credit) OVER (
             ORDER BY j.accounting_date,j.id,l.line_number ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW))::text AS "runningBalance"
         ${scopedEntries} AND j.accounting_date BETWEEN ${query.from}::date AND ${query.to}::date
@@ -259,6 +260,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
   async management(
     scope: ResolvedCompanyAccountingContext,
     query: LedgerManagementQuery,
+    includeBankReview = false,
   ): Promise<LedgerManagementReport> {
     return this.snapshot(scope, async (tx) => {
       await this.requireCompleteLedger(tx, scope, query.to);
@@ -269,7 +271,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
         if (!catalogue) throw new Error('Cash catalogue version unavailable.');
         metadata = { ...metadata, ledgerVersion: metadata.ledgerVersion + '.' + catalogue.version };
       }
-      const context = this.cursorContext(scope, query, query.view);
+      const context = this.cursorContext(scope, query, query.view, query.accountId);
       const position = this.cursor.unpack(
         query.cursor,
         context,
@@ -278,7 +280,7 @@ export class PrismaGeneralLedgerRepository implements GeneralLedgerRepository {
       );
       const [result] = await tx.$queryRaw<
         Pick<LedgerManagementReport, 'items' | 'groups' | 'totals' | 'accountGroupBreakdown'>[]
-      >(managementQuery(scope, query, position?.[0], pageSize(query)));
+      >(managementQuery(scope, query, position?.[0], pageSize(query), includeBankReview));
       if (!result) throw new Error('Management report is unavailable.');
       return {
         ...metadata,

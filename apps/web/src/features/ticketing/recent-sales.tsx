@@ -1,5 +1,6 @@
 'use client';
 
+import { TransactionBadge } from '@/shared/transaction-badge';
 import type { TicketSaleRegister } from '@erp/contracts';
 import { ArrowRight, ReceiptText } from 'lucide-react';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
@@ -7,6 +8,8 @@ import WorkspaceLink from '@/shared/workspace-link';
 import { accountingDay, exact } from '@/shared/format';
 import { Failure, Notice, Panel } from '@/shared/ui';
 import { ticketPath } from './ticketing-data';
+import { collectionStatus } from './dashboard-layout';
+import styles from './business-dashboard.module.css';
 
 export function RecentSales({ base }: { base: string }) {
   const { caps } = useCompany();
@@ -19,6 +22,7 @@ export function RecentSales({ base }: { base: string }) {
     true,
     undefined,
     { pageSize: '25', sort: 'newest', status: 'posted', ...(!all && { preparer: 'me' }) },
+    () => 10_000,
   );
   return (
     <Panel
@@ -41,6 +45,7 @@ export function RecentSales({ base }: { base: string }) {
           <table>
             <thead>
               <tr>
+                <th>Type</th>
                 <th>Receipt</th>
                 <th>Entry date</th>
                 <th>Agent / customer</th>
@@ -48,11 +53,15 @@ export function RecentSales({ base }: { base: string }) {
                 <th className="amount">Selling</th>
                 <th className="amount">Collected</th>
                 <th className="amount">Balance</th>
+                <th>Payment</th>
               </tr>
             </thead>
             <tbody>
               {recent.data.items.slice(0, 5).map((sale) => (
                 <tr key={sale.id}>
+                  <td>
+                    <TransactionBadge kind="sale" />
+                  </td>
                   <td>
                     <WorkspaceLink className="text-link mono" href={base + '/ticketing/' + sale.id}>
                       {sale.documentNumber ?? 'View receipt'}
@@ -66,6 +75,11 @@ export function RecentSales({ base }: { base: string }) {
                       {value === null ? '—' : sale.currency + ' ' + exact(value)}
                     </td>
                   ))}
+                  <td>
+                    <span className={styles.payment} data-status={collectionStatus(sale)}>
+                      {collectionStatus(sale)}
+                    </span>
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -1,7 +1,7 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import type { Pool } from 'pg';
 import { Prisma, PrismaClient } from './generated/prisma/client';
-import { type DatabaseTenantScope, resolveEffectiveDatabaseScopeLevel } from './tenant-context';
+import { type DatabaseTenantScope, tenantScopeSettings } from './tenant-context';
 
 export { Prisma, PrismaClient };
 export type {
@@ -111,33 +111,11 @@ export async function executeUnifiedPrismaTenantTransaction<TTx extends PrismaSq
   callback: (tx: TTx) => Promise<TResult>,
   options?: UnifiedPrismaTransactionOptions,
 ): Promise<TResult> {
-  const effectiveScopeLevel = resolveEffectiveDatabaseScopeLevel(scope);
+  const settings = tenantScopeSettings(scope);
 
   return prismaClient.$transaction(
     async (tx) => {
-      await tx.$executeRaw(
-        Prisma.sql`SELECT set_config('app.current_tenant_id', ${scope.tenantId}, true)`,
-      );
-      if (effectiveScopeLevel !== undefined) {
-        await tx.$executeRaw(
-          Prisma.sql`SELECT set_config('app.current_scope_level', ${effectiveScopeLevel}, true)`,
-        );
-      }
-      if (scope.companyId !== undefined) {
-        await tx.$executeRaw(
-          Prisma.sql`SELECT set_config('app.current_company_id', ${scope.companyId}, true)`,
-        );
-      }
-      if (scope.branchId !== undefined) {
-        await tx.$executeRaw(
-          Prisma.sql`SELECT set_config('app.current_branch_id', ${scope.branchId}, true)`,
-        );
-      }
-      if (scope.actorId !== undefined) {
-        await tx.$executeRaw(
-          Prisma.sql`SELECT set_config('app.current_actor_id', ${scope.actorId}, true)`,
-        );
-      }
+      await tx.$executeRaw(settings);
       return callback(tx);
     },
     {

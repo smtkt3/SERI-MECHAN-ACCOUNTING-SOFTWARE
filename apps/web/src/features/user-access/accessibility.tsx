@@ -3,6 +3,7 @@
 import { useState, type SubmitEvent } from 'react';
 import { Check, Minus } from 'lucide-react';
 import { confirmWorkspaceNavigation } from '@/shared/dirty-navigation';
+import { ReceiptPermissions } from './receipt-permissions';
 import { SectionEditor } from './section-editor';
 import {
   UserStatusTransitionRequestSchema,
@@ -285,6 +286,9 @@ export function AccessibilityPage() {
           </form>
         )}
       </Panel>
+      {currentUser && isActive && (
+        <ReceiptPermissions key={'receipt-' + currentUser.id} user={currentUser} />
+      )}
       {currentUser && access.data && roles.data && (
         <SectionEditor
           key={currentUser.id}

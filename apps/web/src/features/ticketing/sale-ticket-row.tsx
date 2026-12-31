@@ -1,5 +1,6 @@
-import { memo } from 'react';
-import { Printer, Trash2 } from 'lucide-react';
+import { useFeePrice } from '@/shared/agency-fee-field';
+import { memo, type ReactNode } from 'react';
+import { Luggage, Printer, Trash2 } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import { ticketSaleDraftSchema, type TicketSaleDraft } from '@erp/contracts';
 import { exact } from '@/shared/format';
@@ -27,31 +28,63 @@ export function hasPassengerName(value: string): boolean {
 }
 
 interface Props {
+  priceError?: string;
+  priceSelected?: boolean;
+  pickPrice?: (index: number) => void;
+  manualFee?: string;
+  onManualFee?: (index: number, fee?: string) => void;
   row: Line;
-  bdtPrice?: string;
+  sourceCell?: ReactNode;
+  selector?: ReactNode;
+  displayPrice?: string;
+  displayCurrency?: string;
   index: number;
   canRemove: boolean;
   frozenPrices?: boolean;
+  settledCost?: boolean;
   canEditPrefix: boolean;
   onChange: (index: number, patch: Partial<Line>) => void;
+  onService?: (target: { passenger: number }) => void;
   onPrint: (index: number) => void;
   onRemove: (index: number) => void;
 }
 
 export const SaleTicketRow = memo(function SaleTicketRow({
+  priceError,
+  priceSelected,
+  pickPrice,
+  manualFee,
+  onManualFee,
   row,
+  selector,
+  sourceCell,
   index,
-  bdtPrice,
+  displayPrice,
+  displayCurrency,
   canRemove,
   frozenPrices,
+  settledCost,
   canEditPrefix,
   onChange,
+  onService,
   onPrint,
   onRemove,
 }: Props) {
   const change = (patch: Partial<Line>) => {
     onChange(index, patch);
   };
+  const pricing = useFeePrice(
+    { cost: row.cost, sell: row.sell },
+    change,
+    onManualFee
+      ? {
+          fee: manualFee,
+          set: (fee) => {
+            onManualFee(index, fee);
+          },
+        }
+      : undefined,
+  );
   const n = String(index + 1);
   const passenger = canEditPrefix
     ? passengerParts(row.passenger)
@@ -66,9 +99,29 @@ export const SaleTicketRow = memo(function SaleTicketRow({
       ticketNumber: row.ticketNumber,
     }).success;
   return (
-    <div role="row" className="sale-ticket-line" data-ticket-index={index}>
+    <div
+      role="row"
+      className="sale-ticket-line"
+      data-pricing-active={priceSelected}
+      onFocus={() => pickPrice?.(index)}
+      data-ticket-index={index}
+    >
       <div role="cell" className="sale-ticket-serial">
-        {n}
+        {selector}
+        {pickPrice ? (
+          <button
+            type="button"
+            className="text-link"
+            aria-label={'Price ticket ' + n}
+            onClick={() => {
+              pickPrice(index);
+            }}
+          >
+            {n}
+          </button>
+        ) : (
+          n
+        )}
       </div>
       <div role="cell" className="sale-ticket-type">
         <select
@@ -98,6 +151,7 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           },
         )}
       </div>
+      {sourceCell}
       <div role="cell" className="sale-ticket-prefix">
         <select
           aria-label={'Prefix ' + n}
@@ -125,28 +179,30 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           { caption: 'Passenger name', field: 'lines.' + String(index) + '.passenger' },
         )}
       </div>
-      <div role="cell">
-        <label>
-          BDT price
-          <input
-            aria-label={'BDT price ' + n}
-            readOnly
-            inputMode="decimal"
-            value={bdtPrice === undefined ? '' : exact(bdtPrice)}
-            placeholder="—"
-          />
-        </label>
-      </div>
+      {displayCurrency && (
+        <div role="cell">
+          <label>
+            {displayCurrency} price
+            <input
+              aria-label={displayCurrency + ' price ' + n}
+              readOnly
+              inputMode="decimal"
+              value={displayPrice === undefined ? '' : exact(displayPrice)}
+              placeholder="—"
+            />
+          </label>
+        </div>
+      )}
       <div role="cell">
         {input(
           'Supplier cost ' + n,
           row.cost,
           (v) => {
-            change({ cost: v });
+            pricing.change('cost', v);
           },
           {
             money: true,
-            readOnly: frozenPrices,
+            readOnly: frozenPrices === true || settledCost,
             caption: 'Cost',
             field: 'lines.' + String(index) + '.cost',
           },
@@ -157,7 +213,7 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           'Selling amount ' + n,
           row.sell,
           (v) => {
-            change({ sell: v });
+            pricing.change('sell', v);
           },
           {
             money: true,
@@ -166,12 +222,33 @@ export const SaleTicketRow = memo(function SaleTicketRow({
             field: 'lines.' + String(index) + '.sell',
           },
         )}
+        {priceError && (
+          <small role="alert" className="field-error">
+            {priceError}
+          </small>
+        )}
       </div>
       <div role="cell">
         <div className="sale-ticket-row-actions">
+          {onService && (
+            <Button
+              type="button"
+              aria-haspopup="dialog"
+              variant="ghost"
+              title="Add ancillary"
+              aria-label={'Add ancillary for passenger ' + n}
+              onClick={() => {
+                onService({ passenger: index });
+              }}
+            >
+              <Luggage size={15} aria-hidden />
+              {row.ancillaries?.length}
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
+            title="Delete ticket"
             aria-label={'Remove ticket ' + n}
             disabled={!canRemove}
             onClick={() => {
@@ -183,6 +260,7 @@ export const SaleTicketRow = memo(function SaleTicketRow({
           <Button
             type="button"
             variant="ghost"
+            title="Print ticket"
             aria-label={'Print ticket ' + n}
             disabled={!canPrint}
             onClick={() => {

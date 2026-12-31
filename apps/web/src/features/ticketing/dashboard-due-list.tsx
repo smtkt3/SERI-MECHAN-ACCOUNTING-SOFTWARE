@@ -1,11 +1,15 @@
 'use client';
+import { EmailAction } from '@/features/mail/mail-centre';
 
 import { useState } from 'react';
+import { useCompany } from '@/entities/company-session';
+import { canSettle, partySettlement } from '../receive-money/options';
 import type { DebtAccountBalance, TicketDashboard } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { accountingDay, summaryMoney } from '@/shared/format';
 import { Notice, Panel } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
+import { CreditBalances, CreditAmount, useCreditIndex } from './party-credits';
 
 type View = 'accounts' | 'branches' | 'counterparties' | 'documents';
 type Side = 'receivable' | 'payable';
@@ -182,6 +186,8 @@ function LedgerBalances({ data, base }: { data: TicketDashboard; base: string })
 }
 
 function CounterpartyBalances({ data, base }: { data: TicketDashboard; base: string }) {
+  const { caps } = useCompany();
+  const credit = useCreditIndex();
   const dates = reportDates(data);
   return (
     <div className="split ticket-ranks">
@@ -229,8 +235,29 @@ function CounterpartyBalances({ data, base }: { data: TicketDashboard; base: str
                           </WorkspaceLink>
                           <br />
                           <small className="muted">{row.code}</small>
+                          {canSettle(
+                            caps.permissions,
+                            caps.sectionAccess,
+                            report === 'payables',
+                          ) && (
+                            <div>
+                              <WorkspaceLink
+                                className="text-link"
+                                href={partySettlement(base, row.id, report === 'payables')}
+                              >
+                                {report === 'payables' ? 'Pay supplier' : 'Receive payment'}
+                              </WorkspaceLink>
+                            </div>
+                          )}
                         </td>
-                        <td className="amount">{summaryMoney(row.balance, data.currency)}</td>
+                        <td className="amount">
+                          {summaryMoney(row.balance, data.currency)}
+                          <CreditAmount
+                            base={base}
+                            party={row.id}
+                            amount={credit.parties.get(row.id)}
+                          />
+                        </td>
                         <td className="amount">{summaryMoney(row.overdue, data.currency)}</td>
                       </tr>
                     ))}
@@ -246,6 +273,7 @@ function CounterpartyBalances({ data, base }: { data: TicketDashboard; base: str
 }
 
 function DueDocuments({ data, base }: { data: TicketDashboard; base: string }) {
+  const { caps } = useCompany();
   return (
     <>
       <p className="ticket-inset muted">Up to 50 open ticket items due on or before this date.</p>
@@ -275,6 +303,17 @@ function DueDocuments({ data, base }: { data: TicketDashboard; base: string }) {
                     >
                       {row.documentNumber}
                     </WorkspaceLink>
+                    {row.kind === 'receivable' &&
+                      canSettle(caps.permissions, caps.sectionAccess, false) && (
+                        <div>
+                          <WorkspaceLink
+                            className="text-link"
+                            href={base + '/ticketing/' + row.documentId + '?receive=1'}
+                          >
+                            Receive payment
+                          </WorkspaceLink>
+                        </div>
+                      )}
                   </td>
                   <td>{row.name}</td>
                   <td>{row.kind === 'receivable' ? 'Receivable' : 'Payable'}</td>
@@ -296,6 +335,7 @@ export function DashboardDueList({ base, data }: { base: string; data: TicketDas
   );
   return (
     <div className="stack">
+      <CreditBalances base={base} />
       <div className="actions panel-actions" role="group" aria-label="Due List view">
         {views.map(([value, label]) => (
           <Button
@@ -312,6 +352,7 @@ export function DashboardDueList({ base, data }: { base: string; data: TicketDas
         <span className="muted">
           As of {accountingDay(data.asOf)} · {data.currency}
         </span>
+        <EmailAction bulk />
       </div>
       {view === 'branches' && (
         <Panel title="Ledger balances by branch">

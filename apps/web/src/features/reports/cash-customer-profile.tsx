@@ -1,4 +1,6 @@
 'use client';
+import { TransactionBadge } from '@/shared/transaction-badge';
+import { EmailAction } from '@/features/mail/mail-centre';
 
 import { useState, type SubmitEvent } from 'react';
 import { Search } from 'lucide-react';
@@ -120,6 +122,7 @@ export function CashCustomerDetails({ base, id }: { base: string; id: string }) 
         <WorkspaceLink className="text-link" href={base + '/cash-customer'}>
           Back to Cash Customer
         </WorkspaceLink>
+        {profile && <EmailAction kind="statement" party={id} label="Email statement" />}
         <PageHeading
           title={profile?.customer.name ?? 'Customer profile'}
           subtitle={
@@ -204,7 +207,7 @@ export function CashCustomerDetails({ base, id }: { base: string; id: string }) 
                   {
                     key: 'kind',
                     label: 'Type',
-                    render: (row) => (row.kind === 'sale' ? 'Ticket sale' : 'Receipt voucher'),
+                    render: (row) => <TransactionBadge kind={row.kind} />,
                   },
                   { key: 'date', label: 'Entry date', render: (row) => accountingDay(row.date) },
                   {

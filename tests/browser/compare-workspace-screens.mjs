@@ -12,7 +12,7 @@ function difference(left, right) {
 }
 
 // Inspect structure and constraints only. Never collect field values or send commands.
-function scan(main, target) {
+export function scan(main, target) {
   const text = (el) => {
     if (!el) return '';
     const clone = el.cloneNode(true);

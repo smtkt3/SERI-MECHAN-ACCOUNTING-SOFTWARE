@@ -62,7 +62,8 @@ export async function prepareReceiptPrint({
       if (lastKey && (oldest ? key <= lastKey : key >= lastKey)) throw new Error(changed);
       const lines = mode === 'details' ? sale.tickets.length : 1;
       if (lines < 1) throw new Error(incomplete);
-      if (lineCount + lines > receiptPrintLimit) break pages;
+      // A large group stays together on one print job, even when it fills the batch alone.
+      if (rows.length && lineCount + lines > receiptPrintLimit) break pages;
       rows.push(sale);
       lastKey = key;
       lineCount += lines;

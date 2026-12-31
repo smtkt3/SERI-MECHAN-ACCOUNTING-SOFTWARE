@@ -78,6 +78,9 @@ start('api/dist/main.js', {
   PORT: '3001',
   DATABASE_URL: env.DATABASE_URL,
   DATABASE_POOL_MAX: '5',
+  ...(desktop && env.ERP_CLIENT_CONNECTORS
+    ? { ERP_CLIENT_CONNECTORS: env.ERP_CLIENT_CONNECTORS }
+    : {}),
   ...(env.ERP_SUPABASE_CA_B64 ? { DATABASE_SSL_ROOT_CERT_PATH: certificate } : {}),
   SUPABASE_URL: auth,
   SUPABASE_AUTH_ISSUER: auth + '/auth/v1',

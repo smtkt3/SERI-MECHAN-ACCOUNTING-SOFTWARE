@@ -8,6 +8,7 @@ import { isEndingWorkspaceSession } from '@/shared/end-workspace-session';
 interface SessionState {
   generation: string;
   synthetic: boolean;
+  expires?: number;
   query: QueryClient;
   startup?: WorkspaceStartup;
 }
@@ -20,16 +21,24 @@ export function useSessionState() {
 export function SessionRoot({
   generation,
   synthetic,
+  expires,
   startup,
   children,
 }: {
   generation: string;
   synthetic: boolean;
+  expires?: number;
   startup?: WorkspaceStartup;
   children: ReactNode;
 }) {
   return (
-    <ActiveSession key={generation} generation={generation} synthetic={synthetic} startup={startup}>
+    <ActiveSession
+      key={generation}
+      generation={generation}
+      synthetic={synthetic}
+      expires={expires}
+      startup={startup}
+    >
       {children}
     </ActiveSession>
   );
@@ -37,11 +46,13 @@ export function SessionRoot({
 function ActiveSession({
   generation,
   synthetic,
+  expires,
   startup,
   children,
 }: {
   generation: string;
   synthetic: boolean;
+  expires?: number;
   startup?: WorkspaceStartup;
   children: ReactNode;
 }) {
@@ -66,13 +77,26 @@ function ActiveSession({
         '/sign-in?expired=1&returnTo=' + encodeURIComponent(window.location.pathname),
       );
     }
-    const check = () => {
-      if (isEndingWorkspaceSession() || document.visibilityState === 'hidden') return;
+    // Restoring a browser tab fires visibilitychange and focus together.
+    // Share only the pending check. A sign-in broadcast still forces a
+    // fresh check even if this tab was already verifying its session.
+    let pending = 0;
+    const check = (event: Event) => {
+      if (
+        isEndingWorkspaceSession() ||
+        document.visibilityState === 'hidden' ||
+        (pending && event.type !== 'message')
+      )
+        return;
+      pending++;
       void session<{ generation: string }>(generation, undefined, run.signal)
         .then((value) => {
           if (value.generation !== generation) leave();
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          pending--;
+        });
     };
     const channel = 'BroadcastChannel' in window ? new BroadcastChannel('erp-session') : null;
     channel?.addEventListener('message', check);
@@ -90,7 +114,7 @@ function ActiveSession({
     };
   }, [generation, query]);
   return active ? (
-    <Context.Provider value={{ generation, synthetic, query, startup }}>
+    <Context.Provider value={{ generation, synthetic, query, startup, expires }}>
       <QueryClientProvider client={query}>{children}</QueryClientProvider>
     </Context.Provider>
   ) : null;

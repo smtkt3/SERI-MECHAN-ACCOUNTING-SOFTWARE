@@ -1,0 +1,1494 @@
+{
+  "date": "2026-12-30",
+  "decision": "hold",
+  "synthetic": true,
+  "targets": {
+    "peakInFlight": 1000,
+    "postP95ms": 1000,
+    "readP95ms": 300
+  },
+  "priorSynchronized": {
+    "success": 549,
+    "lookupRejected": 217,
+    "voucherRejected": 234
+  },
+  "membershipComparison": [
+    {
+      "identities": 520,
+      "same": true,
+      "originalMs": [1270, 1482, 2164],
+      "updatedMs": [964, 931, 907]
+    },
+    {
+      "identities": 520,
+      "branch": true,
+      "unassigned": true,
+      "missing": true,
+      "valid": true,
+      "same": true,
+      "originalMs": [892, 974, 822],
+      "updatedMs": [491, 710, 1449]
+    }
+  ],
+  "trials": [
+    {
+      "title": "Seven, profiled",
+      "replicas": 1,
+      "poolSize": 7,
+      "waves": [
+        {
+          "stage": 1,
+          "MY": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 0,
+            "primeErrors": 0,
+            "reads": 25,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 8679,
+            "readP95": 235,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 6,
+              "lookups": {
+                "started": 51,
+                "waitMs": 53478,
+                "serviceMs": 15998
+              },
+              "vouchers": {
+                "started": 25,
+                "waitMs": 55997,
+                "serviceMs": 18062
+              }
+            }
+          },
+          "BD": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 0,
+            "primeErrors": 0,
+            "reads": 25,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 9009,
+            "readP95": 191,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 6,
+              "lookups": {
+                "started": 51,
+                "waitMs": 55086,
+                "serviceMs": 17519
+              },
+              "vouchers": {
+                "started": 25,
+                "waitMs": 57647,
+                "serviceMs": 18887
+              }
+            }
+          }
+        },
+        {
+          "stage": 5,
+          "dispatchWindowMs": 456,
+          "apiRequests": 1000,
+          "peakInFlight": 891,
+          "simultaneous": false,
+          "adminAtPeak": false,
+          "MY": {
+            "attempts": 500,
+            "success": 24,
+            "statuses": {
+              "200": 24,
+              "429": 476
+            },
+            "primed": 500,
+            "primeErrors": 124,
+            "reads": 500,
+            "readErrors": 208,
+            "scopeStatus": 403,
+            "postP95": 25075,
+            "readP95": 10288,
+            "ledger": 24,
+            "queues": {
+              "lookupRejected": 645,
+              "voucherRejected": 39,
+              "connectionsOpened": 0,
+              "lookups": {
+                "started": 356,
+                "waitMs": 1405742,
+                "serviceMs": 120008
+              },
+              "vouchers": {
+                "started": 24,
+                "waitMs": 80178,
+                "serviceMs": 52386
+              }
+            }
+          },
+          "BD": {
+            "attempts": 500,
+            "success": 15,
+            "statuses": {
+              "200": 15,
+              "429": 485
+            },
+            "primed": 500,
+            "primeErrors": 61,
+            "reads": 500,
+            "readErrors": 259,
+            "scopeStatus": 403,
+            "postP95": 24825,
+            "readP95": 12263,
+            "ledger": 15,
+            "queues": {
+              "lookupRejected": 733,
+              "voucherRejected": 11,
+              "connectionsOpened": 0,
+              "lookups": {
+                "started": 268,
+                "waitMs": 856843,
+                "serviceMs": 114406
+              },
+              "vouchers": {
+                "started": 15,
+                "waitMs": 37935,
+                "serviceMs": 51025
+              }
+            }
+          },
+          "admin": {
+            "started": true,
+            "operators": 1,
+            "concurrency": 4,
+            "read": 40,
+            "requests": 40,
+            "statuses": {
+              "200": 40
+            },
+            "denied": 3,
+            "p95ms": 668,
+            "unchanged": true,
+            "removed": true,
+            "clientOverlap": true,
+            "exitCode": 1
+          }
+        },
+        {
+          "stage": 7,
+          "dispatchWindowMs": 502,
+          "apiRequests": 1000,
+          "peakInFlight": 1000,
+          "simultaneous": true,
+          "adminAtPeak": false,
+          "MY": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 500,
+            "primeErrors": 0,
+            "reads": 475,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 6771,
+            "readP95": 7026,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 1,
+              "lookups": {
+                "started": 501,
+                "waitMs": 1663581,
+                "serviceMs": 32312
+              },
+              "vouchers": {
+                "started": 25,
+                "waitMs": 23090,
+                "serviceMs": 11384
+              }
+            }
+          },
+          "BD": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 500,
+            "primeErrors": 0,
+            "reads": 475,
+            "readErrors": 38,
+            "scopeStatus": 403,
+            "postP95": 7890,
+            "readP95": 7730,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 38,
+              "voucherRejected": 0,
+              "connectionsOpened": 1,
+              "lookups": {
+                "started": 463,
+                "waitMs": 1518006,
+                "serviceMs": 36117
+              },
+              "vouchers": {
+                "started": 25,
+                "waitMs": 41707,
+                "serviceMs": 10655
+              }
+            }
+          },
+          "admin": {
+            "started": true,
+            "operators": 1,
+            "concurrency": 4,
+            "read": 40,
+            "requests": 40,
+            "statuses": {
+              "200": 40
+            },
+            "denied": 3,
+            "p95ms": 615,
+            "unchanged": true,
+            "removed": true,
+            "clientOverlap": true,
+            "exitCode": 1
+          }
+        }
+      ],
+      "MY": {
+        "migrations": 174,
+        "ledger": {
+          "expected": 550,
+          "missing": 476,
+          "mismatch": 0,
+          "actors": 46,
+          "operations": 74,
+          "journals": 74,
+          "uniqueNumbers": 74,
+          "journalDelta": 74,
+          "lineDelta": 222,
+          "authorizationDelta": 74,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "MYR",
+          "payments": 37,
+          "receipts": 37,
+          "paymentValue": "5500.3700",
+          "receivedValue": "6039.3700",
+          "cashMovement": "169.0000",
+          "bankMovement": "370.0000",
+          "debits": "11539.7400",
+          "credits": "11539.7400",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 24,
+              "missing": 476,
+              "wrong": 0,
+              "payments": 11,
+              "receipts": 13,
+              "credit": "5699.2400",
+              "debit": "5699.2400"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "postgres": [
+          {
+            "operation": "platform.resolve_user_memberships",
+            "calls": 2232,
+            "total_ms": 23794.1,
+            "self_ms": 21730.3
+          },
+          {
+            "operation": "platform.staff_branch_ids",
+            "calls": 3855,
+            "total_ms": 2746.5,
+            "self_ms": 2394.6
+          },
+          {
+            "operation": "accounting.submit_confirmed_voucher",
+            "calls": 74,
+            "total_ms": 35146.9,
+            "self_ms": 1799.2
+          },
+          {
+            "operation": "accounting.resolve_journal_effect",
+            "calls": 222,
+            "total_ms": 4822,
+            "self_ms": 1778.2
+          },
+          {
+            "operation": "accounting.workflow_actor_has",
+            "calls": 1036,
+            "total_ms": 8000.6,
+            "self_ms": 1014.6
+          }
+        ],
+        "removed": true
+      },
+      "BD": {
+        "migrations": 174,
+        "ledger": {
+          "expected": 550,
+          "missing": 485,
+          "mismatch": 0,
+          "actors": 36,
+          "operations": 65,
+          "journals": 65,
+          "uniqueNumbers": 65,
+          "journalDelta": 65,
+          "lineDelta": 195,
+          "authorizationDelta": 65,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "BDT",
+          "payments": 37,
+          "receipts": 28,
+          "paymentValue": "5648.3700",
+          "receivedValue": "4300.2800",
+          "cashMovement": "-1134.0800",
+          "bankMovement": "-214.0100",
+          "debits": "9948.6500",
+          "credits": "9948.6500",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 15,
+              "missing": 485,
+              "wrong": 0,
+              "payments": 11,
+              "receipts": 4,
+              "credit": "4108.1500",
+              "debit": "4108.1500"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "postgres": [
+          {
+            "operation": "platform.resolve_user_memberships",
+            "calls": 1917,
+            "total_ms": 26377.8,
+            "self_ms": 24419.1
+          },
+          {
+            "operation": "platform.staff_branch_ids",
+            "calls": 3299,
+            "total_ms": 3350.3,
+            "self_ms": 3083.6
+          },
+          {
+            "operation": "accounting.submit_confirmed_voucher",
+            "calls": 63,
+            "total_ms": 31088.7,
+            "self_ms": 2012.7
+          },
+          {
+            "operation": "accounting.resolve_journal_effect",
+            "calls": 189,
+            "total_ms": 4384.1,
+            "self_ms": 1911.6
+          },
+          {
+            "operation": "accounting.workflow_actor_has",
+            "calls": 882,
+            "total_ms": 7435.9,
+            "self_ms": 918.6
+          }
+        ],
+        "removed": true
+      },
+      "command": "node tests/performance/local-money-load.mjs --scale --fresh --peak --with-admin --desktop --single-api --mixed --profile --burst-pool"
+    },
+    {
+      "title": "Six",
+      "replicas": 1,
+      "poolSize": 6,
+      "waves": [
+        {
+          "stage": 1,
+          "MY": {
+            "attempts": 25,
+            "success": 0,
+            "statuses": {
+              "0": 6,
+              "429": 19
+            },
+            "primed": 0,
+            "primeErrors": 0,
+            "reads": 25,
+            "readErrors": 25,
+            "scopeStatus": 429,
+            "postP95": 41013,
+            "readP95": 25787,
+            "ledger": 0,
+            "queues": {
+              "lookupRejected": 34,
+              "voucherRejected": 0,
+              "connectionsOpened": 8
+            }
+          },
+          "BD": {
+            "attempts": 25,
+            "success": 0,
+            "statuses": {
+              "0": 5,
+              "429": 20
+            },
+            "primed": 0,
+            "primeErrors": 0,
+            "reads": 25,
+            "readErrors": 25,
+            "scopeStatus": 429,
+            "postP95": 40784,
+            "readP95": 22707,
+            "ledger": 0,
+            "queues": {
+              "lookupRejected": 25,
+              "voucherRejected": 0,
+              "connectionsOpened": 7
+            }
+          }
+        },
+        {
+          "stage": 5,
+          "dispatchWindowMs": 556,
+          "apiRequests": 1000,
+          "peakInFlight": 985,
+          "simultaneous": false,
+          "adminAtPeak": false,
+          "MY": {
+            "attempts": 500,
+            "success": 130,
+            "statuses": {
+              "200": 130,
+              "429": 370
+            },
+            "primed": 500,
+            "primeErrors": 205,
+            "reads": 500,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 23404,
+            "readP95": 4340,
+            "ledger": 130,
+            "queues": {
+              "lookupRejected": 268,
+              "voucherRejected": 102,
+              "connectionsOpened": 1
+            }
+          },
+          "BD": {
+            "attempts": 500,
+            "success": 129,
+            "statuses": {
+              "200": 129,
+              "429": 371
+            },
+            "primed": 500,
+            "primeErrors": 228,
+            "reads": 500,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 23996,
+            "readP95": 2785,
+            "ledger": 129,
+            "queues": {
+              "lookupRejected": 238,
+              "voucherRejected": 133,
+              "connectionsOpened": 1
+            }
+          },
+          "admin": {
+            "started": true,
+            "operators": 1,
+            "concurrency": 4,
+            "read": 40,
+            "requests": 40,
+            "statuses": {
+              "200": 40
+            },
+            "denied": 3,
+            "p95ms": 1298,
+            "unchanged": true,
+            "removed": true,
+            "clientOverlap": true,
+            "exitCode": 1
+          }
+        },
+        {
+          "stage": 7,
+          "dispatchWindowMs": 4127,
+          "apiRequests": 1000,
+          "peakInFlight": 477,
+          "simultaneous": false,
+          "adminAtPeak": false,
+          "MY": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 500,
+            "primeErrors": 487,
+            "reads": 475,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 11025,
+            "readP95": 10716,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 0
+            }
+          },
+          "BD": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 500,
+            "primeErrors": 500,
+            "reads": 475,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 10747,
+            "readP95": 10152,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 0
+            }
+          },
+          "admin": {
+            "started": true,
+            "operators": 1,
+            "concurrency": 4,
+            "read": 40,
+            "requests": 40,
+            "statuses": {
+              "200": 40
+            },
+            "denied": 3,
+            "p95ms": 874,
+            "unchanged": true,
+            "removed": true,
+            "clientOverlap": true,
+            "exitCode": 1
+          }
+        }
+      ],
+      "MY": {
+        "migrations": 174,
+        "ledger": {
+          "expected": 550,
+          "missing": 395,
+          "mismatch": 0,
+          "actors": 141,
+          "operations": 155,
+          "journals": 155,
+          "uniqueNumbers": 155,
+          "journalDelta": 155,
+          "lineDelta": 465,
+          "authorizationDelta": 155,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "MYR",
+          "payments": 76,
+          "receipts": 79,
+          "paymentValue": "17974.7600",
+          "receivedValue": "21187.7900",
+          "cashMovement": "2258.3600",
+          "bankMovement": "954.6700",
+          "debits": "39162.5500",
+          "credits": "39162.5500",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 0,
+              "missing": 25,
+              "wrong": 0,
+              "payments": 0,
+              "receipts": 0,
+              "credit": null,
+              "debit": null
+            },
+            {
+              "stage": 5,
+              "reconciled": 130,
+              "missing": 370,
+              "wrong": 0,
+              "payments": 63,
+              "receipts": 67,
+              "credit": "36242.3000",
+              "debit": "36242.3000"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "removed": true
+      },
+      "BD": {
+        "migrations": 174,
+        "ledger": {
+          "expected": 550,
+          "missing": 396,
+          "mismatch": 0,
+          "actors": 149,
+          "operations": 154,
+          "journals": 154,
+          "uniqueNumbers": 154,
+          "journalDelta": 154,
+          "lineDelta": 462,
+          "authorizationDelta": 154,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "BDT",
+          "payments": 75,
+          "receipts": 79,
+          "paymentValue": "23716.7500",
+          "receivedValue": "24183.7900",
+          "cashMovement": "-542.5200",
+          "bankMovement": "1009.5600",
+          "debits": "47900.5400",
+          "credits": "47900.5400",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 0,
+              "missing": 25,
+              "wrong": 0,
+              "payments": 0,
+              "receipts": 0,
+              "credit": null,
+              "debit": null
+            },
+            {
+              "stage": 5,
+              "reconciled": 129,
+              "missing": 371,
+              "wrong": 0,
+              "payments": 62,
+              "receipts": 67,
+              "credit": "44980.2900",
+              "debit": "44980.2900"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "removed": true
+      },
+      "command": "node tests/performance/local-money-load.mjs --scale --fresh --peak --with-admin --desktop --single-api --mixed"
+    },
+    {
+      "title": "Six, prepared connections",
+      "replicas": 1,
+      "poolSize": 6,
+      "waves": [
+        {
+          "stage": 1,
+          "MY": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 0,
+            "primeErrors": 0,
+            "reads": 25,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 3218,
+            "readP95": 70,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 5
+            }
+          },
+          "BD": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 0,
+            "primeErrors": 0,
+            "reads": 25,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 2782,
+            "readP95": 53,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 5
+            }
+          }
+        },
+        {
+          "stage": 5,
+          "dispatchWindowMs": 23,
+          "apiRequests": 1000,
+          "peakInFlight": 1000,
+          "simultaneous": true,
+          "adminAtPeak": false,
+          "MY": {
+            "attempts": 500,
+            "success": 203,
+            "statuses": {
+              "200": 203,
+              "429": 297
+            },
+            "primed": 500,
+            "primeErrors": 0,
+            "reads": 500,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 18552,
+            "readP95": 3985,
+            "ledger": 203,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 297,
+              "connectionsOpened": 0
+            }
+          },
+          "BD": {
+            "attempts": 500,
+            "success": 204,
+            "statuses": {
+              "200": 204,
+              "429": 296
+            },
+            "primed": 500,
+            "primeErrors": 0,
+            "reads": 500,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 18710,
+            "readP95": 4062,
+            "ledger": 204,
+            "queues": {
+              "lookupRejected": 35,
+              "voucherRejected": 261,
+              "connectionsOpened": 0
+            }
+          },
+          "admin": {
+            "started": true,
+            "operators": 1,
+            "concurrency": 4,
+            "read": 40,
+            "requests": 40,
+            "statuses": {
+              "200": 40
+            },
+            "denied": 3,
+            "p95ms": 290,
+            "unchanged": true,
+            "removed": true,
+            "clientOverlap": true,
+            "exitCode": 0
+          }
+        },
+        {
+          "stage": 7,
+          "dispatchWindowMs": 63,
+          "apiRequests": 1000,
+          "peakInFlight": 1000,
+          "simultaneous": true,
+          "MY": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 500,
+            "primeErrors": 0,
+            "reads": 475,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 2176,
+            "readP95": 2325,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 0
+            }
+          },
+          "BD": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 500,
+            "primeErrors": 0,
+            "reads": 475,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 2349,
+            "readP95": 2477,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 0
+            }
+          },
+          "admin": {
+            "started": false,
+            "setupFailure": [],
+            "exitCode": 1
+          }
+        }
+      ],
+      "MY": {
+        "migrations": 174,
+        "ledger": {
+          "expected": 550,
+          "missing": 297,
+          "mismatch": 0,
+          "actors": 212,
+          "operations": 253,
+          "journals": 253,
+          "uniqueNumbers": 253,
+          "journalDelta": 253,
+          "lineDelta": 759,
+          "authorizationDelta": 253,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "MYR",
+          "payments": 127,
+          "receipts": 126,
+          "paymentValue": "30635.2700",
+          "receivedValue": "31295.2600",
+          "cashMovement": "-545.1200",
+          "bankMovement": "1205.1100",
+          "debits": "61930.5300",
+          "credits": "61930.5300",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 203,
+              "missing": 297,
+              "wrong": 0,
+              "payments": 101,
+              "receipts": 102,
+              "credit": "56090.0300",
+              "debit": "56090.0300"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "removed": true
+      },
+      "BD": {
+        "migrations": 174,
+        "ledger": {
+          "expected": 550,
+          "missing": 296,
+          "mismatch": 0,
+          "actors": 214,
+          "operations": 254,
+          "journals": 254,
+          "uniqueNumbers": 254,
+          "journalDelta": 254,
+          "lineDelta": 762,
+          "authorizationDelta": 254,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "BDT",
+          "payments": 128,
+          "receipts": 126,
+          "paymentValue": "31019.2800",
+          "receivedValue": "32665.2600",
+          "cashMovement": "495.7600",
+          "bankMovement": "1150.2200",
+          "debits": "63684.5400",
+          "credits": "63684.5400",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 204,
+              "missing": 296,
+              "wrong": 0,
+              "payments": 102,
+              "receipts": 102,
+              "credit": "57844.0400",
+              "debit": "57844.0400"
+            },
+            {
+              "stage": 7,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            }
+          ]
+        },
+        "removed": true
+      },
+      "command": "node tests/performance/local-money-load.mjs --scale --fresh --peak --with-admin --desktop --single-api --mixed --prepare-connections"
+    },
+    {
+      "title": "Six, prepared and profiled",
+      "replicas": 1,
+      "poolSize": 6,
+      "waves": [
+        {
+          "stage": 1,
+          "MY": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 0,
+            "primeErrors": 0,
+            "reads": 25,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 5754,
+            "readP95": 149,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 5,
+              "lookups": {
+                "started": 51,
+                "waitMs": 27655,
+                "serviceMs": 6657
+              },
+              "vouchers": {
+                "started": 25,
+                "waitMs": 32657,
+                "serviceMs": 8612
+              }
+            }
+          },
+          "BD": {
+            "attempts": 25,
+            "success": 25,
+            "statuses": {
+              "200": 25
+            },
+            "primed": 0,
+            "primeErrors": 0,
+            "reads": 25,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 6459,
+            "readP95": 89,
+            "ledger": 25,
+            "queues": {
+              "lookupRejected": 0,
+              "voucherRejected": 0,
+              "connectionsOpened": 5,
+              "lookups": {
+                "started": 51,
+                "waitMs": 26324,
+                "serviceMs": 6541
+              },
+              "vouchers": {
+                "started": 25,
+                "waitMs": 31403,
+                "serviceMs": 8251
+              }
+            }
+          }
+        },
+        {
+          "stage": 5,
+          "dispatchWindowMs": 160,
+          "apiRequests": 999,
+          "peakInFlight": 999,
+          "simultaneous": false,
+          "adminAtPeak": false,
+          "MY": {
+            "attempts": 500,
+            "success": 165,
+            "statuses": {
+              "200": 165,
+              "429": 335
+            },
+            "primed": 500,
+            "primeErrors": 0,
+            "reads": 500,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 17616,
+            "readP95": 3006,
+            "ledger": 165,
+            "queues": {
+              "lookupRejected": 332,
+              "voucherRejected": 3,
+              "connectionsOpened": 0,
+              "lookups": {
+                "started": 669,
+                "waitMs": 1151621,
+                "serviceMs": 35633
+              },
+              "vouchers": {
+                "started": 165,
+                "waitMs": 1148847,
+                "serviceMs": 50200
+              }
+            }
+          },
+          "BD": {
+            "attempts": 500,
+            "success": 149,
+            "statuses": {
+              "0": 1,
+              "200": 149,
+              "429": 350
+            },
+            "primed": 500,
+            "primeErrors": 0,
+            "reads": 500,
+            "readErrors": 0,
+            "scopeStatus": 403,
+            "postP95": 17915,
+            "readP95": 3591,
+            "ledger": 149,
+            "queues": {
+              "lookupRejected": 343,
+              "voucherRejected": 7,
+              "connectionsOpened": 0,
+              "lookups": {
+                "started": 657,
+                "waitMs": 1335665,
+                "serviceMs": 42924
+              },
+              "vouchers": {
+                "started": 149,
+                "waitMs": 992928,
+                "serviceMs": 46201
+              }
+            }
+          },
+          "admin": {
+            "started": true,
+            "operators": 1,
+            "concurrency": 4,
+            "read": 40,
+            "requests": 40,
+            "statuses": {
+              "200": 40
+            },
+            "denied": 3,
+            "p95ms": 495,
+            "unchanged": true,
+            "removed": true,
+            "clientOverlap": true,
+            "exitCode": 1
+          }
+        }
+      ],
+      "MY": {
+        "migrations": 174,
+        "ledger": {
+          "expected": 525,
+          "missing": 335,
+          "mismatch": 0,
+          "actors": 171,
+          "operations": 190,
+          "journals": 190,
+          "uniqueNumbers": 190,
+          "journalDelta": 190,
+          "lineDelta": 570,
+          "authorizationDelta": 190,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "MYR",
+          "payments": 96,
+          "receipts": 94,
+          "paymentValue": "27480.9600",
+          "receivedValue": "28616.9400",
+          "cashMovement": "305.7600",
+          "bankMovement": "830.2200",
+          "debits": "56097.9000",
+          "credits": "56097.9000",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 165,
+              "missing": 335,
+              "wrong": 0,
+              "payments": 83,
+              "receipts": 82,
+              "credit": "53177.6500",
+              "debit": "53177.6500"
+            }
+          ]
+        },
+        "postgres": [
+          {
+            "operation": "platform.resolve_user_memberships",
+            "calls": 4148,
+            "total_ms": 20297.2,
+            "self_ms": 18705.4
+          },
+          {
+            "operation": "accounting.post_journal",
+            "calls": 185,
+            "total_ms": 14182.3,
+            "self_ms": 2458.4
+          },
+          {
+            "operation": "platform.staff_branch_ids",
+            "calls": 8217,
+            "total_ms": 2750,
+            "self_ms": 2394.6
+          },
+          {
+            "operation": "accounting.resolve_journal_effect",
+            "calls": 555,
+            "total_ms": 5975.4,
+            "self_ms": 2189
+          },
+          {
+            "operation": "accounting.resolve_journal_line",
+            "calls": 1665,
+            "total_ms": 2554.3,
+            "self_ms": 1853.9
+          },
+          {
+            "operation": "accounting.workflow_actor_has",
+            "calls": 2590,
+            "total_ms": 13512.5,
+            "self_ms": 1821.4
+          },
+          {
+            "operation": "accounting.submit_confirmed_voucher",
+            "calls": 185,
+            "total_ms": 43619.4,
+            "self_ms": 1772.3
+          },
+          {
+            "operation": "accounting.manage_journal_workflow",
+            "calls": 370,
+            "total_ms": 13679.7,
+            "self_ms": 1724.6
+          },
+          {
+            "operation": "accounting.journal_company_scope",
+            "calls": 33725,
+            "total_ms": 2575.4,
+            "self_ms": 1443.5
+          },
+          {
+            "operation": "platform.current_auth_user_id",
+            "calls": 57603,
+            "total_ms": 1270,
+            "self_ms": 1270
+          },
+          {
+            "operation": "accounting.journal_uuid_v7",
+            "calls": 63668,
+            "total_ms": 980,
+            "self_ms": 980
+          },
+          {
+            "operation": "platform.current_tenant_id",
+            "calls": 49136,
+            "total_ms": 936.3,
+            "self_ms": 936.3
+          },
+          {
+            "operation": "accounting.assert_cash_voucher_accounts",
+            "calls": 740,
+            "total_ms": 1870.2,
+            "self_ms": 929.8
+          },
+          {
+            "operation": "accounting.complete_manual_journal",
+            "calls": 185,
+            "total_ms": 1112.6,
+            "self_ms": 741.2
+          },
+          {
+            "operation": "accounting._review_active_voucher_rule",
+            "calls": 370,
+            "total_ms": 8577.9,
+            "self_ms": 673.9
+          }
+        ],
+        "removed": true
+      },
+      "BD": {
+        "migrations": 174,
+        "ledger": {
+          "expected": 525,
+          "missing": 351,
+          "mismatch": 0,
+          "actors": 159,
+          "operations": 174,
+          "journals": 174,
+          "uniqueNumbers": 174,
+          "journalDelta": 174,
+          "lineDelta": 522,
+          "authorizationDelta": 174,
+          "otherTickets": 0,
+          "balanced": true,
+          "currency": "BDT",
+          "payments": 89,
+          "receipts": 85,
+          "paymentValue": "25938.8900",
+          "receivedValue": "24403.8500",
+          "cashMovement": "-2165.4800",
+          "bankMovement": "630.4400",
+          "debits": "50342.7400",
+          "credits": "50342.7400",
+          "retryJournals": 0,
+          "perStage": [
+            {
+              "stage": 1,
+              "reconciled": 25,
+              "missing": 0,
+              "wrong": 0,
+              "payments": 13,
+              "receipts": 12,
+              "credit": "2920.2500",
+              "debit": "2920.2500"
+            },
+            {
+              "stage": 5,
+              "reconciled": 149,
+              "missing": 351,
+              "wrong": 0,
+              "payments": 76,
+              "receipts": 73,
+              "credit": "47422.4900",
+              "debit": "47422.4900"
+            }
+          ]
+        },
+        "postgres": [
+          {
+            "operation": "platform.resolve_user_memberships",
+            "calls": 3864,
+            "total_ms": 18915.5,
+            "self_ms": 17415.9
+          },
+          {
+            "operation": "accounting.post_journal",
+            "calls": 171,
+            "total_ms": 13936.8,
+            "self_ms": 2717.3
+          },
+          {
+            "operation": "platform.staff_branch_ids",
+            "calls": 7625,
+            "total_ms": 2566.7,
+            "self_ms": 2239.1
+          },
+          {
+            "operation": "accounting.resolve_journal_effect",
+            "calls": 513,
+            "total_ms": 5536.3,
+            "self_ms": 1971.7
+          },
+          {
+            "operation": "accounting.resolve_journal_line",
+            "calls": 1539,
+            "total_ms": 2467.2,
+            "self_ms": 1791.4
+          },
+          {
+            "operation": "accounting.workflow_actor_has",
+            "calls": 2394,
+            "total_ms": 12544,
+            "self_ms": 1769.3
+          },
+          {
+            "operation": "accounting.submit_confirmed_voucher",
+            "calls": 171,
+            "total_ms": 40852,
+            "self_ms": 1669
+          },
+          {
+            "operation": "accounting.manage_journal_workflow",
+            "calls": 342,
+            "total_ms": 12529.2,
+            "self_ms": 1432.4
+          },
+          {
+            "operation": "accounting.journal_company_scope",
+            "calls": 31269,
+            "total_ms": 2246,
+            "self_ms": 1179.9
+          },
+          {
+            "operation": "platform.current_auth_user_id",
+            "calls": 53806,
+            "total_ms": 1140.7,
+            "self_ms": 1140.7
+          },
+          {
+            "operation": "accounting._review_active_voucher_rule",
+            "calls": 342,
+            "total_ms": 8384.2,
+            "self_ms": 1025.9
+          },
+          {
+            "operation": "accounting.assert_cash_voucher_accounts",
+            "calls": 684,
+            "total_ms": 1943.6,
+            "self_ms": 943.6
+          },
+          {
+            "operation": "accounting.journal_uuid_v7",
+            "calls": 63374,
+            "total_ms": 936.7,
+            "self_ms": 936.7
+          },
+          {
+            "operation": "platform.current_tenant_id",
+            "calls": 45680,
+            "total_ms": 850.3,
+            "self_ms": 850.3
+          },
+          {
+            "operation": "accounting.validate_manual_draft",
+            "calls": 171,
+            "total_ms": 713.5,
+            "self_ms": 674.5
+          }
+        ],
+        "removed": true
+      },
+      "command": "node tests/performance/local-money-load.mjs --scale --fresh --peak --with-admin --desktop --single-api --profile --prepare-connections"
+    }
+  ]
+}

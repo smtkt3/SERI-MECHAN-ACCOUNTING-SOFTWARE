@@ -1,0 +1,208 @@
+dialog:has(.client-space) {
+  width: min(720px, 96vw);
+  max-width: 96vw;
+  max-height: 92dvh;
+  overflow: auto;
+}
+.client-space {
+  --cw: #087865;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  color: #142638;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+  padding: 6px 0 14px;
+}
+.client-space :is(h3, p, article, details, label) {
+  margin: 0;
+}
+.client-space h3 {
+  font-size: 16px;
+  font-weight: 650;
+}
+.client-space p,
+.client-space small {
+  color: #53697b;
+  overflow-wrap: anywhere;
+}
+.client-space small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+}
+.client-space
+  :is(.cw-meta, .cw-header, .cw-header > div, .cw-actions, .cw-nav, .cw-line, .cw-list > div) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.client-space :is(.cw-header, .cw-line, .cw-meta, .cw-list > div) {
+  justify-content: space-between;
+}
+.client-space .cw-meta {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #edf6f5;
+  color: #176050;
+  font-size: 13px;
+  font-weight: 600;
+}
+.client-space .cw-header strong {
+  font-size: 17px;
+}
+.client-space button,
+.subscriber-notices .btn.primary {
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  color: #194353;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 35px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: white;
+  border: 1px solid #cfdce4;
+  cursor: pointer;
+  justify-self: start;
+}
+.client-space button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.client-space button:hover:enabled {
+  background: #ecf6f3;
+  color: #0b5145;
+}
+.client-space .cw-nav {
+  background: #f2f5f7;
+  border-radius: 10px;
+  padding: 4px;
+  gap: 3px;
+}
+.client-space .cw-nav button {
+  background: transparent;
+  border-color: transparent;
+  flex: 1 1 auto;
+  padding-inline: 7px;
+}
+.client-space .cw-nav button[aria-pressed='true'] {
+  color: var(--cw);
+  background: white;
+  border-color: #d9e4e5;
+  box-shadow: 0 1px 3px #1b3f4812;
+}
+.client-space i {
+  width: 6px;
+  height: 6px;
+  border-radius: 100%;
+  background: #cf7814;
+}
+.client-space button.cw-primary,
+.subscriber-notices .btn.primary {
+  background: var(--cw, #087865);
+  color: white;
+  border-color: transparent;
+}
+.client-space svg,
+.subscriber-notices .btn.primary svg {
+  width: 16px;
+  height: 16px;
+}
+.client-space .cw-list,
+.client-space article,
+.client-space details {
+  border: 1px solid #dbe5ec;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.client-space article,
+.client-space details {
+  padding: 13px;
+  display: grid;
+  gap: 8px;
+  background: #fbfcfd;
+}
+.client-space summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.client-space .cw-list > div {
+  padding: 12px 14px;
+}
+.client-space .cw-list > div + div {
+  border-top: 1px solid #e6ebef;
+}
+.client-space .cw-list label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  max-width: 85%;
+}
+.client-space label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.client-space input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  flex: none;
+  accent-color: var(--cw);
+}
+.client-space :is(input[type='text'], select) {
+  font: inherit;
+  min-height: 38px;
+  background: white;
+  border: 1px solid #c7d5df;
+  border-radius: 7px;
+  padding: 7px 10px;
+  min-width: 0;
+  width: 100%;
+  font-weight: 400;
+}
+.client-space .cw-pair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 2fr 1fr;
+}
+.client-space .cw-on {
+  color: #087865;
+  font-size: 12px;
+  background: #e2f6ee;
+  padding: 3px 9px;
+  border-radius: 14px;
+}
+.client-space [role='alert'] {
+  padding: 10px;
+  color: #9c291c;
+  background: #fff4f1;
+  border-radius: 6px;
+}
+.client-space [role='status'] {
+  color: #185857;
+  font-weight: 600;
+}
+.client-space code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@media (max-width: 510px) {
+  .client-space .cw-pair {
+    grid-template-columns: 1fr;
+  }
+  .client-space .cw-list label {
+    max-width: 100%;
+  }
+  .client-space .cw-nav button {
+    min-width: 28%;
+  }
+}

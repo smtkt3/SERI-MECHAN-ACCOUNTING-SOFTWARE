@@ -22,6 +22,7 @@ export function CalendarChip({
     <button
       type="button"
       className="calendar-chip"
+      data-expense={'expenseStatus' in entry ? String(entry.expenseStatus) : undefined}
       data-kind={entry.kind}
       data-done={entry.state === 'done' || entry.bill?.settled === true ? true : undefined}
       title={entry.title}

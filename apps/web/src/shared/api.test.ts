@@ -42,6 +42,31 @@ describe('workspace request recovery', () => {
     expect(write).toHaveBeenCalledTimes(1);
   });
 
+  it('cancels during recovery and never repeats a throttled read', async () => {
+    const controller = new AbortController();
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({}, { status: 429 }));
+    vi.stubGlobal('fetch', fetcher);
+    const read = erp('generation', 'document', undefined, {}, { signal: controller.signal });
+    setTimeout(() => {
+      controller.abort();
+    }, 10);
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(erp('generation', 'document')).rejects.toMatchObject({ status: 429 });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not multiply an exhausted session check into more attempts', async () => {
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ code: 'AUTH_UNAVAILABLE' }, { status: 503 }));
+    vi.stubGlobal('fetch', read);
+    await expect(erp('generation', 'document')).rejects.toMatchObject({ status: 503 });
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('stops if the read is cancelled or access is denied', async () => {
     const controller = new AbortController();
     const read = vi

@@ -1,0 +1,383 @@
+// Existing SQL-owned controls. Constraints, RLS, triggers and grants remain in the migration history.
+model RegisterJournal {
+  tenantId String          @db.Uuid @map("tenant_id")
+  companyId String          @db.Uuid @map("company_id")
+  assetId String          @db.Uuid @map("asset_id")
+  workflowId String          @id @db.Uuid @map("workflow_id")
+  kind String
+  day DateTime        @db.Date
+  amount Decimal         @db.Decimal(20, 4)
+  reserveId String?         @db.Uuid @map("reserve_id")
+  state String
+  accounts Account?        @relation(fields: [tenantId, companyId, reserveId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  journalWorkflows JournalWorkflow @relation(fields: [tenantId, companyId, workflowId], references: [tenantId, companyId, id], onUpdate: NoAction)
+
+  @@map("register_journals")
+  @@schema("assets")
+}
+
+model CompanyDirectDecision {
+  tenantId String                @db.Uuid @map("tenant_id")
+  companyId String                @db.Uuid @map("company_id")
+  authorizationId String                @db.Uuid @map("authorization_id")
+  actorId String                @db.Uuid @map("actor_id")
+  version Int
+  category String
+  amount Decimal               @db.Decimal
+  effectHash String @map("effect_hash")
+  recordedAt DateTime              @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("recorded_at")
+  companyOwnerHistory CompanyOwnerHistory @relation(fields: [tenantId, companyId, version], references: [tenantId, companyId, version], onUpdate: NoAction)
+
+  @@id([tenantId, companyId, authorizationId])
+  @@map("company_direct_decisions")
+  @@schema("audit")
+}
+
+model ControlEvent {
+  tenantId String                 @db.Uuid @map("tenant_id")
+  companyId String                 @db.Uuid @map("company_id")
+  id String                 @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  area String
+  source String                 @db.Uuid
+  keyDay DateTime               @db.Date @map("key_day")
+  version Int
+  actor String                 @db.Uuid
+  op String                 @db.Uuid
+  command Json
+  snapshot Json
+  task String?                @db.Uuid
+  recordedAt DateTime               @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("recorded_at")
+  branchId String?                @db.Uuid @map("branch_id")
+  users User                   @relation(fields: [actor], references: [id], onUpdate: NoAction)
+  companies Company                @relation(fields: [tenantId, companyId], references: [tenantId, id], onUpdate: NoAction)
+  branches Branch?                @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onUpdate: NoAction, map: "daily_cash_branch_owner")
+  receiptMarginLinksReceiptMarginLinksEventTocontrolEvents ReceiptMarginLink?  @relation("receipt_margin_links_eventTocontrol_events")
+  receiptMarginLinksReceiptMarginLinksRemovedTocontrolEvents ReceiptMarginLink[] @relation("receipt_margin_links_removedTocontrol_events")
+
+  @@unique([tenantId, companyId, area, source, keyDay, branchId, version], map: "cash_scope_version")
+  @@unique([tenantId, companyId, actor, op])
+  // PostgreSQL partial index control_calendar is maintained by the SQL migration.
+  @@index([tenantId, companyId, area, recordedAt(sort: Desc)], map: "control_history")
+  @@map("control_events")
+  @@schema("audit")
+}
+
+model ReceiptPricingVersion {
+  tenantId String   @db.Uuid @map("tenant_id")
+  companyId String   @db.Uuid @map("company_id")
+  version Int
+  operationId String   @db.Uuid @map("operation_id")
+  actorId String   @db.Uuid @map("actor_id")
+  recordedAt DateTime @default(dbgenerated("transaction_timestamp()")) @db.Timestamptz(6) @map("recorded_at")
+  settings Json
+  users User     @relation(fields: [actorId], references: [id], onUpdate: NoAction)
+  companies Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onUpdate: NoAction)
+
+  @@id([tenantId, companyId, version])
+  @@unique([tenantId, companyId, actorId, operationId])
+  @@map("receipt_pricing_versions")
+  @@schema("config")
+}
+
+model ReceiptUserRule {
+  tenantId String            @db.Uuid @map("tenant_id")
+  companyId String            @db.Uuid @map("company_id")
+  userId String            @db.Uuid @map("user_id")
+  version Int
+  ownerId String            @db.Uuid @map("owner_id")
+  operationId String            @db.Uuid @map("operation_id")
+  settings Json
+  recordedAt DateTime          @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("recorded_at")
+  correlation String
+  companyMembershipsReceiptUserRulesTenantIdCompanyIdOwnerIdTocompanyMemberships CompanyMembership @relation("receipt_user_rules_tenant_id_company_id_owner_idTocompany_memberships", fields: [tenantId, companyId, ownerId], references: [tenantId, companyId, userId], onUpdate: NoAction)
+  companyMembershipsReceiptUserRulesTenantIdCompanyIdUserIdTocompanyMemberships CompanyMembership @relation("receipt_user_rules_tenant_id_company_id_user_idTocompany_memberships", fields: [tenantId, companyId, userId], references: [tenantId, companyId, userId], onUpdate: NoAction)
+
+  @@id([tenantId, companyId, userId, version])
+  @@unique([tenantId, companyId, ownerId, operationId])
+  @@map("receipt_user_rules")
+  @@schema("config")
+}
+
+model CreditOperation {
+  tenantId String  @db.Uuid @map("tenant_id")
+  companyId String  @db.Uuid @map("company_id")
+  actor String  @db.Uuid
+  op String  @db.Uuid
+  fingerprint String
+  result Json
+  users User    @relation(fields: [actor], references: [id], onUpdate: NoAction)
+  companies Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onUpdate: NoAction)
+
+  @@id([tenantId, companyId, op])
+  @@map("credit_operations")
+  @@schema("finance")
+}
+
+model PartyControlEvent {
+  id String                @id @db.Uuid
+  tenantId String                @db.Uuid @map("tenant_id")
+  companyId String                @db.Uuid @map("company_id")
+  partyId String                @db.Uuid @map("party_id")
+  revision Int
+  action String
+  requestId String?               @db.Uuid @map("request_id")
+  operationId String                @db.Uuid @map("operation_id")
+  actorId String                @db.Uuid @map("actor_id")
+  subject String
+  day DateTime              @db.Date
+  previousId String                @db.Uuid @map("previous_id")
+  accountId String                @db.Uuid @map("account_id")
+  dedicated Boolean
+  reason String                @db.VarChar(240)
+  snapshot Json
+  journals Json                  @default("[]")
+  createdAt DateTime              @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("created_at")
+  accountsPartyControlEventsTenantIdCompanyIdAccountIdToaccounts Account               @relation("party_control_events_tenant_id_company_id_account_idToaccounts", fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  companies Company               @relation(fields: [tenantId, companyId], references: [tenantId, id], onUpdate: NoAction)
+  ticketParties TicketParty           @relation(fields: [tenantId, companyId, partyId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  accountsPartyControlEventsTenantIdCompanyIdPreviousIdToaccounts Account               @relation("party_control_events_tenant_id_company_id_previous_idToaccounts", fields: [tenantId, companyId, previousId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  partyControlEvents PartyControlEvent? @relation("party_control_eventsToparty_control_events", fields: [tenantId, companyId, requestId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  otherPartyControlEvents PartyControlEvent? @relation("party_control_eventsToparty_control_events")
+
+  @@unique([tenantId, companyId, actorId, operationId])
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, partyId, revision])
+  @@unique([tenantId, companyId, requestId])
+  // PostgreSQL partial index party_control_history is maintained by the SQL migration.
+  // PostgreSQL partial index party_control_owner is maintained by the SQL migration.
+  @@map("party_control_events")
+  @@schema("finance")
+}
+
+model PartyCredit {
+  id String          @id @db.Uuid
+  tenantId String          @db.Uuid @map("tenant_id")
+  companyId String          @db.Uuid @map("company_id")
+  partyId String          @db.Uuid @map("party_id")
+  branchId String          @db.Uuid @map("branch_id")
+  actor String          @db.Uuid
+  operationId String          @db.Uuid @map("operation_id")
+  fingerprint String
+  day DateTime        @db.Date
+  recordedAt DateTime        @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("recorded_at")
+  kind String
+  amount Decimal         @db.Decimal(20, 4)
+  liability String          @db.Uuid
+  itemId String?         @db.Uuid @map("item_id")
+  receiptId String?         @db.Uuid @map("receipt_id")
+  journalId String?         @unique @db.Uuid @map("journal_id")
+  reason String
+  legs Json
+  routing Json
+  requestId String?         @db.Uuid @map("request_id")
+  version Int
+  users User            @relation(fields: [actor], references: [id], onUpdate: NoAction)
+  branches Branch          @relation(fields: [tenantId, companyId, branchId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  ticketDocumentsPartyCreditsTenantIdCompanyIdItemIdToticketDocuments TicketDocument? @relation("party_credits_tenant_id_company_id_item_idToticket_documents", fields: [tenantId, companyId, itemId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  journalEntries JournalEntry?   @relation(fields: [tenantId, companyId, journalId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  accounts Account         @relation(fields: [tenantId, companyId, liability], references: [tenantId, companyId, id], onUpdate: NoAction)
+  ticketParties TicketParty     @relation(fields: [tenantId, companyId, partyId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  ticketDocumentsPartyCreditsTenantIdCompanyIdReceiptIdToticketDocuments TicketDocument? @relation("party_credits_tenant_id_company_id_receipt_idToticket_documents", fields: [tenantId, companyId, receiptId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  partyCredits PartyCredit?  @relation("party_creditsToparty_credits", fields: [tenantId, companyId, requestId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  otherPartyCredits PartyCredit[] @relation("party_creditsToparty_credits")
+
+  @@unique([tenantId, companyId, id])
+  @@unique([tenantId, companyId, operationId])
+  @@unique([tenantId, companyId, requestId, version])
+  @@index([tenantId, companyId, partyId, branchId, day], map: "party_credit_balances")
+  // PostgreSQL partial index party_credit_sale is maintained by the SQL migration.
+  @@map("party_credits")
+  @@schema("finance")
+}
+
+model ReceiptMarginLink {
+  tenantId String          @db.Uuid @map("tenant_id")
+  companyId String          @db.Uuid @map("company_id")
+  sale String          @db.Uuid
+  event String          @id @db.Uuid
+  // PostgreSQL enforces one_margin_link for active rows only.
+  lineId String @db.Uuid @map("line_id")
+  removed String?         @db.Uuid
+  controlEventsReceiptMarginLinksEventTocontrolEvents ControlEvent  @relation("receipt_margin_links_eventTocontrol_events", fields: [event], references: [id], onUpdate: NoAction)
+  journalLines JournalLine     @relation(fields: [lineId], references: [id], onUpdate: NoAction)
+  controlEventsReceiptMarginLinksRemovedTocontrolEvents ControlEvent? @relation("receipt_margin_links_removedTocontrol_events", fields: [removed], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  companies Company         @relation(fields: [tenantId, companyId], references: [tenantId, id], onUpdate: NoAction)
+
+  @@map("receipt_margin_links")
+  @@schema("finance")
+}
+
+model ActionBriefDeliverie {
+  id String   @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId String   @db.Uuid @map("tenant_id")
+  companyId String   @db.Uuid @map("company_id")
+  ownerId String   @db.Uuid @map("owner_id")
+  day DateTime @db.Date
+  lease String?  @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("created_at")
+  state String   @default("sending")
+  users User     @relation(fields: [ownerId], references: [id], onUpdate: NoAction)
+  companies Company  @relation(fields: [tenantId, companyId], references: [tenantId, id], onUpdate: NoAction)
+
+  @@unique([tenantId, companyId, day])
+  @@map("action_brief_deliveries")
+  @@schema("integration")
+}
+
+model MailSpool {
+  id String   @id @db.Uuid
+  lane String
+  envelope String
+  touched DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+
+  @@index([lane, touched], map: "mail_lane")
+  @@map("mail_spool")
+  @@schema("integration")
+}
+
+model ClientWorkspaceEvent {
+  tenantId String       @db.Uuid @map("tenant_id")
+  companyId String       @db.Uuid @map("company_id")
+  operatorId String       @db.Uuid @map("operator_id")
+  requestId String       @db.Uuid @map("request_id")
+  revision Int
+  actorId String       @db.Uuid @map("actor_id")
+  recorded DateTime     @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  side String
+  action String
+  detail String
+  snapshot Json
+  users User         @relation(fields: [actorId], references: [id], onUpdate: NoAction)
+  tenants Tenant       @relation(fields: [operatorId], references: [id], onUpdate: NoAction)
+  companies Company      @relation(fields: [tenantId, companyId], references: [tenantId, id], onUpdate: NoAction)
+  subscriptions Subscription @relation(fields: [tenantId], references: [tenantId], onUpdate: NoAction)
+
+  @@id([tenantId, revision])
+  @@unique([tenantId, requestId])
+  @@map("client_workspace_events")
+  @@schema("platform")
+}
+
+model CompanyOwnerHistory {
+  tenantId String                     @db.Uuid @map("tenant_id")
+  companyId String                     @db.Uuid @map("company_id")
+  version Int
+  ownerId String                     @db.Uuid @map("owner_id")
+  actorId String                     @db.Uuid @map("actor_id")
+  action String
+  successor String?                    @db.Uuid
+  expires DateTime?                  @db.Timestamptz(6)
+  policy Json?
+  recordedAt DateTime                   @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("recorded_at")
+  companyDirectDecisions CompanyDirectDecision[]
+  usersCompanyOwnerHistoryActorIdTousers User                       @relation("company_owner_history_actor_idTousers", fields: [actorId], references: [id], onUpdate: NoAction)
+  usersCompanyOwnerHistoryOwnerIdTousers User                       @relation("company_owner_history_owner_idTousers", fields: [ownerId], references: [id], onUpdate: NoAction)
+  usersCompanyOwnerHistorySuccessorTousers User?                      @relation("company_owner_history_successorTousers", fields: [successor], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  companies Company                    @relation(fields: [tenantId, companyId], references: [tenantId, id], onUpdate: NoAction)
+
+  @@id([tenantId, companyId, version])
+  @@map("company_owner_history")
+  @@schema("platform")
+}
+
+model FlightObservation {
+  tenantId String         @db.Uuid @map("tenant_id")
+  companyId String         @db.Uuid @map("company_id")
+  saleId String         @db.Uuid @map("sale_id")
+  lineNo Int @map("line_no")
+  version Int
+  ticket String
+  travel DateTime       @db.Date
+  state String
+  reason String
+  actorName String @map("actor_name")
+  actorId String         @db.Uuid @map("actor_id")
+  operationId String         @db.Uuid @map("operation_id")
+  recordedAt DateTime       @default(dbgenerated("transaction_timestamp()")) @db.Timestamptz(6) @map("recorded_at")
+  users User           @relation(fields: [actorId], references: [id], onUpdate: NoAction)
+  ticketDocuments TicketDocument @relation(fields: [tenantId, companyId, saleId], references: [tenantId, companyId, id], onUpdate: NoAction)
+
+  @@id([tenantId, companyId, saleId, lineNo, version])
+  @@unique([tenantId, companyId, actorId, operationId, saleId, lineNo])
+  @@map("flight_observations")
+  @@schema("reporting")
+}
+
+model AgentReview {
+  tenantId String      @db.Uuid @map("tenant_id")
+  companyId String      @db.Uuid @map("company_id")
+  agentId String      @db.Uuid @map("agent_id")
+  version Int
+  id String      @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  actor String      @db.Uuid
+  operationId String      @db.Uuid @map("operation_id")
+  recordedAt DateTime    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("recorded_at")
+  command Json
+  rule String
+  request Json?
+  users User        @relation(fields: [actor], references: [id], onUpdate: NoAction)
+  ticketParties TicketParty @relation(fields: [tenantId, companyId, agentId], references: [tenantId, companyId, id], onUpdate: NoAction)
+
+  @@unique([tenantId, companyId, actor, operationId])
+  @@unique([tenantId, companyId, agentId, version])
+  @@map("agent_reviews")
+  @@schema("travel")
+}
+
+model ReceiptLossEvent {
+  tenantId String               @db.Uuid @map("tenant_id")
+  companyId String               @db.Uuid @map("company_id")
+  id String               @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  documentId String               @db.Uuid @map("document_id")
+  sourceId String?              @db.Uuid @map("source_id")
+  version Int
+  staffId String               @db.Uuid @map("staff_id")
+  entryDay DateTime             @db.Date @map("entry_day")
+  ticketCount Int @map("ticket_count")
+  cost Decimal              @db.Decimal(28, 4)
+  selling Decimal              @db.Decimal(28, 4)
+  recordedAt DateTime             @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("recorded_at")
+  ticketDocuments TicketDocument       @relation(fields: [tenantId, companyId, documentId], references: [tenantId, companyId, id], onUpdate: NoAction)
+  companyMemberships CompanyMembership    @relation(fields: [tenantId, companyId, staffId], references: [tenantId, companyId, userId], onUpdate: NoAction)
+  receiptLossReads ReceiptLossRead[]
+
+  @@id([tenantId, companyId, id])
+  @@unique([tenantId, companyId, documentId, sourceId, version])
+  @@index([tenantId, companyId, entryDay(sort: Desc), recordedAt(sort: Desc)], map: "loss_reporting_day")
+  @@map("receipt_loss_events")
+  @@schema("travel")
+}
+
+model ReceiptLossRead {
+  tenantId String              @db.Uuid @map("tenant_id")
+  companyId String              @db.Uuid @map("company_id")
+  id String              @db.Uuid
+  ownerId String              @db.Uuid @map("owner_id")
+  readAt DateTime            @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("read_at")
+  receiptLossEvents ReceiptLossEvent @relation(fields: [tenantId, companyId, id], references: [tenantId, companyId, id], onUpdate: NoAction)
+  companyMemberships CompanyMembership   @relation(fields: [tenantId, companyId, ownerId], references: [tenantId, companyId, userId], onUpdate: NoAction)
+
+  @@id([tenantId, companyId, ownerId, id])
+  @@map("receipt_loss_reads")
+  @@schema("travel")
+}
+
+model SupplierContact {
+  id String      @id @default(dbgenerated("accounting.journal_uuid_v7()")) @db.Uuid
+  tenantId String      @db.Uuid @map("tenant_id")
+  companyId String      @db.Uuid @map("company_id")
+  supplierId String      @db.Uuid @map("supplier_id")
+  version Int
+  actor String      @db.Uuid
+  operationId String      @db.Uuid @map("operation_id")
+  command Json
+  task String?     @db.Uuid
+  recordedAt DateTime    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6) @map("recorded_at")
+  users User        @relation(fields: [actor], references: [id], onUpdate: NoAction)
+  ticketParties TicketParty @relation(fields: [tenantId, companyId, supplierId], references: [tenantId, companyId, id], onUpdate: NoAction)
+
+  @@unique([tenantId, companyId, actor, operationId])
+  @@unique([tenantId, companyId, supplierId, version])
+  @@map("supplier_contacts")
+  @@schema("travel")
+}

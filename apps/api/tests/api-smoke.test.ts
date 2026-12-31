@@ -265,6 +265,19 @@ describe('@erp/api Phase 01B Hardened Production Defaults (HIGH-04, MED-01, MED-
     expect(body.checks.supabaseStorage.status).toBe('configured');
   });
 
+  it('limits reads by registered family without consuming the command budget', async () => {
+    const send = async (method: 'GET' | 'POST', url: string) =>
+      (await prodApp.inject({ method, url, remoteAddress: '192.0.2.41' })).statusCode;
+    expect(await send('GET', '/api/v1/me')).toBe(401);
+    expect(await send('GET', '/api/v1/me/companies')).toBe(401);
+    expect(await send('GET', '/api/v1/me?different=1')).toBe(429);
+    expect(await send('GET', '/api/v1/accounting/journal-workflows')).toBe(401);
+    const post = '/api/v1/accounting/journal-workflows/direct';
+    expect(await send('POST', post)).toBe(401);
+    expect(await send('POST', post)).toBe(401);
+    expect(await send('POST', post)).toBe(429);
+  });
+
   it('exempts /api/v1/health/live from rate limits while enforcing rate limits on other routes (MED-03)', async () => {
     // 5 consecutive liveness checks succeed even with RATE_LIMIT_MAX=2
     for (let i = 0; i < 5; i += 1) {

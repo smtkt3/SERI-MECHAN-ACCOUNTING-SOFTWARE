@@ -1,0 +1,110 @@
+@media screen {
+  .shell .content :is(.approval-rules-grid, .approval-review-grid) {
+    container: approvals / inline-size;
+    max-height: none;
+  }
+  .shell .content .approval-rules-grid table {
+    table-layout: fixed;
+    min-width: 0;
+    width: 100%;
+  }
+  .shell .content .approval-rules-grid :is(th, td) {
+    padding: 8px;
+    white-space: normal;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+  }
+  .shell .content .approval-rules-grid tbody th {
+    position: static;
+    background: var(--ui-stripe);
+    color: var(--ink);
+  }
+  .approval-rules-grid th:nth-child(5) {
+    width: 13%;
+  }
+  .approval-rules-grid th:nth-child(6) {
+    width: 10%;
+  }
+  .approval-rules-grid thead th:last-child {
+    width: 64px;
+  }
+  .approval-rules-grid :is(select, input:not([type='checkbox'])) {
+    min-width: 0;
+    width: 100%;
+  }
+  .approval-rules-grid input[inputmode='decimal'] {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+  .approval-rules-grid input[type='checkbox'] {
+    margin: 0;
+  }
+  @container approvals (max-width: 990px) {
+    .shell .content :is(.approval-rules-grid, .approval-review-grid) table {
+      display: block;
+      min-width: 0;
+      width: 100%;
+    }
+    .shell .content :is(.approval-rules-grid, .approval-review-grid) thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .shell .content :is(.approval-rules-grid, .approval-review-grid) tbody {
+      display: block;
+    }
+    .shell .content :is(.approval-rules-grid, .approval-review-grid) tbody tr {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px 12px;
+      padding-bottom: 14px;
+    }
+    .shell .content :is(.approval-rules-grid, .approval-review-grid) tbody th[scope='row'] {
+      grid-column: 1 / -1;
+      padding: 9px 10px;
+      background-color: var(--ui-wash);
+      overflow-wrap: anywhere;
+      white-space: normal;
+      font-size: 13px;
+    }
+    .shell .content :is(.approval-rules-grid, .approval-review-grid) tbody td[data-label] {
+      padding: 0;
+      height: auto;
+      border: 0;
+      text-align: start;
+      overflow-wrap: anywhere;
+      white-space: normal;
+      min-width: 0;
+    }
+    .shell .content .approval-review-grid tbody tr {
+      padding-inline: 12px;
+    }
+    .shell .content :is(.approval-rules-grid, .approval-review-grid) td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+  }
+  @container approvals (max-width: 540px) {
+    .shell .content :is(.approval-rules-grid, .approval-review-grid) tbody tr {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .shell .content .approval-rules-grid td:has(select),
+    .shell .content .approval-review-grid tbody td:last-child {
+      grid-column: 1 / -1;
+    }
+    .shell .content .approval-rules-grid td[data-label]:last-child {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .shell .content .approval-rules-grid td[data-label]:last-child::before {
+      margin: 0;
+    }
+  }
+}

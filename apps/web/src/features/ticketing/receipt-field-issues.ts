@@ -17,10 +17,31 @@ const fields = {
 
 export function receiptSchemaIssue(path: readonly PropertyKey[], message: string): FormIssue {
   const [group, index, name] = path;
+  if (group === 'extraBookings' && typeof index === 'number') {
+    const key = String(name);
+    const target = key === 'purchaseSource' ? 'sourceId' : key;
+    return {
+      field: ['extraBookings', index, target],
+      message: fields[target] ?? 'Check the details for this booking.',
+    };
+  }
+  if (group === 'allocations' && typeof index === 'number') {
+    return {
+      field: path,
+      message:
+        name === 'itemId' ? 'Select an open receipt.' : 'Enter a positive allocation amount.',
+    };
+  }
   if (group === 'lines' && typeof index === 'number') {
     switch (name) {
-      case 'carrier':
       case 'issuer':
+        // The issuer is inferred from the ticket number. Missing digits must never
+        // mark an otherwise valid booking carrier or take focus away from its row.
+        return {
+          field: ['lines', index, 'ticketNumber'],
+          message: 'Enter a ticket number with 8 to 13 digits.',
+        };
+      case 'carrier':
         return { field: 'carrier', message: 'Select the ticket carrier.' };
       case 'ticketNumber':
         return { field: path, message: 'Enter a ticket number with 8 to 13 digits.' };
@@ -28,7 +49,7 @@ export function receiptSchemaIssue(path: readonly PropertyKey[], message: string
         return { field: path, message: 'Enter the passenger name.' };
       case 'cost':
       case 'sell':
-        return { field: path, message: 'Enter a positive amount with up to four decimal places.' };
+        return { field: path, message: 'Must be above 0.' };
       case 'supplierTax':
         return { field: ['lines', index, 'cost'], message: 'Check the supplier cost and tax.' };
     }
@@ -37,6 +58,7 @@ export function receiptSchemaIssue(path: readonly PropertyKey[], message: string
     if (name === 'accountId') return { field: path, message: 'Select a receiving account.' };
     if (name === 'valueDate')
       return { field: path, message: 'Enter the payment transaction date.' };
+    if (name === 'reference') return { field: path, message: 'Enter a payment reference.' };
     if (name === 'amount') return { field: path, message: 'Enter a positive payment amount.' };
   }
   const nameKey = String(group);
@@ -91,17 +113,13 @@ export function receiptSaveIssue(
     case 'TICKET_BRANCH_INELIGIBLE':
     case 'TICKET_DIRECT_BRANCH_NOT_ENABLED':
       return { field: 'branchId', message: error.detail ?? 'Select an eligible issuing branch.' };
-    case 'TICKET_DIRECT_SOURCE_NOT_CONFIGURED':
-      return {
-        field: 'sourceId',
-        message: error.detail ?? 'Select a purchase source configured for direct posting.',
-      };
     case 'TICKET_WALK_IN_PHONE_MATCH':
       return {
         field: 'customerPhone',
         message: error.detail ?? 'Select the customer who matches this phone number.',
       };
     case 'TICKET_CREDIT_LIMIT_EXCEEDED':
+    case 'TICKET_AGENT_HOLD':
     case 'TICKET_CUSTOMER_INELIGIBLE':
       return {
         field: 'customerId',

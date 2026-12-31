@@ -18,6 +18,7 @@ import {
   type OperatorPanel,
   type PlatformPreferences,
 } from '@erp/contracts';
+import { Performance } from './performance-panel';
 import { control, problem } from './control';
 import { labels } from './utils';
 
@@ -151,6 +152,7 @@ function Diagnostics({ info }: { info: Monitor }) {
   return (
     <>
       <ActionList items={checks.health} />
+      {info.panel.role === 'Owner' && <Performance info={info} />}
       <div className="op-cards">
         {items.map(([Icon, label, time]) => (
           <article key={label}>
@@ -1072,7 +1074,14 @@ export function AdminManagement({ enabled }: { enabled: boolean }) {
         <div className="pref-grid">
           <label>
             Full name
-            <input required maxLength={120} value={name} onChange={(e) => rename(e.target.value)} />
+            <input
+              required
+              maxLength={120}
+              value={name}
+              onChange={(e) => {
+                rename(e.target.value);
+              }}
+            />
           </label>
           <label>
             Sample email
@@ -1081,12 +1090,19 @@ export function AdminManagement({ enabled }: { enabled: boolean }) {
               required
               pattern=".+@example[.]invalid"
               value={email}
-              onChange={(e) => address(e.target.value)}
+              onChange={(e) => {
+                address(e.target.value);
+              }}
             />
           </label>
           <label>
             Team role
-            <select value={role} onChange={(e) => select(e.target.value as Member['role'])}>
+            <select
+              value={role}
+              onChange={(e) => {
+                select(e.target.value as Member['role']);
+              }}
+            >
               {operatorRoles.map((r) => (
                 <option key={r}>{r}</option>
               ))}

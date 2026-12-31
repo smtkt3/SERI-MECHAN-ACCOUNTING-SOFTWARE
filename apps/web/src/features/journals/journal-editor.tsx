@@ -124,7 +124,7 @@ interface EditorProps {
 export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReload }: EditorProps) {
   const router = useRouter();
   const { company, caps, generation, scope, dirty, timezone } = useCompany();
-  const direct = useDirectVoucher('journal', !workflow);
+
   const verification = useCommandVerification();
   const today = localDay(timezone);
   const form = useForm<Fields>({
@@ -136,6 +136,22 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
     mode: 'onSubmit',
   });
   const { fields, append, remove } = useFieldArray({ control: form.control, name: 'lines' });
+  const postingRows = useWatch({ control: form.control, name: 'lines' });
+  const postingValue = postingRows.reduce(
+    (sum, line) =>
+      line.direction === 'debit' && /^[0-9]{1,16}(?:\.[0-9]{1,4})?$/.test(line.amount)
+        ? addFinancialDecimals(sum, line.amount)
+        : sum,
+    parseFinancialDecimal('0'),
+  );
+  const direct = useDirectVoucher(
+    'journal',
+    !workflow,
+    true,
+    postingRows.every((row) => row.currency === company.baseCurrency)
+      ? postingValue.toFixed()
+      : undefined,
+  );
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   useEffect(() => {
@@ -153,6 +169,8 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
   const editor = useRef<HTMLFormElement>(null);
   const inFlight = useRef(false);
   const savedLabel = useSavedAccountLabels(Boolean(draft?.lines.length));
+  const linkedAsset = draft?.lines.some((line) => line.description?.startsWith('FA/'));
+  const linkedBill = draft?.lines.some((line) => /^(ACCR|FA)\//.test(line.description ?? ''));
   const operation = useRef<{ body: string; id: string } | null>(null);
   const currency = useCompanyQuery<{ items: CompanyCurrencyDto[] }>(
     'accounting/currencies',
@@ -421,154 +439,196 @@ export function JournalEditor({ base, workflow, draft, onSaved, onDirty, onReloa
         </div>
       </Panel>
       <Panel title="Journal lines" aside={<span className="muted">{fields.length} lines</span>}>
-        <div className="table-region" tabIndex={0} role="region" aria-label="Journal line entry">
-          <table className="entry-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>
-                  <span className="voucher-required">Account</span>
-                </th>
-                <th>Line description</th>
-                <th>Dimensions</th>
-                <th>Side</th>
-                <th>Currency</th>
-                <th className="amount">
-                  <span className="voucher-required">Amount</span>
-                </th>
-                <th>Remove</th>
-              </tr>
-            </thead>
-            <tbody>
-              {fields.map((field, index) => (
-                <tr key={field.id}>
-                  <td>{index + 1}</td>
-                  <td>
-                    <AccountPicker form={form} index={index} savedLabel={savedLabel} />
-                  </td>
-                  <td>
-                    <input
-                      aria-label={'Line ' + String(index + 1) + ' description'}
-                      {...form.register(lineField(index, 'description'))}
-                      maxLength={500}
-                    />
-                  </td>
-                  <td>
-                    <details className="entry-dimension">
-                      <summary>Dimensions</summary>
-                      <div className="stack">
-                        <label>
-                          Line branch
-                          <select {...form.register(lineField(index, 'branchId'))}>
-                            <option value="">Inherit journal</option>
-                            {branches.data?.items.map((item) => (
-                              <option value={item.id} key={item.id}>
-                                {item.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label>
-                          Department
-                          <select {...form.register(lineField(index, 'departmentId'))}>
-                            <option value="">None</option>
-                            {departments.data?.items.map((item) => (
-                              <option value={item.id} key={item.id}>
-                                {item.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        {tags.map(([key, type, label]) => (
-                          <label key={key}>
-                            {label}
-                            <select {...form.register(lineField(index, key))}>
-                              <option value="">None</option>
-                              {dimensions.data?.items
-                                .filter((item) => item.dimensionType === type)
-                                .map((item) => (
+        {linkedBill ? (
+          <>
+            <div className="panel-body">
+              {linkedAsset
+                ? 'Fixed asset · Review the accounts, date and amount before posting.'
+                : 'Linked expense · Review the accounts and date. Posting records an unpaid liability.'}
+            </div>
+            <div className="table-region">
+              <table className="entry-table">
+                <thead>
+                  <tr>
+                    <th>Account</th>
+                    <th>Side</th>
+                    <th>Currency</th>
+                    <th className="amount">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fields.map((line) => (
+                    <tr key={line.id}>
+                      <td>{savedLabel(line.accountId)}</td>
+                      <td>{line.direction === 'debit' ? 'Debit' : 'Credit'}</td>
+                      <td>{line.currency}</td>
+                      <td className="amount">{exact(line.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <>
+            <div
+              className="table-region"
+              tabIndex={0}
+              role="region"
+              aria-label="Journal line entry"
+            >
+              <table className="entry-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>
+                      <span className="voucher-required">Account</span>
+                    </th>
+                    <th>Line description</th>
+                    <th>Dimensions</th>
+                    <th>Side</th>
+                    <th>Currency</th>
+                    <th className="amount">
+                      <span className="voucher-required">Amount</span>
+                    </th>
+                    <th>Remove</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fields.map((field, index) => (
+                    <tr key={field.id}>
+                      <td>{index + 1}</td>
+                      <td>
+                        <AccountPicker form={form} index={index} savedLabel={savedLabel} />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={'Line ' + String(index + 1) + ' description'}
+                          {...form.register(lineField(index, 'description'))}
+                          maxLength={500}
+                        />
+                      </td>
+                      <td>
+                        <details className="entry-dimension">
+                          <summary>Dimensions</summary>
+                          <div className="stack">
+                            <label>
+                              Line branch
+                              <select {...form.register(lineField(index, 'branchId'))}>
+                                <option value="">Inherit journal</option>
+                                {branches.data?.items.map((item) => (
                                   <option value={item.id} key={item.id}>
-                                    {item.code} · {item.name}
+                                    {item.name}
                                   </option>
                                 ))}
-                            </select>
-                          </label>
-                        ))}
-                        <label>
-                          Source line reference
-                          <input
-                            {...form.register(lineField(index, 'sourceLineId'))}
-                            maxLength={128}
-                          />
-                        </label>
-                      </div>
-                    </details>
-                  </td>
-                  <td>
-                    <select
-                      aria-label={'Line ' + String(index + 1) + ' side'}
-                      {...form.register(lineField(index, 'direction'))}
-                    >
-                      <option value="debit">Debit</option>
-                      <option value="credit">Credit</option>
-                    </select>
-                  </td>
-                  <td>
-                    <select
-                      aria-label={'Line ' + String(index + 1) + ' currency'}
-                      {...form.register(lineField(index, 'currency'))}
-                    >
-                      {[
-                        ...new Set([...currencyOptions, field.currency || company.baseCurrency]),
-                      ].map((code) => (
-                        <option key={code}>{code}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    <DecimalInput
-                      className="amount"
-                      aria-label={'Line ' + String(index + 1) + ' amount'}
-                      placeholder="0.0000"
-                      {...form.register(lineField(index, 'amount'))}
-                    />
-                  </td>
-                  <td>
-                    <Button
-                      type="button"
-                      aria-label={'Remove line ' + String(index + 1)}
-                      variant="ghost"
-                      onClick={() => {
-                        remove(index);
-                        requestAnimationFrame(() =>
-                          document.getElementById('add-journal-line')?.focus(),
-                        );
-                      }}
-                    >
-                      <Trash2 size={15} />
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="workflow-tools">
-          <Button
-            id="add-journal-line"
-            type="button"
-            variant="outline"
-            disabled={fields.length >= 250}
-            onClick={() => {
-              append(emptyRow(company.baseCurrency), {
-                focusName: lineField(fields.length, 'accountId'),
-              });
-            }}
-          >
-            <Plus size={15} /> Add line
-          </Button>
-          <JournalTotals form={form} />
-        </div>
+                              </select>
+                            </label>
+                            <label>
+                              Department
+                              <select {...form.register(lineField(index, 'departmentId'))}>
+                                <option value="">None</option>
+                                {departments.data?.items.map((item) => (
+                                  <option value={item.id} key={item.id}>
+                                    {item.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            {tags.map(([key, type, label]) => (
+                              <label key={key}>
+                                {label}
+                                <select {...form.register(lineField(index, key))}>
+                                  <option value="">None</option>
+                                  {dimensions.data?.items
+                                    .filter((item) => item.dimensionType === type)
+                                    .map((item) => (
+                                      <option value={item.id} key={item.id}>
+                                        {item.code} · {item.name}
+                                      </option>
+                                    ))}
+                                </select>
+                              </label>
+                            ))}
+                            <label>
+                              Source line reference
+                              <input
+                                {...form.register(lineField(index, 'sourceLineId'))}
+                                maxLength={128}
+                              />
+                            </label>
+                          </div>
+                        </details>
+                      </td>
+                      <td>
+                        <select
+                          aria-label={'Line ' + String(index + 1) + ' side'}
+                          {...form.register(lineField(index, 'direction'))}
+                        >
+                          <option value="debit">Debit</option>
+                          <option value="credit">Credit</option>
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          aria-label={'Line ' + String(index + 1) + ' currency'}
+                          {...form.register(lineField(index, 'currency'))}
+                        >
+                          {[
+                            ...new Set([
+                              ...currencyOptions,
+                              field.currency || company.baseCurrency,
+                            ]),
+                          ].map((code) => (
+                            <option key={code}>{code}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <DecimalInput
+                          className="amount"
+                          aria-label={'Line ' + String(index + 1) + ' amount'}
+                          placeholder="0.0000"
+                          {...form.register(lineField(index, 'amount'))}
+                        />
+                      </td>
+                      <td>
+                        <Button
+                          type="button"
+                          aria-label={'Remove line ' + String(index + 1)}
+                          variant="ghost"
+                          onClick={() => {
+                            remove(index);
+                            requestAnimationFrame(() =>
+                              document.getElementById('add-journal-line')?.focus(),
+                            );
+                          }}
+                        >
+                          <Trash2 size={15} />
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="workflow-tools">
+              <Button
+                id="add-journal-line"
+                type="button"
+                variant="outline"
+                disabled={fields.length >= 250}
+                onClick={() => {
+                  append(emptyRow(company.baseCurrency), {
+                    focusName: lineField(fields.length, 'accountId'),
+                  });
+                }}
+              >
+                <Plus size={15} /> Add line
+              </Button>
+              <JournalTotals form={form} />
+            </div>
+          </>
+        )}
       </Panel>
       <div className="actions contra-actions">
         <Button type="submit" disabled={form.formState.isSubmitting || direct.busy}>

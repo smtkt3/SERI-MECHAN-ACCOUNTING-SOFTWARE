@@ -1,4 +1,6 @@
 'use client';
+import { TransactionBadge } from '@/shared/transaction-badge';
+import { transactionDescription } from '@erp/contracts';
 import { DateInput } from '@/shared/date-input';
 import { useRouter } from 'next/navigation';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -17,7 +19,7 @@ import {
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { workspaceAssuranceSatisfied, ledgerPath, workflowPath } from '@/entities/workspace';
 import { erp } from '@/shared/api';
-import { accountingDay, exact, localDay } from '@/shared/format';
+import { accountingDay, groupedDigits, exact, localDay } from '@/shared/format';
 import { Grid } from '@/shared/table';
 import { Failure, Notice, PageHeading, Panel, Status } from '@/shared/ui';
 import { Authenticator } from '@/features/auth/authenticator';
@@ -109,9 +111,10 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
       </div>
       <PageHeading
         title={journal.journalNumber}
-        subtitle={journal.description}
+        subtitle={transactionDescription(journal)}
         actions={
           <>
+            <TransactionBadge kind={journal} />
             <Status value="posted" />
             {canReverse && (
               <Button
@@ -127,6 +130,12 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
         }
       />
       <Panel title="Transaction passport">
+        {transactionDescription(journal) !== journal.description && (
+          <details>
+            <summary>Original journal description</summary>
+            {journal.description}
+          </details>
+        )}
         <dl className="summary-grid">
           {[
             ['Accounting date', accountingDay(journal.accountingDate)],
@@ -205,7 +214,7 @@ export function PostedDetail({ base, id }: { base: string; id: string }) {
               amount: true,
               render: (line) => (
                 <>
-                  {exact(line.appliedRate)}
+                  {groupedDigits(line.appliedRate)}
                   <br />
                   <small>
                     {line.rateSource}

@@ -8,6 +8,9 @@ export function settingsSectionKey(path: string) {
   if (!path.startsWith('/settings/')) return path;
   const id = path.slice('/settings/'.length).split(/[?#]/)[0];
   if (!id) return '/settings';
+  if (id === 'action-centre') return '/exceptions';
+  if (id === 'integrations') return '/settings';
+  if (id === 'sounds') return '/settings#sign-in';
   if (id === 'currencies') return '/settings/currencies';
   return id === 'bd-vat' ? '/settings#myinvois' : '/settings#' + id;
 }

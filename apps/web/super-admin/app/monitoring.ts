@@ -1,3 +1,4 @@
+import type { ScaleEvidence } from './scale-evidence';
 import {
   backupMaxAge,
   heartbeatMaxAge,
@@ -7,6 +8,14 @@ import {
 } from '@erp/contracts';
 export type Targets = NonNullable<PlatformPreferences['backups']>;
 export interface Monitor {
+  performance?: {
+    active: number;
+    requests: number;
+    pending: number;
+    p95Ms: number;
+    errors: number;
+    evidence?: ScaleEvidence;
+  };
   panel: OperatorPanel;
   latency: number;
   authMs: number | null;

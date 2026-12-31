@@ -17,13 +17,14 @@ describe('accounting presentation', () => {
     }
   });
 
-  it('compacts redundant MYR decimals without losing significant digits or the sign', () => {
+  it('renders MYR and BDT to cents without floating point rounding', () => {
     expect(summaryMoney('0.0000', 'MYR')).toBe('0.00');
     expect(summaryMoney('36.0000', 'MYR')).toBe('36.00');
     expect(summaryMoney('36000.0000', 'MYR')).toBe('36,000.00');
     expect(summaryMoney('-16000.5000', 'MYR')).toBe('-16,000.50');
-    expect(summaryMoney('9007199254740993.9999', 'MYR')).toBe('9,007,199,254,740,993.9999');
-    expect(summaryMoney('-0.0001', 'MYR')).toBe('-0.0001');
+    expect(summaryMoney('9007199254740993.9999', 'MYR')).toBe('9,007,199,254,740,994.00');
+    expect(summaryMoney('-0.0001', 'MYR')).toBe('0.00');
+    expect(summaryMoney('1234.5678', 'BDT')).toBe('1,234.57');
     expect(summaryMoney('0.1200', 'BHD')).toBe('0.1200');
   });
 });

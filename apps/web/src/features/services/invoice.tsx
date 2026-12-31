@@ -1,5 +1,7 @@
 'use client';
+import { AgencyFeeField, useFeePrice } from '@/shared/agency-fee-field';
 import { useState } from 'react';
+import { BrandLogo, BrandEnd, usePrintBranding } from '@/shared/print-branding';
 import { Plus, Trash2, Printer } from 'lucide-react';
 import { Button } from '@erp/ui/button';
 import {
@@ -23,6 +25,57 @@ import { accountingDay, localDay } from '@/shared/format';
 import { Field, amount, formText, LinkButton, useServiceSave } from './common';
 
 type Line = ServiceInvoiceInput['lines'][number];
+function ServicePrices({
+  line,
+  index,
+  hasCost,
+  passThrough,
+  apply,
+}: {
+  line: Line;
+  index: number;
+  hasCost: boolean;
+  passThrough: boolean;
+  apply: (patch: Partial<Line>) => void;
+}) {
+  const pricing = useFeePrice({ cost: line.cost, sell: line.price }, ({ cost, sell }) => {
+    apply({ cost, price: sell });
+  });
+  return (
+    <>
+      <Field label="Unit selling *">
+        <DecimalInput
+          required
+          data-validation-field={'lines.' + String(index) + '.price'}
+          value={line.price}
+          onChange={(e) => {
+            pricing.change('sell', e.target.value);
+          }}
+        />
+      </Field>
+      {hasCost && (
+        <>
+          <Field label={passThrough ? 'Pass-through / unit' : 'Unit cost'}>
+            <DecimalInput
+              required
+              data-validation-field={'lines.' + String(index) + '.cost'}
+              value={line.cost}
+              onChange={(e) => {
+                pricing.change('cost', e.target.value);
+              }}
+            />
+          </Field>
+          <AgencyFeeField
+            {...pricing.field}
+            label={'Unit agency fee ' + String(index + 1)}
+            caption="Fee / unit"
+            validation={'lines.' + String(index) + '.agencyFee'}
+          />
+        </>
+      )}
+    </>
+  );
+}
 const newLine = (): Line => ({ quantity: '1', description: '', price: '', tax: '0', cost: '0' });
 const value = (s: string) =>
   parseFinancialDecimal(/^(0|[1-9]\d{0,15})(\.\d{1,4})?$/.test(s) ? s : '0');
@@ -60,6 +113,7 @@ function Party({
     <>
       <Field label={label}>
         <select
+          data-validation-field={supplier ? 'supplier.id' : 'customer.id'}
           value={selected.id ?? ''}
           onChange={(e) => {
             const p = setup.parties.find((x) => x.id === e.target.value);
@@ -80,6 +134,7 @@ function Party({
         <Field label={supplier ? 'Supplier name' : 'Customer name *'}>
           <input
             required={!supplier}
+            data-validation-field={supplier ? 'supplier.name' : 'customer.name'}
             value={selected.name}
             maxLength={140}
             onChange={(e) => {
@@ -102,6 +157,7 @@ function ExtraField({
 }) {
   const { label, required, type } = field;
   const props = {
+    'data-validation-field': 'values.' + field.key,
     value: answer,
     required,
     onChange: (e: { target: { value: string } }) => {
@@ -127,6 +183,7 @@ function ExtraField({
         <input
           type="checkbox"
           required={required}
+          data-validation-field={'values.' + field.key}
           checked={answer === 'true'}
           onChange={(e) => {
             update(String(e.target.checked));
@@ -215,6 +272,7 @@ export function Invoice({
             <Field label="Invoice date *">
               <DateInput
                 required
+                data-validation-field="date"
                 value={date}
                 onChange={(e) => {
                   setDate(e.target.value);
@@ -275,6 +333,7 @@ export function Invoice({
                 <Field label="Description *">
                   <input
                     required
+                    data-validation-field={'lines.' + String(i) + '.description'}
                     value={line.description}
                     maxLength={120}
                     onChange={(e) => {
@@ -287,38 +346,27 @@ export function Invoice({
                     required
                     inputMode="numeric"
                     pattern="[1-9][0-9]{0,4}"
+                    data-validation-field={'lines.' + String(i) + '.quantity'}
                     value={line.quantity}
                     onChange={(e) => {
                       update(i, { quantity: e.target.value });
                     }}
                   />
                 </Field>
-                <Field label="Unit selling *">
-                  <DecimalInput
-                    required
-                    value={line.price}
-                    onChange={(e) => {
-                      update(i, { price: e.target.value });
-                    }}
-                  />
-                </Field>
-                {template.accounts.payable && (
-                  <Field
-                    label={template.recognition === 'fee' ? 'Pass-through / unit' : 'Unit cost'}
-                  >
-                    <DecimalInput
-                      required
-                      value={line.cost}
-                      onChange={(e) => {
-                        update(i, { cost: e.target.value });
-                      }}
-                    />
-                  </Field>
-                )}
+                <ServicePrices
+                  line={line}
+                  index={i}
+                  hasCost={Boolean(template.accounts.payable)}
+                  passThrough={template.recognition === 'fee'}
+                  apply={(p) => {
+                    update(i, p);
+                  }}
+                />
                 {template.accounts.tax && (
                   <Field label="Line tax">
                     <DecimalInput
                       required
+                      data-validation-field={'lines.' + String(i) + '.tax'}
                       value={line.tax}
                       onChange={(e) => {
                         update(i, { tax: e.target.value });
@@ -444,6 +492,7 @@ function Settlement({ detail, setup }: { detail: ServiceDetail; setup: ServiceSe
             <DateInput
               required
               min={detail.date}
+              data-validation-field="date"
               value={date}
               onChange={(e) => {
                 setDate(e.target.value);
@@ -479,7 +528,12 @@ function Settlement({ detail, setup }: { detail: ServiceDetail; setup: ServiceSe
             {Array.from({ length: rows }, (_, i) => (
               <div className="svc-grid" key={i}>
                 <Field label="Cash or bank account *">
-                  <select required name="account" defaultValue="">
+                  <select
+                    required
+                    data-validation-field={'payments.' + String(i) + '.accountId'}
+                    name="account"
+                    defaultValue=""
+                  >
                     <option value="">Select account</option>
                     {accounts.map((a) => (
                       <option key={a.id} value={a.id}>
@@ -489,7 +543,12 @@ function Settlement({ detail, setup }: { detail: ServiceDetail; setup: ServiceSe
                   </select>
                 </Field>
                 <Field label={'Amount · available ' + amount(due)}>
-                  <DecimalInput required name="amount" defaultValue={i ? '' : due} />
+                  <DecimalInput
+                    required
+                    data-validation-field={'payments.' + String(i) + '.amount'}
+                    name="amount"
+                    defaultValue={i ? '' : due}
+                  />
                 </Field>
                 {split && i === rows - 1 && (
                   <div className="actions">
@@ -551,6 +610,13 @@ export function Detail({
     caps.permissions.includes('travel.ticketing.draft');
   const root = base + '/services/' + tpl.id;
   const posted = detail.state === 'posted';
+  const journalNumber = posted ? detail.events.find((event) => event.journal)?.journal : undefined;
+  const brand = usePrintBranding(
+    'invoice',
+    undefined,
+    true,
+    journalNumber ? { journalNumber } : undefined,
+  );
   return (
     <div className="stack">
       <PageHeading
@@ -577,6 +643,7 @@ export function Detail({
         }
       />
       <article className="svc-print">
+        <BrandLogo profile={brand.data} />
         <Panel title={tpl.name} aside={<Status value={detail.state} />}>
           <div className="panel-body stack">
             <strong>
@@ -640,6 +707,7 @@ export function Detail({
             )}
           </div>
         </Panel>
+        <BrandEnd profile={brand.data} />
       </article>
       <Panel title="Internal details">
         <div className="panel-body svc-grid">

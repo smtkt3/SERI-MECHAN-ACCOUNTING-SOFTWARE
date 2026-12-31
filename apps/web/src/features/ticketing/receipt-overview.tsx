@@ -1,18 +1,32 @@
-import { BookOpen, CreditCard, UserRound, Plane, ChevronRight } from 'lucide-react';
+import { BookOpen, CreditCard, UserRound, Plane, ChevronRight, Pencil } from 'lucide-react';
 import { formatFixedDecimal, subtractFinancialDecimals } from '@erp/financial-math';
-import type { TicketDetail, TicketSaleView } from '@erp/contracts';
-import { useCompany } from '@/entities/company-session';
+import {
+  allowsSection,
+  type CardRegister,
+  type ReceiptEditInfo,
+  type TicketDetail,
+  type TicketSaleView,
+} from '@erp/contracts';
+import { useCompany, useCompanyQuery } from '@/entities/company-session';
+import { ticketPath, totalMoney } from './ticketing-data';
+import { CaptureStatus, linkedCapture } from './posted-card';
+import { currentFlight } from './receipt-service';
+import { ReceiptSlip } from './receipt-slip';
 import { accountingDay, eventTime, summaryMoney } from '@/shared/format';
 import WorkspaceLink from '@/shared/workspace-link';
 
 import { Panel } from '@/shared/ui';
+import { creditLink, positive, receiptPayments, type ReceiptCredits } from './credit-impact';
+import { CreditPaymentRows } from './credit-voucher';
 import './receipt-overview.css';
 
 export function ReceiptOverview({
   base,
   detail,
   sale,
+  impact,
 }: {
+  impact?: ReceiptCredits;
   base: string;
   detail: TicketDetail;
   sale: TicketSaleView;
@@ -38,15 +52,45 @@ export function ReceiptOverview({
       : id === profile.id
         ? profile.displayName
         : (history.find((entry) => entry.actorId === id)?.actorName ?? 'Name unavailable');
+  const flight =
+    sale.lines.length === 1 ? currentFlight(detail, sale.lines[0]?.ticketNumber ?? '') : undefined;
   const date = doc.accountingDate;
-  const dates = '?from=' + date.slice(0, 4) + '-01-01&to=' + date + '&asOf=' + date;
+  const through = impact && impact.today > date ? impact.today : date;
+  const dates = '?from=' + date.slice(0, 4) + '-01-01&to=' + through + '&asOf=' + through;
+  const payments = impact ? receiptPayments(detail, impact) : undefined;
   const figures = [
     ['Selling', selling, 'selling'],
     ...(typeof cost === 'string' ? [['Cost', cost, 'cost']] : []),
     ...(profit ? [['Profit', profit, profit.startsWith('-') ? 'due' : 'profit']] : []),
-    ...(typeof edit?.collected === 'string' ? [['Collected', edit.collected, 'paid']] : []),
+    ...(typeof edit?.collected === 'string'
+      ? [[payments ? 'Gross received' : 'Collected', payments?.received ?? edit.collected, 'paid']]
+      : []),
+    ...(impact?.trail && positive(impact.trail.paid) && payments
+      ? [
+          ['Credit returned', impact.trail.paid, 'returned'],
+          ...(positive(impact.trail.recovered)
+            ? [['Recovered', impact.trail.recovered, 'paid']]
+            : []),
+          ...(!impact.trail.unlinked ? [['Net received', payments.net, 'paid']] : []),
+        ]
+      : []),
+    ...(impact ? [[impact.label, impact.available, 'credit']] : []),
     ...(typeof saleItem?.remaining === 'string'
-      ? [['Balance', saleItem.remaining, /[1-9]/.test(saleItem.remaining) ? 'due' : 'clear']]
+      ? [
+          [
+            saleItem.remaining.startsWith('-')
+              ? 'Receipt credit'
+              : impact
+                ? 'Outstanding'
+                : 'Balance',
+            saleItem.remaining.replace(/^-/, ''),
+            saleItem.remaining.startsWith('-')
+              ? 'credit'
+              : /[1-9]/.test(saleItem.remaining)
+                ? 'due'
+                : 'clear',
+          ],
+        ]
       : []),
   ] as const;
   return (
@@ -57,10 +101,72 @@ export function ReceiptOverview({
             <dt>
               {name} <span>{doc.currency}</span>
             </dt>
-            <dd>{format(value)}</dd>
+            <dd>
+              {format(value)}
+              {tone === 'credit' && positive(value) && ' CR'}
+            </dd>
           </div>
         ))}
       </dl>
+      {impact && (
+        <div className="receipt-credit-tools">
+          <span>
+            <b>{impact.label}</b> · {impact.branch} · {format(impact.available)} available
+            {positive(impact.pending) && ' · ' + format(impact.pending) + ' reserved'}
+            {impact.trail?.unlinked
+              ? ' · Source needs review'
+              : impact.trail &&
+                  positive(impact.trail.paid) &&
+                  !positive(impact.trail.reserved) &&
+                  !positive(impact.trail.available) &&
+                  saleItem?.remaining &&
+                  !positive(saleItem.remaining)
+                ? ' · Fully settled'
+                : ''}
+            {impact.trail &&
+              positive(impact.trail.moved) &&
+              ' · Applied elsewhere ' + format(impact.trail.moved)}
+          </span>
+          <div className="actions">
+            {impact.canApply && (
+              <WorkspaceLink
+                className="button outline"
+                href={creditLink(
+                  base,
+                  impact.partyId,
+                  impact.branchId,
+                  'apply',
+                  impact.target,
+                  impact.advances.find((a) => positive(a.remaining))?.id,
+                )}
+              >
+                Use credit
+              </WorkspaceLink>
+            )}
+            {impact.canReturn && (
+              <WorkspaceLink
+                className="button outline"
+                href={creditLink(
+                  base,
+                  impact.partyId,
+                  impact.branchId,
+                  'request',
+                  undefined,
+                  impact.advances.find((a) => positive(a.remaining))?.id,
+                )}
+              >
+                Return credit
+              </WorkspaceLink>
+            )}
+            <WorkspaceLink
+              className="text-link"
+              href={creditLink(base, impact.partyId, impact.branchId)}
+            >
+              Credit history
+            </WorkspaceLink>
+          </div>
+        </div>
+      )}
       <section className="panel receipt-facts" aria-label="Receipt information">
         <div>
           <h2>
@@ -68,7 +174,14 @@ export function ReceiptOverview({
             Customer
           </h2>
           <strong>{doc.customer}</strong>
-          <span>{sale.customerPhone === undefined ? terms?.phone : sale.customerPhone}</span>
+          <span>
+            {[
+              sale.customerPhone === undefined ? terms?.phone : sale.customerPhone,
+              sale.secondaryPhone,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
           {canReport && doc.customerId && (
             <WorkspaceLink
               className="text-link"
@@ -84,10 +197,12 @@ export function ReceiptOverview({
             Travel details
           </h2>
           <strong>
-            {sale.route ?? sale.sector} · {accountingDay(sale.travelDate)}
+            {sale.bookingType &&
+              (sale.bookingType === 'GROUP' ? (sale.groupName ?? 'Group') + ' · ' : 'FIT · ')}
+            {sale.route ?? sale.sector} · {accountingDay(flight?.travelDate ?? sale.travelDate)}
           </strong>
           <span>
-            PNR <b>{sale.pnr}</b>
+            PNR <b>{flight?.pnr ?? sale.pnr}</b>
             {sale.route && sale.route !== sale.sector && <> · {sale.sector}</>}
           </span>
           <span>
@@ -169,90 +284,306 @@ export function ReceiptOverview({
   );
 }
 
-export function ReceiptPayments({ base, detail }: { base: string; detail: TicketDetail }) {
-  const { document: doc, paymentHistory, receiptEdit } = detail;
-  if (!paymentHistory?.length) return null;
+export { receiptPaymentRows } from './credit-impact';
+
+export function ReceiptPayments({
+  base,
+  detail,
+  edit,
+  impact,
+}: {
+  base: string;
+  detail: TicketDetail;
+  edit?: (voucherId: string) => void;
+  impact?: ReceiptCredits;
+}) {
+  const { document: doc } = detail;
+  const { groups, received, applied, added, net } = receiptPayments(detail, impact);
+  const { caps } = useCompany();
+  const hasCards = groups.some((group) => group.lines.some((leg) => leg.card));
+  const canViewCards =
+    hasCards &&
+    caps.permissions.includes('travel.ticketing.collect') &&
+    caps.permissions.includes('accounting.ledger.read') &&
+    allowsSection(caps.sectionAccess, '/ticketing/new-receipt');
+  const cards = useCompanyQuery<CardRegister>(ticketPath + '/cards', {}, canViewCards);
+  if (!groups.length) return null;
+  const fmt = (v: string) => summaryMoney(v, doc.currency);
+  const money = (v: string) => doc.currency + ' ' + fmt(v);
+  const breakdown = new Map<string, { label: string; amounts: string[] }>();
+  const method = (key: string) =>
+    key === 'card'
+      ? 'Credit card'
+      : key === 'bank'
+        ? 'Bank'
+        : key === 'cash'
+          ? 'Cash'
+          : key === 'credit'
+            ? 'Credit'
+            : 'Other allocations';
+  const split = positive(added) || groups.some((g) => g.application);
+  for (const g of groups)
+    for (const row of g.lines) {
+      if (!positive(row.received)) continue;
+      const tender = row.card ? 'card' : row.method;
+      const key = tender + '/' + (row.accountId ?? row.account);
+      const entry = breakdown.get(key) ?? {
+        label: method(tender) + (row.method === 'other' ? '' : ' · ' + row.account),
+        amounts: [],
+      };
+      entry.amounts.push(row.received);
+      breakdown.set(key, entry);
+    }
   return (
     <Panel title="Payments" icon={<CreditCard size={18} />}>
-      <div className="table-region" aria-label="Posted collections" tabIndex={0}>
+      <div className="table-region receipt-payments" aria-label="Posted collections" tabIndex={0}>
         <table>
           <thead>
             <tr>
               <th>Voucher</th>
               <th>Payment date</th>
               <th>Method</th>
-              <th>Receiving account</th>
-              <th>Reference</th>
-              <th className="amount">Collected · {doc.currency}</th>
+              <th>
+                {impact?.trail?.events.length ? 'Account / destination' : 'Receiving account'}
+              </th>
+              <th className="amount">
+                {split ? 'Received' : 'Collected'} · {doc.currency}
+              </th>
+              {split && (
+                <>
+                  <th className="amount">Applied</th>
+                  <th className="amount" title="Credit added or used">
+                    Credit ±
+                  </th>
+                </>
+              )}
+              <th className="receipt-actions-column">Actions</th>
             </tr>
           </thead>
           <tbody>
-            {paymentHistory.map((p) => {
-              const rows = receiptEdit?.payments?.filter((x) => x.voucherId === p.id);
-              const voucher = (
-                <WorkspaceLink className="text-link" href={base + '/ticketing/' + p.id}>
-                  {p.reference}
-                </WorkspaceLink>
-              );
-              return rows?.length ? (
-                rows.map((row, i) => (
-                  <tr key={p.id + '-' + String(i)}>
-                    <td>{voucher}</td>
-                    <td>{accountingDay(row.valueDate)}</td>
-                    <td>{row.method === 'bank' ? 'Bank' : 'Cash'}</td>
-                    <td>{row.account}</td>
-                    <td>{row.reference ?? '—'}</td>
-                    <td className="amount">{summaryMoney(row.amount, doc.currency)}</td>
-                  </tr>
-                ))
-              ) : (
-                <tr key={p.id}>
-                  <td>{voucher}</td>
-                  <td>{accountingDay(p.date)}</td>
-                  <td colSpan={3}>See receipt voucher</td>
-                  <td className="amount">{summaryMoney(p.amount, doc.currency)}</td>
-                </tr>
-              );
-            })}
+            {groups.map(
+              (
+                {
+                  payment: p,
+                  lines,
+                  received: paid,
+                  added: extra,
+                  application,
+                  editable,
+                  extra: links,
+                },
+                n,
+              ) => {
+                const isVoucher = !application && !links.some((e) => e.id === p.id);
+                const label = application ? 'Credit applied' : p.reference;
+                const fields: [string, string][] = [
+                  ['Customer', doc.customer],
+                  ['Payment date', accountingDay(p.date)],
+                  [isVoucher ? 'Voucher' : 'Reference', p.reference],
+                  ...lines
+                    .filter((l) => positive(l.received) && l.method !== 'other')
+                    .map((l): [string, string] => [
+                      method(l.card ? 'card' : l.method),
+                      l.account + ' · ' + money(l.received),
+                    ]),
+                  ...(!application ? [['Received', money(paid)] as [string, string]] : []),
+                  ['Applied to this receipt', money(p.amount)],
+                  ...(positive(extra) ? [['Credit added', money(extra)] as [string, string]] : []),
+                  ...(impact?.trail?.events.flatMap(({ event: e }) => {
+                    if (e.kind !== 'pay' && !e.restorePayoutId) return [];
+                    const portion = totalMoney(
+                      (e.funding ?? [])
+                        .filter((s) => links.some((l) => l.id === s.advanceId))
+                        .map((s) => s.amount),
+                    );
+                    return positive(portion)
+                      ? [
+                          [
+                            e.restorePayoutId ? 'Recovered' : 'Credit returned',
+                            (e.restorePayoutId ? '' : 'CPV-') +
+                              String(e.journal) +
+                              ' · ' +
+                              money(portion),
+                          ] as [string, string],
+                        ]
+                      : [];
+                  }) ?? []),
+                ];
+                return lines.map((row, i) => {
+                  const item =
+                    canViewCards && !cards.isError
+                      ? linkedCapture(cards.data, doc.id, p.id, row)
+                      : undefined;
+                  return (
+                    <tr key={[p.id, n, i].join('-')}>
+                      <td>
+                        {isVoucher ? (
+                          <WorkspaceLink className="text-link" href={base + '/ticketing/' + p.id}>
+                            {label}
+                          </WorkspaceLink>
+                        ) : (
+                          label
+                        )}
+                        {positive(row.added) &&
+                          links.map((e) => (
+                            <small className="receipt-credit-ref" key={e.id}>
+                              {e.journal}
+                            </small>
+                          ))}
+                      </td>
+                      <td>{accountingDay(row.valueDate)}</td>
+                      <td>
+                        <span
+                          className="receipt-method"
+                          data-method={row.card ? 'card' : row.method}
+                        >
+                          {method(row.card ? 'card' : row.method)}
+                        </span>
+                      </td>
+                      <td>
+                        {row.account}
+                        {(application || row.reference) && (
+                          <small className="receipt-credit-ref">
+                            Ref · {application ? p.reference : row.reference}
+                          </small>
+                        )}
+                        {item ? (
+                          <CaptureStatus item={item} currency={doc.currency} />
+                        ) : row.card && canViewCards ? (
+                          <small className="receipt-credit-ref">
+                            {cards.isPending ? 'Checking deposit…' : 'Deposit status unavailable'}
+                          </small>
+                        ) : null}
+                      </td>
+                      <td className="amount">{application ? '—' : fmt(row.received)}</td>
+                      {split && (
+                        <>
+                          <td className="amount">{fmt(row.applied)}</td>
+                          <td className="amount credit-figure">
+                            {application
+                              ? '−' + fmt(row.applied)
+                              : positive(row.added)
+                                ? '+' + fmt(row.added)
+                                : '—'}
+                          </td>
+                        </>
+                      )}
+                      {i === 0 && (
+                        <td className="receipt-actions-column" rowSpan={lines.length}>
+                          <div className="receipt-row-tools">
+                            {edit && editable && (
+                              <button
+                                type="button"
+                                className="button receipt-row-edit"
+                                data-variant="outline"
+                                title="Edit payment"
+                                aria-label={'Edit payment ' + p.reference}
+                                onClick={() => {
+                                  edit(p.id);
+                                }}
+                              >
+                                <Pencil size={15} aria-hidden="true" />
+                              </button>
+                            )}
+                            {positive(paid) || application ? (
+                              <ReceiptSlip
+                                title={application ? 'Credit applied' : 'Payment received'}
+                                voucherId={isVoucher ? p.id : undefined}
+                                receipt={doc.documentNumber}
+                                label={'Print payment ' + p.reference}
+                                fields={fields}
+                              />
+                            ) : (
+                              '—'
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                });
+              },
+            )}
+            {split && impact?.trail && (
+              <CreditPaymentRows base={base} trail={impact.trail} party={doc.customer} />
+            )}
           </tbody>
+          {split && (
+            <tfoot>
+              <tr>
+                <th colSpan={4}>Gross received · {doc.currency}</th>
+                <th className="amount">{fmt(received)}</th>
+                <th className="amount">{fmt(applied)}</th>
+                <th className="amount credit-figure">{fmt(added)}</th>
+                <td />
+              </tr>
+              {impact?.trail && positive(impact.trail.paid) && (
+                <tr>
+                  <th colSpan={4}>Net received · {doc.currency}</th>
+                  <th className="amount">{impact.trail.unlinked ? 'Review source' : fmt(net)}</th>
+                  <th colSpan={3} />
+                </tr>
+              )}
+            </tfoot>
+          )}
         </table>
       </div>
+      {hasCards && (
+        <div className="receipt-card-guide">
+          <span>
+            Collected includes the gross card amount. Only a confirmed deposit increases the bank
+            balance. Use Refund for customer returns.
+          </span>
+          {canViewCards && (
+            <WorkspaceLink
+              className="text-link"
+              href={base + '/card-settlements?sale=' + encodeURIComponent(doc.id)}
+            >
+              Card settlements
+            </WorkspaceLink>
+          )}
+        </div>
+      )}
+      {impact?.trail && positive(impact.trail.paid) && (
+        <small className="credit-gross-label">Gross collections by account · before returns</small>
+      )}
+      {breakdown.size > 0 && (
+        <dl className="receipt-breakdown" aria-label="Collections by account">
+          {[...breakdown].map(([key, group]) => (
+            <div key={key}>
+              <dt>{group.label}</dt>
+              <dd>{money(totalMoney(group.amounts))}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </Panel>
   );
 }
 
-export function ReceiptEdits({ detail }: { detail: TicketDetail }) {
+export function ReceiptChange({ change }: { change: ReceiptEditInfo['changes'][number] }) {
   const { timezone } = useCompany();
   return (
-    <>
-      {detail.receiptEdit?.changes.map((change) => (
-        <details key={change.version} className="receipt-diff">
-          <summary>
-            Correction {change.version} · {eventTime(change.time, timezone)} · {change.editor}
-          </summary>
-          <p>{change.reason}</p>
-          <div className="table-region">
-            <table>
-              <thead>
-                <tr>
-                  <th>Field</th>
-                  <th>Before</th>
-                  <th>After</th>
-                </tr>
-              </thead>
-              <tbody>
-                {change.fields.map((field) => (
-                  <tr key={field.label}>
-                    <td>{field.label}</td>
-                    <td>{field.before ?? '—'}</td>
-                    <td>{field.after ?? '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+    <details className="receipt-diff">
+      <summary>
+        {change.reason} <span>{change.fields.length ? 'View changes' : 'Details'}</span>
+      </summary>
+      <small>
+        Revision {change.version} · {eventTime(change.time, timezone)} · {change.editor}
+      </small>
+      <div className="receipt-diff-fields">
+        {change.fields.map((field) => (
+          <div key={field.label}>
+            <strong>{field.label}</strong>
+            <span>
+              <small>Before</small> {field.before ?? '—'}
+            </span>
+            <span>
+              <small>After</small> {field.after ?? '—'}
+            </span>
           </div>
-        </details>
-      ))}
-    </>
+        ))}
+      </div>
+    </details>
   );
 }

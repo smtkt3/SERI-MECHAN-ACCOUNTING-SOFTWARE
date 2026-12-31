@@ -1,4 +1,5 @@
 import type { FinancialStatementsQuery } from '@erp/contracts';
+import { transactionKind } from './transaction-kind.sql';
 import { Prisma } from '@erp/database';
 import type { ResolvedCompanyAccountingContext } from '../../shared/application/company-scope.guard';
 
@@ -26,7 +27,9 @@ export function financialStatementsQuery(
     WITH movements AS MATERIALIZED (${filter})
     SELECT jsonb_build_object('count',count(*),'total',coalesce(sum(amount),0)::text,
     'rows',coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.date DESC,p.number,p.id) FROM (
-      SELECT id,accounting_date AS date,journal_number AS number,coalesce(source_type,'journal') AS source,amount::text AS amount
+      SELECT id,accounting_date AS date,journal_number AS number,coalesce(source_type,'journal') AS source,amount::text AS amount,
+        (SELECT ${transactionKind} FROM accounting.journal_entries j WHERE
+          (j.tenant_id,j.company_id,j.id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,movements.id)) AS "transactionKind"
       FROM movements ORDER BY accounting_date DESC,journal_number,id LIMIT 50 OFFSET ${(parseInt(query.page ?? '1', 10) - 1) * 50}
     ) p),'[]'::jsonb)) FROM movements
   )`
@@ -122,6 +125,10 @@ export function financialStatementsQuery(
         WHEN source_module='travel_ticketing' AND source_type='receipt_voucher' AND cash_amount>0 THEN 'ticketCustomers'
         WHEN source_module='travel_ticketing' AND source_type='supplier_payment' AND cash_amount<0 THEN 'ticketSuppliers'
         WHEN source_module='travel_ticketing' AND source_type='ticket_refund' THEN 'ticketRefunds'
+        -- Bank proceeds are net of merchant fees. The customer collection itself stays in clearing.
+        WHEN source_module='travel_ticketing' AND source_type IN ('card_settlement','card_recovery') AND cash_amount>0
+          THEN 'ticketCustomers'
+        WHEN source_module='travel_ticketing' AND source_type='card_chargeback' AND cash_amount<0 THEN 'ticketRefunds'
         WHEN mixed_counterparts THEN 'unclassified'
         -- Salary releases and recoverable wage advances settle through control accounts.
         -- Payroll accruals and deductions without a cash movement stay out of this report.

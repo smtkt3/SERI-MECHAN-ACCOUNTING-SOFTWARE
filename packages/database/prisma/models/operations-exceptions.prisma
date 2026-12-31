@@ -118,6 +118,8 @@ model ExceptionPolicySetting {
   company  Company @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
   modifier User    @relation(fields: [modifiedBy], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  actionRules Json? @map("action_rules")
+
   @@id([tenantId, companyId, version])
   @@map("exception_policy_settings")
   @@schema("business")

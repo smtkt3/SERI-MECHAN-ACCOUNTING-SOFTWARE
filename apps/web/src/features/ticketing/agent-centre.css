@@ -1,0 +1,157 @@
+.agent-centre {
+  --agent-tint: color-mix(in srgb, var(--primary, #225ea9) 7%, white);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.agent-centre .agent-card,
+.agent-tabs {
+  border: 1px solid var(--border, #d8e2ec);
+  border-radius: 10px;
+  background: var(--card, #fff);
+  overflow: hidden;
+}
+.agent-profile,
+.agent-tabs,
+.agent-back,
+.agent-profile a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.agent-back {
+  width: fit-content;
+  font-size: 13px;
+}
+.agent-profile {
+  padding: 12px 16px;
+  gap: 12px 24px;
+  background: var(--agent-tint);
+  font-size: 13px;
+}
+.agent-profile a {
+  gap: 6px;
+}
+.agent-metrics,
+.agent-overview {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.agent-metrics > div {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border, #dae4ed);
+}
+.agent-centre small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted-foreground, #536582);
+  overflow-wrap: anywhere;
+}
+.agent-metrics strong {
+  display: block;
+  font-size: clamp(16px, 1.32vw, 22px);
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.agent-metrics > div:first-child strong {
+  color: var(--primary);
+}
+.agent-metrics [data-late='true'] {
+  color: #ae3d10;
+}
+.agent-overview {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
+  gap: 12px;
+}
+.agent-tabs {
+  padding: 5px;
+  gap: 3px;
+}
+.agent-tabs button {
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 34px;
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.agent-tabs button:hover,
+.agent-centre tr[aria-selected='true'] {
+  background: var(--agent-tint);
+}
+.agent-tabs [aria-current='page'],
+.agent-tabs [aria-current='page']:hover {
+  background: var(--primary, #225ea9);
+  color: white;
+}
+.agent-body {
+  padding: 13px 16px;
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+}
+.agent-kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.agent-kv b {
+  overflow-wrap: anywhere;
+}
+.agent-state {
+  background: #def6ef;
+  color: #08604b;
+  padding: 4px 9px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.agent-state[data-state='Overdue'] {
+  color: #874106;
+  background: #ffefce;
+}
+.agent-state[data-state='Over limit'] {
+  color: #a0232a;
+  background: #ffe7e7;
+}
+.agent-state[data-state='Inactive'] {
+  background: #edf1f6;
+  color: #526176;
+}
+.agent-rule {
+  background: var(--agent-tint);
+  padding: 9px;
+  border-radius: 6px;
+}
+.agent-centre .actions {
+  flex-wrap: wrap;
+}
+.agent-centre .actions select {
+  min-width: 130px;
+  width: auto;
+}
+.agent-centre .table-region {
+  overflow: auto;
+}
+.agent-centre .table-region td {
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 780px) {
+  .agent-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .agent-tabs button {
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+}
+@media print {
+  .agent-tabs,
+  .agent-back {
+    display: none;
+  }
+}

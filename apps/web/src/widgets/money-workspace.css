@@ -1,0 +1,445 @@
+@media screen {
+  .shell .money-workspace,
+  .shell .money-workspace .money-body > .stack {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 100%;
+    min-width: 0;
+  }
+  .shell
+    .money-workspace
+    :is(
+      .page-heading,
+      .page-heading-with-icon,
+      .page-heading-with-icon > div,
+      .money-types,
+      .money-tabs,
+      .money-body,
+      .money-extra,
+      .money-part,
+      .money-splits,
+      .commercial-line-entry,
+      .commercial-header
+    ) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .shell .money-workspace .page-heading-with-icon p {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .shell .money-workspace .journal-daily-entry .contra-actions .button {
+    flex: 0 1 auto;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  @container receive (max-width:570px) {
+    .shell .money-workspace .journal-daily-entry .contra-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      padding: 6px;
+    }
+    .shell .money-workspace .journal-daily-entry .contra-actions .button {
+      padding-inline: 5px;
+      width: 100%;
+      font-size: 12px;
+    }
+    .shell .money-workspace .journal-daily-entry .contra-actions .button:only-child {
+      grid-column: 1/-1;
+    }
+    .shell
+      .money-workspace
+      .journal-daily-entry
+      :is(.money-splits, .voucher-identity, .panel, .money-part) {
+      min-width: 0;
+    }
+    .shell .money-workspace .money-part {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .shell .money-workspace .money-part > :first-child,
+    .shell .money-workspace .money-part > :nth-child(2) {
+      grid-column: 1/-1;
+    }
+  }
+  .money-workspace .money-body > .cheque-workspace > .page-heading > .page-heading-with-icon {
+    display: none;
+  }
+  .money-workspace .money-body > .cheque-workspace > .page-heading {
+    justify-content: flex-end;
+    margin: 0;
+  }
+  .money-workspace .money-body > .money-advance .credit-body > div:last-child {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .money-workspace .money-extra:empty {
+    display: none;
+  }
+  .money-workspace .money-types,
+  .money-workspace .money-tabs {
+    box-shadow: inset 0 0 0 1px var(--border, #dce4ee);
+  }
+  @media (min-width: 1024px) and (max-height: 920px) {
+    .money-workspace .money-body .receipt-voucher-form {
+      gap: 9px;
+    }
+    .money-workspace .money-body .receipt-voucher-form .panel-heading button {
+      min-height: 29px;
+      padding-block: 3px;
+    }
+    .money-workspace .money-body .receipt-voucher-form .voucher-fields {
+      padding-block: 7px;
+    }
+    .money-workspace .money-body .receipt-voucher-form .money-receipt-facts {
+      padding-block: 2px 7px;
+    }
+    .money-workspace .money-body .receipt-voucher-form .compact-voucher-options {
+      margin: 0;
+    }
+    .shell .money-workspace,
+    .shell .money-workspace .money-body .stack {
+      gap: 8px;
+    }
+    .money-workspace .money-types {
+      padding: 6px 12px;
+    }
+    .money-workspace .money-body .panel-heading {
+      min-height: 34px;
+      padding: 6px 12px;
+    }
+    .money-workspace .money-body .money-totals {
+      padding: 8px 12px;
+    }
+    .money-workspace .money-body :is(.commercial-header, .commercial-line-entry) {
+      padding-block: 8px;
+    }
+    .money-workspace .money-body .money-splits {
+      padding-block: 6px;
+    }
+  }
+  .supplier-payment-form .money-splits,
+  .journal-daily-entry .money-splits {
+    padding: 8px 14px 12px;
+    display: grid;
+    gap: 8px;
+    border-top: 1px solid var(--line);
+  }
+  .money-splits .money-part {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(115px, 1fr) minmax(0, 1.5fr) auto;
+    align-items: end;
+    gap: 10px;
+  }
+  .money-splits .money-part label {
+    min-width: 0;
+  }
+  .money-splits .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+  }
+  .money-splits strong {
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 920px) {
+    .money-splits .money-part {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+  }
+  .money-workspace .money-advance .credit-stats,
+  .money-workspace .money-advance > :has(> .credit-body) ~ * {
+    display: none;
+  }
+  .money-receipt-facts {
+    padding: 5px 14px 10px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .money-receipt-facts summary,
+  .money-proof summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .money-proof[open] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    max-width: 100%;
+  }
+  .money-proof input {
+    max-width: 100%;
+  }
+  .money-workspace .money-totals {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .money-workspace .journal-daily-entry .contra-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+  .money-workspace .money-body .commercial-line-entry {
+    align-items: end;
+  }
+  .money-workspace .money-body .commercial-line-entry input {
+    min-width: 0;
+  }
+  .money-workspace .money-body .commercial-line-entry label {
+    min-width: 0;
+  }
+  .shell .money-workspace {
+    gap: 12px;
+    min-width: 0;
+    container: receive / inline-size;
+  }
+  .money-workspace .money-body {
+    min-width: 0;
+  }
+  .money-workspace
+    .money-body
+    > :is(.journal-daily-entry, .stack)
+    > .page-heading
+    > .page-heading-with-icon {
+    display: none;
+  }
+  .money-create .money-body > .journal-daily-entry > .page-heading,
+  .money-create .money-body > .stack:has(.compact-voucher-header) > .page-heading,
+  .money-history .money-body > .receive-voucher-register > .page-heading {
+    display: none;
+  }
+  .money-history .money-body .page-heading {
+    justify-content: flex-end;
+    margin: 0;
+  }
+  .money-types,
+  .money-tabs {
+    display: flex;
+    align-items: center;
+    gap: 12px 18px;
+    flex-wrap: wrap;
+    border: 1px solid var(--line);
+    padding: 10px 14px;
+    background: var(--surface, #fff);
+    border-radius: 9px;
+  }
+  .money-types label {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    font-weight: 650;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .money-types label select {
+    width: 190px;
+    min-width: 0;
+    font-weight: 600;
+  }
+  .money-types span {
+    color: var(--muted);
+    font-size: 13px;
+    flex: 1 1 270px;
+  }
+  .money-search > summary {
+    padding: 10px 14px;
+    font-weight: 600;
+    cursor: pointer;
+    color: var(--primary);
+  }
+  .money-search .report-filters {
+    padding: 0 14px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 10px;
+  }
+  .money-search label {
+    min-width: 0;
+    flex: 1 1 160px;
+  }
+  .money-search .table-region {
+    max-height: 45vh;
+    overflow: auto;
+  }
+  .money-workspace .text-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .money-tabs {
+    gap: 4px;
+    padding: 5px;
+  }
+  .money-tabs a {
+    padding: 8px 13px;
+    border-radius: 6px;
+    font-size: 13px;
+    text-decoration: none;
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .money-tabs a[aria-current] {
+    background: var(--primary, #225ea9);
+    color: white;
+  }
+  .money-workspace .money-totals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--line);
+    background: var(--ui-wash);
+    margin: 0;
+  }
+  .money-totals > div {
+    flex: 1 1 130px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .money-totals dt {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .money-totals dd {
+    font-size: 17px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 650;
+    margin: 3px 0 0;
+  }
+  .money-totals dd[data-emphasis] {
+    color: var(--primary, #225ea9);
+  }
+  .money-workspace .money-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .money-workspace .money-actions button {
+    white-space: nowrap;
+  }
+  .money-workspace .money-extra {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    font-size: 13px;
+  }
+  .money-workspace .money-extra a {
+    font-weight: 600;
+  }
+  .money-workspace .compact-voucher-options {
+    margin: 0;
+  }
+  .money-workspace .money-body .compact-voucher-receipt {
+    align-items: end;
+  }
+  .money-workspace .money-rules {
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+  @container receive (max-width:660px) {
+    .money-types label {
+      width: 100%;
+      justify-content: space-between;
+    }
+    .money-types label select {
+      flex: 1;
+      min-width: 0;
+    }
+    .money-types {
+      gap: 7px;
+    }
+    .money-types span {
+      font-size: 12px;
+    }
+    .money-workspace .money-totals {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      padding: 10px;
+    }
+    .money-totals dd {
+      font-size: 15px;
+    }
+    .money-tabs a {
+      flex: 1 1 40%;
+      text-align: center;
+    }
+  }
+}
+
+@media screen {
+  .shell .pay-workspace .supplier-payment-form .form-grid {
+    padding: 10px 14px;
+    gap: 10px;
+    align-items: end;
+  }
+  .shell .pay-workspace .supplier-payment-form .panel-heading {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .shell .pay-workspace .supplier-payment-form .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+  }
+  .pay-workspace .supplier-payment-form .contra-actions {
+    justify-content: flex-end;
+  }
+  .shell .pay-workspace .supplier-payment-form .table-region {
+    max-height: 42vh;
+    overflow: auto;
+  }
+  .pay-workspace .supplier-payment-form .table-region table {
+    min-width: 900px;
+  }
+  .pay-workspace .supplier-payment-form .table-region .amount input {
+    min-width: 104px;
+    max-width: 140px;
+    text-align: right;
+  }
+  .pay-workspace .supplier-payment-form .table-region input[type='checkbox'] {
+    width: 16px;
+    height: 16px;
+    min-height: 0;
+  }
+  .pay-workspace .supplier-payment-form .money-totals {
+    margin: 0;
+  }
+  .pay-workspace .supplier-payment-form .muted {
+    margin: 8px 14px;
+  }
+  .pay-workspace .workflow-tools label:has(input) {
+    flex: 1;
+    max-width: 430px;
+  }
+  .pay-workspace .workflow-tools {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .pay-workspace .supplier-payment-form .money-part select {
+    width: 100%;
+    min-width: 0;
+  }
+  @media (max-width: 760px) {
+    .shell .pay-workspace .supplier-payment-form .form-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .shell .pay-workspace .money-part {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .pay-workspace .supplier-payment-form .table-region {
+      max-height: 50vh;
+    }
+  }
+}

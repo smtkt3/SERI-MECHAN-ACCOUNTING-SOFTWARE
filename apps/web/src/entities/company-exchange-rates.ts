@@ -9,6 +9,8 @@ import { useCompanyQuery } from './company-session';
 export const exchangeRatesPath = 'accounting/exchange-rates';
 export const receiptExchangeRatesPath = exchangeRatesPath + '/receipt';
 export const companyCurrenciesPath = 'accounting/currencies';
+// Receipt display rates are separate from company-enabled ledger currency pairs.
+export const receiptCurrencies: readonly string[] = ['MYR', 'BDT', 'USD'];
 
 export function useApprovedSpotRate(
   source: string,

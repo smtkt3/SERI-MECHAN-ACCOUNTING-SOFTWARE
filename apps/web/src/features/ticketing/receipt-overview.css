@@ -1,4 +1,82 @@
 @media screen {
+  .receipt-compact .receipt-totals [data-tone='credit'] {
+    color: #08764e;
+    background: #ecf9f4;
+  }
+  .receipt-credit-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: 6px 14px;
+    border: 1px solid var(--receipt-line);
+    background: var(--receipt-tint);
+    border-radius: 8px;
+    gap: 6px 16px;
+    font-size: 13px;
+  }
+  .receipt-credit-tools .actions {
+    gap: 12px;
+  }
+  .receipt-credit-tools .button {
+    min-height: 30px;
+    padding: 5px 10px;
+    background: white;
+    color: var(--primary);
+    border: 1px solid var(--receipt-line);
+  }
+  .receipt-method[data-method='card'] {
+    color: var(--primary);
+    background: var(--receipt-tint);
+  }
+  .receipt-card-status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    margin-block-start: 3px;
+    color: var(--muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .receipt-card-status strong {
+    color: var(--primary);
+  }
+  .receipt-card-status[data-state='settled'] strong {
+    color: var(--success);
+  }
+  .receipt-card-status:is([data-state='chargeback'], [data-state='dispute']) strong {
+    color: var(--error);
+  }
+  .receipt-card-guide {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: 9px 15px;
+    gap: 4px 12px;
+    color: var(--muted);
+    border-top: 1px solid var(--receipt-line);
+    font-size: 12px;
+  }
+  .receipt-credit-ref {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .receipt-compact .credit-figure {
+    color: #08764e;
+    font-weight: 650;
+  }
+  .receipt-compact tfoot th {
+    background: var(--receipt-tint);
+    font-variant-numeric: tabular-nums;
+  }
+  @container (max-width: 1060px) {
+    .receipt-compact .receipt-totals {
+      grid-auto-flow: row;
+      grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+    }
+  }
   .receipt-detail-page.receipt-compact {
     gap: 9px;
     align-content: start;

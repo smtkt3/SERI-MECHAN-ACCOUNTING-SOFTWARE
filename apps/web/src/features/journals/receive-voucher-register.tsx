@@ -221,7 +221,7 @@ export function ReceiveVoucherList({ base }: { base: string }) {
             {results.data.items.length ? (
               <div className="sale-register-table">
                 <Grid
-                  label="Receive voucher register"
+                  label="Receive Voucher register"
                   rows={results.data.items}
                   rowId={(row) => row.id}
                   columns={[

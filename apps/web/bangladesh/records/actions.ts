@@ -1,4 +1,8 @@
 'use server';
+import { localMail } from '../../src/shared/server/local-mail';
+import { localHistory, verifiedHistory } from '../../src/shared/server/seri-history';
+import { infer } from '../../src/shared/server/seri-qwen';
+import { hasAssistantAccess } from '../../src/shared/server/seri-grant';
 import { cookies } from 'next/headers';
 import { z } from 'zod';
 import { dhakaRecordOperation, dhakaStaffOperation, UserSummaryDtoSchema } from '@erp/contracts';
@@ -6,6 +10,12 @@ import { ApiFailure, checkLocal, company, request, tenant, workspace } from '../
 import { authenticator, currentSession, isCurrentSession } from '../../src/shared/server/session';
 import { displayGeneration, recordsSession, showCompanyRecords, viewCookie } from './mode';
 import { staffUsername } from './usernames';
+import {
+  AuthDependencyFailure,
+  recordFailure,
+  traceServerAction,
+  traceOperation,
+} from '../../src/shared/server/request-trace';
 
 export async function changeView(generation: string) {
   await checkLocal(true);
@@ -55,12 +65,89 @@ export async function recordsChallenge(generation: string, raw: unknown) {
 }
 
 export async function recordsRequest(generation: string, raw: unknown) {
+  return traceServerAction('bd.records.session', () => relay(generation, raw));
+}
+
+// Next serializes client actions. Allow up to four independent GETs to share
+// one trip through that queue. Validate the entire envelope before dispatch,
+// then retain the ordinary origin, session, scope and permission checks per read.
+const reads = z
+  .array(
+    input.extend({
+      method: z.literal('GET'),
+      body: z.undefined().optional(),
+      path: input.shape.path.refine((path) => !path.startsWith('local/')),
+    }),
+  )
+  .min(1)
+  .max(4);
+
+export async function recordsReadBatch(generation: string, raw: unknown) {
+  const batch = reads.safeParse(raw);
+  if (!batch.success) return [];
+  return Promise.all(batch.data.map((item) => recordsRequest(generation, item)));
+}
+
+async function relay(generation: string, raw: unknown) {
   try {
     await checkLocal(true);
     const session = await recordsSession(generation);
     const parsed = input.safeParse(raw);
     if (!parsed.success) throw new ApiFailure(403, 'COMPANY_SCOPE_REQUIRED');
     const { path, scope, method, parameters, body } = parsed.data;
+    traceOperation(method === 'GET' ? 'bd.records.read' : 'bd.records.command');
+    if (path === 'local/mail') {
+      if (scope?.companyId !== company || method !== 'POST' || Object.keys(parameters).length)
+        throw new ApiFailure(403, 'REPORT_ACCESS_REQUIRED');
+      const grant = await request(
+        session,
+        'me/permissions',
+        'GET',
+        undefined,
+        true,
+        scope.viewBranch,
+      );
+      if (!(await isCurrentSession(session))) throw new ApiFailure(401, 'SESSION_EXPIRED');
+      const data = await localMail('BD', session.entry.subject, grant, body);
+      if (!(await isCurrentSession(session))) throw new ApiFailure(401, 'SESSION_EXPIRED');
+      return { ok: true as const, data };
+    }
+    if (path === 'local/history') {
+      if (scope?.companyId !== company || method !== 'POST' || Object.keys(parameters).length)
+        throw new ApiFailure(403, 'REPORT_ACCESS_REQUIRED');
+      const effective = await request(
+        session,
+        'me/permissions',
+        'GET',
+        undefined,
+        true,
+        scope.viewBranch,
+      );
+      if (!hasAssistantAccess(effective) || !(await isCurrentSession(session)))
+        throw new ApiFailure(403, 'REPORT_ACCESS_REQUIRED');
+      const data = await localHistory(
+        'BD',
+        verifiedHistory(session.entry.subject, effective),
+        body,
+      );
+      if (!(await isCurrentSession(session))) throw new ApiFailure(401, 'SESSION_EXPIRED');
+      return { ok: true as const, data };
+    }
+    if (path === 'local/seri') {
+      if (
+        scope?.companyId !== company ||
+        method !== 'POST' ||
+        Object.keys(parameters).length > 0 ||
+        !hasAssistantAccess(
+          await request(session, 'me/permissions', 'GET', undefined, true, scope.viewBranch),
+        ) ||
+        !(await isCurrentSession(session))
+      )
+        throw new ApiFailure(403, 'REPORT_ACCESS_REQUIRED');
+      const result = await infer(body, 'BD');
+      if (!(await isCurrentSession(session))) throw new ApiFailure(401, 'SESSION_EXPIRED');
+      return { ok: true as const, data: { result } };
+    }
     const roleScope = scope !== undefined && scope.companyId === undefined;
     const reset =
       process.env.ERP_ACCESS_MAIL === 'BD' &&
@@ -104,6 +191,17 @@ export async function recordsRequest(generation: string, raw: unknown) {
   } catch (error) {
     if (error instanceof ApiFailure)
       return { ok: false as const, status: error.status, code: error.code, issue: error.issue };
-    return { ok: false as const, status: 503, code: 'ERP_UNAVAILABLE' };
+    if (error instanceof AuthDependencyFailure && error.providerStatus === 429) {
+      recordFailure(429, 'RATE_LIMITED', error);
+      return { ok: false as const, status: 429, code: 'RATE_LIMITED' };
+    }
+    const code =
+      error instanceof AuthDependencyFailure && error.stage === 'refresh'
+        ? 'SESSION_REFRESH_UNAVAILABLE'
+        : error instanceof AuthDependencyFailure && error.rechecked
+          ? 'AUTH_UNAVAILABLE'
+          : 'ERP_UNAVAILABLE';
+    recordFailure(503, code, error);
+    return { ok: false as const, status: 503, code };
   }
 }

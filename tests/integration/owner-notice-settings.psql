@@ -1,0 +1,41 @@
+-- Reuse the four existing staff fixture alerts, through personal settings this time.
+-- The fixture is also restored from profiles with non-test owner addresses.
+-- Replace only this rollback-only copy's address before any delivery claim.
+RESET ROLE;
+DO $$ BEGIN
+ IF current_setting('listen_addresses')<>'' OR inet_server_addr() IS NOT NULL THEN
+   RAISE EXCEPTION 'Use the disconnected rehearsal only';
+ END IF;
+END $$;
+UPDATE platform.users SET primary_email='posting-owner@example.test' WHERE id=:'company_owner';
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'company_owner';
+SELECT finance.approval_settings(:'company_sub','aal2',
+ '{"action":"notification_rules","expectedRevision":0,"expectedAlertVersion":1,"staffId":null,"choices":{
+ "advance":{"inbox":true,"email":"daily","minimum":null},
+ "payment":{"inbox":true,"email":"instant","minimum":"10.01"},
+ "journal":{"inbox":true,"email":"daily","minimum":"10.02"},
+ "supplier_correction":{"inbox":true,"email":"daily","minimum":null}}}') AS defaults \gset
+SELECT 1/(((:'defaults'::jsonb#>>'{offAlerts,version}'='2') IS TRUE)::int);
+SELECT finance.approval_settings(:'company_sub','aal2',jsonb_build_object(
+ 'action','notification_rules','expectedRevision',0,'expectedAlertVersion',2,'staffId',:'maker','choices',
+ '{"advance":{"inbox":false,"email":"off","minimum":null},
+   "refund":{"inbox":true,"email":"daily","minimum":null},
+   "sale":{"inbox":true,"email":"instant","minimum":"4500.00"}}'::jsonb)) AS saved \gset
+SELECT 1/(((:'saved'::jsonb#>>'{offAlerts,version}'='3'
+ AND :'saved'::jsonb->'offAlerts'->'matrix'->:'maker'->'sale'->>'minimum'='4500.00') IS TRUE)::int);
+DO $$BEGIN
+ PERFORM finance.approval_settings(current_setting('test.owner_sub'),'aal2',
+ '{"action":"notification_rules","expectedRevision":0,"expectedAlertVersion":2,"staffId":null,"choices":{}}');
+ RAISE EXCEPTION 'Stale settings changed';
+EXCEPTION WHEN check_violation THEN IF SQLERRM<>'PAYMENT_APPROVAL_RULE_CHANGED' THEN RAISE; END IF; END$$;
+SET LOCAL app.current_actor_id=:'maker';
+DO $$BEGIN
+ PERFORM finance.approval_settings(current_setting('test.staff_sub'),'aal2',
+ '{"action":"notification_rules","expectedRevision":0,"expectedAlertVersion":3,"staffId":null,"choices":{}}');
+ RAISE EXCEPTION 'Staff changed owner notification settings';
+EXCEPTION WHEN insufficient_privilege THEN NULL; END$$;
+DO $$BEGIN
+ PERFORM finance.approval_archive(current_setting('test.staff_sub'),NULL,NULL,false,'notifications');
+ RAISE EXCEPTION 'Private history disclosed';
+EXCEPTION WHEN insufficient_privilege THEN NULL; END$$;

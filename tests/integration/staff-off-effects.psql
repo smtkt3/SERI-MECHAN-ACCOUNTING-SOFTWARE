@@ -1,0 +1,90 @@
+-- Continue the same isolated staff rehearsal. Undo the 100.00 supplier payment,
+-- then refund ticket 2 after the credit allocation, ancillary and reissue.
+SET CONSTRAINTS ALL DEFERRED;
+SELECT :'supplier_payment'::jsonb->>'id' AS request_id \gset
+\set paid 100
+SELECT party_id AS sup2,id AS ap2,control_account_id AS ap_control FROM finance.ticket_open_items WHERE document_id=:'sale' AND kind='payable' AND booking_index=1 \gset
+SELECT id AS original_allocation FROM finance.ticket_supplier_allocations WHERE document_id=:'request_id' \gset
+SET LOCAL ROLE erp_app_runtime;
+SELECT travel.ticketing_write(:'sub','aal2','qa','create',null,jsonb_build_object('operationId',gen_random_uuid(),
+ 'draft',jsonb_build_object('kind','supplier_correction','originalPaymentId',:'request_id','accountingDate',current_date,
+ 'mode','full_remaining','reason','Synthetic full split correction','evidenceReference','QA correction',
+ 'allocations',jsonb_build_array(jsonb_build_object('allocationId',:'original_allocation','amount',:'paid')))))->>'id' AS request_id \gset
+SELECT travel.ticketing_read(:'sub','aal2','document',:'request_id','{}') AS correction \gset
+SELECT 1/(((:'correction'::jsonb->>'postingMode'='standard') IS TRUE)::int);
+CREATE FUNCTION pg_temp.owner_attempt(s text, k text, doc uuid, payload jsonb, negative boolean)
+RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE j uuid;
+BEGIN
+ IF k='refund' THEN
+   j:=(travel.ticket_refund(s,'aal2','qa-owner','submit',doc,payload)->>'journalId')::uuid;
+ ELSE
+   j:=(travel.ticketing_write(s,'aal2','qa-owner','submit',doc,payload)->>'journalId')::uuid;
+ END IF;
+ IF negative OR j IS NULL THEN RAISE EXCEPTION 'Incorrect staff posting result'; END IF;
+ RETURN j;
+EXCEPTION WHEN check_violation THEN
+ IF negative AND SQLERRM='OWNER_POST_CONFIRMATION_REQUIRED' THEN RETURN NULL; END IF;
+ RAISE;
+END $$;
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',1,'ownerConfirmation',
+ jsonb_build_object('kind','supplier_correction','amount','100.00','reason','Synthetic full split correction')) AS corrected \gset
+SELECT pg_temp.owner_attempt(:'sub','supplier_correction',:'request_id',:'corrected'::jsonb-'ownerConfirmation',true);
+SELECT pg_temp.owner_attempt(:'sub','supplier_correction',:'request_id',:'corrected',false) AS correction_j \gset
+SELECT 1/((pg_temp.owner_attempt(:'sub','supplier_correction',:'request_id',:'corrected',false)=:'correction_j')::int);
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT 1/((travel.ticket_remaining(:'t',:'c',:'ap2',1200,current_date)=1200 AND count(*)=1 AND sum(base_debit)=100)::int)
+ FROM accounting.journal_lines WHERE journal_id=:'correction_j' AND account_id=:'bank';
+SET CONSTRAINTS ALL DEFERRED;
+SELECT travel.ticket_remaining(:'t',:'c',id,amount,'infinity'::date) AS staff_due
+ FROM travel.current_tickets() WHERE id=:'sale' \gset
+-- 250 outstanding - 80 allocation + 90 ancillary with fee + 140 reissue.
+SELECT 1/((:'staff_due'::numeric=400)::int);
+SELECT (430-:'staff_due'::numeric)::text AS staff_payout \gset
+\echo Before refund due :staff_due payout :staff_payout
+SET LOCAL ROLE erp_app_runtime;
+CREATE FUNCTION pg_temp.refund_ticket(maker text,receipt uuid,line int,gross text,credit text,penalty text,fee text,
+  bearer text,payout text,treasury uuid,control uuid,draft_only boolean DEFAULT false) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE created uuid;
+BEGIN
+ created:=(travel.ticket_refund(maker,'aal2','rehearsal','save',NULL,
+  jsonb_build_object('operationId',gen_random_uuid(),'draft',jsonb_build_object(
+  'saleId',receipt,'entryDate',current_date,'tickets',jsonb_build_array(line),'action','applied','raNumber','SYNTHETIC-'||line,
+  'supplier',jsonb_build_object('date',current_date,'amount',credit,'accountId',control),
+  'customer',jsonb_build_object('date',current_date,'amount',payout,'accountId',treasury),
+  'pricing',jsonb_build_object('lines',jsonb_build_array(jsonb_build_object('line',line,'gross',gross,'supplierCredit',credit)),
+    'airlinePenalty',penalty,'penaltyBearer',bearer,'agencyFee',fee,'payoutReference','QA-REFUND-'||line))))->>'id')::uuid;
+ IF NOT draft_only THEN
+   PERFORM travel.ticket_refund(maker,'aal2','rehearsal','submit',created,jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',1));
+ END IF;
+ RETURN created;
+END $$;
+SELECT pg_temp.refund_ticket(:'sub',:'sale',2,'500','280','50','20','customer',:'staff_payout',:'cash',:'ap_control',true) AS refund_id \gset
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',1,'ownerConfirmation',
+ jsonb_build_object('kind','refund','amount','430.00','reason','Staff unused ticket')) AS refunded \gset
+SELECT pg_temp.owner_attempt(:'sub','refund',:'refund_id',jsonb_set(:'refunded','{ownerConfirmation,amount}','"9"'),true);
+SELECT pg_temp.owner_attempt(:'sub','refund',:'refund_id',:'refunded',false) AS refund_j \gset
+SELECT 1/((pg_temp.owner_attempt(:'sub','refund',:'refund_id',:'refunded',false)=:'refund_j')::int);
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT 1/(((travel.ticket_remaining(:'t',:'c',:'ap2',1200,current_date)=920 AND sum(base_credit)=:'staff_payout'::numeric
+ AND (SELECT travel.ticket_remaining(:'t',:'c',id,amount,current_date) FROM travel.current_tickets() WHERE id=:'sale')=0) IS TRUE)::int)
+ FROM accounting.journal_lines WHERE journal_id=:'refund_j' AND account_id=:'cash';
+SELECT 1/((count(*)=14 AND count(DISTINCT u.kind)=14 AND bool_and(u.maker=:'maker'
+ AND direct_decision->>'mode'='standard' AND direct_decision->>'owner'=:'company_owner'
+ AND (direct_decision->>'notified')::boolean=(u.kind IN ('refund','supplier_correction','payment','sale'))
+ AND j.posted_at IS NOT NULL AND a.approved_by_id IS NULL AND totals.debit=totals.credit AND totals.debit>0
+ AND u.amount=totals.debit AND length(direct_decision->>'reason')>0))::int)
+ FROM audit.approval_usage u JOIN accounting.journal_entries j ON j.id=u.journal_id
+ JOIN accounting.posting_authorizations a ON a.id=j.authorization_id
+ CROSS JOIN LATERAL (SELECT sum(l.base_debit) debit,sum(l.base_credit) credit FROM accounting.journal_lines l WHERE l.journal_id=u.journal_id) totals
+ WHERE NOT EXISTS(SELECT 1 FROM existing_usage old WHERE old.journal_id=u.journal_id);
+SELECT 1/((NOT EXISTS(SELECT 1 FROM finance.payment_approval_requests))::int);
+SET LOCAL ROLE erp_app_runtime;
+SELECT 1/((coalesce((finance.payment_approval_inbox(:'sub',NULL)->>'alertCount')::int,0)=0)::int);
+SET LOCAL app.current_actor_id=:'company_owner';
+SELECT 1/(((finance.payment_approval_inbox(:'company_sub',NULL)->>'alertCount')::int=4
+ AND jsonb_array_length(finance.approval_archive(:'company_sub',NULL,NULL,false,'notified')->'items')=4
+ AND jsonb_array_length(finance.approval_archive(:'company_sub',NULL,NULL,false,'direct')->'items')=14)::int);
+\echo All 14 staff journals balanced, four private alerts, replay and access checks passed

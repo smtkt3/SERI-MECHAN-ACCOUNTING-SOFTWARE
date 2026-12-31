@@ -1,3 +1,4 @@
+import { transactionLabel } from '@erp/contracts';
 import type {
   ExceptionAction,
   ExceptionRow,
@@ -40,12 +41,12 @@ export const scanLabels: Record<ExceptionScanResult['state'], string> = {
   failed: 'Source scan failed',
 };
 export const exceptionViews = [
+  ['all', 'Needs Action'],
   ['my', 'My Tasks'],
-  ['all', 'All Authorized Exceptions'],
+  ['verification', 'Pending Review'],
+  ['resolved', 'History'],
   ['unassigned', 'Unassigned'],
-  ['verification', 'Awaiting Verification'],
   ['snoozed', 'Snoozed'],
-  ['resolved', 'Resolved History'],
 ] as const;
 
 export const exceptionActions: Record<ExceptionAction['action'], string> = {
@@ -73,7 +74,7 @@ export function exceptionStatus(row: Pick<ExceptionRow, 'disposition' | 'status'
 export function relatedDocumentLabel(
   row: Pick<ExceptionRow, 'sourceReference' | 'sourceType' | 'sourceLinkKind'>,
 ) {
-  const source = label(row.sourceType);
+  const source = transactionLabel(row.sourceType);
   if (row.sourceReference) return row.sourceReference;
   if (row.sourceLinkKind === 'record') return source;
   return row.sourceLinkKind === 'workspace' ? source + ' workspace' : source;

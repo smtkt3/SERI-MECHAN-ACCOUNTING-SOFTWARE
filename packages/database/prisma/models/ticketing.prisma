@@ -24,6 +24,7 @@ model CommercialVoucherRevision {
 }
 
 model TicketMasterEntry {
+  servicePurchases TicketOpenItem[]
   id          String   @id @default(uuid(7)) @db.Uuid
   tenantId    String   @map("tenant_id") @db.Uuid
   companyId   String   @map("company_id") @db.Uuid
@@ -129,6 +130,9 @@ model TicketingCashAccount {
 }
 
 model TicketOpenItem {
+  purchaseSourceId String? @map("purchase_source_id") @db.Uuid
+  purchaseSource TicketMasterEntry? @relation(fields:[tenantId,companyId,purchaseSourceId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:NoAction,map:"independent_service_source")
+  bookingIndex Int @default(0) @map("booking_index")
   calendarEntries CalendarEntry[]
   id                       String                    @id @default(uuid(7)) @db.Uuid
   tenantId                 String                    @map("tenant_id") @db.Uuid
@@ -148,7 +152,7 @@ model TicketOpenItem {
   ticketReceiptAllocations TicketReceiptAllocation[]
   ticketSupplierAllocations TicketSupplierAllocation[]
 
-  @@unique([tenantId, companyId, documentId, kind])
+  @@unique([tenantId, companyId, documentId, kind, bookingIndex], map: "ticket_open_booking_key")
   @@unique([tenantId, companyId, id])
   @@index([tenantId, companyId, dueDate, id], map: "ticket_open_items_due_idx")
   @@index([tenantId, companyId, partyId, accountingDate, id], map: "ticket_open_items_party_idx")
@@ -228,6 +232,7 @@ model TicketReceiptPayment {
   account             Account        @relation(fields: [tenantId, companyId, accountId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
   ticketDocuments     TicketDocument @relation(fields: [tenantId, companyId, documentId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
   company             Company        @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  cardCapture         CardCapture?
 
   @@unique([tenantId, companyId, documentId, lineNumber])
   @@map("ticket_receipt_payments")
@@ -297,7 +302,32 @@ model TicketRefundRevision {
   @@schema("travel")
 }
 
+model ReceiptControlEvent {
+  id String @id @default(uuid(7)) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  documentId String? @map("document_id") @db.Uuid
+  requestId String? @map("request_id") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  operationId String @map("operation_id") @db.Uuid
+  fingerprint String
+  action String
+  payload Json
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields:[tenantId,companyId],references:[tenantId,id],onDelete:Restrict,onUpdate:Restrict)
+  document TicketDocument? @relation(fields:[tenantId,companyId,documentId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
+  actor User @relation(fields:[actorId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  request ReceiptControlEvent? @relation("ReceiptReview",fields:[tenantId,companyId,requestId],references:[tenantId,companyId,id],onDelete:Restrict,onUpdate:Restrict)
+  decisions ReceiptControlEvent[] @relation("ReceiptReview")
+  @@unique([tenantId,companyId,actorId,operationId])
+  @@unique([tenantId,companyId,id])
+  @@index([tenantId,companyId,requestId,id],map:"receipt_control_by_request")
+  @@schema("travel")
+  @@map("receipt_control_events")
+}
+
 model TicketDocument {
+  receiptControlEvents ReceiptControlEvent[]
   receiptEdits ReceiptEdit[]
   ticketChangeDrafts        TicketChangeDraft[]
   planSaleId String? @map("plan_sale_id") @db.Uuid
@@ -354,6 +384,13 @@ model TicketDocument {
   company                  Company                   @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   journal                  JournalEntry?             @relation(fields: [tenantId, companyId, journalId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict)
   ticketRevisions          TicketRevision[]
+  cardSaleCaptures         CardCapture[] @relation("CardCaptureSale")
+  cardVoucherCaptures      CardCapture[] @relation("CardCaptureVoucher")
+
+  partyCreditsPartyCreditsTenantIdCompanyIdItemIdToticketDocuments PartyCredit[]            @relation("party_credits_tenant_id_company_id_item_idToticket_documents")
+  partyCreditsPartyCreditsTenantIdCompanyIdReceiptIdToticketDocuments PartyCredit[]            @relation("party_credits_tenant_id_company_id_receipt_idToticket_documents")
+  flightObservations FlightObservation[]
+  receiptLossEvents ReceiptLossEvent[]
 
   @@unique([tenantId, companyId, documentNumber])
   @@unique([tenantId, companyId, id])
@@ -385,6 +422,11 @@ model TicketParty {
   ticketDocuments TicketDocument[] @relation("TicketBuyer")
   supplierPayments TicketDocument[] @relation("SettlementSupplier")
   company         Company          @relation(fields: [tenantId, companyId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  partyControlEvents PartyControlEvent[]
+  partyCredits PartyCredit[]
+  agentReviews AgentReview[]
+  supplierContacts SupplierContact[]
 
   @@unique([tenantId, companyId, id])
   @@unique([tenantId, companyId, kind, code])
@@ -424,6 +466,8 @@ model ReceiptEdit {
   editorName       String   @map("editor_name")
   reason           String
   previousDraft    Json     @map("previous_draft")
+  financialChange  Json?    @map("financial_change")
+  ticketService    Json?    @map("ticket_service")
   draft            Json
   previousName     String   @map("previous_name")
   customerName     String   @map("customer_name")

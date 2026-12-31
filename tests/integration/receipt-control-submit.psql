@@ -1,0 +1,21 @@
+-- Included only in a transaction in a disconnected test database.
+-- Enforce digest binding, replay and operation recovery for every change.
+SELECT set_config('qa.sale',:'sale',true) <> '',set_config('qa.maker',:'sub',true)<>'';
+CREATE FUNCTION pg_temp.correct(change jsonb, mode text DEFAULT 'submit') RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE maker text:=current_setting('qa.maker'); sale uuid:=current_setting('qa.sale')::uuid;
+ d jsonb; payload jsonb; preview jsonb; outcome jsonb; repeat_result jsonb;
+BEGIN
+ d:=travel.ticketing_read(maker,'aal2','document',sale,'{}');
+ IF (d#>>'{receiptEdit,financialCorrections}')::boolean IS NOT TRUE THEN RAISE EXCEPTION 'Not enabled'; END IF;
+ payload:=jsonb_build_object('operationId',gen_random_uuid(),'saleId',sale,'expectedVersion',d#>'{document,version}',
+   'change',change,'reason','Rehearsal operator correction');
+ preview:=travel.ticketing_write(maker,'aal2','qa','receipt-control',null,payload||'{"action":"preview"}');
+ IF mode='preview' THEN RETURN preview; END IF;
+ payload:=payload||jsonb_build_object('action','submit','duplicateConfirmed',true,'digest',preview#>>'{effect,digest}');
+ outcome:=travel.ticketing_write(maker,'aal2','qa','receipt-control',null,payload);
+ repeat_result:=travel.ticketing_write(maker,'aal2','qa','receipt-control',null,payload);
+ IF repeat_result IS DISTINCT FROM (outcome-'receipt'-'command') THEN RAISE EXCEPTION 'Incorrect replay'; END IF;
+ IF travel.ticketing_read(maker,'aal2','operation',(payload->>'operationId')::uuid,'{}')->>'outcome' IS DISTINCT FROM 'committed'
+ THEN RAISE EXCEPTION 'Operation recovery failed'; END IF;
+ RETURN outcome;
+END $$;

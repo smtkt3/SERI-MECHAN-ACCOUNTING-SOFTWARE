@@ -1,3 +1,4 @@
+import { brandingPath, companyPrintingSchema } from './company-printing';
 import { z } from 'zod';
 import { bspConfigCommand, bspFeedConfig } from './bsp';
 import {
@@ -46,6 +47,10 @@ register('GET', 'read', ticket, [
   'masters',
   'masters/routine',
   'masters/receipt-options',
+  'receipt-pricing',
+  'receipt-permissions',
+  'receipt-losses',
+  'commission-tax',
   'masters/operations/:id',
   'documents',
   'documents/:id',
@@ -100,6 +105,13 @@ register('POST', 'service-write', accounting, [
 ]);
 
 register('GET', 'workspace-read', ticket, [
+  'receipt-controls',
+  'cards',
+  'cards/options',
+  'cards/settings',
+  'cards/operations/:id',
+  'credits',
+  'party-transfers',
   'collection-sources',
   'collection-sources/:id',
   'compare',
@@ -129,6 +141,13 @@ register('GET', 'workspace-write', ticket, [
   'masters/routine/operations/:id',
 ]);
 register('POST', 'workspace-write', ticket, [
+  'receipt-pricing',
+  'receipt-permissions',
+  'receipt-losses',
+  'receipt-controls',
+  'cards',
+  'credits',
+  'party-transfers',
   'masters/routine/parties',
   'documents',
   'documents/:id/ticket-changes',
@@ -225,6 +244,11 @@ register('GET', 'workspace-read', '', [
   'me/branches',
   'operations/calendar',
   'operations/calendar/accounts',
+  'business/expenses',
+  'business/controls/daily-cash',
+  'business/controls/collections',
+  'business/controls/fixed-assets',
+  'business/controls/profit-leakage',
   'operations/calendar/version',
   'operations/exceptions',
   'operations/exceptions/:id',
@@ -249,6 +273,13 @@ register('POST', 'workspace-write', '', [
   'assets/register',
   'finance/cheques',
   'operations/calendar',
+  'operations/chat',
+  'business/expenses',
+  'business/expenses/file',
+  'business/controls/daily-cash',
+  'business/controls/collections',
+  'business/controls/fixed-assets',
+  'business/controls/profit-leakage',
   'operations/exceptions/scan',
   'role-assignments',
   'role-assignments/:id/revoke',
@@ -329,6 +360,12 @@ export function dhakaRecordOperation(
 ) {
   if (path === 'workspace-authenticator') {
     return method === 'PATCH' && updateWorkspaceAuthenticatorSchema.safeParse(body).success
+      ? 'workspace-write'
+      : null;
+  }
+  if (path === brandingPath) {
+    if (method === 'GET' && body === undefined) return 'workspace-read';
+    return method === 'PATCH' && companyPrintingSchema.safeParse(body).success
       ? 'workspace-write'
       : null;
   }

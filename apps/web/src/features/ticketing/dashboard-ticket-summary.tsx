@@ -14,10 +14,12 @@ import { ticketPath } from './ticketing-data';
 export function DashboardTicketSummary({ today }: { today: string }) {
   const activeBranch = useCompany().caps.branchView?.id;
   const [branch, setBranch] = useState(activeBranch ?? '');
+  const [bookingType, setBookingType] = useState('');
   const [date, setDate] = useState(today);
   const [selected, setSelected] = useState(today);
   const report = useCompanyQuery<TicketIssuanceSummary>(ticketPath + '/reports/ticket-issuance', {
     date: selected,
+    ...(bookingType ? { bookingType } : {}),
     ...(branch ? { branch } : {}),
   });
   const data = report.error ? undefined : report.data;
@@ -42,6 +44,20 @@ export function DashboardTicketSummary({ today }: { today: string }) {
               setDate(event.target.value);
             }}
           />
+        </label>
+        <label>
+          Booking type
+          <select
+            value={bookingType}
+            onChange={(e) => {
+              setBookingType(e.target.value);
+            }}
+          >
+            <option value="">All bookings</option>
+            <option value="FIT">FIT</option>
+            <option value="GROUP">Group</option>
+            <option value="unclassified">Unclassified</option>
+          </select>
         </label>
         <label>
           Issuing branch
@@ -73,6 +89,13 @@ export function DashboardTicketSummary({ today }: { today: string }) {
         <>
           <div className="panel panel-actions actions issuance-total">
             <strong>{data.total.toLocaleString(edition.locale)} tickets issued</strong>
+            {data.bookings && (
+              <span>
+                FIT {data.bookings.FIT} · Group {data.bookings.GROUP}
+                {data.bookings.unclassified > 0 &&
+                  ' · Unclassified ' + String(data.bookings.unclassified)}
+              </span>
+            )}
             <span className="muted">{accountingDay(data.date)}</span>
           </div>
           <TicketIssuanceTables data={data} />

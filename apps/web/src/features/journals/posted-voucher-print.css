@@ -3,8 +3,8 @@
 }
 
 @page posted-voucher {
-  size: A4 portrait;
-  margin: 15mm;
+  size: A5 landscape;
+  margin: 9mm;
   @bottom-right {
     content: 'Page ' counter(page) ' of ' counter(pages);
     font: 8pt sans-serif;
@@ -25,7 +25,7 @@
     page: posted-voucher;
     color: #162d49;
     font:
-      10pt/1.45 Arial,
+      9pt/1.355 Arial,
       sans-serif;
     overflow-wrap: anywhere;
     print-color-adjust: exact;
@@ -38,7 +38,7 @@
   }
   .posted-voucher-copy h1 {
     margin: 5mm 0 0;
-    font-size: 18pt;
+    font-size: 15pt;
     font-weight: 700;
   }
   .posted-voucher-copy p {
@@ -60,7 +60,7 @@
     overflow-wrap: anywhere;
     vertical-align: top;
     text-align: left;
-    padding: 2.2mm;
+    padding: 1.6mm;
     border-bottom: 1px solid #c9d5e3;
   }
   .posted-voucher-copy thead th {

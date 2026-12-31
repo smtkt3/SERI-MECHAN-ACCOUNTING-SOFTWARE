@@ -1,0 +1,49 @@
+-- Input: original sale, change, maker and an independent reviewer or two. Post once.
+\if :{?local_review}
+\set required 1
+\set expected_first approved
+\else
+\set required 2
+\set expected_first pending
+\endif
+SET LOCAL ROLE erp_app_runtime;
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'saleId',:'sale','expectedVersion',
+ travel.ticketing_read(:'sub','aal2','document',:'sale','{}')#>'{document,version}','reason','Reconcile ticket supplier payment evidence',
+ 'change',:'change'::jsonb) AS fix \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','receipt-control',null,:'fix'::jsonb||'{"action":"preview"}') AS preview \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','receipt-control',null,:'fix'::jsonb||
+ jsonb_build_object('action','submit','digest',:'preview'::jsonb#>>'{effect,digest}'))->>'status' AS state \gset
+RESET ROLE;
+SELECT id AS req FROM travel.receipt_control_events WHERE document_id=:'sale' AND action='pending' AND payload->>'required'=:'required' ORDER BY id DESC LIMIT 1 \gset
+SELECT :'state'='pending' AND :'preview'::jsonb#>>'{effect,review}'='true' AND
+ NOT EXISTS(SELECT FROM travel.receipt_edits WHERE operation_id=(:'fix'::jsonb->>'operationId')::uuid) AS held \gset
+\if :held
+\else
+DO $$BEGIN RAISE EXCEPTION 'Expected mandatory review';END$$;
+\endif
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT travel.ticketing_write(:'checker','aal2','qa','receipt-control',null,jsonb_build_object(
+ 'action','decide','operationId',gen_random_uuid(),'decision','approve','requestId',:'req'))->>'status' AS first_state \gset
+\if :{?local_review}
+\set final_state :first_state
+\else
+SET LOCAL app.current_actor_id=:'reviewer2';
+SELECT travel.ticketing_write(:'checker2','aal2','qa','receipt-control',null,jsonb_build_object(
+ 'action','decide','operationId',gen_random_uuid(),'decision','approve','requestId',:'req'))->>'status' AS final_state \gset
+\endif
+SET LOCAL app.current_actor_id=:'actor';
+SELECT jsonb_build_object('action','decide','operationId',gen_random_uuid(),'decision','post','requestId',:'req') AS post \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','receipt-control',null,:'post') AS result \gset
+SELECT travel.ticketing_write(:'sub','aal2','qa','receipt-control',null,:'post') AS replay \gset
+RESET ROLE;
+SELECT :'first_state'=:'expected_first' AND :'final_state'='approved' AND :'result'::jsonb->>'status'='posted'
+ AND :'replay'::jsonb->>'journalId'=:'result'::jsonb->>'journalId'
+ AND EXISTS(SELECT FROM travel.ticket_documents WHERE id=:'sale' AND journal_id=:'original_journal' AND document_number=:'original_number')
+ AS source_ok \gset
+\if :source_ok
+\else
+DO $$BEGIN RAISE EXCEPTION 'Approval or replay failed';END$$;
+\endif
+SET CONSTRAINTS ALL IMMEDIATE;
+SET CONSTRAINTS ALL DEFERRED;

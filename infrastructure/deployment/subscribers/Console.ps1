@@ -47,7 +47,14 @@ $publicKey=(Get-Content -LiteralPath (Join-Path $private subscriber.publishable)
 if($publicKey -cnotmatch '^sb_publishable_[A-Za-z0-9_-]+$'){throw 'Missing subscriber public key'}
 $public=Invoke-WebRequest -Uri "$site/sign-in" -MaximumRedirection 0 -TimeoutSec 25
 if($public.StatusCode -ne 200 -or !$public.Content.Contains('Seri Mechan')){throw 'Subscriber site is not ready'}
-$relay=Invoke-WebRequest -Uri "$site/api/v1/subscriptions" -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 15
+# A cold desktop route can take longer than one probe to load. Only retry a
+# timed-out GET. A redirect or a status other than the required 403 still fails.
+try {
+  $relay=Invoke-WebRequest -Uri "$site/api/v1/subscriptions" -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 15
+} catch [System.Threading.Tasks.TaskCanceledException] {
+  if ($Action -ne 'Desktop') {throw}
+  $relay=Invoke-WebRequest -Uri "$site/api/v1/subscriptions" -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 30
+}
 if($relay.StatusCode -ne 403){throw 'Subscriber console relay is unavailable'}
 if($listener){
   $profileArgs=@()
@@ -69,7 +76,20 @@ if ($Action -eq 'Desktop') {
   if (!(Test-Path -LiteralPath $monitor -PathType Leaf)) {throw 'Build @erp/worker before starting the desktop console.'}
   $env:ERP_MONITOR_RUN=[guid]::NewGuid().ToString()
 }
+Remove-Item Env:SERI_SUPPORT_BD,Env:SERI_SUPPORT_MY -ErrorAction SilentlyContinue
+if ($Action -eq 'Desktop'){
+foreach($country in 'MY','BD'){
+ $tokenPath=Join-Path $private "LocalSupport-$country.dpapi"
+ if(Test-Path -LiteralPath $tokenPath){
+   $key=([pscredential]::new('desk',(Get-Content -LiteralPath $tokenPath -Raw|ConvertTo-SecureString))).GetNetworkCredential().Password
+   if($key -cnotmatch '^[a-f0-9]{64}$'){throw 'Check protected local support configuration'}
+   Set-Item -LiteralPath "Env:SERI_SUPPORT_$country" -Value $key
+   $key=$null
+ }
+}
+}
 $service=Start-Process -FilePath (Get-Command node).Source -WorkingDirectory (Join-Path $root 'apps/web/super-admin') -ArgumentList '../node_modules/next/dist/bin/next','start','--hostname','127.0.0.1','--port','4867' -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $private 'console.log') -RedirectStandardError (Join-Path $private 'error.log')
+Remove-Item Env:SERI_SUPPORT_BD,Env:SERI_SUPPORT_MY -ErrorAction SilentlyContinue
 $service.Id | Set-Content -LiteralPath $pidFile
 if ($Action -eq 'Desktop') {
   $env:ERP_MONITOR_RUN | Set-Content -LiteralPath (Join-Path $private 'monitor-run') -Encoding utf8NoBOM

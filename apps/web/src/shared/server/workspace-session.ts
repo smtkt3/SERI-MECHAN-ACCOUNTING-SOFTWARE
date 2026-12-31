@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { Capabilities, Company, Profile, WorkspaceStartup } from '@/entities/workspace';
 import { currentSession, isCurrentSession } from './session';
 import { webSettings } from './settings';
+import { workspaceFetch } from './local-read-limit';
 
 export const readWorkspaceSession = cache(
   async (): Promise<Awaited<ReturnType<typeof currentSession>> | 'unavailable'> => {
@@ -20,8 +21,8 @@ export const readWorkspaceSession = cache(
 export async function readWorkspaceStartup(
   session: NonNullable<Awaited<ReturnType<typeof currentSession>>>,
 ): Promise<WorkspaceStartup | undefined> {
-  const signal = AbortSignal.timeout(4000);
-  const api = webSettings().api;
+  const { api, synthetic } = webSettings();
+  const signal = AbortSignal.timeout(synthetic ? 6500 : 4000);
   const read = async <T>(path: string, company?: Company): Promise<T> => {
     const headers = new Headers({
       authorization: 'Bearer ' + session.token,
@@ -31,12 +32,18 @@ export async function readWorkspaceStartup(
       headers.set('x-tenant-id', company.tenantId);
       headers.set('x-company-id', company.id);
     }
-    const response = await fetch(new URL('/api/v1/' + path, api), {
-      headers,
-      signal,
-      cache: 'no-store',
-      redirect: 'error',
-    });
+    const response = await workspaceFetch(
+      new URL('/api/v1/' + path, api),
+      {
+        headers,
+        signal,
+        cache: 'no-store',
+        redirect: 'error',
+      },
+      synthetic,
+      () => isCurrentSession(session),
+      true,
+    );
     if (!response.ok) throw new Error('Workspace read unavailable');
     return (await response.json()) as T;
   };

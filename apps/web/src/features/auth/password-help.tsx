@@ -1,15 +1,15 @@
 'use client';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { createPortal } from 'react-dom';
 import './password-help.css';
 
-export type RecoveryResult = {
+export interface RecoveryResult {
   requested?: boolean;
   offline?: boolean;
   error?: string;
   updated?: boolean;
   revocationPending?: boolean;
-};
+}
 export function PasswordHelp({
   send,
   owner = false,
@@ -31,15 +31,18 @@ export function PasswordHelp({
   useEffect(() => {
     if (!mounted) return;
     const params = new URLSearchParams(location.hash.slice(1));
-    const value =
-      proof || (owner && params.get('type') === 'recovery' ? params.get('token_hash') : null);
+    const value = proof?.length
+      ? proof
+      : owner && params.get('type') === 'recovery'
+        ? params.get('token_hash')
+        : null;
     if (value) {
       history.replaceState(null, '', location.pathname);
       setToken(value);
       ref.current?.showModal();
     }
   }, [owner, proof, mounted]);
-  async function submit(e: FormEvent<HTMLFormElement>) {
+  async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.stopPropagation();
     e.preventDefault();
     if (busy) return;
@@ -109,7 +112,12 @@ export function PasswordHelp({
               }
             }}
           >
-            <form method="post" onSubmit={submit}>
+            <form
+              method="post"
+              onSubmit={(event) => {
+                void submit(event);
+              }}
+            >
               <small>Seri Mechan · {owner ? 'Super Admin' : 'Account security'}</small>
               <h2>
                 {note ? 'Password recovery' : token ? 'Choose a new password' : 'Forgot password?'}

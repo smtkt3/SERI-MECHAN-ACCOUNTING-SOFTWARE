@@ -1,3 +1,4 @@
+import { transactionLabel, transactionDescription } from '@erp/contracts';
 import { edition } from '@/shared/edition';
 import type { ReactNode } from 'react';
 import type { LedgerManagementReport, ReportContext, TrialBalanceReport } from '@erp/contracts';
@@ -22,7 +23,7 @@ interface PrintCompany {
 const range = (report: ReportContext) =>
   accountingDay(report.from) + ' to ' + accountingDay(report.to);
 
-function LedgerPrintPaper({
+export function LedgerPrintPaper({
   title,
   legalName,
   synthetic,
@@ -60,10 +61,12 @@ function LedgerPrintPaper({
 }
 
 export function PartyStatementPdf({
+  customer = false,
   snapshot,
   label,
   ...company
 }: PrintCompany & {
+  customer?: boolean;
   snapshot: ReturnType<typeof verifyPartyStatement>;
   label: (kind: string) => string;
 }) {
@@ -73,7 +76,7 @@ export function PartyStatementPdf({
   return (
     <LedgerPrintPaper
       {...company}
-      title={supplier ? 'Source Statement' : 'Agent Statement'}
+      title={customer ? 'Customer Statement' : supplier ? 'Source Statement' : 'Agent Statement'}
       currency={currency}
       source="Posted ticket subledger"
       subtitle={
@@ -258,7 +261,10 @@ export function CashReportPdf({
                 <td className="statement-text">{accountingDay(row.day)}</td>
                 <th scope="row">
                   <strong>{row.number}</strong>
-                  {row.description && <div>{row.description}</div>}
+                  <div>{transactionLabel(row)}</div>
+                  {row.description && transactionDescription(row) !== transactionLabel(row) && (
+                    <div>{transactionDescription(row)}</div>
+                  )}
                 </th>
                 {book ? (
                   <td className="statement-text statement-wrap">{row.account}</td>

@@ -1,0 +1,23 @@
+-- Run under erp_app_runtime in the rollback-only supplier rehearsal.
+SELECT travel.ticket_sourcing(:'sub',:'dist_buyer') AS sourcing \gset
+WITH src AS (SELECT :'sourcing'::jsonb v),
+ buyer AS (SELECT sale FROM src CROSS JOIN LATERAL jsonb_array_elements(v#>'{distribution,sales}') sale WHERE sale->>'doc'=:'sale'),
+ bills AS (SELECT item FROM src CROSS JOIN LATERAL jsonb_array_elements(v->'items') item WHERE item->>'doc'=:'sale'),
+ a AS (SELECT item->>'supplierId' supplier,line FROM bills,buyer CROSS JOIN LATERAL jsonb_array_elements(sale->'lines') line WHERE item->>'id'=line->>'item'),
+ suppliers AS MATERIALIZED (SELECT supplier,travel.supplier_distribution(:'sub',supplier::uuid) register FROM jsonb_array_elements_text(:'dist_suppliers') supplier),
+ b AS (SELECT supplier,line FROM suppliers CROSS JOIN LATERAL jsonb_array_elements(register#>'{distribution,sales}') sale
+       CROSS JOIN LATERAL jsonb_array_elements(sale->'lines') line WHERE sale->>'doc'=:'sale'),
+ gl AS (SELECT l FROM src CROSS JOIN LATERAL jsonb_array_elements(v#>'{distribution,ledger}') l)
+SELECT (SELECT count(*)=1 AND bool_and((sale->>'ledgerDue')::numeric=:'dist_due'::numeric-(sale->>'retained')::numeric AND sale->>'buyerId'=:'dist_buyer'
+ AND (sale->>'gross')::numeric=:'dist_gross'::numeric AND (sale->>'due')::numeric=:'dist_due'::numeric
+ AND (SELECT sum((x->>'sell')::numeric) FROM jsonb_array_elements((sale->'lines')||(sale->'cards')) x)=:'dist_gross'::numeric) FROM buyer)
+ AND (SELECT count(*)>0 AND bool_and(l->>'balance' IS NOT NULL AND (item->>'remaining')::numeric=(l->>'balance')::numeric
+   AND (item->>'cost')::numeric=coalesce((SELECT sum((line->>'cost')::numeric) FROM a WHERE line->>'item'=item->>'id'),0)) FROM bills LEFT JOIN gl ON l->>'item'=item->>'id')
+ AND NOT EXISTS((TABLE a EXCEPT ALL TABLE b) UNION ALL (TABLE b EXCEPT ALL TABLE a))
+ AND NOT EXISTS(SELECT FROM src CROSS JOIN LATERAL jsonb_array_elements(v#>'{distribution,sales}') sale WHERE sale->>'buyerId' IS DISTINCT FROM :'dist_buyer')
+ AS sourcing_ok \gset
+\if :sourcing_ok
+\echo Sourcing matched buyer, supplier, source, ticket, card purchases and AR/AP journals
+\else
+DO $$BEGIN RAISE EXCEPTION 'Ticket sourcing mismatch';END$$;
+\endif

@@ -1,22 +1,31 @@
 'use client';
-import WorkspaceLink from '@/shared/workspace-link';
-import { useEffect, useRef, useState } from 'react';
-import type { TicketDashboard, TicketStatement } from '@erp/contracts';
+import { playFeedback } from '@/shared/sound-feedback';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import type { DebtCoverage, TicketDashboard, TicketStatement } from '@erp/contracts';
+import {
+  CalendarDays,
+  ChartNoAxesColumn,
+  ChevronDown,
+  CircleHelp,
+  Download,
+  Info,
+  Landmark,
+  LockKeyhole,
+  Scale,
+  Users,
+  X,
+} from 'lucide-react';
 import { flushSync, createPortal } from 'react-dom';
 import { StatementPrint } from './statement-print';
 import { Button } from '@erp/ui/button';
 import { useCompany } from '@/entities/company-session';
 import { erp } from '@/shared/api';
-import { accountingDay, exact } from '@/shared/format';
-import { Panel } from '@/shared/ui';
+import { accountingDay } from '@/shared/format';
+import { ageingBands, controlAmount, controlSummary } from './control-report';
+import { ControlAccounts } from './control-accounts';
+import styles from './control-reconciliation.module.css';
 import { ticketPath } from './ticketing-data';
 
-const numerical = {
-  matched: 'Accounts match',
-  difference: 'Differences to review',
-  classification_conflict: 'Classification requires review',
-  unavailable: 'Unavailable',
-};
 export function DebtExport({
   report,
   path,
@@ -128,6 +137,7 @@ export function DebtExport({
       link.href = url;
       link.download = 'debt-report-' + report.asOf + '.json';
       link.click();
+      playFeedback('exported');
       setTimeout(() => {
         URL.revokeObjectURL(url);
       }, 1000);
@@ -145,6 +155,7 @@ export function DebtExport({
   return (
     <>
       <Button disabled={busy} variant="outline" onClick={() => void download()}>
+        {'debtAccounts' in report && <Download size={15} aria-hidden="true" />}
         {busy ? 'Preparing export' : 'Export full report'}
       </Button>
       {'sideCoverage' in report && (
@@ -165,174 +176,282 @@ export function DebtExport({
     </>
   );
 }
+const titles = { receivable: 'Customer receivables', payable: 'Supplier payables' };
+type Side = keyof typeof titles;
+
+function ReconciliationHelp({ inclusion }: { inclusion: TicketDashboard['inclusion'] }) {
+  const id = useId();
+  return (
+    <>
+      <button type="button" popoverTarget={id} className={styles.link}>
+        <CircleHelp size={15} aria-hidden="true" /> How reconciliation works
+      </button>
+      <div
+        id={id}
+        popover="auto"
+        className={styles.help}
+        role="dialog"
+        aria-label="How reconciliation works"
+      >
+        <div className={styles.heading}>
+          <h3>How reconciliation works</h3>
+          <button
+            type="button"
+            popoverTarget={id}
+            popoverTargetAction="hide"
+            aria-label="Close explanation"
+          >
+            <X size={18} />
+          </button>
+        </div>
+        <p>
+          Customer balances use debits less credits. Supplier balances use credits less debits.
+          Negative balances keep their signs. Valuations appear separately.
+        </p>
+        <p>
+          Each difference compares the closing balance with ticket and other supported balances. The
+          summary adds the absolute differences across accounts so opposite amounts cannot cancel
+          out.
+        </p>
+        <p>
+          Matching amounts can still require review if journal sources disagree. Expand an account
+          for evidence. Unclassified accounts are excluded from both sides.
+        </p>
+        <p>
+          Ageing uses recorded ticket due dates. Unattributed ledger balances have no confirmed
+          customer, supplier or due date. Hiding zeros keeps accounts with movement or evidence
+          visible.
+        </p>
+        <p>{inclusion}</p>
+      </div>
+    </>
+  );
+}
+
+function CoverageBadge({ coverage }: { coverage: DebtCoverage }) {
+  const state = coverage.numerical;
+  if (state === 'unavailable') return <span className={styles.badge}>Unavailable</span>;
+  if (state === 'classification_conflict')
+    return (
+      <span className={styles.badge} data-tone="warn">
+        Unclassified
+      </span>
+    );
+  if (state === 'difference')
+    return (
+      <span className={styles.badge} data-tone="bad">
+        Review
+      </span>
+    );
+  return coverage.configured ? (
+    <span className={styles.badge} data-tone="ok">
+      Matched
+    </span>
+  ) : (
+    <span className={styles.badge} data-tone="warn">
+      Setup incomplete
+    </span>
+  );
+}
+
+function Ageing({
+  coverage,
+  side,
+  currency,
+}: {
+  coverage: DebtCoverage;
+  side: Side;
+  currency: string;
+}) {
+  return (
+    <div className={styles.ageing} role="region" aria-label={titles[side] + ' ageing'}>
+      <strong>
+        {titles[side]} · Ticket ageing ({currency})
+      </strong>
+      <dl>
+        {ageingBands(coverage.ageing).map(({ label, value, width }) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              {controlAmount(value)}
+              <span aria-hidden="true">
+                <i style={{ width }} />
+              </span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 export function DebtReconciliation({
   data,
   base,
   onFailure,
+  toggle,
 }: {
   data: TicketDashboard;
   base: string;
   onFailure: () => void;
+  toggle?: ReactNode;
 }) {
-  const [page, setPage] = useState(0);
+  const [age, setAge] = useState<Side | null>(null);
+  const titleId = useId();
   const accounts = data.debtAccounts;
+  const summary = controlSummary(data);
+  const { differences, unclassified, gap, review, matched, conflict } = summary;
+  const needsReview = differences + unclassified;
+  const missing = (['receivable', 'payable'] as const).filter(
+    (side) => !data.debtCoverage[side].configured,
+  );
   return (
-    <Panel title="Control reconciliation">
-      <p>
-        Recorded trade debt through {accountingDay(data.asOf)} · {data.currency}. Ticket balances
-        explain part of the book. Company opening balances and other source populations require
-        owner verification.
-      </p>
-      {(['receivable', 'payable'] as const).map((side) => {
-        const s = data.debtCoverage[side],
-          age = s.ageing;
-        return (
-          <div key={side} className="ticket-inset">
-            <strong>{side === 'receivable' ? 'Customer receivables' : 'Supplier payables'}</strong>
-            <p>
-              {numerical[s.numerical]} ·{' '}
-              {s.configured ? 'Ticket controls configured' : 'Ticket controls incomplete'} · Book{' '}
-              {s.book === null ? 'Unavailable' : exact(s.book)} · Ticket outstanding{' '}
-              {exact(s.ticket)} · Difference{' '}
-              {s.difference === null ? 'Unavailable' : exact(s.difference)}
-            </p>
-            <details>
-              <summary>Ageing of identified ticket items</summary>
-              <p>
-                Future due {exact(age.notDue)} · Due today {exact(age.dueToday)} · 1–30 days overdue{' '}
-                {exact(age.days1To30)} · 31–60 {exact(age.days31To60)} · Over 60 {exact(age.over60)}{' '}
-                · Unknown due date {exact(age.unknown)}
-              </p>
-              <p>
-                Uses the due date recorded on each item. Unattributed ledger balances have no
-                established party or due date.
-              </p>
-            </details>
+    <section aria-labelledby={titleId} className={styles.control}>
+      <div className={styles.header}>
+        <div className={styles.heading}>
+          <span className={styles.symbol}>
+            <Scale size={19} aria-hidden="true" />
+          </span>
+          <div>
+            <h2 id={titleId}>Control Reconciliation</h2>
+            <span className={styles.date}>
+              <CalendarDays size={13} aria-hidden="true" /> As of {accountingDay(data.asOf)} ·{' '}
+              {data.currency}
+            </span>
           </div>
-        );
-      })}
-      {accounts === null ? (
-        <p>Ledger reconciliation is restricted.</p>
-      ) : (
-        <>
-          <DebtExport
-            report={data}
-            path={ticketPath + '/reports/dashboard'}
-            onFailure={onFailure}
-          />
-          <div className="table-region" tabIndex={0} aria-label="Trade debt accounts">
-            <table>
-              <thead>
-                <tr>
-                  {[
-                    'Account',
-                    'Population',
-                    'Opening',
-                    'Debits',
-                    'Credits',
-                    'Closing book',
-                    'Ticket balance',
-                    'Other supported',
-                    'Unexplained',
-                    'Evidence',
-                  ].map((h) => (
-                    <th key={h}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {accounts.slice(page * 10, (page + 1) * 10).map((a) => (
-                  <tr key={a.id}>
-                    <td>
-                      <WorkspaceLink
-                        className="text-link"
-                        href={
-                          base +
-                          '/general-statement?' +
-                          new URLSearchParams({
-                            accountId: a.id,
-                            from: data.from,
-                            to: data.asOf,
-                          }).toString()
-                        }
-                      >
-                        {a.code} · {a.name}
-                      </WorkspaceLink>
-                      {a.status !== 'active' && ' · ' + a.status}
-                    </td>
-                    <td>
-                      {a.side === 'conflict'
-                        ? 'Classification conflict'
-                        : a.side === 'receivable'
-                          ? 'Customer AR'
-                          : 'Supplier AP'}
-                      {a.valuation ? ' · Valuation' : ''}
-                    </td>
-                    {[
-                      a.opening,
-                      a.debit,
-                      a.credit,
-                      a.closing,
-                      a.ticket,
-                      a.otherSupported,
-                      a.difference,
-                    ].map((n, i) => (
-                      <td key={i} className="amount">
-                        {n === null ? 'Unclassified' : exact(n)}
-                      </td>
-                    ))}
-                    <td>
-                      {a.side === 'conflict'
-                        ? 'Review debit-minus-credit balance'
-                        : a.matched
-                          ? 'Matched'
-                          : 'Review difference'}
-                      {a.unsupported.length > 0 && (
-                        <details>
-                          <summary>Journal sources</summary>
-                          {a.unsupported.map((x) => (
-                            <p key={x.source + '/' + x.documentType}>
-                              {x.source} · {x.documentType} · {exact(x.balance)}
-                            </p>
-                          ))}
-                        </details>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {accounts.length > 10 && (
-            <div className="pagination">
-              <Button
-                disabled={!page}
-                onClick={() => {
-                  setPage(page - 1);
-                }}
-              >
-                Previous accounts
-              </Button>
-              <span>
-                Page {page + 1} of {Math.ceil(accounts.length / 10)}
-              </span>
-              <Button
-                disabled={(page + 1) * 10 >= accounts.length}
-                onClick={() => {
-                  setPage(page + 1);
-                }}
-              >
-                Next accounts
-              </Button>
-            </div>
+        </div>
+        <div className={styles.actions}>
+          <ReconciliationHelp inclusion={data.inclusion} />
+          {accounts !== null && (
+            <DebtExport
+              report={data}
+              path={ticketPath + '/reports/dashboard'}
+              onFailure={onFailure}
+            />
           )}
-          <p>
-            Customer book balances use debit less credit. Supplier balances use credit less debit.
-            Negative customer balances and supplier debit balances retain their signs. Valuations
-            are listed separately. Classification conflicts are excluded from side totals.
-          </p>
-        </>
+          {toggle}
+        </div>
+      </div>
+      <div className={styles.cards}>
+        {(['receivable', 'payable'] as const).map((side) => {
+          const coverage = data.debtCoverage[side];
+          const Icon = side === 'receivable' ? Users : Landmark;
+          return (
+            <div key={side} className={styles.card}>
+              <div className={styles.row}>
+                <h3>
+                  <Icon size={16} aria-hidden="true" />
+                  {titles[side]}
+                </h3>
+                <CoverageBadge coverage={coverage} />
+              </div>
+              <div className={styles.figure}>
+                <strong>{controlAmount(coverage.book)}</strong>
+                <span>Closing balance</span>
+              </div>
+              <div className={styles.metrics}>
+                <span>
+                  Ticket balance <b>{controlAmount(coverage.ticket)}</b>
+                </span>
+                <span>
+                  Net difference <b>{controlAmount(coverage.difference)}</b>
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label={'View ageing for ' + titles[side].toLowerCase()}
+                className={styles.link}
+                onClick={() => {
+                  setAge(age === side ? null : side);
+                }}
+                aria-expanded={age === side}
+              >
+                <ChartNoAxesColumn size={14} aria-hidden="true" />
+                {age === side ? 'Hide ageing' : 'View ageing'}
+                <ChevronDown size={14} aria-hidden="true" />
+              </button>
+            </div>
+          );
+        })}
+        <div
+          className={styles.card}
+          data-summary={matched ? 'ok' : gap !== null && review ? 'bad' : 'warn'}
+        >
+          <div className={styles.row}>
+            <h3>
+              <Scale size={16} aria-hidden="true" />
+              Unexplained difference
+            </h3>
+            <span
+              className={styles.badge}
+              data-tone={matched ? 'ok' : gap !== null && review ? 'bad' : 'warn'}
+            >
+              {matched
+                ? 'Matched'
+                : accounts === null
+                  ? 'Restricted'
+                  : conflict
+                    ? 'Unclassified'
+                    : gap === null
+                      ? 'Unavailable'
+                      : 'Review'}
+            </span>
+          </div>
+          <div className={styles.figure}>
+            <strong>{controlAmount(gap)}</strong>
+            {gap !== null && <span>Sum of absolute differences</span>}
+          </div>
+          {accounts !== null ? (
+            <>
+              <div className={styles.metrics}>
+                <span>
+                  Matched{' '}
+                  <b>
+                    {accounts.length - needsReview} of {accounts.length}
+                  </b>
+                </span>
+                <span>
+                  To review <b>{needsReview}</b>
+                </span>
+              </div>
+              <div className={styles.progress} aria-hidden="true">
+                <span style={{ flexGrow: accounts.length - needsReview }} />
+                <span style={{ flexGrow: differences }} />
+                <span style={{ flexGrow: unclassified }} />
+              </div>
+            </>
+          ) : (
+            <span>Ledger access required for account comparisons.</span>
+          )}
+        </div>
+      </div>
+      {age && <Ageing side={age} coverage={data.debtCoverage[age]} currency={data.currency} />}
+      <div className={styles.note}>
+        <Info size={15} aria-hidden="true" />
+        <span>
+          Ticket balances only. Opening balances and other sources still need owner verification.
+          {missing.length > 0 && (
+            <strong>
+              {' '}
+              Incomplete ticket controls for{' '}
+              {missing.map((side) => titles[side].toLowerCase()).join(' and ')}.
+            </strong>
+          )}
+        </span>
+      </div>
+      {accounts === null ? (
+        <div className={styles.empty}>
+          <LockKeyhole size={16} aria-hidden="true" />
+          Ledger reconciliation is restricted.
+        </div>
+      ) : (
+        <ControlAccounts
+          accounts={accounts}
+          base={base}
+          dates={data}
+          counts={{ all: accounts.length, differences, unclassified }}
+        />
       )}
-    </Panel>
+    </section>
   );
 }

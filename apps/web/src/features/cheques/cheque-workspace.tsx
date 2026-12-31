@@ -1,6 +1,7 @@
 'use client';
 
 import { unmatchedSchemaMessage } from '@/shared/form-validation';
+import { useSearchParams } from 'next/navigation';
 import { DateInput } from '@/shared/date-input';
 
 import { SearchSelect } from '@/shared/search-select';
@@ -18,13 +19,16 @@ import {
   type OffsetPaginatedResult,
 } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
-import { Banknote, ClipboardList, List, Plus, Save, Search } from 'lucide-react';
+import { Banknote, ClipboardList, List, Plus, Printer, Save, Search } from 'lucide-react';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { useCommandVerification } from '@/features/auth/command-verification';
 import { ledgerPath } from '@/entities/workspace';
 import { ApiError, erp } from '@/shared/api';
-import { accountingDay, exact, localDay } from '@/shared/format';
+import { ChequePrint } from './cheque-print';
+import { canPrintCheque, canRecordCheque, chequeMoney } from './cheque-actions';
+import { ChequeEvents, ChequeStatus } from './cheque-events';
+import { accountingDay, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import './cheque-workspace.css';
 
@@ -48,12 +52,22 @@ function useRegister(query: ChequeRegisterQuery, enabled: boolean) {
   return useCompanyQuery<ChequeRegister>(path + '/search', {}, enabled, undefined, query);
 }
 
-export function ChequeWorkspace({ kind }: { kind: ChequeKind }) {
+export function ChequeWorkspace({
+  kind,
+  synthetic = false,
+}: {
+  kind: ChequeKind;
+  synthetic?: boolean;
+}) {
   const { caps } = useCompany();
-  const canRecord =
-    caps.permissions.includes('accounting.journal.create') &&
-    !caps.roles.includes('external_auditor');
-  const [showList, setShowList] = useState(!canRecord);
+  const canRecord = canRecordCheque(caps, kind);
+  const receiveView = useSearchParams().get('receive');
+  const payView = useSearchParams().get('pay');
+  const inHistory =
+    useSearchParams().get('history') === '1' ||
+    (kind === 'receive' && receiveView === 'history') ||
+    (kind === 'payment' && payView === 'history');
+  const [showList, setShowList] = useState(!canRecord || inHistory);
   const [record, setRecord] = useState<ChequeRecord>();
   const [formKey, setFormKey] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -82,7 +96,7 @@ export function ChequeWorkspace({ kind }: { kind: ChequeKind }) {
                 }}
                 disabled={busy}
               >
-                <Plus size={15} /> New Info
+                <Plus size={15} /> {kind === 'deposit' ? 'New deposit' : 'New cheque'}
               </Button>
             )}
             <Button
@@ -111,7 +125,9 @@ export function ChequeWorkspace({ kind }: { kind: ChequeKind }) {
           />
         )}
       </div>
-      {showList && <ChequeDataList kind={kind} onSelect={open} />}
+      <div hidden={!showList}>
+        <ChequeDataList synthetic={synthetic} kind={kind} onSelect={open} active={showList} />
+      </div>
     </div>
   );
 }
@@ -286,7 +302,15 @@ function ChequeForm({
     if (pending.current?.body !== body) pending.current = { body, id: crypto.randomUUID() };
     const input = recordChequeSchema.safeParse({ ...payload, operationId: pending.current.id });
     if (!input.success) {
-      setIssue(unmatchedSchemaMessage(event.currentTarget, input.error.issues));
+      const first = input.error.issues[0];
+      setIssue(
+        unmatchedSchemaMessage(
+          event.currentTarget,
+          first?.code === 'invalid_union'
+            ? (first.errors[0] ?? input.error.issues)
+            : input.error.issues,
+        ),
+      );
       return;
     }
     if (!verification.authorize()) return;
@@ -414,7 +438,7 @@ function ChequeForm({
                   detail:
                     accountingDay(item.chequeDate) +
                     ' · ' +
-                    exact(item.amount) +
+                    chequeMoney(item.amount) +
                     ' ' +
                     item.currency +
                     ' · ' +
@@ -494,7 +518,7 @@ function ChequeForm({
                 Posted balance ({company.baseCurrency})
                 <input
                   readOnly
-                  value={balance.data ? exact(balance.data.totals.closing) : ''}
+                  value={balance.data ? chequeMoney(balance.data.totals.closing) : ''}
                   placeholder={balance.isFetching ? 'Loading…' : 'Select a bank account'}
                 />
               </label>
@@ -547,6 +571,18 @@ function ChequeForm({
           </div>
         )}
       </form>
+      {record && (
+        <ChequeEvents
+          key={record.id}
+          record={record}
+          onSaved={(updated) => {
+            setSavedHere(false);
+            onSaved(updated);
+          }}
+          onBusy={onBusy}
+          onEdited={onEdited}
+        />
+      )}
     </>
   );
 }
@@ -554,10 +590,15 @@ function ChequeForm({
 function ChequeDataList({
   kind,
   onSelect,
+  active,
+  synthetic,
 }: {
+  synthetic: boolean;
+  active: boolean;
   kind: ChequeKind;
   onSelect: (entry: ChequeRecord) => void;
 }) {
+  const { caps } = useCompany();
   const [filters, setFilters] = useState(blankFilters);
   const [applied, setApplied] = useState(blankFilters);
   const [cursors, setCursors] = useState<string[]>([]);
@@ -569,153 +610,222 @@ function ChequeDataList({
       ...(applied.search && { search: applied.search }),
       ...(cursors.at(-1) && { cursor: cursors.at(-1) }),
     },
-    true,
+    active,
   );
   const next = list.data?.nextCursor;
+  const summary = list.data?.summary;
   const items = list.data?.items ?? [];
   const reversed = Boolean(filters.from && filters.to && filters.from > filters.to);
+  const allowed = active && canPrintCheque(caps, kind);
+  const ready =
+    allowed &&
+    items.length > 0 &&
+    !list.isFetching &&
+    !list.error &&
+    !list.isPlaceholderData &&
+    filters.from === applied.from &&
+    filters.to === applied.to &&
+    filters.search === applied.search;
   return (
-    <Panel title="Data List">
-      <form
-        className="cheque-fields"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (reversed) return;
-          if (JSON.stringify(applied) === JSON.stringify(filters) && cursors.length === 0)
-            void list.refetch();
-          setCursors([]);
-          setApplied(filters);
-        }}
+    <div className="financial-report cheque-print-region">
+      <Panel
+        title="Data List"
+        aside={
+          allowed ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!ready}
+              title="Print the displayed page after applying your filters"
+              onClick={() => {
+                if (ready) window.print();
+              }}
+            >
+              <Printer size={15} />
+              Print page / Save PDF
+            </Button>
+          ) : undefined
+        }
       >
-        <label>
-          From
-          <DateInput
-            type="date"
-            value={filters.from}
-            onChange={(event) => {
-              setFilters({ ...filters, from: event.target.value });
-            }}
-          />
-        </label>
-        <label>
-          To
-          <DateInput
-            type="date"
-            value={filters.to}
-            onChange={(event) => {
-              setFilters({ ...filters, to: event.target.value });
-            }}
-          />
-        </label>
-        <label>
-          Cheque, bank or reference
-          <input
-            type="search"
-            value={filters.search}
-            maxLength={120}
-            onChange={(event) => {
-              setFilters({ ...filters, search: event.target.value });
-            }}
-          />
-        </label>
-        <Button type="submit" disabled={reversed}>
-          <Search size={15} /> Search
-        </Button>
-        {reversed && <small role="alert">Choose an end date on or after the start date.</small>}
-      </form>
-      {list.error ? (
-        <Failure error={list.error} />
-      ) : (
-        <div
-          className="table-region table-scroll"
-          tabIndex={0}
-          aria-label={titles[kind] + ' register'}
+        <form
+          className="cheque-fields"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (reversed) return;
+            if (JSON.stringify(applied) === JSON.stringify(filters) && cursors.length === 0)
+              void list.refetch();
+            setCursors([]);
+            setApplied(filters);
+          }}
         >
-          <table className="cheque-register">
-            <thead>
-              <tr>
-                <th scope="col">Entry date</th>
-                <th scope="col">Cheque no.</th>
-                {kind === 'payment' && <th scope="col">Voucher no.</th>}
-                <th scope="col">Cheque date</th>
-                <th scope="col">Bank</th>
-                <th scope="col">Credit account</th>
-                {kind !== 'receive' && <th scope="col">Debit account</th>}
-                <th scope="col" className="amount">
-                  Amount
-                </th>
-                <th scope="col">Status</th>
-                <th scope="col">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((entry) => (
-                <tr key={entry.id}>
-                  <td>{accountingDay(entry.entryDate)}</td>
-                  <td>{entry.chequeNumber}</td>
-                  {kind === 'payment' && <td>{entry.voucherReference || '—'}</td>}
-                  <td>{accountingDay(entry.chequeDate)}</td>
-                  <td>{entry.bankName}</td>
-                  <td>{entry.creditAccountName}</td>
-                  {kind !== 'receive' && <td>{entry.debitAccountName}</td>}
-                  <td className="amount">
-                    {exact(entry.amount)} {entry.currency}
-                  </td>
-                  <td>
-                    {kind === 'receive'
-                      ? entry.deposited
-                        ? 'Deposited'
-                        : 'Awaiting deposit'
-                      : 'Recorded'}
-                  </td>
-                  <td>
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        onSelect(entry);
-                      }}
-                      aria-label={`View cheque ${entry.chequeNumber}`}
-                    >
-                      View
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-              {items.length === 0 && (
+          <label>
+            From
+            <DateInput
+              type="date"
+              value={filters.from}
+              onChange={(event) => {
+                setFilters({ ...filters, from: event.target.value });
+              }}
+            />
+          </label>
+          <label>
+            To
+            <DateInput
+              type="date"
+              value={filters.to}
+              onChange={(event) => {
+                setFilters({ ...filters, to: event.target.value });
+              }}
+            />
+          </label>
+          <label>
+            Cheque, bank or reference
+            <input
+              type="search"
+              value={filters.search}
+              maxLength={120}
+              onChange={(event) => {
+                setFilters({ ...filters, search: event.target.value });
+              }}
+            />
+          </label>
+          <div className="cheque-filter-actions">
+            <Button type="submit" disabled={reversed || list.isFetching}>
+              <Search size={15} /> Search
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setCursors([]);
+                setApplied(blankFilters);
+                setFilters(blankFilters);
+              }}
+            >
+              Reset
+            </Button>
+          </div>
+          {reversed && <small role="alert">Choose an end date on or after the start date.</small>}
+        </form>
+        {summary && !list.error && (
+          <div className="cheque-summary" aria-label="Register totals">
+            <span>
+              Outstanding <strong>{summary.outstanding}</strong>
+            </span>
+            <span>
+              Overdue <strong>{summary.overdue}</strong>
+            </span>
+            <span>
+              Cleared <strong>{summary.cleared}</strong>
+            </span>
+            <span>
+              Bounced <strong>{summary.bounced}</strong>
+            </span>
+            <span>
+              Cancelled <strong>{summary.cancelled}</strong>
+            </span>
+          </div>
+        )}
+        {list.error ? (
+          <Failure error={list.error} />
+        ) : (
+          <div
+            className="table-region table-scroll"
+            tabIndex={0}
+            aria-label={titles[kind] + ' register'}
+          >
+            <table className="cheque-register">
+              <thead>
                 <tr>
-                  <td
-                    colSpan={kind === 'receive' ? 8 : kind === 'deposit' ? 9 : 10}
-                    className="cheque-empty"
-                  >
-                    {list.isFetching ? 'Loading cheque entries…' : 'No cheque entries match.'}
-                  </td>
+                  <th scope="col">Entry date</th>
+                  <th scope="col">Cheque no.</th>
+                  {kind === 'payment' && <th scope="col">Voucher no.</th>}
+                  <th scope="col">Cheque date</th>
+                  <th scope="col">Bank</th>
+                  <th scope="col">Credit account</th>
+                  {kind !== 'receive' && <th scope="col">Debit account</th>}
+                  <th scope="col" className="amount">
+                    Amount
+                  </th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Action</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {items.map((entry) => (
+                  <tr key={entry.id}>
+                    <td>{accountingDay(entry.entryDate)}</td>
+                    <td>{entry.chequeNumber}</td>
+                    {kind === 'payment' && <td>{entry.voucherReference || '—'}</td>}
+                    <td>{accountingDay(entry.chequeDate)}</td>
+                    <td>{entry.bankName}</td>
+                    <td>{entry.creditAccountName}</td>
+                    {kind !== 'receive' && <td>{entry.debitAccountName}</td>}
+                    <td className="amount">
+                      {chequeMoney(entry.amount)} {entry.currency}
+                    </td>
+                    <td>
+                      <ChequeStatus record={entry} />
+                    </td>
+                    <td>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          onSelect(entry);
+                        }}
+                        aria-label={`View cheque ${entry.chequeNumber}`}
+                      >
+                        View
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+                {items.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={kind === 'receive' ? 8 : kind === 'deposit' ? 9 : 10}
+                      className="cheque-empty"
+                    >
+                      {list.isFetching ? 'Loading cheque entries…' : 'No cheque entries match.'}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="cheque-pagination">
+          <Button
+            variant="outline"
+            disabled={!cursors.length || list.isFetching}
+            onClick={() => {
+              setCursors(cursors.slice(0, -1));
+            }}
+          >
+            Previous
+          </Button>
+          <span>Page {cursors.length + 1}</span>
+          <Button
+            variant="outline"
+            disabled={!next || list.isFetching}
+            onClick={() => {
+              if (next) setCursors([...cursors, next]);
+            }}
+          >
+            Next
+          </Button>
         </div>
+      </Panel>
+      {ready && (
+        <ChequePrint
+          items={items}
+          page={cursors.length + 1}
+          hasMore={!!next}
+          filters={applied}
+          kind={kind}
+          synthetic={synthetic}
+        />
       )}
-      <div className="cheque-pagination">
-        <Button
-          variant="outline"
-          disabled={!cursors.length || list.isFetching}
-          onClick={() => {
-            setCursors(cursors.slice(0, -1));
-          }}
-        >
-          Previous
-        </Button>
-        <span>Page {cursors.length + 1}</span>
-        <Button
-          variant="outline"
-          disabled={!next || list.isFetching}
-          onClick={() => {
-            if (next) setCursors([...cursors, next]);
-          }}
-        >
-          Next
-        </Button>
-      </div>
-    </Panel>
+    </div>
   );
 }

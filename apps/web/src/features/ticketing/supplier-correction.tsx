@@ -40,8 +40,10 @@ export function SupplierCorrectionEditor({
   const source = useCompanyQuery<TicketDetail>(ticketPath + '/documents/' + originalId);
   const command = useTicketCommand(documentId ?? 'correct-' + originalId);
   const [date, setDate] = useState(initial?.accountingDate ?? localDay(timezone));
-  const [mode, setMode] = useState<SupplierCorrectionDraft['mode']>(initial?.mode ?? 'partial');
-  const [amounts, setAmounts] = useState<Record<string, string>>(
+  const [chosenMode, setMode] = useState<SupplierCorrectionDraft['mode']>(
+    initial?.mode ?? 'partial',
+  );
+  const [manualAmounts, setAmounts] = useState<Record<string, string>>(
     Object.fromEntries((initial?.allocations ?? []).map((a) => [a.allocationId, a.amount])),
   );
   const [reason, setReason] = useState(initial?.reason ?? '');
@@ -67,6 +69,9 @@ export function SupplierCorrectionEditor({
     Object.fromEntries(
       rows.filter((a) => /[1-9]/.test(a.available)).map((a) => [a.id, a.available]),
     );
+  const split = draft.payments.length > 1;
+  const mode = split ? 'full_remaining' : chosenMode;
+  const amounts = split ? full() : manualAmounts;
   async function refreshRemaining() {
     const latest = await source.refetch();
     if (latest.data && !latest.isError) setAmounts(full(latest.data.correctable ?? []));
@@ -152,6 +157,7 @@ export function SupplierCorrectionEditor({
             <label>
               Correction mode
               <select
+                disabled={split}
                 value={mode}
                 onChange={(e) => {
                   switchMode(e.target.value === 'full_remaining' ? 'full_remaining' : 'partial');
@@ -161,6 +167,12 @@ export function SupplierCorrectionEditor({
                 <option value="full_remaining">Correct remaining amount</option>
               </select>
             </label>
+            {split && (
+              <small>
+                Correct the full voucher to restore each original funding amount. Enter a
+                replacement payment for the revised split.
+              </small>
+            )}
             {mode === 'full_remaining' && (
               <Button
                 type="button"

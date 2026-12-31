@@ -1,6 +1,8 @@
 import '@fontsource-variable/inter';
 import './style.css';
 import './settings.css';
+import './performance.css';
+import './country-inbox.css';
 import './mail-history.css';
 export const metadata = {
   title: 'Seri Mechan · Super Admin',

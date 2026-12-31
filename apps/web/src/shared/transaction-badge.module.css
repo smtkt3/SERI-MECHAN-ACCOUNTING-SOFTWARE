@@ -1,0 +1,42 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  line-height: 1.4;
+  padding: 0.16rem 0.5rem;
+  border-radius: 0.38rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: #edf2f7;
+  color: #364963;
+  white-space: nowrap;
+}
+.badge[data-tone='receive'] {
+  background: #ddf6ec;
+  color: #075b42;
+}
+.badge[data-tone='sale'] {
+  background: #e7efff;
+  color: #194889;
+}
+.badge[data-tone='pay'] {
+  background: #fff0da;
+  color: #8a4308;
+}
+.badge[data-tone='refund'] {
+  background: #ffebee;
+  color: #9e2733;
+}
+.badge[data-tone='adjust'] {
+  background: #f2ebff;
+  color: #603895;
+}
+@media print {
+  .badge[data-tone] {
+    color: inherit;
+    background: none;
+    padding: 0;
+    white-space: normal;
+    font-size: inherit;
+  }
+}

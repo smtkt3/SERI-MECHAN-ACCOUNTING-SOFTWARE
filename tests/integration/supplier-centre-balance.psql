@@ -1,0 +1,20 @@
+-- Include inside the two-source simulation once payment and refund approvals have posted.
+SAVEPOINT supplier_inspection;
+RESET ROLE;
+SET LOCAL app.current_actor_id=:'actor';
+DELETE FROM platform.branch_memberships WHERE user_id=:'actor' AND company_id=:'c' AND branch_id=:'branch';
+SET LOCAL ROLE erp_app_runtime;
+SELECT travel.supplier_centre(:'sub',jsonb_build_object('action','list','supplier',:'sup2')) AS snapshot \gset
+
+SELECT EXISTS(SELECT FROM jsonb_array_elements(:'snapshot'::jsonb->'items') i WHERE i->>'id'=:'ap2' AND (i->>'remaining')::numeric=0 AND
+ (i->>'cost')::numeric=(SELECT sum((tkt->>'cost')::numeric) FROM jsonb_array_elements(i->'tickets') tkt)
+ AND (i->>'cost')::numeric=(i->>'paid')::numeric+(SELECT sum((m->>'amount')::numeric) FROM jsonb_array_elements(i->'movements') m WHERE m->>'kind'='Refund')) matches \gset
+\if :matches
+\echo Supplier centre matches posted per-source ticket costs, refunds and payments
+\if :{?check_distribution}
+\ir supplier-distribution.psql
+\endif
+\else
+DO $test$BEGIN RAISE EXCEPTION 'Supplier centre discrepancy'; END$test$;
+\endif
+ROLLBACK TO supplier_inspection;

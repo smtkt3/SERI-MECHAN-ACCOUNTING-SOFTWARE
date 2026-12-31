@@ -208,8 +208,8 @@
 }
 .receipt-reference-fields {
   grid-template-columns:
-    minmax(0, 0.76fr) minmax(0, 1.04fr) minmax(0, 0.98fr)
-    minmax(44px, 0.42fr) minmax(0, 1.2fr) minmax(0, 1.47fr);
+    minmax(108px, 0.9fr) minmax(136px, 1.1fr) minmax(0, 0.98fr)
+    minmax(58px, 0.42fr) minmax(0, 1.2fr) minmax(0, 1.47fr);
   align-items: end;
 }
 .receipt-customer-field {
@@ -303,9 +303,12 @@
   margin-top: 1px;
   font-weight: 500;
 }
-.ticket-sale-editor .receipt-contact-fields label:has(input[type='checkbox']) {
+.ticket-sale-editor .receipt-contact-fields .booking-controls label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin: 0;
   min-height: var(--receipt-control-height);
-  margin-top: calc(1.28em + 4px);
 }
 .ticket-sale-editor :is(.receipt-number-fields, .receipt-contact-fields) input[type='checkbox'] {
   flex: none;
@@ -356,9 +359,9 @@
 }
 
 .ticket-sale-editor .ticket-sale-form .ticket-sale-grid {
-  --ticket-columns: 20px minmax(64px, 0.8fr) minmax(105px, 1.2fr) minmax(65px, 0.66fr)
+  --ticket-columns: 20px minmax(64px, 0.8fr) minmax(122px, 1.2fr) minmax(65px, 0.66fr)
     minmax(84px, 1.54fr) minmax(55px, 0.86fr) minmax(48px, 0.74fr) minmax(48px, 0.73fr)
-    minmax(106px, 1.27fr);
+    minmax(116px, 1.27fr);
   min-width: 0;
   margin: 9px 10px 12px;
   border: 1px solid var(--receipt-divider);
@@ -411,7 +414,8 @@
 .ticket-sale-editor .sale-ticket-row-actions {
   display: flex;
   align-items: center;
-  gap: 1px;
+  gap: 3px;
+  flex-wrap: wrap;
 }
 .ticket-sale-editor .sale-ticket-row-actions .button {
   min-height: 32px;
@@ -420,9 +424,25 @@
   font-size: 10px;
   font-weight: 550;
 }
+.ticket-sale-editor .sale-ticket-row-actions .button[aria-haspopup='dialog'] {
+  color: var(--primary, #175fb7);
+  font-weight: 700;
+  min-width: 24px;
+}
 .ticket-sale-editor .sale-ticket-row-actions svg {
   width: 12px;
   height: 12px;
+}
+@container ticket-receipt (691px <= width <= 1280px) {
+  .ticket-sale-editor .sale-ticket-row-actions .button:not([aria-haspopup]) {
+    font-size: 0;
+    gap: 0;
+    min-width: 28px;
+  }
+  .ticket-sale-editor .sale-ticket-row-actions svg {
+    width: 15px;
+    height: 15px;
+  }
 }
 .ticket-sale-editor .ticket-header-actions {
   display: flex;
@@ -1125,4 +1145,114 @@
   .receipt-voucher-form {
     --voucher-control-height: 42px;
   }
+}
+
+.ticket-sale-editor .receipt-contact-fields {
+  grid-template-columns: minmax(200px, 1fr) auto;
+  align-items: start;
+}
+.ticket-sale-editor .receipt-contact-fields:has(> .receipt-phone) {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(145px, auto);
+  align-items: start;
+}
+.ticket-sale-editor .receipt-contact-fields .booking-controls {
+  margin-top: 19px;
+}
+@media (1250px <= width < 1670px) {
+  .ticket-sale-editor .receipt-contact-fields:has(> .receipt-phone) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 144px;
+  }
+  .ticket-sale-editor .receipt-contact-fields:has(> .receipt-phone) .booking-controls {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 5px;
+    margin-top: 10px;
+  }
+  .ticket-sale-editor .receipt-contact-fields:has(> .receipt-phone) .booking-controls label {
+    min-height: 22px;
+  }
+  .ticket-sale-editor .receipt-contact-fields .booking-controls label:first-child {
+    grid-column: 1 / -1;
+  }
+}
+.receipt-phone {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 0;
+}
+.receipt-phone > div {
+  display: grid;
+  grid-template-columns: 77px minmax(0, 1fr);
+  gap: 5px;
+  align-items: end;
+}
+.ticket-sale-editor .booking-controls,
+.receipt-passenger-status,
+.receipt-passenger-status nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.ticket-sale-editor .booking-controls {
+  min-height: 38px;
+  padding-inline: 5px;
+}
+.ticket-sale-editor .booking-controls label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ticket-sale-editor
+  .ticket-sale-form
+  .booking-controls
+  label
+  input:is([type='radio'], [type='checkbox']) {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.receipt-passenger-status {
+  padding: 6px 10px 8px;
+  font-size: 12px;
+}
+.receipt-passenger-status nav {
+  margin-left: auto;
+}
+.receipt-passenger-status [role='alert'] {
+  color: var(--danger, #b42318);
+}
+@container ticket-receipt (width < 1090px) {
+  .ticket-sale-editor .receipt-contact-fields:has(> .receipt-phone) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ticket-sale-editor .receipt-contact-fields:has(> .receipt-phone) .booking-controls {
+    grid-column: 1/-1;
+    display: flex;
+    margin-top: 0;
+  }
+}
+@media (width < 1250px) {
+  .ticket-sale-editor .receipt-contact-fields .booking-controls {
+    margin-top: 0;
+    align-self: end;
+  }
+  .ticket-sale-editor .receipt-contact-fields,
+  .ticket-sale-editor .receipt-contact-fields:has(> .receipt-phone) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  }
+}
+
+.ticket-sale-editor .receipt-group-fields > .receipt-group-name {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
 }

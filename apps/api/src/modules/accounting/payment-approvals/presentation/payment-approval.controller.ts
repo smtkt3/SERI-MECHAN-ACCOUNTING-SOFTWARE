@@ -1,8 +1,10 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   paymentApprovalDecisionSchema,
   paymentApprovalIdSchema,
+  approvalArchiveQuerySchema,
+  type ApprovalArchiveQuery,
   paymentApprovalMailFinishSchema,
   paymentApprovalSaveSchema,
   type PaymentApprovalDecision,
@@ -43,7 +45,10 @@ export class PaymentApprovalController {
   @HttpCode(200)
   @RequirePermission('accounting.posting_config.manage')
   @RequireMfa()
-  @ApiOperation({ summary: 'Publish a version of the company payment approval routing rules' })
+  @ApiOperation({
+    summary:
+      'Owner notification rules and read receipts, staff posting alerts, draft, activation, delegation and posting controls, or ownership consent',
+  })
   saveSettings(
     @CurrentAuth() ctx: AuthenticatedRequestContext,
     @Body(new ZodValidationPipe(paymentApprovalSaveSchema)) input: PaymentApprovalSave,
@@ -53,9 +58,14 @@ export class PaymentApprovalController {
 
   @Get()
   @RequirePermission('accounting.ledger.read')
-  @ApiOperation({ summary: 'Read the current staff member’s company approval inbox' })
-  inbox(@CurrentAuth() ctx: AuthenticatedRequestContext) {
-    return this.approvals.inbox(ctx, null);
+  @ApiOperation({
+    summary: 'Read scoped pending approvals, submitted requests, escalation and decision history',
+  })
+  inbox(
+    @CurrentAuth() ctx: AuthenticatedRequestContext,
+    @Query(new ZodValidationPipe(approvalArchiveQuerySchema)) query: ApprovalArchiveQuery,
+  ) {
+    return this.approvals.inbox(ctx, null, query);
   }
 
   @Post('invoices')
@@ -82,7 +92,7 @@ export class PaymentApprovalController {
   @RequireMfa()
   @ApiOperation({
     summary:
-      'Decide an exact request revision and execute through the existing ledger gateway after final approval',
+      'Approve, return for correction, reject, or retry an approved posting on the exact reviewed revision',
   })
   decide(
     @CurrentAuth() ctx: AuthenticatedRequestContext,

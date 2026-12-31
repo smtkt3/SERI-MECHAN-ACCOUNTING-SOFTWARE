@@ -41,7 +41,7 @@ export class BankReviewController {
 
   @Get(':id')
   @RequirePermission('accounting.ledger.read')
-  @ApiOperation({ summary: 'Load recorded bank match confirmations for a statement checksum' })
+  @ApiOperation({ summary: 'Read saved bank matches and optional statement balance evidence' })
   read(
     @CurrentAuth() auth: AuthenticatedRequestContext,
     @Param('id', new ZodValidationPipe(UuidParamSchema)) account: string,
@@ -54,7 +54,8 @@ export class BankReviewController {
   @RequirePermission('accounting.configuration.manage')
   @RequireMfa()
   @ApiOperation({
-    summary: 'Save an immutable bank review revision against current posted entries',
+    summary:
+      'Save immutable matches and optional statement controls against current posted entries',
   })
   save(
     @CurrentAuth() auth: AuthenticatedRequestContext,

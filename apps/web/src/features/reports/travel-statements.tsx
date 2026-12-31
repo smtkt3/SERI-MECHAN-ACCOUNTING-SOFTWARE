@@ -1,5 +1,11 @@
 'use client';
+import { TransactionBadge } from '@/shared/transaction-badge';
+import { transactionLabel } from '@erp/contracts';
+import { downloadStatement } from './agent-spreadsheet';
+import { EmailAction } from '@/features/mail/mail-centre';
 import { SearchSelect } from '@/shared/search-select';
+import { canSettle, partySettlement } from '../receive-money/options';
+import { parseFinancialDecimal } from '@erp/financial-math';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 import WorkspaceLink from '@/shared/workspace-link';
 
@@ -37,7 +43,11 @@ export function PartyStatement({
   base,
   supplier,
   synthetic,
+  agent,
+  customer = false,
 }: {
+  customer?: boolean;
+  agent?: { id: string; name: string };
   base: string;
   supplier: boolean;
   synthetic: boolean;
@@ -51,7 +61,7 @@ export function PartyStatement({
   const [dates, setDates] = useState(initial.success ? { from, to } : { from: today, to: today });
   const [search, setSearch] = useState('');
   const searchTerm = useDebouncedValue(search.trim());
-  const linked = supplier ? params.get('supplierId') : null;
+  const linked = agent?.id ?? params.get(supplier ? 'supplierId' : 'agentId');
   const initialParty =
     linked && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(linked) ? linked : '';
   const [partyId, setPartyId] = useState(initialParty);
@@ -72,7 +82,13 @@ export function PartyStatement({
     canLookup,
   );
   const parties = supplier
-    ? lookups.data?.suppliers
+    ? [
+        ...(lookups.data?.suppliers ?? []),
+        ...(lookups.data?.cardSources ?? []).map((card) => ({
+          ...card,
+          name: card.name + ' · Credit card',
+        })),
+      ]
     : lookups.data?.customers.filter((party) => party.kind === 'agent');
   const dirty = Boolean(
     selection &&
@@ -88,15 +104,19 @@ export function PartyStatement({
   );
   const data = report.pages[0];
   const rows = report.pages.flatMap((page) => page.entries);
-  const type = supplier ? 'Supplier' : 'Agent';
+  const type = customer ? 'Customer' : supplier ? 'Supplier or card' : 'Agent';
   return (
     <div className="stack financial-report">
-      <PageHeading
-        title={supplier ? 'Source Statement' : 'Agent Statement'}
-        subtitle={
-          company.legalName + ' · ' + (supplier ? 'Ticket supplier payables' : 'Agent receivables')
-        }
-      />
+      {!agent && (
+        <PageHeading
+          title={supplier ? 'Source Statement' : 'Agent Statement'}
+          subtitle={
+            company.legalName +
+            ' · ' +
+            (supplier ? 'Supplier and card balances' : 'Agent receivables')
+          }
+        />
+      )}
       <Panel
         title={type + ' and reporting dates'}
         aside={canLookup && <ReportRanges dates={dates} onChange={setDates} />}
@@ -117,21 +137,28 @@ export function PartyStatement({
           <DateFields dates={dates} onChange={setDates} />
           {canLookup && (
             <>
-              <SearchSelect
-                label={type}
-                required
-                value={partyId}
-                placeholder={'Select ' + type.toLowerCase()}
-                searchHint="Code or name"
-                selectedLabel={partyId ? 'Selected ' + type.toLowerCase() : undefined}
-                options={(parties ?? []).map(({ id, code, name }) => ({
-                  id,
-                  label: code + ' · ' + name,
-                }))}
-                pending={lookups.isFetching || search.trim() !== searchTerm}
-                onSearch={setSearch}
-                onSelect={setPartyId}
-              />
+              {agent ? (
+                <label>
+                  {customer ? 'Customer' : supplier ? 'Supplier' : 'Agent'}
+                  <input readOnly value={agent.name} />
+                </label>
+              ) : (
+                <SearchSelect
+                  label={type}
+                  required
+                  value={partyId}
+                  placeholder={'Select ' + type.toLowerCase()}
+                  searchHint="Code or name"
+                  selectedLabel={partyId ? 'Selected ' + type.toLowerCase() : undefined}
+                  options={(parties ?? []).map(({ id, code, name }) => ({
+                    id,
+                    label: code + ' · ' + name,
+                  }))}
+                  pending={lookups.isFetching || search.trim() !== searchTerm}
+                  onSearch={setSearch}
+                  onSelect={setPartyId}
+                />
+              )}
               <ReportActions
                 print={report.print}
                 busy={report.printing}
@@ -139,7 +166,31 @@ export function PartyStatement({
                 dirty={dirty}
                 viewLabel="Date View"
                 printLabel="Print / Save PDF"
-              />
+              >
+                {selection && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!report.canPrint || dirty}
+                    onClick={() =>
+                      void report.print((pages) => {
+                        downloadStatement(pages, synthetic, supplier, customer);
+                      })
+                    }
+                  >
+                    Excel
+                  </Button>
+                )}
+                {selection && (
+                  <EmailAction
+                    kind="statement"
+                    from={selection.from}
+                    until={selection.to}
+                    party={selection.id}
+                    disabled={!report.canPrint || dirty}
+                  />
+                )}
+              </ReportActions>
             </>
           )}
         </form>
@@ -173,11 +224,27 @@ export function PartyStatement({
             </p>
           )}
           <Panel
-            title={data.party?.name ?? titleFor(supplier)}
+            title={data.party?.name ?? (customer ? 'Customer Statement' : titleFor(supplier))}
             aside={
-              <span className="muted">
-                {dateLabel(data.from, data.to)} · {data.currency}
-              </span>
+              <div className="actions">
+                {selection &&
+                  !dirty &&
+                  data.party &&
+                  parseFinancialDecimal(data.party.balance).gt(0) &&
+                  (!supplier ||
+                    lookups.data?.suppliers.some((party) => party.id === selection.id)) &&
+                  canSettle(caps.permissions, caps.sectionAccess, supplier) && (
+                    <WorkspaceLink
+                      className="text-link no-print"
+                      href={partySettlement(base, selection.id, supplier)}
+                    >
+                      {supplier ? 'Pay supplier' : 'Receive payment'}
+                    </WorkspaceLink>
+                  )}
+                <span className="muted">
+                  {dateLabel(data.from, data.to)} · {data.currency}
+                </span>
+              </div>
             }
           >
             <dl className="summary-grid report-summary">
@@ -186,6 +253,7 @@ export function PartyStatement({
                 ['Activity debit', data.activityDebit],
                 ['Activity credit', data.activityCredit],
                 ['Closing balance', data.party?.balance],
+                ...(supplier ? [['Available credit', data.party?.supplierCredit ?? '0']] : []),
                 ['Overdue balance', data.party?.overdue],
               ].map(([label, value]) => (
                 <div key={label} className="summary-cell">
@@ -195,7 +263,7 @@ export function PartyStatement({
               ))}
             </dl>
             <Grid
-              label={titleFor(supplier) + ' transactions'}
+              label={(customer ? 'Customer Statement' : titleFor(supplier)) + ' transactions'}
               rows={rows}
               rowId={(row) => row.id}
               columns={[
@@ -203,6 +271,7 @@ export function PartyStatement({
                   key: 'number',
                   label: 'Transaction no.',
                   render: (row) =>
+                    !row.kind.startsWith('card_') &&
                     caps.permissions.includes('travel.ticketing.read') ? (
                       <WorkspaceLink
                         className="text-link"
@@ -223,7 +292,7 @@ export function PartyStatement({
                 {
                   key: 'type',
                   label: 'Type',
-                  render: (row) => transactionLabel(row.kind),
+                  render: (row) => <TransactionBadge kind={row.kind} />,
                 },
                 { key: 'date', label: 'Accounting date', render: (row) => accountingDay(row.date) },
                 { key: 'due', label: 'Due date', render: (row) => accountingDay(row.dueDate) },
@@ -254,6 +323,7 @@ export function PartyStatement({
       {report.printData && (
         <PartyStatementPdf
           snapshot={report.printData}
+          customer={customer}
           legalName={company.legalName}
           synthetic={synthetic}
           label={transactionLabel}
@@ -262,17 +332,6 @@ export function PartyStatement({
     </div>
   );
 }
-
-const transactionLabels: Record<string, string> = {
-  receivable: 'Ticket sale',
-  payable: 'Ticket sale',
-  collection: 'Collection',
-  supplier_payment: 'Supplier payment',
-  supplier_correction: 'Supplier payment accounting correction',
-  refund: 'Refund offset',
-};
-
-const transactionLabel = (kind: string) => transactionLabels[kind] ?? kind;
 
 function titleFor(supplier: boolean) {
   return supplier ? 'Source Statement' : 'Agent Statement';
@@ -432,9 +491,21 @@ function CashCustomerRegister({ base }: { base: string }) {
                 label: 'Receipt no.',
                 render: (row) =>
                   caps.permissions.includes('travel.ticketing.read') ? (
-                    <WorkspaceLink className="text-link" href={base + '/ticketing/' + row.id}>
-                      {row.number}
-                    </WorkspaceLink>
+                    <>
+                      <WorkspaceLink className="text-link" href={base + '/ticketing/' + row.id}>
+                        {row.number}
+                      </WorkspaceLink>
+                      {parseFinancialDecimal(row.balance).gt(0) &&
+                        canSettle(caps.permissions, caps.sectionAccess, false) && (
+                          <WorkspaceLink
+                            className="text-link no-print"
+                            href={base + '/ticketing/' + row.id + '?receive=1'}
+                          >
+                            {' '}
+                            Receive payment
+                          </WorkspaceLink>
+                        )}
+                    </>
                   ) : (
                     row.number
                   ),

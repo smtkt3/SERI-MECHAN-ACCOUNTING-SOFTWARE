@@ -1,0 +1,582 @@
+/* Screen surfaces and interaction states. Entry grids keep their column definitions
+   and line-item dimensions, including paged ticket and journal editors. */
+.shell
+  .content:not([data-screen='dashboard'], [data-screen='ticket-dashboard'])
+  :is(
+    .report-filters,
+    .finance-review-filters,
+    .svc-filters,
+    .pay-filters,
+    .workflow-tools,
+    .receive-voucher-filters,
+    .sale-register-fields
+  ) {
+  gap: 10px 12px;
+  min-width: 0;
+}
+.shell
+  .content
+  :is(
+    .register-toolbar,
+    .workflow-tools,
+    .report-shortcuts,
+    .report-actions,
+    .ticket-action-row,
+    .access-footer,
+    .contra-actions,
+    .voucher-save,
+    .approval-decisions
+  ) {
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.shell
+  .content
+  :is(.sale-register, .receive-voucher-register, .commercial-register)
+  .register-toolbar {
+  padding: 10px 0 0;
+  border-top: 1px solid var(--ui-hairline);
+}
+.shell .content .sale-register .applied-register-filters {
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.shell .sale-register .applied-register-filters span {
+  border-radius: 6px;
+  background: var(--ui-wash);
+  color: var(--header-ink);
+  border-color: var(--border);
+}
+.shell .content .sale-register-pagination {
+  background: var(--ui-stripe);
+  font-variant-numeric: tabular-nums;
+}
+.shell .content .sale-register-totals {
+  color: var(--muted);
+  font-size: 12px;
+}
+.shell .content .sale-register-totals strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.shell .content .sale-register .register-toolbar .button {
+  min-height: 34px;
+}
+.shell .content .register-size {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: var(--card-radius);
+  padding: 10px var(--ui-pad);
+  gap: 12px;
+}
+.shell .content .register-size label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.shell .content .register-size label select {
+  width: auto;
+  min-width: 74px;
+  min-height: 33px;
+}
+
+.shell .content .ticket-sale-editor :is(.ticket-sale-main, .ticket-sale-rail) > .panel {
+  background: var(--paper);
+  border-color: var(--border);
+  border-radius: var(--card-radius);
+}
+.shell
+  .content
+  .ticket-sale-editor
+  :is(.ticket-sale-main, .ticket-sale-rail)
+  > .panel
+  > .panel-heading {
+  margin: 0;
+  padding: 7px 12px;
+  min-height: 37px;
+  background: var(--ui-wash);
+  border-radius: var(--card-radius) var(--card-radius) 0 0;
+  border-bottom: 1px solid var(--ui-hairline);
+  gap: 6px;
+}
+.shell .content .ticket-sale-editor .ticket-sale-rail > .panel > .panel-heading {
+  flex-wrap: nowrap;
+}
+.shell .content .ticket-sale-editor .ticket-sale-rail .panel-heading h2 {
+  font-size: 13px;
+}
+.shell .ticket-sale-editor .receipt-group h3 {
+  color: var(--ink);
+  font-weight: 640;
+  letter-spacing: -0.01em;
+}
+.shell .ticket-sale-editor .receipt-group h3 svg {
+  color: var(--primary);
+}
+.shell .ticket-sale-editor .receipt-section-row + .receipt-section-row {
+  border-color: var(--border);
+}
+.shell .ticket-sale-editor .receipt-currency {
+  color: var(--primary);
+  background: var(--paper);
+  border-color: var(--border);
+}
+.shell .content .ticket-sale-editor .ticket-sale-subtotals dd {
+  font-variant-numeric: tabular-nums;
+}
+.shell .ticket-sale-editor .ticket-sale-subtotals .receipt-total-emphasis dd {
+  color: var(--primary-dark);
+  background: var(--soft-accent);
+  border-color: color-mix(in srgb, var(--primary) 16%, var(--paper));
+}
+.shell .ticket-sale-editor .ticket-sale-subtotals .receipt-total-emphasis dt {
+  font-weight: 650;
+}
+.shell .content .booking-sections {
+  border-color: var(--border);
+  border-radius: var(--card-radius);
+  background: var(--paper);
+}
+.shell .content .booking-sections fieldset {
+  border-color: var(--border);
+  background: var(--ui-stripe);
+}
+.shell .content .booking-sections legend {
+  color: var(--primary-dark);
+}
+.shell .content .booking-bar {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.shell .content :is(.ticket-sale-editor, .receipt-service) .sale-ticket-row-actions {
+  gap: 5px;
+}
+.shell
+  .content
+  :is(
+    .compact-voucher-payment-summary,
+    .supplier-payment-summary,
+    .voucher-totals,
+    .journal-entry-totals,
+    .rf-settle-actions,
+    .svc-summary,
+    .cheque-amounts
+  ) {
+  font-variant-numeric: tabular-nums;
+  background: var(--ui-wash);
+  color: var(--header-ink);
+  border-color: var(--border);
+}
+.shell
+  .content
+  :is(
+    .contra-header,
+    .commercial-header,
+    .compact-voucher-header,
+    .document-fields,
+    .voucher-fields,
+    .cheque-fields,
+    .svc-grid,
+    .ticket-fields
+  ) {
+  min-width: 0;
+}
+.shell
+  .content
+  :is(
+    .commercial-header,
+    .compact-voucher-header,
+    .cheque-fields,
+    .journal-header,
+    .rf-rail,
+    .receipt-service,
+    .supplier-payment-form
+  )
+  label {
+  font-size: 12px;
+  font-weight: 560;
+}
+.shell .content :is(.voucher-save, .contra-actions, .ticket-action-row, .approval-decisions) {
+  border-color: var(--border);
+}
+.shell
+  .content
+  :is(.rf-toolbar, .rf-actions, .compare-form-options, .service-check, .booking-bar)
+  .button {
+  min-height: 33px;
+  font-size: 12px;
+}
+.shell .content :is(.rf-rail, .compare-table-card, .receipt-service) h3 {
+  color: var(--header-ink);
+}
+.shell
+  .content
+  :is(.compare-summary, .ticket-source-summary, .refund-receipt-summary, .refund-ticket-summary) {
+  font-variant-numeric: tabular-nums;
+  border-color: var(--border);
+}
+
+/* Reports, account movements and reconciliation */
+.shell .content .panel-heading .report-ranges {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--paper);
+}
+.shell .content .report-ranges button {
+  min-height: 28px;
+  padding: 5px 10px;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 570;
+}
+.shell .content .report-ranges button:hover {
+  background: var(--ui-wash);
+  color: var(--primary-dark);
+}
+.shell .content .report-ranges button[aria-pressed='true'] {
+  color: white;
+  background: var(--action);
+  font-weight: 640;
+}
+.shell .content .panel > .report-shortcuts {
+  background: var(--ui-stripe);
+  border-top: 1px solid var(--ui-hairline);
+  padding: 10px var(--ui-pad);
+  gap: 10px 18px;
+}
+.shell .content .report-shortcuts :is(a, button) {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.shell .content .summary-grid {
+  border-color: var(--border);
+  gap: 1px;
+  min-width: 0;
+}
+.shell .content .summary-grid .summary-cell {
+  background: var(--paper);
+  min-width: 0;
+}
+.shell .content .summary-cell > dt {
+  font-size: 12px;
+  font-weight: 530;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.shell .content .summary-cell > dd {
+  color: var(--ink);
+  font-weight: 630;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.shell .content :is(.statement-controls, .report-filters) .actions {
+  gap: 8px;
+}
+.shell
+  .content
+  :is(.statement-controls, .financial-report, .finance-review-table)
+  :is(.statement-amount, .amount) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.shell .content .finance-review-disclosure {
+  border-color: var(--border);
+  background: var(--paper);
+}
+.shell .content .finance-review-disclosure > summary {
+  color: var(--header-ink);
+  font-weight: 610;
+}
+
+/* Approvals and payroll */
+.shell .approval-workspace .panel > .panel-body:not(:has(*)) {
+  padding: 18px var(--ui-pad);
+  font-size: 13px;
+  color: var(--muted);
+}
+.shell .approval-workspace .approval-journals {
+  display: grid;
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--paper);
+  border: 1px solid var(--border);
+  box-shadow: var(--ui-elevation);
+  border-radius: var(--card-radius);
+}
+.shell .approval-workspace .approval-journals > .panel-heading {
+  padding: 12px var(--ui-pad);
+  background: transparent;
+}
+.shell .approval-journals .register-size {
+  border: 0;
+  border-radius: 0;
+}
+.shell .approval-journals > .notice {
+  margin: 0 var(--ui-pad) 14px;
+}
+.shell .approval-journals > .panel {
+  border: 0;
+  box-shadow: none;
+}
+.shell .approval-requests .approval-state {
+  --state: var(--muted);
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 620;
+  border-radius: 6px;
+  color: var(--state);
+  background: color-mix(in srgb, var(--state) 9%, var(--paper));
+  padding: 4px 8px;
+}
+.shell .approval-state:is([data-state='pending'], [data-state='awaiting_second']) {
+  --state: var(--warning);
+}
+.shell .approval-state:is([data-state='approved'], [data-state='posted']) {
+  --state: var(--success);
+}
+.shell .approval-state:is([data-state='posting_blocked'], [data-state='rejected']) {
+  --state: var(--error);
+}
+.shell .content .approval-requests tbody th[scope='row'] {
+  position: static;
+  background: var(--ui-stripe);
+  color: var(--ink);
+}
+.shell .content :is(.pay-figures, .payroll-metrics) > div {
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: var(--card-radius);
+  box-shadow: var(--ui-elevation);
+  padding: 14px var(--ui-pad);
+  min-width: 0;
+}
+.shell .content .payroll-metrics > div:last-child {
+  background: var(--ui-wash);
+}
+.shell .content :is(.pay-figures, .payroll-metrics) dt {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 540;
+}
+.shell .content :is(.pay-figures, .payroll-metrics) dd {
+  margin: 5px 0 0;
+  font-size: clamp(17px, 1.4vw, 21px);
+  color: var(--ink);
+  font-weight: 670;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.shell .content .payroll-metrics > div:last-child dd {
+  color: var(--primary-dark);
+}
+.shell .content .payroll-setup {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 234px), 1fr));
+  gap: 12px;
+}
+.shell .content .payroll-setup li {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  align-items: start;
+  padding: 15px;
+  border: 1px solid var(--border);
+  background: var(--ui-stripe);
+  border-radius: 9px;
+}
+.shell .content .payroll-setup li > svg {
+  color: var(--primary);
+  background: var(--soft-accent);
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  border-radius: 9px;
+}
+.shell .content .payroll-setup li > span {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+}
+.shell .content .payroll-setup li small {
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+.shell .content .payroll-setup .text-link {
+  margin-top: auto;
+  font-size: 13px;
+}
+.shell .content .payroll-stages li[data-stage='current'] {
+  background: var(--ui-wash);
+  border-color: var(--primary);
+}
+
+/* Contact directories, access and settings */
+.shell
+  .content
+  :is(.master-entry-controls, .access-register-form, .settings-form, .section-editor, .brand-page)
+  :is(fieldset, .master-profile) {
+  border-color: var(--border);
+  border-radius: 9px;
+  min-inline-size: 0;
+}
+.shell .content .master-entry-controls .master-profile {
+  background: var(--ui-stripe);
+}
+.shell .content :is(.master-entry-controls, .section-editor, .settings-form) legend {
+  padding-inline: 6px;
+  font-size: 13px;
+  font-weight: 630;
+  color: var(--header-ink);
+}
+.shell .content .master-entry-controls .ticket-action-row,
+.shell .content .access-footer {
+  padding: 10px var(--ui-pad);
+  background: var(--ui-stripe);
+  border-top: 1px solid var(--ui-hairline);
+}
+.shell .content .master-entry .table-region tbody tr > td:first-child a {
+  font-weight: 610;
+}
+.shell .content .master-entry .table-region tbody tr > td:first-child small {
+  color: var(--muted);
+}
+.shell .content :is(.master-entry, .access-page, .asset-register) td .text-link {
+  font-size: 12px;
+  font-weight: 580;
+}
+.shell .content .settings-directory {
+  gap: 16px;
+}
+.shell .content .settings-group {
+  background: var(--paper);
+  border-color: var(--border);
+  border-radius: var(--card-radius);
+  box-shadow: var(--ui-elevation);
+}
+.shell .content .settings-group > h2 {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 660;
+  letter-spacing: -0.015em;
+  background: var(--ui-wash);
+  border-color: var(--border);
+}
+.shell .content .settings-entry {
+  gap: 12px;
+  border-color: var(--ui-hairline);
+}
+.shell .content .settings-entry strong {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 620;
+}
+.shell .content .settings-entry small {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.shell .content .settings-symbol {
+  background: var(--soft-accent);
+  color: var(--primary);
+  border-radius: 9px;
+}
+.shell .content .settings-entry:is(:hover, :focus-visible) {
+  background: var(--ui-wash);
+}
+.shell .content .settings-entry:is(:hover, :focus-visible) strong {
+  color: var(--primary-dark);
+}
+.shell .content .access-grid {
+  gap: 12px;
+}
+.shell .content .exception-metric {
+  border-color: var(--border);
+  box-shadow: var(--ui-elevation);
+  font-variant-numeric: tabular-nums;
+}
+.shell .content .exception-metric-count {
+  font-weight: 680;
+  letter-spacing: -0.02em;
+}
+
+/* Keep calendar selection and the floating chat launcher independent of the page. */
+.shell .content .calendar-toolbar {
+  padding: 10px var(--ui-pad);
+  border-bottom: 1px solid var(--ui-hairline);
+}
+.shell .content .calendar-weekdays {
+  background: var(--ui-wash);
+  color: var(--header-ink);
+  font-weight: 610;
+}
+.shell .content .calendar-view-switch {
+  border-radius: 8px;
+  border-color: var(--border);
+}
+.shell .content .calendar-view-switch button[aria-pressed='true'] {
+  background: var(--action);
+  color: white;
+}
+.shell .content .calendar-day-number {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.shell .sc-panel {
+  border-radius: 14px;
+  box-shadow: 0 12px 46px #0d253d24;
+  border-color: var(--border);
+}
+.shell .sc-panel .sc-heading strong {
+  letter-spacing: -0.01em;
+}
+.shell .sc-panel .sc-tabs {
+  gap: 6px;
+}
+.shell .sc-panel .sc-avatar {
+  background: var(--soft-accent);
+  color: var(--primary-dark);
+}
+.shell .sc-launch {
+  box-shadow: 0 3px 14px #0b20362b;
+}
+
+@media (max-width: 760px) {
+  .shell .content .panel-heading .report-ranges {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .shell .content .payroll-setup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shell .content .payroll-setup li {
+    flex-direction: row;
+  }
+  .shell .content .report-ranges button {
+    padding-inline: 6px;
+  }
+  .shell .content .table-scroll {
+    max-width: 100%;
+    overflow: auto;
+  }
+  .shell .content .master-entry-controls .ticket-action-row {
+    padding-inline: 10px;
+  }
+}

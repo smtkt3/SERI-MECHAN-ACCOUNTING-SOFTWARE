@@ -208,7 +208,9 @@ export function BranchInfo({ base }: { base: string }) {
                       type="search"
                       placeholder="Branch name or code"
                       value={filter}
-                      onChange={(e) => setFilter(e.target.value)}
+                      onChange={(e) => {
+                        setFilter(e.target.value);
+                      }}
                     />
                   </label>
                 )}

@@ -1,0 +1,118 @@
+.message {
+  --accent: var(--primary, #086f62);
+  --plain: var(--paper, #fff);
+  --rule: var(--border, #d9e5ea);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.45;
+  font-size: 13px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, #172d41);
+  background: var(--plain);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.title {
+  font-size: 14px;
+  font-weight: 700;
+  padding: 10px 11px 8px;
+  line-height: 1.35;
+}
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 6px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--plain));
+  color: var(--accent);
+  padding: 7px 11px;
+}
+.heading span {
+  font-size: 11.5px;
+  font-weight: 550;
+}
+.message .row {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(58%);
+  gap: 3px 10px;
+  align-items: baseline;
+  padding: 7px 11px;
+}
+.row + .row {
+  border-top: 1px solid color-mix(in srgb, var(--rule) 68%, transparent);
+}
+.row dt {
+  color: var(--muted, #475c72);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.row dd {
+  margin: 0;
+  text-align: end;
+  font-size: 13px;
+  font-weight: 650;
+  min-width: 0;
+}
+.row dd.detail {
+  grid-column: 1/-1;
+  text-align: start;
+  color: var(--muted, #51647a);
+  font-size: 11.5px;
+  font-weight: 450;
+}
+.row[data-rank] dt,
+.row[data-emphasis] dt {
+  font-weight: 650;
+  color: inherit;
+}
+.row[data-rank] dd:first-of-type,
+.row[data-emphasis] dd:first-of-type {
+  color: var(--accent);
+}
+.row[data-emphasis] {
+  background: color-mix(in srgb, var(--accent) 3%, var(--plain));
+  padding-block: 9px;
+}
+.row[data-emphasis] dd:first-of-type {
+  font-size: 14px;
+  font-weight: 750;
+}
+.note {
+  padding: 9px 11px;
+  line-height: 1.55;
+}
+.note + .note {
+  padding-top: 3px;
+}
+.note[data-kind='caution'],
+.note[data-kind='verified'] {
+  font-size: 12px;
+  padding: 7px 10px;
+  font-weight: 550;
+}
+.note[data-kind='caution'] {
+  color: #814714;
+  background: #fff6e6;
+}
+.note[data-kind='verified'] {
+  color: #076044;
+  background: #eaf8f2;
+}
+@media (max-width: 355px) {
+  .message .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .row dd {
+    text-align: start;
+  }
+}

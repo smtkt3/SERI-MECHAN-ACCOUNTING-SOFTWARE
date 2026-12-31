@@ -1,5 +1,5 @@
 'use client';
-import { useState, type FormEvent } from 'react';
+import { useState, type SubmitEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@erp/ui/button';
 import { session } from '@/shared/api';
@@ -7,8 +7,16 @@ import { useCompany } from '@/entities/company-session';
 import { Failure, Panel } from '@/shared/ui';
 import './account-security.css';
 
-type Visit = { at: number; device: string; current?: boolean };
-type Access = { devices: Visit[]; history: Visit[]; distributed: boolean };
+interface Visit {
+  at: number;
+  device: string;
+  current?: boolean;
+}
+interface Access {
+  devices: Visit[];
+  history: Visit[];
+  distributed: boolean;
+}
 export function AccountSecurity() {
   const { generation } = useCompany();
   const [pending, setPending] = useState(false),
@@ -64,7 +72,7 @@ export function AccountSecurity() {
       setPending(false);
     }
   }
-  function submit(e: FormEvent<HTMLFormElement>) {
+  function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     void change(e.currentTarget);
   }
@@ -159,12 +167,24 @@ export function AccountSecurity() {
                     <Button disabled={pending} onClick={() => void change()}>
                       Sign out everywhere
                     </Button>
-                    <Button disabled={pending} variant="outline" onClick={() => setConfirm(false)}>
+                    <Button
+                      disabled={pending}
+                      variant="outline"
+                      onClick={() => {
+                        setConfirm(false);
+                      }}
+                    >
                       Cancel
                     </Button>
                   </>
                 ) : (
-                  <Button disabled={pending} variant="outline" onClick={() => setConfirm(true)}>
+                  <Button
+                    disabled={pending}
+                    variant="outline"
+                    onClick={() => {
+                      setConfirm(true);
+                    }}
+                  >
                     Sign out all devices
                   </Button>
                 )}

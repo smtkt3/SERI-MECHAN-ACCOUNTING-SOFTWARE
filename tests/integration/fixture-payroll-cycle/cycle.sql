@@ -30,6 +30,19 @@ ORDER BY (platform.staff_branch_ids() IS NULL) DESC LIMIT 1 \gset
 SELECT m.user_id as u2,e.subject as s2 FROM platform.company_memberships m JOIN platform.external_identities e ON e.user_id=m.user_id
 WHERE m.company_id=:'co' AND accounting.workflow_actor_has(m.tenant_id,m.company_id,m.user_id,e.subject,'payroll.run.release') AND e.status='active'
 ORDER BY (platform.staff_branch_ids() IS NULL) DESC LIMIT 1 \gset
+-- Fourth test reviewer exists in this rolled-back, offline rehearsal only.
+SELECT m.user_id AS u3,e.subject AS s3 FROM platform.company_memberships m
+ JOIN platform.external_identities e ON e.user_id=m.user_id
+ JOIN platform.role_assignments a ON (a.company_id,a.user_id)=(m.company_id,m.user_id) AND a.status='active'
+ JOIN platform.roles ro ON ro.id=a.role_id
+ WHERE m.company_id=:'co' AND m.status='active' AND e.status='active'
+ AND m.user_id NOT IN (:'u0',:'u1',:'u2') AND ro.code IN ('senior_accountant','bd_voucher_reviewer','finance_controller','approving_officer')
+ ORDER BY ro.code,m.user_id LIMIT 1 \gset
+INSERT INTO platform.role_assignments(id,tenant_id,user_id,role_id,scope_level,company_id,status,assigned_by_user_id,created_at,updated_at)
+ SELECT gen_random_uuid(),:'t',:'u3',a.role_id,a.scope_level,:'co','active',:'u0',now(),now()
+ FROM platform.role_assignments a JOIN platform.roles ro ON ro.id=a.role_id
+ WHERE a.user_id=:'u1' AND a.company_id=:'co' AND ro.code='approving_officer'
+ AND NOT accounting.workflow_actor_has(:'t',:'co',:'u3',:'s3','payroll.run.approve') LIMIT 1;
 SET LOCAL app.current_tenant_id=:'t';
 SET LOCAL app.current_company_id=:'co';
 SET LOCAL app.current_scope_level='company';
@@ -52,6 +65,7 @@ SELECT business.payroll_access(:'s0','aal2','sample','policy',null,jsonb_build_o
  'profiles',jsonb_build_array(jsonb_build_object('name','Sample employees','rules',:'rules'::jsonb))))->>'state';
 SET CONSTRAINTS ALL DEFERRED;
 SET LOCAL app.current_actor_id=:'u1';
+SELECT 1/(EXISTS(SELECT FROM jsonb_array_elements(business.payroll_access(:'s1','aal2','sample','read',null,'{"tab":"tasks"}')->'items') j WHERE j->>'kind'='policy'))::int;
 SELECT business.payroll_access(:'s1','aal2','sample','policy-approve',null,jsonb_build_object('operationId',gen_random_uuid(),
  'expectedVersion',1,'professionalReference','Synthetic rehearsal only - no professional sign-off'))->>'state';
 SET CONSTRAINTS ALL DEFERRED;
@@ -133,6 +147,7 @@ END $duplicate$;
 SELECT 1/(sum((emp->>'scheduled')::numeric)=0)::int FROM jsonb_array_elements(
  business.payroll_access(:'s0','aal2','sample','read',null,jsonb_build_object('tab','batch','period','2026-12'))->'employees') emp;
 SELECT business.payroll_access(:'s0','aal2','sample','read',null,'{"tab":"reports","period":"2026-11"}') AS annual \gset
+SELECT 1/((count(*) FILTER(WHERE rr->>'state'='posted')=3 AND count(*) FILTER(WHERE (rr->>'returned')::boolean AND NOT rr?'people' AND rr->>'journalId' IS NULL)=1)::int) FROM jsonb_array_elements(:'annual'::jsonb->'runs') rr;
 SELECT 1/((count(*)=6 AND sum((person->>'gross')::numeric)=16900*:factor AND sum((person->>'net')::numeric)=14500*:factor
  AND sum((person->>'advances')::numeric)=1500*:factor AND sum((person->>'commission')::numeric)=0)::int) FROM jsonb_array_elements(:'annual'::jsonb->'runs') rr
  CROSS JOIN LATERAL jsonb_array_elements(rr->'people') person;
@@ -140,7 +155,9 @@ SELECT 1/(sum((x->>'balance')::numeric)=0 AND sum((x->>'recovered')::numeric)=16
  FROM jsonb_array_elements(business.payroll_access(:'s0','aal2','sample','read',null,'{"tab":"advances"}')->'advanceRows') x WHERE x->>'kind'='issue';
 SET LOCAL app.operating_branch='';
 
-SELECT 1/(jsonb_array_length(business.payroll_access(:'s0','aal2','sample','read',null,'{"tab":"reports","period":"2026-11"}')->'runs')=3)::int;
+-- Three postings and one historical return remain in the company register.
+SELECT 1/((count(*)=4 AND count(*) FILTER(WHERE rr->>'state'='posted')=3 AND count(*) FILTER(WHERE (rr->>'returned')::boolean)=1)::int)
+FROM jsonb_array_elements(business.payroll_access(:'s0','aal2','sample','read',null,'{"tab":"reports","period":"2026-11"}')->'runs') rr;
 \set unpaid 0
 -- @measure
 \if :malaysia

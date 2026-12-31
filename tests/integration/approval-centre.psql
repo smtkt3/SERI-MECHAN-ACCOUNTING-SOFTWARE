@@ -1,0 +1,252 @@
+-- Included from company-owner.sql on a disconnected, rollback-only database.
+SELECT gen_random_uuid() AS backup,gen_random_uuid() AS delegated \gset
+INSERT INTO platform.users(id,display_name,primary_email,status,updated_at)
+ SELECT x,'Test '||n,'centre'||n||'@example.test','active',now() FROM (VALUES (:'backup'::uuid,1),(:'delegated'::uuid,2)) z(x,n);
+INSERT INTO platform.external_identities(id,user_id,provider,subject,email_at_link,status,updated_at)
+ SELECT gen_random_uuid(),id,'supabase',gen_random_uuid()::text,primary_email,'active',now() FROM platform.users WHERE id IN (:'backup',:'delegated');
+INSERT INTO platform.tenant_memberships(id,tenant_id,user_id,status,updated_at)
+ SELECT gen_random_uuid(),:'t',id,'active',now() FROM platform.users WHERE id IN (:'backup',:'delegated');
+INSERT INTO platform.company_memberships(id,tenant_id,user_id,company_id,tenant_membership_id,status,updated_at)
+ SELECT gen_random_uuid(),:'t',user_id,:'c',id,'active',now() FROM platform.tenant_memberships WHERE user_id IN (:'backup',:'delegated');
+INSERT INTO platform.role_assignments(id,tenant_id,user_id,role_id,scope_level,company_id,status,updated_at)
+ SELECT gen_random_uuid(),:'t',id,:'extra','company',:'c','active',now() FROM platform.users WHERE id IN (:'backup',:'delegated');
+
+SELECT subject AS reviewer_sub FROM platform.external_identities WHERE user_id=:'other' \gset
+SELECT subject AS backup_sub FROM platform.external_identities WHERE user_id=:'backup' \gset
+SELECT subject AS delegate_sub FROM platform.external_identities WHERE user_id=:'delegated' \gset
+SET LOCAL test.delegate=:'delegated';
+SET LOCAL test.backup=:'backup';
+SET LOCAL test.delegate_sub=:'delegate_sub';
+SET LOCAL test.backup_sub=:'backup_sub';
+SET LOCAL test.reviewer_sub=:'reviewer_sub';
+SET LOCAL test.reviewer_role=:'extra';
+DO $$
+DECLARE t uuid:=platform.current_tenant_id(); c uuid:=platform.current_company_id(); m uuid:=current_setting('test.successor')::uuid;
+ b uuid; match_rule jsonb;
+BEGIN
+ SELECT id INTO STRICT b FROM platform.branches WHERE (tenant_id,company_id)=(t,c) AND status='active' LIMIT 1;
+ match_rule:=jsonb_build_object('target','branch','targetId',b);
+ IF NOT finance.reviewer_match(t,c,m,match_rule,jsonb_build_array(b))
+   OR finance.reviewer_match(t,c,m,match_rule,'[]') THEN RAISE EXCEPTION 'branch mismatch'; END IF;
+ match_rule:=jsonb_build_object('target','role','targetId',current_setting('test.reviewer_role'));
+ IF NOT finance.reviewer_match(t,c,m,match_rule,'[]') OR finance.reviewer_match(t,c,platform.current_actor_id(),match_rule,'[]')
+ THEN RAISE EXCEPTION 'role mismatch'; END IF;
+END $$;
+SET LOCAL ROLE erp_app_runtime;
+DO $$
+DECLARE s text:=current_setting('test.owner_sub'); rules jsonb; task jsonb; x int; amt text; draft jsonb; wf uuid; result jsonb;
+BEGIN
+ SELECT jsonb_agg(jsonb_build_object('kind',k,'primaryId',current_setting('test.successor'),'fallbackId',current_setting('test.backup'),'secondId',NULL,
+ 'secondFrom',NULL,'emailEnabled',true,'escalateAfterHours',1,'delegation',jsonb_build_object('reviewerId',current_setting('test.delegate'),
+ 'limit','75.00','until',clock_timestamp()+interval '1 hour'))) INTO rules
+ FROM unnest(ARRAY['payment','contra','journal','supplier_payment','supplier_correction','refund','supplier_bill']) k;
+ -- Named routing must select the scoped reviewer even when the default is the maker.
+ rules:=jsonb_set(rules,'{0,primaryId}',to_jsonb(platform.current_actor_id()));
+ rules:=jsonb_set(rules,'{0,assignment}',jsonb_build_object('target','staff','targetId',platform.current_actor_id(),'reviewerId',current_setting('test.successor')));
+ result:=finance.approval_settings(s,'aal2',jsonb_build_object('expectedRevision',2,'enabled',true,'rules',rules));
+ IF jsonb_array_length(result#>'{targets,branch}')=0 OR jsonb_array_length(result#>'{targets,role}')=0 THEN RAISE EXCEPTION 'Missing staff routing dimensions'; END IF;
+ FOR x IN 1..3 LOOP
+  amt:=CASE WHEN x=3 THEN '90.00' ELSE '45.00' END;
+  draft:=jsonb_build_object('description','Centre QA','businessDate',current_date,'accountingDate',current_date,'voucherKind','payment',
+  'lines',jsonb_build_array(
+   jsonb_build_object('accountId',current_setting('test.debit'),'currency',current_setting('test.cur'),'amount',amt,'direction','debit','classification','expense','payee','Test supplier'),
+   jsonb_build_object('accountId',current_setting('test.cash'),'currency',current_setting('test.cur'),'amount',amt,'direction','credit','classification','asset')));
+  result:=accounting.manage_journal_workflow(s,'aal2','centre','create',NULL,jsonb_build_object('operationId',gen_random_uuid(),'draft',draft));
+  wf:=(result#>>'{workflow,id}')::uuid;
+  PERFORM accounting.manage_journal_workflow(s,'aal2','centre','submit',wf,jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',1));
+  SELECT entry INTO STRICT task FROM jsonb_array_elements(finance.service_approval_inbox(s,NULL)->'items') entry WHERE entry->>'sourceId'=wf::text;
+  IF task->>'needsDecision' IS DISTINCT FROM 'false' OR task->>'mine' IS DISTINCT FROM 'true' OR (x=2 AND task->'risks'='[]') THEN RAISE EXCEPTION 'owner or duplicate risk'; END IF;
+  PERFORM set_config('test.task'||x,task->>'id',true);
+ END LOOP;
+ BEGIN
+  PERFORM finance.approval_settings(s,'aal2','{"action":"activation","expectedRevision":3,"enabled":false}');
+  RAISE EXCEPTION 'open task bypassed';
+ EXCEPTION WHEN check_violation THEN IF SQLERRM<>'PAYMENT_APPROVAL_CHANGED' THEN RAISE; END IF; END;
+END $$;
+RESET ROLE;
+-- Test the connected mailbox role, not database-superuser delivery.
+SET LOCAL app.current_actor_id='';
+SET LOCAL SESSION AUTHORIZATION erp_mail_box;
+SELECT integration.local_approval_delivery(:'t',:'c',:'actor',:'sub','claim','{}') AS claim \gset
+SET LOCAL app.current_actor_id='';
+SELECT integration.local_approval_delivery(:'t',:'c',:'actor',:'sub','finish',jsonb_build_object('id',:'claim'::jsonb->>'id',
+ 'lease',:'claim'::jsonb->>'lease','outcome','captured'))->>'updated' AS captured \gset
+\if :captured
+\echo Verified mailbox claim and delivery acknowledgement
+\else
+DO $$BEGIN RAISE EXCEPTION 'local delivery failed'; END$$;
+\endif
+RESET SESSION AUTHORIZATION;
+SET LOCAL app.current_actor_id=:'actor';
+UPDATE finance.payment_approval_requests SET fallback_at=statement_timestamp()-interval '1 minute' WHERE id=current_setting('test.task3')::uuid;
+UPDATE integration.payment_approval_emails SET due_at=clock_timestamp()-interval '1 minute' WHERE request_id=current_setting('test.task3')::uuid AND stage='fallback';
+
+SET LOCAL ROLE erp_app_runtime;
+DO $$
+DECLARE s text:=current_setting('test.owner_sub'); u uuid:=platform.current_actor_id(); reviewer text; sub text; x int; id uuid; task jsonb; v jsonb; r jsonb;
+BEGIN
+ FOR x IN 1..3 LOOP
+   id:=current_setting('test.task'||x)::uuid;
+   reviewer:=CASE x WHEN 1 THEN 'delegate' WHEN 2 THEN 'reviewer' ELSE 'backup' END;
+   sub:=current_setting('test.'||reviewer||'_sub');
+   IF x=3 THEN
+     PERFORM set_config('app.current_actor_id',current_setting('test.delegate'),true);
+     IF EXISTS(SELECT FROM jsonb_array_elements(finance.payment_approval_inbox(current_setting('test.delegate_sub'),NULL)->'items') entry WHERE entry->>'id'=id::text) THEN RAISE EXCEPTION 'over-limit delegate'; END IF;
+   END IF;
+   PERFORM set_config('app.current_actor_id',current_setting(CASE WHEN x=2 THEN 'test.successor' ELSE 'test.'||reviewer END),true);
+   task:=finance.service_approval_inbox(sub,id);
+   IF task->>'needsDecision' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'not eligible %',x; END IF;
+   v:=jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',task->'version','digest',task->>'digest','channel',CASE WHEN x=1 THEN 'email' ELSE 'inbox' END,
+    'decision',CASE x WHEN 1 THEN 'approve' WHEN 2 THEN 'return' ELSE 'reject' END,'reason','Check test document');
+   r:=finance.decide_payment_approval(sub,'aal2','centre',id,v);
+   IF x=1 AND (r->>'state' IS DISTINCT FROM 'posted' OR r#>>'{events,0,channel}' IS DISTINCT FROM 'email') THEN RAISE EXCEPTION 'delegated post %',r->>'state'; END IF;
+   IF x=2 AND r->>'returned' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'return decision'; END IF;
+   IF x=3 AND r->>'state'<>'rejected' THEN RAISE EXCEPTION 'escalated rejection'; END IF;
+ END LOOP;
+ PERFORM set_config('app.current_actor_id',u::text,true);
+ IF finance.service_approval_inbox(s,NULL)->>'approvedToday' IS DISTINCT FROM '1' OR finance.service_approval_inbox(s,NULL)->>'rejectedToday' IS DISTINCT FROM '1'
+ OR jsonb_array_length(finance.approval_archive(s,NULL,'',true,'returned')->'items')<>1 THEN RAISE EXCEPTION 'daily counts or personal history'; END IF;
+ PERFORM finance.approval_settings(s,'aal2','{"action":"activation","expectedRevision":3,"enabled":false}');
+ IF finance.payment_approval_active() OR jsonb_array_length(finance.approval_archive(s,NULL,'Check test document')->'items')<>3 THEN RAISE EXCEPTION 'archive'; END IF;
+ PERFORM set_config('app.current_actor_id',current_setting('test.successor'),true);
+ BEGIN
+   PERFORM finance.approval_settings(current_setting('test.reviewer_sub'),'aal2','{"action":"activation","expectedRevision":4,"enabled":true}');
+   RAISE EXCEPTION 'A non-owner administrator activated routing';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM set_config('app.current_actor_id',u::text,true);
+ IF finance.payment_approval_active() THEN RAISE EXCEPTION 'Unauthorized activation'; END IF;
+END $$;
+RESET ROLE;
+DO $$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM accounting.journal_lines WHERE journal_id=(SELECT journal_id FROM finance.payment_approval_requests WHERE id=current_setting('test.task1')::uuid)
+ GROUP BY journal_id HAVING sum(base_debit)=45 AND sum(base_credit)=45) THEN RAISE EXCEPTION 'approval ledger'; END IF;
+END $$;
+\echo Delegated approval, duplicate warning, limit, escalation, return, rejection, shutdown, history and balanced posting passed
+
+-- Exercise the second review and its backup separately from first-stage delegation.
+-- The previous posting forced the deferred balance check immediately. Restore the
+-- next request's normal timing within our single rollback transaction.
+SET CONSTRAINTS accounting.check_committed_journal DEFERRED;
+SET LOCAL ROLE erp_app_runtime;
+DO $$
+DECLARE s text:=current_setting('test.owner_sub'); rules jsonb; task jsonb; draft jsonb; wf uuid; result jsonb;
+BEGIN
+ SELECT jsonb_agg(jsonb_build_object('kind',k,'primaryId',current_setting('test.successor'),'fallbackId',current_setting('test.backup'),
+  'secondId',current_setting('test.delegate'),'secondFrom','120.00','emailEnabled',true,'escalateAfterHours',1))
+ INTO rules FROM unnest(ARRAY['payment','contra','journal','supplier_payment','supplier_correction','refund','supplier_bill']) k;
+ PERFORM finance.approval_settings(s,'aal2',jsonb_build_object('expectedRevision',4,'enabled',true,'rules',rules));
+ draft:=jsonb_build_object('description','Centre second review','businessDate',current_date,'accountingDate',current_date,'voucherKind','payment',
+ 'lines',jsonb_build_array(
+  jsonb_build_object('accountId',current_setting('test.debit'),'currency',current_setting('test.cur'),'amount','120.00','direction','debit','classification','expense','payee','Test supplier'),
+  jsonb_build_object('accountId',current_setting('test.cash'),'currency',current_setting('test.cur'),'amount','120.00','direction','credit','classification','asset')));
+ result:=accounting.manage_journal_workflow(s,'aal2','centre','create',NULL,jsonb_build_object('operationId',gen_random_uuid(),'draft',draft));
+ wf:=(result#>>'{workflow,id}')::uuid;
+ PERFORM accounting.manage_journal_workflow(s,'aal2','centre','submit',wf,jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',1));
+ PERFORM set_config('app.current_actor_id',current_setting('test.successor'),true);
+ s:=current_setting('test.reviewer_sub');
+ SELECT entry INTO STRICT task FROM jsonb_array_elements(finance.service_approval_inbox(s,NULL)->'items') entry WHERE entry->>'sourceId'=wf::text;
+ PERFORM set_config('test.two',task->>'id',true);
+ task:=finance.service_approval_inbox(s,(task->>'id')::uuid);
+ result:=finance.decide_payment_approval(s,'aal2','centre',(task->>'id')::uuid,jsonb_build_object('operationId',gen_random_uuid(),
+  'expectedVersion',task->'version','digest',task->>'digest','decision','approve','reason','First review'));
+ IF result->>'state' IS DISTINCT FROM 'awaiting_second' OR result->>'needsDecision'='true' THEN RAISE EXCEPTION 'first review'; END IF;
+ PERFORM set_config('app.current_actor_id',current_setting('test.delegate'),true);
+ IF finance.service_approval_inbox(current_setting('test.delegate_sub'),(task->>'id')::uuid)->>'needsDecision' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'second review'; END IF;
+ PERFORM set_config('app.current_actor_id',current_setting('test.backup'),true);
+ IF finance.service_approval_inbox(current_setting('test.backup_sub'),(task->>'id')::uuid)->>'needsDecision'='true' THEN RAISE EXCEPTION 'early backup'; END IF;
+END $$;
+RESET ROLE;
+DO $$BEGIN
+ IF EXISTS(SELECT FROM finance.payment_approval_requests WHERE id=current_setting('test.two')::uuid AND journal_id IS NOT NULL)
+ OR (SELECT count(*) FROM integration.payment_approval_emails WHERE request_id=current_setting('test.two')::uuid AND stage IN ('second','second_backup'))<>2 THEN RAISE EXCEPTION 'early posting or missing notifications'; END IF;
+END $$;
+UPDATE finance.payment_approval_requests SET fallback_at=statement_timestamp()-interval '1 minute' WHERE id=current_setting('test.two')::uuid;
+SET LOCAL ROLE erp_app_runtime;
+DO $$
+DECLARE id uuid:=current_setting('test.two')::uuid; s text:=current_setting('test.backup_sub'); task jsonb; result jsonb; v jsonb;
+BEGIN
+ task:=finance.service_approval_inbox(s,id);
+ IF task->>'needsDecision' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'overdue second review'; END IF;
+ v:=jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',task->'version','digest',task->>'digest','decision','approve','reason','Backup review');
+ result:=finance.decide_payment_approval(s,'aal2','centre',id,v);
+ IF result->>'state' IS DISTINCT FROM 'posted' OR jsonb_array_length(result->'events')<>2 THEN RAISE EXCEPTION 'second decision'; END IF;
+ PERFORM finance.decide_payment_approval(s,'aal2','centre',id,v);
+END $$;
+RESET ROLE;
+SET LOCAL app.current_actor_id=:'actor';
+DO $$BEGIN
+ IF NOT EXISTS (SELECT FROM accounting.journal_lines WHERE journal_id=(SELECT journal_id FROM finance.payment_approval_requests WHERE id=current_setting('test.two')::uuid)
+ GROUP BY journal_id HAVING sum(base_debit)=120 AND sum(base_credit)=120)
+ OR (SELECT count(DISTINCT actor_id) FROM finance.payment_approval_decisions WHERE request_id=current_setting('test.two')::uuid)<>2
+ THEN RAISE EXCEPTION 'second stage ledger'; END IF;
+END $$;
+\echo Second reviewer, delayed escalation, independent decision history, replay and final ledger passed
+-- Approval modes. Run inside the company-owner rollback fixture.
+SET CONSTRAINTS accounting.check_committed_journal DEFERRED;
+SET LOCAL ROLE erp_app_runtime;
+DO $$
+DECLARE s text:=current_setting('test.owner_sub'); rules jsonb; task jsonb; draft jsonb; wf uuid; result jsonb;
+ v jsonb; cmd jsonb; owner_id uuid:=platform.current_actor_id(); branch uuid; owner_role uuid;
+BEGIN
+ result:=finance.approval_settings(s,'aal2');
+ IF result->>'mode' IS DISTINCT FROM 'custom' OR NOT EXISTS(SELECT FROM jsonb_array_elements(result->'members') m
+    WHERE m->>'id'=owner_id::text AND (m->'direct') ?& ARRAY['sale','payment','receipt','receive']) THEN RAISE EXCEPTION 'owner availability'; END IF;
+ branch:=(result#>>'{targets,branch,0,id}')::uuid;
+ SELECT (m#>>'{roles,0}')::uuid INTO STRICT owner_role FROM jsonb_array_elements(result->'members') m WHERE m->>'id'=owner_id::text;
+ IF owner_role IS NULL THEN RAISE EXCEPTION 'missing active company role'; END IF;
+ v:=jsonb_set(result#>'{ownership,policy}','{payment,owner}','{"mode":"direct"}');
+ PERFORM finance.approval_settings(s,'aal2',jsonb_build_object('action','configure','expectedVersion',3,'policy',v));
+ SELECT jsonb_agg(jsonb_build_object('kind',k,'primaryId',current_setting('test.successor'),'fallbackId',current_setting('test.backup'),
+ 'secondId',NULL,'secondFrom',NULL,'emailEnabled',true,'escalateAfterHours',1,
+ 'restrictions',CASE WHEN k='payment' THEN jsonb_build_array(jsonb_build_object('target','staff','targetId',owner_id,'limit','15.00'),
+ jsonb_build_object('target','branch','targetId',branch,'limit','10.00'))
+ WHEN k='receipt' THEN jsonb_build_array(jsonb_build_object('target','role','targetId',owner_role,'limit',NULL))
+ ELSE '[]'::jsonb END))
+ INTO rules FROM unnest(ARRAY['payment','contra','journal','supplier_payment','supplier_correction','refund','supplier_bill','receive','sale','receipt']) k;
+ result:=finance.approval_settings(s,'aal2',jsonb_build_object('expectedRevision',5,'enabled',true,'mode','custom','rules',rules));
+ IF accounting.direct_voucher_options(s)#>>'{limits,payment}' IS DISTINCT FROM '10.00' THEN RAISE EXCEPTION 'lowest limit'; END IF;
+ IF accounting.direct_voucher_options(s)->'kinds' ? 'receipt' THEN RAISE EXCEPTION 'role restriction ignored'; END IF;
+ result:=finance.approval_settings(s,'aal2','{"action":"activation","mode":"strict","expectedRevision":6,"enabled":true}');
+ IF result->>'mode' IS DISTINCT FROM 'strict' OR accounting.direct_voucher_options(s)->'kinds' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'direct bypass'; END IF;
+ BEGIN
+  PERFORM finance.approval_settings(s,'aal2',jsonb_build_object('expectedRevision',7,'enabled',true,'rules',rules));
+  RAISE EXCEPTION 'implicit downgrade';
+ EXCEPTION WHEN check_violation THEN IF SQLERRM<>'PAYMENT_APPROVAL_RULE_INVALID' THEN RAISE; END IF; END;
+ draft:=jsonb_build_object('description','Strict expense','businessDate',current_date,'accountingDate',current_date,'voucherKind','payment',
+ 'lines',jsonb_build_array(
+  jsonb_build_object('accountId',current_setting('test.debit'),'currency',current_setting('test.cur'),'amount','1.00','direction','debit','classification','expense','payee','Test supplier'),
+  jsonb_build_object('accountId',current_setting('test.cash'),'currency',current_setting('test.cur'),'amount','1.00','direction','credit','classification','asset')));
+ cmd:=jsonb_build_object('operationId',gen_random_uuid(),'draft',draft);
+ BEGIN
+  PERFORM accounting.submit_confirmed_voucher(s,'aal2',gen_random_uuid()::text,cmd);
+  RAISE EXCEPTION 'strict posting bypass';
+ EXCEPTION WHEN insufficient_privilege THEN IF SQLERRM<>'PAYMENT_FINAL_APPROVAL_REQUIRED' THEN RAISE; END IF; END;
+ result:=accounting.manage_journal_workflow(s,'aal2','centre','create',NULL,jsonb_build_object('operationId',gen_random_uuid(),'draft',draft));
+ wf:=(result#>>'{workflow,id}')::uuid;
+ PERFORM accounting.manage_journal_workflow(s,'aal2','centre','submit',wf,jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',1));
+ BEGIN
+  PERFORM finance.approval_settings(s,'aal2','{"action":"activation","mode":"standard","expectedRevision":7,"enabled":false}');
+  RAISE EXCEPTION 'pending approval bypass';
+ EXCEPTION WHEN check_violation THEN IF SQLERRM<>'PAYMENT_APPROVAL_CHANGED' THEN RAISE; END IF; END;
+ PERFORM set_config('app.current_actor_id',current_setting('test.successor'),true);
+ s:=current_setting('test.reviewer_sub');
+ SELECT entry INTO STRICT task FROM jsonb_array_elements(finance.service_approval_inbox(s,NULL)->'items') entry WHERE entry->>'sourceId'=wf::text;
+ PERFORM set_config('test.strict',task->>'id',true);
+ task:=finance.service_approval_inbox(s,(task->>'id')::uuid);
+ v:=jsonb_build_object('operationId',gen_random_uuid(),'expectedVersion',task->'version','digest',task->>'digest','decision','approve','reason','Matrix review');
+ result:=finance.decide_payment_approval(s,'aal2','centre',(task->>'id')::uuid,v);
+ IF result->>'state' IS DISTINCT FROM 'posted' THEN RAISE EXCEPTION 'strict approval'; END IF;
+ PERFORM finance.decide_payment_approval(s,'aal2','centre',(task->>'id')::uuid,v);
+ PERFORM set_config('app.current_actor_id',owner_id::text,true);
+ s:=current_setting('test.owner_sub');
+ result:=finance.approval_settings(s,'aal2','{"action":"activation","mode":"custom","expectedRevision":7,"enabled":true}');
+ IF accounting.direct_voucher_options(s)#>>'{limits,payment}' IS DISTINCT FROM '10.00' THEN RAISE EXCEPTION 'lost limits'; END IF;
+ result:=finance.approval_settings(s,'aal2','{"action":"activation","mode":"standard","expectedRevision":8,"enabled":false}');
+ IF result->>'mode' IS DISTINCT FROM 'standard' OR finance.payment_approval_active() OR NOT (accounting.direct_voucher_options(s)->'kinds' ? 'payment') THEN RAISE EXCEPTION 'restore standard'; END IF;
+END $$;
+RESET ROLE;
+DO $$BEGIN
+ IF NOT EXISTS (SELECT FROM accounting.journal_lines WHERE journal_id=(SELECT journal_id FROM finance.payment_approval_requests WHERE id=current_setting('test.strict')::uuid)
+ GROUP BY journal_id HAVING sum(base_debit)=1 AND sum(base_credit)=1) THEN RAISE EXCEPTION 'strict ledger'; END IF;
+END $$;
+\echo Standard, Custom, Strict, guard, staff and branch restrictions, pending protection and balanced review passed

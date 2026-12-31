@@ -1,5 +1,7 @@
 'use client';
 import { operatorDefaults, platformDefaults } from '@erp/contracts';
+import { OwnerAssistant } from './owner-assistant';
+import { CountryInbox } from './country-inbox';
 import { evaluate } from './monitoring';
 import { OperatorTools, type Monitor } from './operator-tools';
 import { AdminManagement } from './operator-tools';
@@ -438,6 +440,7 @@ export default function Home() {
             </button>
           </header>
           <fieldset>
+            {delegated.panel.role === 'Support executive' && <CountryInbox />}
             <OperatorTools tab="desk" initial={delegated} />
           </fieldset>
         </section>
@@ -713,9 +716,7 @@ export default function Home() {
             )}
           </header>
           {error && <div role="alert">{error}</div>}
-          {section === 'Email Centre' && data.delivery?.mode === 'resend' && !delegated && (
-            <StagingActivity />
-          )}
+          {section === 'Email Centre' && data.delivery?.mode === 'resend' && <StagingActivity />}
           {section === 'Email Centre' &&
             (displayed.current !== browseKey ? (
               !error && <p role="status">Checking email activity…</p>
@@ -743,10 +744,20 @@ export default function Home() {
                         : 'Provider acceptance confirms submission. Check delivery before resending an invitation.'}
                     </p>
                   </div>
-                  <button className="btn" onClick={() => go('Security', 'Mail issues')}>
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      go('Security', 'Mail issues');
+                    }}
+                  >
                     Review issues
                   </button>
-                  <button className="btn" onClick={() => go('Admin Management')}>
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      go('Admin Management');
+                    }}
+                  >
                     Admin Management
                   </button>
                 </div>
@@ -801,6 +812,9 @@ export default function Home() {
                   </button>
                 ))}
               </div>
+              {ownerDesktop && summary && (
+                <OwnerAssistant summary={summary} refresh={refreshOwner} />
+              )}
               <Attention data={data} go={navigate} /> <Charts data={data} />
             </>
           )}
@@ -1208,6 +1222,7 @@ export default function Home() {
               )}
             </section>
           )}
+          {section === 'Support' && ownerDesktop && <CountryInbox />}
           {(eventsPage || payments || security) && (
             <section className="card list">
               <header>

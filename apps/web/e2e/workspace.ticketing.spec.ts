@@ -1002,6 +1002,134 @@ async function value<T>(response: Pick<APIResponse, 'ok' | 'text' | 'json'>): Pr
   expect(response.ok(), await response.text()).toBe(true);
   return (await response.json()) as T;
 }
+test('staff chat keeps private messages and drafts separate from ticketing', async ({
+  browser,
+}) => {
+  const maker = await actor(browser, 'preparer', true);
+  const checker = await actor(browser, 'checker', true);
+  try {
+    const a = maker.page;
+    const b = checker.page;
+    const launch = (tab: Page) => tab.getByRole('button', { name: /Open staff chat/ });
+    const panel = (tab: Page) => tab.getByRole('region', { name: 'Staff chat' });
+    const message = 'Dummy message ' + randomUUID();
+    await launch(a).click();
+    await panel(a).getByRole('searchbox').fill('checker');
+    await panel(a)
+      .getByRole('button', { name: /Demo checker/i })
+      .first()
+      .click();
+    const box = panel(a).getByRole('textbox', { name: 'Message' });
+    await box.fill(message);
+    await panel(a).getByRole('button', { name: 'Minimize chat' }).click();
+    await launch(a).click();
+    await expect(box).toHaveValue(message);
+    await box.press('Enter');
+    await expect(panel(a).getByText(message, { exact: true })).toHaveCount(1);
+    await b.bringToFront();
+    await expect(launch(b)).toHaveAccessibleName(/unread/, { timeout: 25000 });
+    await launch(b).click();
+    await panel(b)
+      .getByRole('button', { name: /Demo preparer/i })
+      .first()
+      .click();
+    await expect(panel(b).getByText(message, { exact: true })).toBeVisible();
+    await expect(panel(a).getByLabel('Read').last()).toBeVisible({ timeout: 18000 });
+    await panel(b)
+      .getByRole('textbox', { name: 'Message' })
+      .fill('Reply ' + message);
+    await panel(b).getByRole('button', { name: 'Send message' }).click();
+    await a.bringToFront();
+    await expect(panel(a).getByText('Reply ' + message, { exact: true })).toBeVisible();
+    await a.reload();
+    await launch(a).click();
+    await panel(a)
+      .getByRole('button', { name: /Demo checker/i })
+      .first()
+      .click();
+    await expect(panel(a).getByText(message, { exact: true })).toHaveCount(1);
+    await panel(a).getByRole('button', { name: 'Back to staff' }).click();
+    await panel(a)
+      .getByRole('button', { name: /Groups/ })
+      .click();
+    await panel(a)
+      .getByRole('button', { name: /New group/ })
+      .click();
+    await panel(a).getByLabel('Group name').fill('Operations desk');
+    await panel(a)
+      .getByRole('checkbox', { name: /Demo checker/i })
+      .check();
+    await panel(a).getByRole('button', { name: 'Create group' }).click();
+    await panel(a)
+      .getByRole('button', { name: /Operations desk/ })
+      .click();
+    await panel(a)
+      .locator('input[type=file]')
+      .setInputFiles({
+        name: 'demo.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Test only'),
+      });
+    await expect(panel(a).getByText(/demo.txt/)).toBeVisible();
+    await box.fill('Group note');
+    await box.press('Enter');
+    await expect(panel(a).getByText('Group note', { exact: true })).toBeVisible();
+    await panel(a).getByRole('button', { name: 'React to message' }).click();
+    await panel(a).getByRole('button', { name: '👍' }).click();
+    await expect(panel(a).getByText('👍 1')).toBeVisible();
+    await panel(a).getByRole('button', { name: 'Reply to message' }).click();
+    await box.fill('Follow-up');
+    await box.press('Enter');
+    await expect(panel(a).locator('blockquote')).toHaveText('Group note');
+    await panel(a).getByRole('button', { name: 'Add to Calendar' }).last().click();
+    await expect(panel(a).getByLabel('Title', { exact: true })).toHaveValue('Follow-up');
+    await panel(a).getByRole('button', { name: 'Save to Calendar' }).click();
+    await expect(panel(a).getByText('Saved to Calendar')).toBeVisible({ timeout: 20000 });
+    await panel(a).getByRole('button', { name: 'Prepare link in chat' }).click();
+    await expect(box).toHaveValue(/^Workspace link · \/calendar\?entry=/);
+    await box.press('Enter');
+    await expect(panel(a).getByRole('link', { name: 'Open Calendar entry' })).toBeVisible();
+    await panel(a).getByRole('button', { name: 'Back to staff' }).click();
+    await panel(a).getByRole('button', { name: 'Support' }).click();
+    await panel(a).getByRole('button', { name: 'New request' }).click();
+    await panel(a).getByLabel('Subject').fill('Local trial');
+    await panel(a).getByLabel('Describe the issue').fill('Synthetic test only');
+    await panel(a).getByRole('button', { name: 'Save request' }).click();
+    await expect(panel(a).getByText('Synthetic test only')).toBeVisible();
+    await panel(a).getByRole('button', { name: 'Close request' }).click();
+    await panel(a).getByRole('button', { name: 'Reopen request' }).click();
+    await expect(panel(a).getByText('Reopened by staff')).toBeVisible();
+    await panel(a)
+      .getByRole('button', { name: /^Seri AI/ })
+      .click();
+    const assistant = panel(a).getByRole('region', { name: 'Seri AI' });
+    await assistant.getByText('Daily schedule').click();
+    await assistant.getByLabel('09:00').check();
+    await assistant.getByLabel('18:00').check();
+    await assistant.getByRole('button', { name: /briefing/i }).click();
+    await expect(assistant.getByText('EMAIL PREVIEW · LOCAL ONLY')).toBeVisible({ timeout: 30000 });
+    await expect(assistant).not.toContainText(message);
+    await assistant.getByLabel('Ask Seri AI').fill('Delete all tickets');
+    await assistant.getByRole('button', { name: 'Ask', exact: true }).click();
+    await expect(assistant.getByText(/Only posted ticket sales/)).toBeVisible();
+    await expect(assistant.getByRole('link')).toHaveCount(0);
+    await panel(a)
+      .getByRole('button', { name: /^Staff(?: •)?$/ })
+      .click();
+    await panel(a)
+      .getByRole('button', { name: /Demo checker/i })
+      .first()
+      .click();
+    await a.setViewportSize({ width: 375, height: 690 });
+    await expect(panel(a)).toBeInViewport({ ratio: 1 });
+    await panel(a).getByRole('textbox', { name: 'Message' }).press('Escape');
+    await expect(panel(a)).toHaveCount(0);
+    await a.emulateMedia({ media: 'print' });
+    await expect(launch(a)).toBeHidden();
+  } finally {
+    await Promise.all([maker.context.close(), checker.context.close()]);
+  }
+});
 async function actor(browser: Browser, who: string, recoverUnavailableWorkspace = false) {
   const context = await browser.newContext({
     baseURL: origin,
@@ -1012,7 +1140,7 @@ async function actor(browser: Browser, who: string, recoverUnavailableWorkspace 
   await page
     .getByLabel('Username or email address', { exact: true })
     .fill(who + '@workspace.example.invalid');
-  await page.getByLabel('Password').fill('Local-accounting-demo-only!');
+  await page.getByLabel('Password', { exact: true }).fill('Local-accounting-demo-only!');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   const legalCompany = page.getByLabel('Legal company');
   if (recoverUnavailableWorkspace) {
@@ -2095,16 +2223,41 @@ test('password-only staff can add and edit an agent during the directory rehears
   }
 });
 
+async function sourceSupplier(api: Actor['api'], id?: string) {
+  const directory = await value<TicketLookups>(
+    await api(trade + '/lookups?supplierDirectory=true'),
+  );
+  const supplier = directory.suppliers.find(
+    (item) => item.active && item.kind === 'supplier' && (id ? item.id === id : !!item.control),
+  );
+  if (!supplier?.control)
+    throw new Error('Missing active synthetic supplier with a payable account');
+  return { ...supplier, payable: supplier.control.code + ' · ' + supplier.control.name };
+}
+
+async function chooseSourceSupplier(
+  page: Page,
+  supplier: Awaited<ReturnType<typeof sourceSupplier>>,
+) {
+  const field = page.getByRole('combobox', { name: 'Supplier', exact: true });
+  const payable = page.getByLabel('Payable account', { exact: true });
+  await expect(field).toHaveAttribute('aria-required', 'true');
+  await expect(payable).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Account', exact: true })).toHaveCount(0);
+  await chooseOption(field, supplier.id, supplier.code);
+  await expect(field).toHaveValue(supplier.name);
+  await expect(payable).toHaveValue(supplier.payable);
+  await expect(payable).not.toBeEditable();
+  await expect(page.getByRole('combobox', { name: 'Reference account' })).toHaveCount(0);
+}
+
 test('password-only staff can add and edit all requested Master Entry records', async ({
   browser,
 }) => {
   const { page, context, api } = await actor(browser, 'preparer', true);
   page.setDefaultTimeout(12_000);
   const nav = page.locator('#workspace-navigation');
-  const bank = (await value<TicketLookups>(await api(trade + '/lookups'))).accounts.find(
-    (item) => item.method === 'bank',
-  );
-  if (!bank) throw new Error('Synthetic bank missing');
+  const sourceParty = await sourceSupplier(api);
   try {
     await nav.locator('summary').getByText('Master Entry', { exact: true }).click();
 
@@ -2126,9 +2279,9 @@ test('password-only staff can add and edit all requested Master Entry records', 
         kind: 'route',
         title: 'Route Info',
         name: 'Rehearsal route',
-        fields: ['Cost price', 'Sell price', 'Reference tax amount'],
+        fields: ['Commission %', 'Reference tax amount'],
       },
-      { kind: 'source', title: 'Sources Info', name: 'Rehearsal source', fields: ['Account'] },
+      { kind: 'source', title: 'Sources Info', name: 'Rehearsal source', fields: ['Supplier'] },
     ];
     for (const { kind, title, code, name, fields } of catalogs) {
       const subject = kind.charAt(0).toUpperCase() + kind.slice(1);
@@ -2138,7 +2291,7 @@ test('password-only staff can add and edit all requested Master Entry records', 
       await expect(save).toBeEnabled();
       for (const label of [...fields, 'Active']) {
         const input =
-          label === 'Account'
+          label === 'Supplier'
             ? page.getByRole('combobox', { name: label, exact: true })
             : page.getByLabel(label, { exact: true });
         await expect(input).toBeVisible();
@@ -2167,8 +2320,7 @@ test('password-only staff can add and edit all requested Master Entry records', 
           label: 'RHC · Updated Rehearsal carrier',
         });
       }
-      if (kind === 'source')
-        await chooseOption(page.getByRole('combobox', { name: 'Account', exact: true }), bank.id);
+      if (kind === 'source') await chooseSourceSupplier(page, sourceParty);
       await save.click();
       await expect(page.getByText(subject + ' saved.', { exact: true })).toBeVisible();
       const row = page.getByRole('row').filter({ hasText: name });
@@ -2176,11 +2328,21 @@ test('password-only staff can add and edit all requested Master Entry records', 
       const savedLabel = (await edit.innerText()).trim();
       await edit.click();
       await expect(nameField).toHaveValue(name);
+      if (kind === 'source') {
+        await expect(page.getByLabel('Payable account', { exact: true })).toHaveValue(
+          sourceParty.payable,
+        );
+        await expect(page.getByRole('combobox', { name: 'Account', exact: true })).toHaveCount(0);
+      }
       await nameField.fill('Updated ' + name);
       await save.click();
       const renamed = page.getByRole('row').filter({ hasText: 'Updated ' + name });
       await expect(renamed).toBeVisible();
       await expect(renamed.getByRole('button', { name: savedLabel, exact: true })).toBeVisible();
+      if (kind === 'source') {
+        await expect(renamed).toContainText(sourceParty.name);
+        await expect(renamed).toContainText(sourceParty.payable);
+      }
     }
 
     await nav.locator('summary').getByText('Contacts', { exact: true }).click();
@@ -2857,9 +3019,13 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await maker.page.getByRole('button', { name: 'Add source' }).click();
   await expect(maker.page.getByLabel('Source code')).not.toBeEditable();
   await maker.page.getByLabel('Source name').fill('Synthetic issuing desk');
-  await chooseOption(maker.page.getByRole('combobox', { name: 'Account', exact: true }), bank.id);
+  const issuingSupplier = await sourceSupplier(maker.api, supplier.id);
+  await chooseSourceSupplier(maker.page, issuingSupplier);
   await maker.page.getByRole('button', { name: 'Save source' }).click();
   await expect(maker.page.getByText('Synthetic issuing desk', { exact: true })).toBeVisible();
+  await expect(
+    maker.page.getByRole('row').filter({ hasText: 'Synthetic issuing desk' }),
+  ).toContainText(issuingSupplier.payable);
   await nav.getByRole('link', { name: 'Sectors Info' }).click();
   await maker.page.getByRole('button', { name: 'Add sector' }).click();
   await expect(maker.page.getByLabel('Sector code')).not.toBeEditable();
@@ -2884,8 +3050,10 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await chooseOption(maker.page.getByRole('combobox', { name: 'Carrier', exact: true }), {
     label: 'ZX · 232',
   });
-  await maker.page.getByLabel('Cost price', { exact: true }).fill('490');
-  await maker.page.getByLabel('Sell price', { exact: true }).fill('610');
+  await expect(maker.page.getByLabel('Cost price', { exact: true })).toHaveCount(0);
+  await expect(maker.page.getByLabel('Sell price', { exact: true })).toHaveCount(0);
+  await expect(maker.page.getByLabel('Agency fee mode')).toHaveCount(0);
+  await maker.page.getByLabel('Commission %', { exact: true }).fill('4.4');
   await maker.page.getByLabel('Reference tax amount', { exact: true }).fill('12');
   await maker.page.getByRole('button', { name: 'Save route' }).click();
   await expect(
@@ -3112,6 +3280,28 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   const addTicket = maker.page.getByRole('button', { name: 'Add ticket', exact: true });
   await addTicket.click();
   await expect(maker.page.getByLabel('Ticket number 2', { exact: true })).toBeFocused();
+  const ticketCount = maker.page.getByLabel('Ticket count', { exact: true });
+  await expect(ticketCount).toBeEditable();
+  await ticketCount.fill('9');
+  await ticketCount.press('Enter');
+  await expect(maker.page.getByLabel('Ticket number 9', { exact: true })).toBeVisible();
+  await expect(addTicket).toBeDisabled();
+  await ticketCount.fill('10');
+  await ticketCount.press('Enter');
+  await expect(ticketCount).toHaveAttribute('aria-invalid', 'true');
+  await expect(maker.page.getByLabel('Ticket number 10', { exact: true })).toHaveCount(0);
+  await maker.page.getByRole('radio', { name: 'Group', exact: true }).check();
+  await ticketCount.fill('250');
+  await ticketCount.press('Enter');
+  await expect(addTicket).toBeDisabled();
+  const ticketPages = maker.page.getByRole('navigation', { name: 'Ticket pages' });
+  await expect(ticketPages).toContainText('of 250');
+  await ticketPages.getByRole('button', { name: 'Next' }).click();
+  await expect(maker.page.getByLabel('Ticket number 21', { exact: true })).toBeVisible();
+  await ticketCount.fill('2');
+  await ticketCount.press('Enter');
+  await expect(ticketPages).toHaveCount(0);
+  await maker.page.getByRole('radio', { name: 'FIT', exact: true }).check();
   const printSecondTicket = maker.page.getByRole('button', {
     name: 'Print ticket 2',
     exact: true,
@@ -3160,9 +3350,25 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
   await addTicket.click();
   const thirdTicket = maker.page.getByLabel('Ticket number 3', { exact: true });
   await expect(thirdTicket).toBeFocused();
+  await expect(thirdTicket).toHaveValue('232000001003');
   await thirdTicket.fill('0000010003');
+  await ticketCount.fill('4');
+  await ticketCount.press('Enter');
+  await expect(maker.page.getByLabel('Ticket number 4', { exact: true })).toHaveValue(
+    '232000001004',
+  );
+  await expect(thirdTicket).toHaveValue('0000010003');
+  maker.page.once('dialog', (dialog) => dialog.accept());
+  await ticketCount.fill('3');
+  await ticketCount.press('Enter');
   await expect(maker.page.getByLabel('Ticket issuer 3', { exact: true })).toHaveCount(0);
   await maker.page.getByLabel('Passenger 3', { exact: true }).fill('Temporary test traveller');
+  maker.page.once('dialog', (dialog) => dialog.dismiss());
+  await ticketCount.fill('2');
+  await ticketCount.press('Enter');
+  await expect(ticketCount).toHaveValue('3');
+  await expect(thirdTicket).toHaveValue('0000010003');
+  maker.page.once('dialog', (dialog) => dialog.accept());
   await maker.page.getByRole('button', { name: 'Remove ticket 3', exact: true }).click();
   await expect(thirdTicket).toHaveCount(0);
   await expect(maker.page.getByLabel('Ticket count', { exact: true })).toHaveValue('2');
@@ -3180,12 +3386,16 @@ test('ticket sale, split voucher, later collection and reconciled dashboard', as
     maker.page.getByRole('heading', { name: 'Route cost & sell calculator', exact: true }),
   ).toBeVisible();
   await expect(maker.page.getByLabel('Fare', { exact: true })).toHaveValue('');
-  await expect(maker.page.getByLabel('Commission (%)', { exact: true })).toHaveValue('');
+  await expect(maker.page.getByLabel('Commission (%)', { exact: true })).toHaveValue('4.4');
   await expect(maker.page.getByLabel('Supplier cost 1', { exact: true })).toHaveValue('');
   await maker.page.getByLabel('Calculator ticket line').selectOption('0');
-  await maker.page
-    .getByRole('button', { name: 'Use configured route prices', exact: true })
-    .click();
+  await expect(
+    maker.page.getByRole('button', { name: 'Apply prices to all 2 tickets' }),
+  ).toBeVisible();
+  await maker.page.getByLabel('Fare', { exact: true }).fill('500');
+  await maker.page.getByLabel('Calculator selling amount').fill('610');
+  await expect(maker.page.getByLabel('Calculator agency fee')).toHaveValue('120.00');
+  await maker.page.getByRole('button', { name: 'Apply to ticket' }).click();
   await expect(maker.page.getByLabel('Supplier cost 1', { exact: true })).toHaveValue(
     /^490(?:\.0+)?$/,
   );
@@ -4742,11 +4952,22 @@ test('Master Entry saves scoped catalog data, customer profiles, account, fiscal
     defaultCash: false,
   });
   expect(mapped.status(), await mapped.text()).toBe(201);
+  const sourceParty = await sourceSupplier(maker.api);
   const source = await createCatalog('source', 'Synthetic Booking Desk', async () => {
-    await chooseOption(page.getByRole('combobox', { name: 'Account', exact: true }), bank.id);
+    await chooseSourceSupplier(page, sourceParty);
   });
-  expect(source.details).toMatchObject({ accountId: bank.id });
+  expect(source.details).toMatchObject({ supplierId: sourceParty.id });
+  expect(source.details).not.toHaveProperty('accountId');
+  await expect(page.getByRole('row').filter({ hasText: source.code })).toContainText(
+    sourceParty.payable,
+  );
   await page.getByRole('button', { name: 'Edit ' + source.code }).click();
+  await expect(page.getByLabel('Payable account', { exact: true })).toHaveValue(
+    sourceParty.payable,
+  );
+  await expect(page.getByRole('combobox', { name: 'Supplier', exact: true })).toHaveValue(
+    sourceParty.name,
+  );
   await page.getByRole('checkbox', { name: 'Active', exact: true }).uncheck();
   await page.getByRole('button', { name: 'Save source' }).click();
   await expect(page.getByRole('row').filter({ hasText: source.code })).toContainText('Inactive');

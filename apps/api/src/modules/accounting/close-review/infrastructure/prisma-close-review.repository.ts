@@ -43,16 +43,56 @@ function snapshot(row: PeriodCloseReview, current: boolean): CloseReviewSnapshot
   };
 }
 
+// Called in the same company transaction and, for writes, under the calendar lock shared with bank reviews.
+async function currentBankEvidence(
+  tx: Prisma.TransactionClient,
+  scope: ResolvedCompanyAccountingContext,
+  files: CloseReviewSnapshot['evidence'],
+) {
+  const refs = files.filter((file) => file.bankReview);
+  if (!refs.length) return true;
+  if (refs.some((file) => file.kind !== 'bank-review')) return false;
+  const [row] = await tx.$queryRaw<{ valid: boolean }[]>(Prisma.sql`
+    SELECT NOT EXISTS (
+      SELECT FROM jsonb_array_elements(${JSON.stringify(refs)}::jsonb) f
+      WHERE NOT EXISTS (
+        SELECT FROM finance.bank_review_revisions r
+        LEFT JOIN finance.bank_review_controls b
+          ON (b.tenant_id,b.company_id,b.review_id)=(r.tenant_id,r.company_id,r.id)
+        WHERE (r.tenant_id,r.company_id,r.id)=(${scope.tenantId}::uuid,${scope.companyId}::uuid,(f#>>'{bankReview,id}')::uuid)
+          AND r.revision=(f#>>'{bankReview,revision}')::integer
+          AND r.start_date=(f->>'from')::date AND r.end_date=(f->>'to')::date
+          AND r.ledger_version::text=f->>'ledgerVersion'
+          AND coalesce(b.evidence->>'state','legacy')=f#>>'{bankReview,state}'
+          AND NOT EXISTS (SELECT FROM finance.bank_review_revisions next_review
+            WHERE (next_review.tenant_id,next_review.company_id,next_review.account_id,next_review.statement_hash)
+              =(r.tenant_id,r.company_id,r.account_id,r.statement_hash)
+              AND next_review.revision>r.revision)
+      )
+    ) AS valid
+  `);
+  return row?.valid === true;
+}
+
+function outdatedEvidence(): never {
+  failure(
+    'STALE_BANK_REVIEW',
+    'Replace the outdated bank review with its latest saved export before continuing.',
+  );
+}
+
 @Injectable()
 export class PrismaCloseReviewRepository implements CloseReviewRepository {
   constructor(private readonly db: DatabaseLifecycleService) {}
 
   read(scope: ResolvedCompanyAccountingContext, periodId: string) {
-    return this.withPeriod(scope, periodId, false, (_tx, period, ledgerVersion, latest) =>
+    return this.withPeriod(scope, periodId, false, async (tx, period, ledgerVersion, latest) =>
       latest
         ? snapshot(
             latest,
-            latest.ledgerVersion === ledgerVersion && latest.periodVersion === period.version,
+            latest.ledgerVersion === ledgerVersion &&
+              latest.periodVersion === period.version &&
+              (await currentBankEvidence(tx, scope, snapshot(latest, true).evidence)),
           )
         : null,
     );
@@ -89,6 +129,7 @@ export class PrismaCloseReviewRepository implements CloseReviewRepository {
           422,
         );
       }
+      if (!(await currentBankEvidence(tx, scope, draft.evidence))) outdatedEvidence();
       const saved = await tx.periodCloseReview.create({
         data: {
           tenantId: scope.tenantId,
@@ -115,6 +156,8 @@ export class PrismaCloseReviewRepository implements CloseReviewRepository {
           'The period, ledger or review changed. Refresh before signing off.',
         );
       }
+      const data = snapshot(latest, true);
+      if (!(await currentBankEvidence(tx, scope, data.evidence))) outdatedEvidence();
       if (latest.reviewedBy === scope.actorUserId && latest.revision === input.expectedRevision + 1)
         return snapshot(latest, true);
       if (latest.revision !== input.expectedRevision)
@@ -128,7 +171,6 @@ export class PrismaCloseReviewRepository implements CloseReviewRepository {
           403,
         );
       }
-      const data = snapshot(latest, true);
       if (Object.values(data.checklist).some((value) => !value)) {
         failure(
           'CLOSE_REVIEW_INCOMPLETE',

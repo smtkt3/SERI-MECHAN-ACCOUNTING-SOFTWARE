@@ -1,0 +1,43 @@
+{
+  "profile": {
+    "maxConnections": 40,
+    "reserved": 10,
+    "api": {
+      "replicas": 2,
+      "ceiling": 4,
+      "pool": 4
+    },
+    "workers": {
+      "replicas": 1,
+      "pool": 4
+    },
+    "admin": {
+      "replicas": 1,
+      "pool": 2
+    },
+    "web": {
+      "replicas": 1,
+      "sharedSessions": false
+    }
+  },
+  "windows": [
+    {
+      "waiting": 2,
+      "cpu": 80,
+      "dbBusy": 40,
+      "errors": 0
+    },
+    {
+      "waiting": 3,
+      "cpu": 82,
+      "dbBusy": 44,
+      "errors": 0
+    },
+    {
+      "waiting": 4,
+      "cpu": 86,
+      "dbBusy": 42,
+      "errors": 0
+    }
+  ]
+}

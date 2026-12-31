@@ -1,0 +1,244 @@
+.credit-recovery {
+  width: min(480px, 95vw);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+  margin: auto;
+  color: inherit;
+  background: var(--surface, white);
+}
+.credit-recovery::backdrop {
+  background: rgb(13 34 58 / 45%);
+}
+.credit-recovery label {
+  display: grid;
+  gap: 5px;
+}
+.credit-recovery input {
+  max-width: 100%;
+}
+@media screen {
+  .receipt-compact .receipt-totals {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  }
+  .receipt-compact .receipt-totals > div {
+    padding-inline: 10px;
+  }
+  .receipt-compact .receipt-totals dt span {
+    white-space: nowrap;
+  }
+  .receipt-compact .receipt-totals dt {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .receipt-compact .receipt-totals [data-tone='returned'] dd,
+  .receipt-compact .credit-movement[data-credit-kind='pay'] .amount {
+    color: var(--error);
+  }
+  .receipt-compact .receipt-totals [data-tone='credit'] dt {
+    color: inherit;
+  }
+  @container (min-width: 680px) and (max-width: 1121px) {
+    .receipt-compact .receipt-totals:has([data-tone='returned']) {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .receipt-compact .receipt-totals:has([data-tone='returned']) > div:nth-child(n + 5) {
+      border-top: 1px solid var(--receipt-line);
+    }
+    .receipt-compact .receipt-totals:has([data-tone='returned']) > div:nth-child(4n + 1) {
+      border-inline-start: 0;
+    }
+  }
+  @container (max-width: 679px) {
+    .receipt-compact .receipt-totals {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .receipt-compact .receipt-payments table {
+    min-width: 820px;
+  }
+  .receipt-detail-page.receipt-compact .receipt-payments :is(th, td) {
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+  /* Reference text wraps inside its own column. Never break an action or figure. */
+  .receipt-detail-page.receipt-compact .receipt-payments tbody td:is(:first-child, :nth-child(4)) {
+    min-width: 130px;
+    max-width: 24rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .receipt-detail-page.receipt-compact .receipt-payments tbody td:first-child {
+    min-width: 242px;
+  }
+  .receipt-compact .receipt-payments .receipt-credit-ref {
+    margin-top: 2px;
+    line-height: 1.3;
+  }
+  .receipt-compact .receipt-payments .credit-movement td.receipt-actions-column {
+    background-color: var(--receipt-tint);
+  }
+  .receipt-compact
+    .receipt-payments
+    .credit-movement:not([data-credit-kind='advance'])
+    .credit-figure {
+    color: var(--muted);
+  }
+  .receipt-compact .receipt-payments .credit-movement[data-credit-kind='pay'] .credit-figure {
+    color: var(--error);
+  }
+}
+.credit-document {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  align-items: center;
+}
+.credit-document .text-link {
+  overflow-wrap: anywhere;
+}
+.voucher-trace {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.credit-gross-label {
+  display: block;
+  padding: 8px 14px 0;
+}
+.credit-movement td,
+.credit-page tr:target td {
+  background: var(--receipt-tint, #eef5fa);
+}
+.credit-page tr:target {
+  scroll-margin-top: 90px;
+}
+.credit-page .credit-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.credit-page .credit-check input {
+  width: auto;
+}
+.credit-grid,
+.credit-review,
+.credit-notice {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.credit-notice,
+.credit-box {
+  padding: 12px 16px;
+  border: 1px solid var(--border, #dce4ef);
+  background: color-mix(in srgb, var(--primary, #2261c4) 5%, var(--surface, #fff));
+  border-radius: 10px;
+  align-items: center;
+}
+.credit-grid label {
+  display: grid;
+  gap: 5px;
+  flex: 1 1 155px;
+  min-width: 0;
+}
+.credit-grid label:first-child {
+  flex-grow: 1.6;
+}
+.credit-grid strong {
+  align-self: center;
+}
+.credit-grid select,
+.credit-grid input,
+.credit-body input {
+  min-width: 0;
+  width: 100%;
+}
+.credit-body,
+.credit-stats > div {
+  padding: 14px 16px;
+}
+.credit-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 12px;
+}
+.credit-stats > div {
+  display: grid;
+  gap: 5px;
+  border: 1px solid var(--border, #dae3ee);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+}
+.credit-stats span,
+.credit-review small {
+  color: var(--muted-foreground, #546980);
+}
+.credit-stats strong {
+  font-size: 1.22rem;
+  font-variant-numeric: tabular-nums;
+}
+.credit-stats > div:first-child strong {
+  color: var(--primary, #2465cb);
+}
+.credit-lines {
+  display: grid;
+  gap: 10px;
+}
+.credit-review {
+  justify-content: space-between;
+  align-items: center;
+  line-height: 1.6;
+}
+.credit-page .actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.credit-page td {
+  vertical-align: middle;
+}
+.credit-page td small {
+  display: block;
+}
+.credit-slip {
+  display: none;
+}
+@media print {
+  body:has(.credit-slip) * {
+    visibility: hidden;
+  }
+  body .credit-slip,
+  body .credit-slip * {
+    visibility: visible;
+  }
+  .credit-slip {
+    display: block;
+    position: absolute;
+    inset: 0;
+    color: black;
+    background: white;
+    padding: 20px;
+  }
+}
+.credit-inline {
+  display: block;
+  font-size: 12px;
+  color: #08764e;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.credit-inline:hover {
+  text-decoration: underline;
+}
+.credit-activity summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  padding: 10px 14px;
+}
+.credit-activity[open] summary {
+  border-bottom: 1px solid var(--border);
+}

@@ -13,7 +13,7 @@ import {
   authenticator,
 } from '@/shared/server/session';
 
-import { traced, traceOperation } from '@/shared/server/request-trace';
+import { AuthDependencyFailure, traced, traceOperation } from '@/shared/server/request-trace';
 
 const action = z.union([
   z.strictObject({
@@ -55,6 +55,8 @@ async function getSession() {
       ? Response.json({ generation: session.generation })
       : problem(401, 'SESSION_EXPIRED');
   } catch (error) {
+    if (error instanceof AuthDependencyFailure && error.providerStatus === 429)
+      return problem(429, 'RATE_LIMITED', error);
     return problem(503, 'AUTH_UNAVAILABLE', error);
   }
 }
@@ -113,6 +115,8 @@ async function sessionAction(request: Request) {
     if (!(await isCurrentSession(session))) return problem(401, 'SESSION_EXPIRED');
     return result ? Response.json(result) : problem(422, 'AUTHENTICATOR_ACTION_FAILED');
   } catch (error) {
+    if (error instanceof AuthDependencyFailure && error.providerStatus === 429)
+      return problem(429, 'RATE_LIMITED', error);
     return problem(503, 'AUTH_UNAVAILABLE', error);
   }
 }

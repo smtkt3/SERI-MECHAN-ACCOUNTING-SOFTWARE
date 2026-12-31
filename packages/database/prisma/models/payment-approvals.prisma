@@ -1,8 +1,27 @@
+model StaffPostingAlertVersion {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  ownerId   String   @map("owner_id") @db.Uuid
+  version   Int
+  kinds     String[]
+  matrix    Json? @db.JsonB
+  notices   OwnerPostingNotification[]
+  savedAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("saved_at") @db.Timestamptz(6)
+  member CompanyMembership @relation(fields: [tenantId, companyId, ownerId], references: [tenantId, companyId, userId], onDelete: Restrict, onUpdate: Restrict, map: "staff_alert_member")
+
+  @@id([tenantId, companyId, ownerId, version])
+  @@map("staff_posting_alert_versions")
+  @@schema("config")
+}
+
 model PaymentApprovalVersion {
   tenantId  String   @map("tenant_id") @db.Uuid
   companyId String   @map("company_id") @db.Uuid
   revision  Int
   rules     Json
+  templates Json @default("[]")
+  enabled Boolean @default(false)
+  strictReview Boolean @default(false) @map("strict_review")
   savedBy   String   @map("saved_by") @db.Uuid
   savedAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("saved_at") @db.Timestamptz(6)
 
@@ -13,6 +32,50 @@ model PaymentApprovalVersion {
   @@id([tenantId, companyId, revision])
   @@map("payment_approval_versions")
   @@schema("config")
+}
+
+model OwnerPostingNotification {
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  ownerId String @map("owner_id") @db.Uuid
+  journalId String @map("journal_id") @db.Uuid
+  profileVersion Int @map("profile_version")
+  inbox Boolean
+  email String
+  postingDay DateTime @map("posting_day") @db.Date
+  queuedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("queued_at") @db.Timestamptz(6)
+  dueAt DateTime? @map("due_at") @db.Timestamptz(6)
+  readAt DateTime? @map("read_at") @db.Timestamptz(6)
+  batchId String? @map("batch_id") @db.Uuid
+  lease String? @db.Uuid
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(6)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(6)
+  state String
+  usage ApprovalUsage @relation(fields: [tenantId, companyId, journalId], references: [tenantId, companyId, journalId], onUpdate: Restrict, onDelete: Restrict, map: "notice_usage")
+  profile StaffPostingAlertVersion @relation(fields: [tenantId, companyId, ownerId, profileVersion], references: [tenantId, companyId, ownerId, version], onUpdate: Restrict, onDelete: Restrict, map: "notice_profile")
+  @@id([tenantId, companyId, journalId])
+  @@index([tenantId, companyId, ownerId, state, dueAt], map: "notice_delivery")
+  @@index([tenantId, companyId, ownerId, queuedAt(sort: Desc), journalId(sort: Desc)], map: "notice_recent")
+  @@map("owner_posting_notifications")
+  @@schema("integration")
+}
+
+model ApprovalUsage {
+  notice OwnerPostingNotification?
+  tenantId String @map("tenant_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  journalId String @map("journal_id") @db.Uuid
+  maker String @db.Uuid
+  kind String
+  localDay DateTime @map("local_day") @db.Date
+  amount Decimal @db.Decimal(36,4)
+  directDecision Json? @map("direct_decision") @db.JsonB
+  journal JournalEntry @relation(fields: [tenantId, companyId, journalId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "usage_journal_fk")
+
+  @@id([tenantId, companyId, journalId])
+  @@index([tenantId, companyId, localDay, maker, kind], map: "usage_staff_day")
+  @@map("approval_usage")
+  @@schema("audit")
 }
 
 model PaymentApprovalRequest {
@@ -44,6 +107,9 @@ model PaymentApprovalRequest {
   decisions PaymentApprovalDecision[]
   emails    PaymentApprovalEmail[]
 
+  @@index([tenantId, companyId, id(sort: Desc)], map: "approval_history_by_company")
+  @@index([tenantId, companyId, kind, submittedBy, submittedAt(sort: Desc)], map: "approval_related")
+
   @@unique([tenantId, companyId, id], map: "payment_approval_scope")
   @@unique([tenantId, companyId, sourceId, sourceVersion], map: "payment_approval_source")
   @@index([tenantId, companyId, state, id], map: "payment_approval_inbox")
@@ -65,6 +131,9 @@ model PaymentApprovalDecision {
 
   request PaymentApprovalRequest @relation(fields: [tenantId, companyId, requestId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_decision_request")
   actor   User                   @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "payment_approval_decisions_actor_id_fkey")
+
+  channel String                 @default("inbox")
+  @@index([tenantId, companyId, requestId, occurredAt(sort: Desc)], map: "approval_history_by_request")
 
   @@unique([tenantId, companyId, actorId, operationId], map: "payment_approval_decision_once")
   @@map("payment_approval_decisions")

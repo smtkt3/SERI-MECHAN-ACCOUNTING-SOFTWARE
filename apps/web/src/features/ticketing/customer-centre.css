@@ -1,0 +1,50 @@
+.customer-metrics.agent-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+}
+.customer-search {
+  display: grid;
+  grid-template-columns: minmax(10em, 3fr) minmax(15em, 1fr);
+  gap: 12px;
+  padding: 12px 16px;
+}
+.customer-search label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.customer-recognition {
+  background: color-mix(in srgb, var(--primary) 5%, white);
+  padding: 8px;
+  display: grid;
+  gap: 6px;
+  border-radius: 6px;
+}
+.customer-recognition button {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: white;
+}
+.customer-recognition button[aria-pressed='true'],
+.customer-recognition button:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+@media (max-width: 650px) {
+  .customer-search {
+    grid-template-columns: 1fr;
+  }
+  .customer-metrics.agent-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media print {
+  .customer-search {
+    display: none;
+  }
+}

@@ -38,6 +38,8 @@ model PostingAuthorization {
 }
 
 model JournalEntry {
+  chequeEvents ChequeEvent[]
+  approvalUsage ApprovalUsage?
   receiptEdit ReceiptEdit?
   refundRevisions TicketRefundRevision[]
   id                  String               @id @default(uuid(7)) @db.Uuid
@@ -89,6 +91,11 @@ model JournalEntry {
   completedWorkflows           JournalWorkflow[]       @relation("JournalWorkflow_posted")
 
   ticketDocuments TicketDocument?
+  // The SQL payout table enforces one payout per journal with UNIQUE(journal_id).
+  cardPayouts      CardPayout[]
+  cardExceptions   CardException[]
+
+  partyCredits PartyCredit[]
 
   @@unique([tenantId, companyId, id], map: "uq_journal_entries_scope_id")
   @@unique([tenantId, companyId, journalNumber], map: "uq_journal_entries_number")
@@ -103,6 +110,7 @@ model JournalEntry {
 }
 
 model JournalLine {
+  chequeEvents ChequeEvent[]
   id                    String                 @id @default(uuid(7)) @db.Uuid
   tenantId              String                 @map("tenant_id") @db.Uuid
   companyId             String                 @map("company_id") @db.Uuid
@@ -152,6 +160,8 @@ model JournalLine {
   project                 FinancialDimension?    @relation("JournalLine_project", fields: [tenantId, companyId, projectId], references: [tenantId, companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_project")
   currency                Currency               @relation("JournalLine_currency", fields: [transactionCurrency], references: [code], onDelete: Restrict, onUpdate: Restrict, map: "fk_journal_line_currency")
   journalLineOriginalLine JournalLine[]          @relation("JournalLine_originalLine")
+
+  receiptMarginLinks ReceiptMarginLink[]
 
   @@unique([tenantId, companyId, id], map: "uq_journal_lines_scope_id")
   @@unique([tenantId, companyId, journalId, lineNumber], map: "uq_journal_lines_sequence")

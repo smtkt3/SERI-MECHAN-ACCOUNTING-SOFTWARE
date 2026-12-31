@@ -651,6 +651,7 @@ try {
   const cashUpgrade = process.env.ERP_TEST_CASH_UPGRADE === '1';
   const correctionUpgrade = process.env.ERP_TEST_CORRECTION_UPGRADE === '1';
   const supplierUpgrade = process.env.ERP_TEST_SUPPLIER_UPGRADE === '1';
+  const receiptUpgrade = apiOnly && !!process.send && process.env.ERP_TEST_RECEIPT_UPGRADE === '1';
   const rehearseUpgrade =
     apiOnly &&
     process.send &&
@@ -661,6 +662,7 @@ try {
       debtUpgrade ||
       cashUpgrade ||
       correctionUpgrade ||
+      receiptUpgrade ||
       supplierUpgrade ||
       process.env.ERP_TEST_TICKETING_UPGRADE === '1');
   // The paired load test compares the same API and data against the last
@@ -697,7 +699,15 @@ try {
         cwd: db,
         env: { ...process.env, DIRECT_DATABASE_URL: ddl.href },
         stdio: 'pipe',
-        timeout: exceptionFixture || process.env.ERP_TEST_FINANCE_RULE === '1' ? 180000 : 60000,
+        // Allow the IPC-owned test fixture to install the entire migration
+        // history within its existing startup budget. This only bounds the
+        // local Prisma process, never API calls, SQL statements or locks.
+        timeout:
+          exceptionFixture || process.env.ERP_TEST_FINANCE_RULE === '1'
+            ? 180000
+            : apiOnly && process.send
+              ? 120000
+              : 60000,
       },
     );
   try {
@@ -729,7 +739,11 @@ try {
                       : supplierUpgrade
                         ? '20261201113000_company_portal_settings'
                         : '20261201100000_workspace_event_catalog';
-      const boundary = loadBaseline ? '20261221050000_subscription_mail_window' : priorBoundary;
+      const boundary = loadBaseline
+        ? '20261221050000_subscription_mail_window'
+        : receiptUpgrade
+          ? '20270101140000_staff_approval_off'
+          : priorBoundary;
       const names = readdirSync(source, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && entry.name <= boundary)
         .map((entry) => entry.name)
@@ -753,7 +767,10 @@ try {
                       : supplierUpgrade
                         ? 34
                         : 33;
-      if (names.length !== (loadBaseline ? 113 : priorCount) || names.at(-1) !== boundary)
+      if (
+        names.length !== (loadBaseline ? 113 : receiptUpgrade ? 180 : priorCount) ||
+        names.at(-1) !== boundary
+      )
         throw Error('Historical boundary mismatch');
       for (const name of names)
         cpSync(resolve(source, name), resolve(target, name), { recursive: true });
@@ -774,12 +791,59 @@ try {
       mode: rehearseUpgrade || loadBaseline ? 'historical' : 'current',
     });
     await deploy(config);
+    // Historic ticketing schemas predate the optional workspace settings query.
+    // The current API still expects its read interface. Represent an unconfigured
+    // workspace, with the original membership, permissions and MFA checks intact.
+    // Only the IPC-owned, disposable upgrade fixture can use these projections.
+    if (rehearseUpgrade && !receiptUpgrade) {
+      // Prisma includes the optional group ID even for ungrouped accounts.
+      // These two historical upgrades stop before account groups were added.
+      if (cashUpgrade || debtUpgrade) {
+        await owner.query(
+          'ALTER TABLE accounting.accounts ADD COLUMN account_group_id uuid CHECK (account_group_id IS NULL)',
+        );
+        // Manual opening journals go through the current reviewer API. Use
+        // the real visibility check and its grants, without the later reports.
+        const collections = readFileSync(
+          resolve(db, 'prisma/migrations/20261203020000_daily_collections/migration.sql'),
+          'utf8',
+        );
+        const visibility = collections.match(
+          /CREATE FUNCTION accounting\.journal_workflow_visible\([\s\S]+?GRANT EXECUTE ON FUNCTION accounting\.journal_workflow_visible\(uuid,text\) TO erp_app_runtime;/,
+        );
+        if (!visibility) throw Error('Missing historical workflow visibility definition');
+        await owner.query(visibility[0]);
+      }
+      await owner.query(`
+        BEGIN;
+        CREATE VIEW platform.company_access_revisions AS
+          SELECT NULL::uuid AS tenant_id, NULL::uuid AS company_id, NULL::uuid AS user_id,
+                 NULL::jsonb AS policy, NULL::integer AS version WHERE false;
+        CREATE FUNCTION platform.workspace_authenticator_state() RETURNS jsonb
+          LANGUAGE sql STABLE AS 'SELECT NULL::jsonb';
+        CREATE FUNCTION platform.staff_branch_ids() RETURNS uuid[]
+          LANGUAGE sql STABLE AS 'SELECT NULL::uuid[]';
+        REVOKE ALL ON FUNCTION platform.workspace_authenticator_state(), platform.staff_branch_ids() FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION platform.workspace_authenticator_state(), platform.staff_branch_ids() TO erp_app_runtime;
+        GRANT SELECT ON platform.company_access_revisions TO erp_app_runtime;
+        COMMIT;
+      `);
+    }
     if (rehearseUpgrade)
       process.once('message', async (message) => {
         if (message !== 'deploy-current-migrations') return;
         try {
-          if (receiverUpgrade || exceptionUpgrade) await deploy('./prisma.config.ts');
-          else if (handoffUpgrade || bspUpgrade) {
+          if (receiptUpgrade) {
+            await deploy('./prisma.config.ts');
+          } else if (receiverUpgrade || exceptionUpgrade) {
+            await owner.query(`
+              BEGIN;
+              DROP VIEW platform.company_access_revisions;
+              DROP FUNCTION platform.workspace_authenticator_state(), platform.staff_branch_ids();
+              COMMIT;
+            `);
+            await deploy('./prisma.config.ts');
+          } else if (handoffUpgrade || bspUpgrade) {
             const source = resolve(db, 'prisma/migrations');
             const historicalEnd = handoffUpgrade
               ? '20261203030000_operational_staff_handoff'
@@ -1165,7 +1229,8 @@ try {
     relays.set('auth', await ownedRelay(Number(new URL(auth.origin).port)));
   }
   controls = await startFinancialControls({
-    port: Number(port) + 1,
+    // IPC-only rehearsals never navigate to a fixed browser control URL.
+    port: apiOnly ? 0 : Number(port) + 1,
     key: process.env.ERP_BROWSER_CONTROL_KEY,
     admin,
     readTicketWitness: async (statement, values) => {

@@ -107,7 +107,17 @@ export function CompanySession({
       if (change) {
         await refreshMasterReads(client, workspace, change, target);
       } else {
-        await invalidateResources(client, workspace, changedReads(path, posted), target);
+        // A confirmed direct post immediately replaces the editor with its
+        // journal. Mark every affected read stale now, without queuing more
+        // server actions for the editor we're leaving ahead of navigation.
+        const leavingEditor = posted && path === 'accounting/journal-workflows/direct';
+        await invalidateResources(
+          client,
+          workspace,
+          changedReads(path, posted),
+          target,
+          leavingEditor ? 'none' : 'active',
+        );
       }
       if (['roles', 'users', 'role-assignments'].includes(path.split('/')[0] ?? '')) {
         await refreshAuthorization(client, workspace, target);

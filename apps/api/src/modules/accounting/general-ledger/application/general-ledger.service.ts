@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { allowsSection } from '@erp/contracts';
 import type {
   AccountLedgerQuery,
   FinancialStatementsQuery,
@@ -74,7 +75,13 @@ export class GeneralLedgerService {
   }
 
   management(ctx: AuthenticatedRequestContext, query: LedgerManagementQuery) {
-    return this.repository.management(requireJournalCompany(ctx, 'accounting.ledger.read'), query);
+    const scope = requireJournalCompany(ctx, 'accounting.ledger.read');
+    const includeBankReview =
+      query.view === 'cash-book' &&
+      ctx.effectivePermissions.has('accounting.account.read') &&
+      allowsSection(ctx.sectionAccess, '/cash-book') &&
+      allowsSection(ctx.sectionAccess, '/bank-review');
+    return this.repository.management(scope, query, includeBankReview);
   }
 
   financialStatements(ctx: AuthenticatedRequestContext, query: FinancialStatementsQuery) {

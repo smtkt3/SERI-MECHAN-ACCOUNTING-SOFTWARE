@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react';
+import type { SyntheticEvent } from 'react';
 
 // Only human-entered business labels. Never apply to a reference, secret, URL or search field.
 const labelPattern =
@@ -13,7 +13,7 @@ export function normalizeBusinessInput(label: string, raw: string, finish = fals
     .toUpperCase();
   return finish || key.toLowerCase() === 'pnr' ? text.trimEnd() : text;
 }
-export function formatEntry(event: FormEvent<HTMLElement>) {
+export function formatEntry(event: SyntheticEvent<HTMLElement>) {
   const input = event.target;
   if (
     !(input instanceof HTMLInputElement) ||
@@ -26,7 +26,8 @@ export function formatEntry(event: FormEvent<HTMLElement>) {
     ('isComposing' in event.nativeEvent && event.nativeEvent.isComposing)
   )
     return;
-  const label = input.getAttribute('aria-label') || input.labels?.[0]?.textContent || '';
+  const label =
+    [input.getAttribute('aria-label'), input.labels?.[0]?.textContent].find(Boolean) ?? '';
   const raw = input.value;
   const text = normalizeBusinessInput(label, raw, event.type === 'blur');
   if (raw === text) return;

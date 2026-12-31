@@ -8,6 +8,7 @@ import { assertDisposableTestEnvironment } from './disposable-postgres';
 vi.mock('server-only', () => ({}));
 const jar = vi.hoisted(() => new Map<string, string>());
 vi.mock('../../apps/web/node_modules/next/headers.js', () => ({
+  headers: async () => new Headers({ 'user-agent': 'Mozilla/5.0 Firefox/130.0' }),
   cookies: () => ({
     get: (name: string) => ({ value: jar.get(name) }),
     set: (name: string, value: string) => jar.set(name, value),

@@ -179,7 +179,7 @@ export function useReportPages<T extends { nextCursor: string | null }, P = neve
   const canPrint = Boolean(
     filters && !dirty && !printing && !query.isFetching && query.data && !query.error,
   );
-  async function print() {
+  async function print(exportVerified?: (pages: T[]) => void) {
     if (!canPrint || !filters || printRequest.current) return;
     const controller = new AbortController();
     printRequest.current = controller;
@@ -207,6 +207,10 @@ export function useReportPages<T extends { nextCursor: string | null }, P = neve
       } while (after && !printOptions?.summaryOnly);
       const prepared = await printOptions?.prepare(pages, controller.signal);
       controller.signal.throwIfAborted();
+      if (exportVerified) {
+        exportVerified(pages);
+        return;
+      }
       flushSync(() => {
         if (printOptions) {
           setPrintData(prepared);

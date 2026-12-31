@@ -104,6 +104,16 @@ describe('Receipt register printing', () => {
     await expect(prepareReceiptPrint({ ...args, resume: batch.next })).rejects.toThrow('changed');
   });
 
+  it('keeps an oversized group on one receipt across print batches', async () => {
+    const args = { ...request(2, 1100), mode: 'details' as const };
+    const batch = await prepareReceiptPrint(args);
+    expect(batch.rows).toHaveLength(1);
+    expect(batch.rows[0]?.tickets).toHaveLength(1100);
+    const next = await prepareReceiptPrint({ ...args, resume: batch.next });
+    expect(next.rows).toHaveLength(1);
+    expect(next.next).toBeUndefined();
+  });
+
   it('resumes inside a page without splitting ticket groups or dropping receipts', async () => {
     const args = { ...request(21, 60), mode: 'details' as const };
     const batch = await prepareReceiptPrint(args);

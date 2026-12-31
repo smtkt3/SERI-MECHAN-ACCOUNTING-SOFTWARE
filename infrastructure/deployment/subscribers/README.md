@@ -1,5 +1,25 @@
 # Malaysian subscriber installation
 
+## Client workspaces
+
+In the desktop console, open **Businesses → business profile → Client workspace**. A verified platform operator edits a seven-day configuration sandbox, runs each enabled synthetic example and requests review. The developer download contains the proposed settings and example responses. Keep confidential content out of labels and support reasons. An authenticated owner opens **Subscriber notices → Client workspace** on the subscriber site to review a proposal. Each edit resets approval. After approval, the operator activates the release. Immediate suspension switches off the selected feature and cancels the pending release.
+
+Support requires a separate reason and scope. A pending request expires after 24 hours. Owner consent grants the requesting operator read-only diagnostic summaries for 15, 30 or 60 minutes. Either party can revoke early. No operator sign-in as the client, journal access, booking changes or payment initiation is part of these controls. History shows the last 50 events.
+
+### Register an adapter
+
+Use the business ID under **APIs → Connection setup**. On the installer computer run `./Set-ClientConnector.ps1 -Business <uuid> -Kind booking -Endpoint https://adapter.example.org/booking` with the approved public adapter URL. Enter a read-only token only in the private prompt. The other kind is `payment`. The installer protects the registry with Windows DPAPI and loads it into the private API on subscriber service start. Only trusted deployment administrators should control endpoints and the Docker engine. To remove access immediately, suspend the feature in the console and revoke the adapter token. Remove its registration with `./Set-ClientConnector.ps1 -Business <uuid> -Kind booking -Disconnect` before restarting. Recheck the connection after a credential or endpoint change.
+
+Each adapter accepts HTTPS GET with bearer authentication, a five-second timeout and no redirects. Return JSON `{"ok":true}` for `?health=1`. For `?reference=DEMO-B01`, return exactly `{"kind":"booking","reference":"DEMO-B01","status":"confirmed"}`. Booking statuses are pending, confirmed or cancelled. Payment statuses are pending, settled or declined. Use an opaque reference and keep it out of provider logs. Each vendor needs an adapter matching this contract. An enabled API requires successful testing before release.
+
+### Scope and rollout
+
+Use only the subscriber project pinned in Local.ps1. Confirm its activation, migration history, subscriber operator controls and capacity functions first. Use the approved subscriber migration process to apply only `20270101010000_client_workspaces` after the isolated rehearsal. Do not apply unrelated pending ERP migrations. Verify RLS, function grants and unchanged subscriber and accounting data. The desktop installer continues using its original image until the verified digest from `docker --context desktop-linux image inspect seri-subscriber-local:client-workspace-20270101 --format '{{.Id}}'` is recorded in `client-workspace.image` in the installer's private Subscriber CLI directory. Switch through Local.ps1 only after database verification. Check readiness, operator and owner sessions, and the two protected endpoints. For rollback, stop the upgraded profile, move the marker aside and start the previous profile. Retain the append-only history.
+
+The isolated PostgreSQL suite is `tests/integration/client-workspace.integration.test.ts`. From the repository root run `node apps/web/super-admin/tests/operations.cjs --workspace` against the desktop console and `node apps/web/super-admin/tests/client-owner.cjs` for the owner screen. These browser tests intercept business traffic and use synthetic fixtures.
+
+For the signed API rehearsal, set `ERP_TEST_SUBSCRIBER_IMAGE` to the verified local subscriber image ID and run `pnpm exec vitest run --config vitest.integration.config.mts tests/integration/client-workspace.integration.test.ts`. This runs a separate copy of the installed API against the test container, using disposable signing keys, synthetic identities and simulated adapter responses. Without that image ID the suite runs the database flow alone. The standalone accounting API in the current checkout depends on later branch migrations and is incompatible with this pinned subscriber baseline.
+
 ## Super Admin operations
 
 Use **Businesses → Create business** and select Malaysia. Bangladesh is visible for planning and cannot provision an accounting company. Verify the owner's sign-in address, branch, plan, prices, dates and limits before committing. Contact and billing addresses are separate from the sign-in identity.

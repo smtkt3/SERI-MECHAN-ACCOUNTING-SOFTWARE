@@ -6,6 +6,12 @@ import { WorkspaceContent } from '@/widgets/workspace-content';
 import { requireSession } from '../../../ui-test/require-session';
 export default async function Page({ params }: { params: Promise<{ segments?: string[] }> }) {
   const generation = await requireSession();
+  if (!generation)
+    return (
+      <main className="panel panel-body" role="alert">
+        Sign-in service temporarily unavailable. Refresh to reconnect.
+      </main>
+    );
   const segments = (await params).segments ?? [];
   if (
     segments.length === 4 &&

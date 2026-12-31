@@ -1,8 +1,8 @@
 const { chromium } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-module.exports = async function test() {
-  const base = 'http://localhost:4868';
+module.exports = async function test({ payrollOnly = false } = {}) {
+  const base = payrollOnly ? 'http://127.0.0.1:4868' : 'http://localhost:4868';
   const connected =
     base + '/workspace/019b4a00-0faa-7000-8000-000000004868/019b4a00-0faa-7000-8001-000000004868';
   const browser = await chromium.launch({ headless: true });
@@ -27,7 +27,7 @@ module.exports = async function test() {
   page.setDefaultTimeout(7500);
   page.setDefaultNavigationTimeout(15000);
   try {
-    for (const method of ['GET', 'POST', 'PATCH', 'PUT', 'DELETE']) {
+    for (const method of payrollOnly ? [] : ['GET', 'POST', 'PATCH', 'PUT', 'DELETE']) {
       const blocked = await ctx.request.fetch(
         base + '/api/erp/accounting/journal-workflows/direct',
         { method },
@@ -152,24 +152,30 @@ module.exports = async function test() {
       const payroll = sidebar
         .locator('details')
         .filter({ has: page.getByText('Payroll', { exact: true }) });
-      const selectPayrollPage = (name) => payroll.getByRole('link', { name, exact: true });
+      const selectPayrollPage = (name) =>
+        (name === 'Payroll Settings' ? sidebar : payroll).getByRole('link', { name, exact: true });
       const requireSelected = async (name) => {
-        await selectPayrollPage(name).and(payroll.locator('[aria-current="page"]')).waitFor();
+        await selectPayrollPage(name).and(sidebar.locator('[aria-current="page"]')).waitFor();
         assert.equal(await page.getByRole('navigation', { name: 'Payroll navigation' }).count(), 0);
       };
       await check(root + '/payroll', () => payroll.locator('summary').click());
       await page.waitForURL(root + '/payroll');
-      await page.getByRole('heading', { name: 'Payroll Runs', exact: true }).waitFor();
-      await requireSelected('Payroll Runs');
-      await page.locator('.payroll-metrics').getByText('BDT 39,000.00', { exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Payroll Dashboard', exact: true }).waitFor();
+      await requireSelected('Payroll Dashboard');
+      await page.getByRole('table').getByText('BDT 39,000.00', { exact: true }).waitFor();
       await page.getByRole('table').getByText('Awaiting approval', { exact: true }).waitFor();
+      const month = page.getByLabel('Payroll month', { exact: true });
+      const last = new Date((await month.inputValue()) + '-01T00:00:00Z');
+      last.setUTCMonth(last.getUTCMonth() - 1);
+      await month.fill(last.toISOString().slice(0, 7));
       await page.getByRole('table').getByText('Settled', { exact: true }).waitFor();
+      await page.locator('.pay-summary').getByText('39,000.00', { exact: true }).waitFor();
       assert.equal(
-        await page.getByRole('link', { name: 'New payroll run', exact: true }).count(),
+        await page.getByRole('link', { name: 'Process payroll', exact: true }).count(),
         0,
       );
       await check(root + '/payroll/01937000-0011-7000-8000-000000000018');
-      await requireSelected('Payroll Runs');
+      await requireSelected('Payroll Dashboard');
       await button('View payroll detail for Nusrat Rahman').click();
       await page.getByText('Commission evidence', { exact: false }).click();
       await page.getByText('Ticket refund · SAMPLE-DAC-402', { exact: true }).waitFor();
@@ -177,19 +183,26 @@ module.exports = async function test() {
       assert.equal(await button('Approve and post accrual').count(), 0);
       await check(root + '/payroll/01937000-0011-7000-8000-000000000019');
       await page.getByRole('heading', { name: 'Sample accrual breakdown', exact: true }).waitFor();
-      await page.getByText('Salary and statutory dues cleared', { exact: true }).waitFor();
-      assert.equal(await button('Record bank settlement').count(), 0);
+      await page.locator('.pay-payment-summary').waitFor();
+      assert.deepEqual(await page.locator('.pay-payment-summary strong').allInnerTexts(), [
+        'BDT 36,900.00',
+        'BDT 0.00',
+        'BDT 3,500.00',
+        'BDT 0.00',
+      ]);
+      assert.equal(await button('Record payment').count(), 0);
       await button('View payroll detail for Nusrat Rahman').click();
       await button('Print payslip').waitFor();
       await page.emulateMedia({ media: 'print' });
       assert.equal(await page.locator('[data-payroll-private]').first().isVisible(), false);
       await page.emulateMedia({ media: 'screen' });
       await screenshot('payroll');
-      await check(root + '/payroll/employees', () => selectPayrollPage('Employees').click());
+      await check(root + '/payroll/employees', () => selectPayrollPage('Employee Info').click());
       await page.waitForURL(root + '/payroll/employees');
-      await requireSelected('Employees');
+      await requireSelected('Employee Info');
       await page.getByRole('table').getByText('Imran Hasan', { exact: true }).waitFor();
       assert.equal(await button('Add employee').count(), 0);
+      await sidebar.locator('summary[aria-label="Settings"]').click();
       await check(root + '/payroll/settings', () => selectPayrollPage('Payroll Settings').click());
       await page.waitForURL(root + '/payroll/settings');
       await requireSelected('Payroll Settings');
@@ -200,15 +213,19 @@ module.exports = async function test() {
       await page.getByRole('table').getByText('Gratuity', { exact: true }).waitFor();
       assert.equal(await button('Save policy draft').count(), 0);
       await shortcut('Recent').click();
-      await workspaceNav.getByRole('link', { name: 'Recent · Employees' }).waitFor();
+      await workspaceNav.getByRole('link', { name: 'Recent · Employee Info' }).waitFor();
       await shortcut('Recent').click();
       await check(root + '/payroll/settings');
       await requireSelected('Payroll Settings');
       log(
-        'Verified all three Payroll sidebar pages, BDT payroll states, commission refunds, payslip printing and read-only controls.',
+        'Verified Payroll navigation and settings, BDT payroll states, commission refunds, payslip printing and read-only controls.',
       );
     };
     await checkPayroll();
+    if (payrollOnly) {
+      assert.deepEqual(errors, []);
+      return;
+    }
     await check(root + '/voucher-builder');
     await link('Visa Processing').click();
     await button('Create voucher type').waitFor();
@@ -249,9 +266,10 @@ module.exports = async function test() {
       const sidebar = page.getByRole('navigation', { name: 'Accounting navigation' });
       await sidebar.getByText('Payroll', { exact: true }).click();
       await page.waitForURL(connected + '/payroll');
-      await page.getByRole('link', { name: 'New payroll run', exact: true }).waitFor();
-      await sidebar.getByRole('link', { name: 'Employees', exact: true }).click();
+      await sidebar.getByRole('link', { name: 'Process Payroll', exact: true }).waitFor();
+      await sidebar.getByRole('link', { name: 'Employee Info', exact: true }).click();
       await button('Add employee').waitFor();
+      await sidebar.locator('summary[aria-label="Settings"]').click();
       await sidebar.getByRole('link', { name: 'Payroll Settings', exact: true }).click();
       await button('Save policy draft').waitFor();
       const accounts = await page.locator('main select option').allTextContents();

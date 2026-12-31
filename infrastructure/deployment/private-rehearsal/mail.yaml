@@ -1,10 +1,10 @@
 services:
   identity:
     environment:
-      GOTRUE_HOOK_SEND_EMAIL_ENABLED: "true"
+      GOTRUE_HOOK_SEND_EMAIL_ENABLED: 'true'
       GOTRUE_HOOK_SEND_EMAIL_URI: ${STAGE_HOOK_URL:?}
       GOTRUE_HOOK_SEND_EMAIL_SECRETS: ${STAGE_AUTH_KEY:?}
-      GOTRUE_MAILER_OTP_EXP: "1800"
+      GOTRUE_MAILER_OTP_EXP: '1800'
       GOTRUE_URI_ALLOW_LIST: ${STAGE_REDIRECTS:?}
   web:
     environment:

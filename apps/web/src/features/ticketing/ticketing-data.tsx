@@ -1,10 +1,7 @@
 'use client';
+import { playFeedback } from '@/shared/sound-feedback';
 import { useEffect, useRef, useState } from 'react';
-import {
-  addFinancialDecimals,
-  formatFixedDecimal,
-  parseFinancialDecimal,
-} from '@erp/financial-math';
+export { totalMoney } from './receipt-a5-data';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { useCommandVerification } from '@/features/auth/command-verification';
 import { ApiError, erp } from '@/shared/api';
@@ -26,22 +23,12 @@ export function useRoutineDirectory(enabled: boolean) {
   );
   return enabled && timeRemaining(status.data) > 0;
 }
-export const totalMoney = (values: readonly string[]) => {
-  try {
-    return formatFixedDecimal(
-      values.reduce(
-        (total, value) => addFinancialDecimals(total, value || '0'),
-        parseFinancialDecimal('0'),
-      ),
-      4,
-    );
-  } catch {
-    return '0.0000';
-  }
-};
+
 interface Outcome {
+  status?: string;
   id: string;
   journalId?: string;
+  approvalRequestId?: string;
 }
 interface Pending {
   id: string;
@@ -141,6 +128,11 @@ export function useTicketCommand(document: string, operationPath = ticketPath + 
       }
       remember();
       setMessage('The original operation was committed.');
+      playFeedback(
+        outcome.journalId ? 'posted' : 'saved',
+        { generation, companyId: scope.companyId },
+        pending.id,
+      );
       await refreshAfterChange(
         document.startsWith('party')
           ? ticketPath + '/parties'

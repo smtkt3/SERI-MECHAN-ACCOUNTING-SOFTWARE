@@ -1,8 +1,16 @@
 import type { ReactNode } from 'react';
 import { AlertCircle, CheckCircle2, Clock3, Info } from 'lucide-react';
 import { ApiError } from './api';
+import { SectionIcon } from './page-icon';
 
 const errorText: Record<string, string> = {
+  COMPANY_OWNER_PROTECTED: 'Transfer ownership before removing the Company Owner or their access.',
+  SUBSCRIPTION_STAFF_LIMIT:
+    'All staff seats are in use. Cancel an unused invitation, release a seat or increase the allowance.',
+  PAYMENT_APPROVAL_RULE_CHANGED: 'These rules changed in another session. Reload before saving.',
+  PAYMENT_APPROVAL_RULE_INVALID: 'Check the selected reviewers and amounts before publishing.',
+  PAYMENT_FINAL_APPROVAL_REQUIRED:
+    'This transaction needs independent approval. Save it as a draft and submit it for review.',
   INSUFFICIENT_PERMISSIONS: 'Your role does not allow this action for the selected company.',
   INSUFFICIENT_SCOPE: 'Select an authorised legal company to continue.',
   BRANCH_SCOPE_REQUIRED:
@@ -43,9 +51,21 @@ const errorText: Record<string, string> = {
     'The approval is expired, withdrawn or no longer eligible. Review the current workflow.',
   POSTING_APPROVAL_REQUIRED:
     'The current approval is missing or expired. Refresh the workflow before proceeding.',
-  WORKFLOW_POSTING_UNRESOLVED: 'Posting status is not yet confirmed. Reconcile with the ledger.',
+  WORKFLOW_POSTING_UNRESOLVED:
+    'Posting is unconfirmed. Use Check posting and verify the ledger before entering another voucher.',
   BD_UI_TEST_ONLY: 'UI test only. No changes were sent to the accounting service.',
-  VOUCHER_POSTING_ABSENT: 'No posting was found. Check the details and submit again.',
+  CAPACITY_BUSY: 'The service is busy. Check the voucher status before submitting again.',
+  VOUCHER_POSTING_ABSENT:
+    'No posting was found for this request. Verify the ledger before submitting again.',
+  BANK_VOUCHER_ALREADY_POSTED:
+    'This statement line already has a posted voucher. Refresh the reconciliation.',
+  BANK_VOUCHER_DETAILS_MISMATCH:
+    'The account, date or amount differs from the saved statement. Reopen the statement line.',
+  BANK_VOUCHER_ROW_UNAVAILABLE:
+    'Open the original branch and refresh the latest statement before recording this line.',
+  BANK_REVIEW_BRANCH_MISMATCH: 'Switch to the branch that saved this statement to revise it.',
+  BANK_VOUCHER_INVALID: 'Reopen this transaction from the saved statement.',
+  BANK_VOUCHER_LINK_CHANGED: 'The statement link has changed. Reopen the original voucher.',
   VOUCHER_POLICY_UNAVAILABLE: 'Direct posting is unavailable for this company, role or entry date.',
   VOUCHER_MAPPING_REQUIRED: 'Check the invoice posting accounts for this company.',
   SERVICE_FIELDS_INVALID: 'Check the required custom fields and their formats.',
@@ -56,6 +76,13 @@ const errorText: Record<string, string> = {
   SERVICE_LIMIT: 'This amount is above the remaining balance or available credit.',
   SERVICE_NOT_FOUND: 'This service invoice is unavailable.',
   SERVICE_CREDIT_REQUIRED: 'Open the service invoice and issue a credit instead.',
+  CREDIT_MAPPING: 'Check the advance liability accounts in Report Settings before posting.',
+  CREDIT_INELIGIBLE: 'Choose a matching customer or agent, branch and open receipt.',
+  CREDIT_CHANGED: 'The balance or review changed. Refresh the credit register before continuing.',
+  CREDIT_DUPLICATE: 'This bank reference has already been used. Check the credit history.',
+  CREDIT_REVIEW:
+    'A separate reviewer must approve the return before the requester records payment.',
+  CREDIT_PRECISION: 'Enter a positive amount with up to two decimal places.',
   COMMERCIAL_VOUCHER_POSTED: 'This invoice has already been posted.',
   WORKFLOW_IDEMPOTENCY_MISMATCH: 'This submission was already used for another voucher.',
   POSTING_APPROVAL_EFFECT_MISMATCH:
@@ -216,16 +243,12 @@ export function PageHeading({
   );
   return (
     <header className="page-heading">
-      {icon ? (
-        <div className="page-heading-with-icon">
-          <span className="page-heading-icon" aria-hidden="true">
-            {icon}
-          </span>
-          {copy}
-        </div>
-      ) : (
-        copy
-      )}
+      <div className="page-heading-with-icon">
+        <span className="page-heading-icon" aria-hidden="true">
+          {icon ?? <SectionIcon />}
+        </span>
+        {copy}
+      </div>
       {actions && <div className="actions">{actions}</div>}
     </header>
   );

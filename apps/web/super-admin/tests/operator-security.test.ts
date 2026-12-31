@@ -101,6 +101,20 @@ async function signed() {
   expect((await post(verify)).status).toBe(200);
   return post;
 }
+it('limits the local support inbox to verified operators and refuses caller-supplied roles or destinations', async () => {
+  const input = { action: 'countrySupport', country: 'BD', command: { mode: 'list' } };
+  const unverified = await client();
+  expect((await unverified(input)).status).toBe(401);
+  expect((await unverified(login)).status).toBe(200);
+  expect((await unverified(input)).status).toBe(401);
+  const post = await signed();
+  expect(await (await post(input)).json()).toEqual({ connected: false });
+  expect(await (await post({ ...input, country: 'MY' })).json()).toEqual({ connected: false });
+  expect((await post({ ...input, role: 'Owner' })).status).toBe(400);
+  expect((await post({ ...input, country: 'other' })).status).toBe(400);
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...panel, role: 'Auditor' }));
+  expect((await post(input)).status).toBe(403);
+});
 it('revokes another local session with opaque handles and enforces inactivity', async () => {
   const one = await signed();
   const two = await signed();
@@ -191,4 +205,9 @@ it('withholds worker and provider metadata from delegated support sessions', asy
   const response = await post({ action: 'monitor', health: true });
   expect(response.status).toBe(200);
   expect(await response.json()).not.toHaveProperty('snapshot');
+  const inbox = { action: 'countrySupport', country: 'BD', command: { mode: 'list' } };
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...panel, role: 'Support executive' }));
+  expect(await (await post(inbox)).json()).toEqual({ connected: false });
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...panel, role: 'Auditor' }));
+  expect((await post(inbox)).status).toBe(403);
 });

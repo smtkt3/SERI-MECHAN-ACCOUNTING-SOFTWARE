@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { BankMatchSchema, type SaveBankReview, type BankReviewRevision } from '@erp/contracts';
+import {
+  BankMatchSchema,
+  BankReviewEvidenceSchema,
+  type SaveBankReview,
+  type BankReviewRevision,
+} from '@erp/contracts';
 import { parseFinancialDecimal } from '@erp/financial-math';
 import { Prisma } from '@erp/database';
 import { DomainRuleViolationError } from '../../../../common/errors/domain.exception';
@@ -18,6 +23,13 @@ function problem(code: string, message: string, statusCode = 409): never {
 
 function date(value: Date) {
   return value.toISOString().slice(0, 10);
+}
+
+function branchConflict(): never {
+  problem(
+    'BANK_REVIEW_BRANCH_MISMATCH',
+    'Reopen the statement in its original branch view and refresh before saving.',
+  );
 }
 
 function snapshot(row: Prisma.BankReviewRevisionGetPayload<object>): BankReviewRevision {
@@ -47,7 +59,13 @@ export class PrismaBankReviewRepository implements BankReviewRepository {
           where: { tenantId, companyId, accountId, statementHash },
           orderBy: { revision: 'desc' },
         });
-        return review ? snapshot(review) : null;
+        if (!review) return null;
+        const [control] = await tx.$queryRaw<{ evidence: unknown }[]>(Prisma.sql`
+          SELECT evidence FROM finance.bank_review_controls
+          WHERE (tenant_id,company_id,review_id)=(${tenantId}::uuid,${companyId}::uuid,${review.id}::uuid)`);
+        return control
+          ? { ...snapshot(review), control: BankReviewEvidenceSchema.parse(control.evidence) }
+          : snapshot(review);
       },
     );
   }
@@ -96,8 +114,13 @@ export class PrismaBankReviewRepository implements BankReviewRepository {
         const latest = await tx.bankReviewRevision.findFirst({
           where: { ...owner, statementHash: review.statementHash },
           orderBy: { revision: 'desc' },
-          select: { revision: true },
+          select: { id: true, revision: true },
         });
+        if (latest) {
+          const [origin] = await tx.$queryRaw<{ same: boolean }[]>(Prisma.sql`
+            SELECT finance.bank_review_in_view(${latest.id}::uuid) AS same`);
+          if (!origin?.same) branchConflict();
+        }
         if ((latest?.revision ?? 0) !== review.expectedRevision)
           problem(
             'BANK_REVIEW_CHANGED',
@@ -105,20 +128,35 @@ export class PrismaBankReviewRepository implements BankReviewRepository {
           );
         const lineIds = review.matches.flatMap((match) => match.lineIds);
         if (lineIds.length) await this.checkMatches(tx, owner, review, lineIds);
-        const recorded = await tx.bankReviewRevision.create({
-          data: {
-            ...owner,
-            statementHash: review.statementHash,
-            startDate: new Date(review.from),
-            endDate: new Date(review.to),
-            currency: review.currency,
-            ledgerVersion,
-            revision: review.expectedRevision + 1,
-            matches: review.matches,
-            preparedBy: actorUserId,
-          },
-        });
-        return snapshot(recorded);
+        const recorded = await tx.bankReviewRevision
+          .create({
+            data: {
+              ...owner,
+              statementHash: review.statementHash,
+              startDate: new Date(review.from),
+              endDate: new Date(review.to),
+              currency: review.currency,
+              ledgerVersion,
+              revision: review.expectedRevision + 1,
+              matches: review.matches,
+              preparedBy: actorUserId,
+            },
+          })
+          .catch((error: unknown) => {
+            // A conflicting statement revision may be invisible under branch RLS.
+            if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+              branchConflict();
+            throw error;
+          });
+        if (!review.control) return snapshot(recorded);
+        const [control] = await tx.$queryRaw<{ evidence: unknown }[]>(Prisma.sql`
+          INSERT INTO finance.bank_review_controls(tenant_id,company_id,review_id,evidence)
+          VALUES (${tenantId}::uuid,${companyId}::uuid,${recorded.id}::uuid,${JSON.stringify(review.control)}::jsonb)
+          RETURNING evidence`);
+        return {
+          ...snapshot(recorded),
+          control: BankReviewEvidenceSchema.parse(control?.evidence),
+        };
       },
     );
   }

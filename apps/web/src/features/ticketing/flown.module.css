@@ -1,0 +1,481 @@
+.root {
+  --f0: var(--primary);
+  --f1: #158272;
+  --f2: #b36a13;
+  --f3: #7960ae;
+  --wash: color-mix(in srgb, var(--primary) 5%, var(--paper));
+  display: grid;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  min-width: 0;
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
+}
+.root :is(a, summary, .link) {
+  color: var(--primary);
+  cursor: pointer;
+  font-weight: 600;
+}
+.root :is(summary, a, .link):hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.root :is(a, button, input, select, summary):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.root :is(h1, h3, p) {
+  margin: 0;
+}
+.root :is(small, p) {
+  color: var(--muted);
+  font-weight: 450;
+}
+.root h1,
+.root h3,
+.strip,
+.tools,
+.line,
+.verify,
+.tabs,
+.page,
+.top,
+.strip a,
+.strip strong,
+.cards span,
+.mix,
+.graphs a,
+.graphs a span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.root h1 {
+  font-size: 25px;
+  letter-spacing: -0.8px;
+  margin-bottom: 3px;
+}
+.root h1 svg,
+.strip strong {
+  color: var(--primary);
+}
+.top,
+.strip,
+.tools,
+.line,
+.verify {
+  flex-wrap: wrap;
+}
+.top,
+.strip,
+.graphs a,
+.graphs h3 {
+  justify-content: space-between;
+}
+.panel,
+.cards > div,
+.graphs section,
+.filters,
+.root > footer {
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow: 0 2px 4px #15224504;
+  min-width: 0;
+}
+.filters,
+.graphs section {
+  padding: 14px 16px;
+}
+.line,
+.verify {
+  align-items: flex-end;
+  gap: 12px;
+}
+.line > label,
+.verify label {
+  flex: 1 1 150px;
+}
+.line > label:nth-child(2),
+.verify label:nth-of-type(2) {
+  flex: 2 1 230px;
+}
+.root label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 0;
+}
+.root :is(input:not([type='checkbox']), select) {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 9px;
+  background: var(--paper);
+  min-height: 37px;
+  font-weight: 400;
+  color: var(--ink);
+  font-size: 13px;
+}
+.root input[type='checkbox'] {
+  accent-color: var(--primary);
+  width: 15px;
+  height: 15px;
+}
+.filters details {
+  margin-top: 10px;
+}
+.more {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.cards,
+.graphs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.cards > div {
+  overflow: hidden;
+  --t: var(--f0);
+}
+.cards > [data-mode='flown'] {
+  --t: var(--f1);
+}
+.cards > [data-mode='review'] {
+  --t: var(--f2);
+}
+.cards > [data-mode='week'] {
+  --t: var(--f3);
+}
+.cards > div > :is(a, button) {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  cursor: pointer;
+  padding: 13px 16px;
+  text-align: left;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+  border: 0;
+  border-top: 3px solid var(--t);
+  background: linear-gradient(105deg, color-mix(in srgb, var(--t) 5%, var(--paper)), var(--paper));
+}
+.cards > div > :is(a, button):is(:hover, :focus-visible, [aria-pressed='true']) {
+  background: color-mix(in srgb, var(--t) 10%, var(--paper));
+  box-shadow: inset 0 0 0 1px var(--t);
+  border-radius: 9px;
+}
+.cards svg {
+  color: var(--t);
+}
+.cards strong {
+  font-size: clamp(18px, 1.6cqw, 25px);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  letter-spacing: -0.5px;
+}
+.root small {
+  font-size: 12px;
+}
+.graphs {
+  grid-template-columns: 1.1fr 1fr 1fr;
+}
+.graphs h3 {
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+.graphs a {
+  color: var(--ink);
+  font-size: 12px;
+  min-height: 30px;
+}
+.graphs a span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.graphs a:hover {
+  color: var(--primary);
+}
+.graphs em {
+  flex: 1;
+  height: 5px;
+  border-radius: 4px;
+  background: var(--wash);
+  overflow: hidden;
+}
+.graphs em i {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  border-radius: 4px;
+}
+.mix {
+  gap: 20px;
+}
+.mix > div:last-child {
+  flex: 1;
+}
+.mix i {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.ring,
+.ring strong {
+  border-radius: 50%;
+  display: grid;
+  place-content: center;
+  aspect-ratio: 1;
+  text-align: center;
+}
+.ring {
+  width: clamp(76px, 9cqw, 116px);
+  flex-shrink: 0;
+}
+.ring strong {
+  width: clamp(57px, 6.75cqw, 87px);
+  background: var(--paper);
+  font-size: 18px;
+}
+.ring small {
+  display: block;
+}
+.strip {
+  gap: 12px;
+  font-size: 12px;
+}
+.panel .strip,
+.root > footer,
+.verify,
+.panel p {
+  padding: 12px 14px;
+}
+.strip b {
+  margin-left: 6px;
+}
+.strip strong {
+  display: inline-flex;
+  gap: 5px;
+}
+.strip details[open] {
+  flex-basis: 100%;
+}
+.strip details p {
+  margin-top: 8px;
+}
+.tabs,
+.page {
+  gap: 4px;
+}
+.tabs {
+  background: var(--wash);
+  padding: 3px;
+  border-radius: 8px;
+  flex-wrap: wrap;
+}
+.tabs button,
+.page button,
+.link {
+  padding: 6px 10px;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 12px;
+}
+.tabs [aria-pressed='true'] {
+  background: var(--primary);
+  color: white;
+}
+.page button {
+  display: grid;
+  border: 1px solid var(--border);
+  padding: 5px;
+}
+.page button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.link {
+  padding: 0;
+  text-align: left;
+}
+.verify,
+.root th,
+.root tr[data-picked='true'],
+.root tbody tr:hover {
+  background: var(--wash);
+}
+.scroll {
+  overflow: auto;
+  max-height: 64vh;
+  border-radius: 0 0 11px 11px;
+}
+.root table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 12px;
+}
+.root :is(th, td) {
+  padding: 11px 13px;
+  border-top: 1px solid var(--border);
+  white-space: nowrap;
+  text-align: left;
+}
+.root th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.root .num {
+  text-align: right;
+}
+.root td.num {
+  font-weight: 550;
+}
+.root tr :is(td, th):last-child {
+  position: sticky;
+  right: 0;
+  background: var(--paper);
+  border-left: 1px solid var(--border);
+}
+.root tr th:last-child {
+  background: var(--wash);
+  z-index: 2;
+}
+.root td:has(details[open]) {
+  vertical-align: top;
+}
+.actions {
+  display: grid;
+  gap: 7px;
+  white-space: normal;
+  width: 206px;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.pill {
+  display: inline-block;
+  font-weight: 600;
+  color: var(--primary);
+  padding: 3px 8px;
+  border-radius: 12px;
+  background: var(--wash);
+}
+.pill[data-state='flown'] {
+  background: #e2f6ec;
+  color: #10674e;
+}
+.pill[data-state='review'] {
+  background: #fff3db;
+  color: #864900;
+}
+.state {
+  text-align: center;
+  color: var(--muted);
+  padding: 28px 10px;
+}
+.caption {
+  display: none;
+}
+@container (max-width:1010px) {
+  .graphs {
+    grid-template-columns: 1fr 1fr;
+  }
+  .graphs section:last-child {
+    grid-column: 1/-1;
+  }
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width:610px) {
+  .graphs {
+    grid-template-columns: 1fr;
+  }
+  .cards span {
+    font-size: 11px;
+  }
+  .cards > div > :is(a, button) {
+    padding: 10px;
+  }
+  .cards small {
+    font-size: 10px;
+  }
+  .root tr :is(td, th):last-child {
+    position: static;
+  }
+}
+@media print {
+  .root:has(.panel) {
+    page: flown-report;
+  }
+  @page flown-report {
+    size: A4 landscape;
+    margin: 9mm;
+  }
+  :global(body):has(.root .panel) *:not(:has(.root)):not(.root):not(.root *) {
+    display: none !important;
+  }
+  :global(body):has(.root .panel) *:has(.root),
+  .root,
+  .panel,
+  .scroll {
+    display: block !important;
+    overflow: visible !important;
+    width: auto !important;
+    max-height: none !important;
+    height: auto !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    container-type: normal !important;
+  }
+  .root .tools,
+  .root .filters,
+  .root .page,
+  .root .tabs,
+  .root .control,
+  .root .verify,
+  .root details,
+  .root .cards {
+    display: none !important;
+  }
+  .root .caption {
+    display: block;
+  }
+  .root table {
+    font-size: 7pt;
+    table-layout: fixed;
+  }
+  .root :is(th, td) {
+    padding: 4px 2px;
+    position: static !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .root tr {
+    break-inside: avoid;
+  }
+  .root a,
+  .root button.link {
+    font-size: inherit;
+    color: inherit;
+  }
+  .root .pill {
+    padding: 0;
+  }
+}

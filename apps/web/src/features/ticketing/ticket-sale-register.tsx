@@ -35,6 +35,7 @@ import { companyReadKey } from '@/entities/company-queries';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { erp } from '@/shared/api';
 import { accountingDay, localDay } from '@/shared/format';
+import { ReceiptControlPanel } from './receipt-corrections';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { SabreReceiptInbox } from './sabre-receipt-inbox';
 import { isBangladesh } from '@/shared/edition';
@@ -47,6 +48,8 @@ import {
   type RegisterColumn,
   type RegisterMode as Mode,
 } from './receipt-register-tables';
+import { receiptCarrier } from './receipt-carrier';
+import { receiptRoute } from '@erp/contracts';
 import { ticketPath } from './ticketing-data';
 
 type HiddenColumns = Record<Mode, RegisterColumn[]>;
@@ -67,6 +70,8 @@ const viewFields = [
   'category',
   'customerId',
   'partyKind',
+  'bookingType',
+  'groupName',
   'receiptNumber',
   'preparer',
   'sort',
@@ -84,7 +89,7 @@ const viewSchema = z.object({
     .optional(),
 });
 const registerPath = ticketPath + '/sales-register';
-const searchKeys = ['receiptNumber', 'pnr', 'ticket', 'phone', 'customerId'];
+const searchKeys = ['receiptNumber', 'groupName', 'pnr', 'ticket', 'phone', 'customerId'];
 
 export function TicketSaleRegisterPage({ base }: { base: string }) {
   const workspace = useCompany();
@@ -113,12 +118,20 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
     const requested = {
       ...defaults,
       ...Object.fromEntries(
-        ['from', 'to', 'status', 'customerId', 'partyKind', 'receiptNumber', 'ticket'].flatMap(
-          (key) => {
-            const value = params.get(key);
-            return value ? [[key, value]] : [];
-          },
-        ),
+        [
+          'from',
+          'to',
+          'status',
+          'customerId',
+          'bookingType',
+          'groupName',
+          'partyKind',
+          'receiptNumber',
+          'ticket',
+        ].flatMap((key) => {
+          const value = params.get(key);
+          return value ? [[key, value]] : [];
+        }),
       ),
     };
     return ticketSaleRegisterQuerySchema.safeParse(requested).success ? requested : defaults;
@@ -378,6 +391,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
     }
   }
 
+  const receiptCarriers = carriers.data?.map(receiptCarrier);
   const optionalFilters: {
     key: string;
     label: string;
@@ -395,6 +409,36 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
           maxLength={80}
           placeholder="Enter a receipt number"
         />
+      ),
+    },
+    {
+      key: 'groupName',
+      label: 'Group name',
+      field: (
+        <input
+          name="groupName"
+          aria-label="Group name"
+          {...searchValue('groupName')}
+          maxLength={80}
+          placeholder="Find a group"
+        />
+      ),
+    },
+    {
+      key: 'bookingType',
+      label: 'Booking type',
+      field: (
+        <select
+          name="bookingType"
+          aria-label="Booking type"
+          required
+          defaultValue={filter.bookingType ?? ''}
+        >
+          <option value="">Select booking type</option>
+          <option value="FIT">FIT</option>
+          <option value="GROUP">Group</option>
+          <option value="unclassified">Unclassified</option>
+        </select>
       ),
     },
     {
@@ -459,7 +503,12 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
             pending={routes.isFetching || carriers.isFetching}
             options={(routes.data ?? []).map((route) => ({
               id: route.id,
-              label: route.code + ' · ' + route.name,
+              label:
+                receiptRoute(
+                  route.sector ?? route.name,
+                  receiptCarriers?.find((c) => c.id === route.details?.carrierId)?.code,
+                ).route || route.name,
+              searchText: route.displayCode ?? route.code,
               disabled:
                 !route.sector ||
                 !carriers.data?.some((carrier) => carrier.id === route.details?.carrierId),
@@ -470,8 +519,8 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
               const carrier = carriers.data?.find((item) => item.id === route?.details?.carrierId);
               if (!route?.sector || !carrier || !sectorField.current || !carrierField.current)
                 return;
-              sectorField.current.value = route.sector;
-              carrierField.current.value = carrier.code;
+              sectorField.current.value = receiptRoute(route.sector).sector || route.sector;
+              carrierField.current.value = receiptCarrier(carrier).code;
               edited();
               setEnabled((previous) => ({ ...previous, sector: true, carrier: true }));
               setViewMessage(
@@ -674,13 +723,16 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
         title="Receipt"
         subtitle={'Receipt history · ' + company.legalName}
         actions={
-          canCreate && (
-            <Button asChild>
-              <WorkspaceLink href={base + '/ticketing/new-sale'}>
-                <Plus size={16} /> New Receipt
-              </WorkspaceLink>
-            </Button>
-          )
+          <>
+            <ReceiptControlPanel mode="report" base={base} />
+            {canCreate && (
+              <Button asChild>
+                <WorkspaceLink href={base + '/ticketing/new-sale'}>
+                  <Plus size={16} /> New Receipt
+                </WorkspaceLink>
+              </Button>
+            )}
+          </>
         }
       />
       {(!isBangladesh || !generation.startsWith('records.')) && (
@@ -847,7 +899,8 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
               </datalist>
               <datalist id="sale-receipt-carriers">
                 {carriers.data
-                  ?.filter((entry) => /^[A-Z0-9]{2,3}$/.test(entry.code))
+                  ?.map(receiptCarrier)
+                  .filter((entry) => /^[A-Z0-9]{2,3}$/.test(entry.code))
                   .map((entry) => (
                     <option key={entry.id} value={entry.code}>
                       {entry.name}
@@ -856,9 +909,7 @@ export function TicketSaleRegisterPage({ base }: { base: string }) {
               </datalist>
               <datalist id="sale-receipt-sources">
                 {sources.data?.map((entry) => (
-                  <option key={entry.id} value={entry.name}>
-                    {entry.code}
-                  </option>
+                  <option key={entry.id} value={entry.name} />
                 ))}
               </datalist>
             </div>

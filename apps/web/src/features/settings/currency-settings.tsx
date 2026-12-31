@@ -19,6 +19,7 @@ import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { permissionKey } from '@/entities/company-queries';
 import {
   companyCurrenciesPath,
+  receiptCurrencies as priority,
   exchangeRatesPath,
   receiptExchangeRatesPath,
   useApprovedSpotRate,
@@ -29,13 +30,12 @@ import { Authenticator } from '@/features/auth/authenticator';
 import { ApiError, erp } from '@/shared/api';
 import { DateInput } from '@/shared/date-input';
 import { DecimalInput } from '@/shared/decimal-input';
-import { accountingDay, eventTime, exact, localDay } from '@/shared/format';
+import { accountingDay, eventTime, groupedDigits, localDay } from '@/shared/format';
 import { unmatchedSchemaMessage } from '@/shared/form-validation';
 import { Grid } from '@/shared/table';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import WorkspaceLink from '@/shared/workspace-link';
 
-const priority = ['MYR', 'BDT', 'USD'];
 const currencyNames: Record<string, string> = {
   MYR: 'Malaysian Ringgit',
   BDT: 'Bangladeshi Taka',
@@ -410,7 +410,7 @@ export function CurrencySettings({ base }: { base: string }) {
                   ? '1 ' +
                     source +
                     ' = ' +
-                    exact(current.rate) +
+                    groupedDigits(current.rate) +
                     ' ' +
                     target +
                     ' · Effective ' +
@@ -436,7 +436,7 @@ export function CurrencySettings({ base }: { base: string }) {
                 key: 'rate',
                 label: target + ' per ' + source,
                 amount: true,
-                render: (entry) => exact(entry.rate),
+                render: (entry) => groupedDigits(entry.rate),
               },
               {
                 key: 'status',
@@ -500,7 +500,7 @@ export function CurrencySettings({ base }: { base: string }) {
                   <option value="">Select a rate</option>
                   {availableForApproval.map((entry) => (
                     <option key={entry.id} value={entry.id}>
-                      {accountingDay(entry.effectiveDate)} · {exact(entry.rate)}
+                      {accountingDay(entry.effectiveDate)} · {groupedDigits(entry.rate)}
                     </option>
                   ))}
                 </select>

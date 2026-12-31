@@ -102,10 +102,25 @@ const accounts = [
 ];
 const directoryRehearsal = ticketing + 'masters/routine';
 const cashCustomers = ticketing + 'cash-customers';
-const ticketMasters = [ticketing + 'masters', ticketing + 'parties', cashCustomers, lookups];
+const ticketMasters = [
+  ticketing + 'masters',
+  ticketing + 'parties',
+  cashCustomers,
+  lookups,
+  ticketing + 'party-transfers',
+  'accounting/accounts',
+];
 
-const documents = [ticketing + 'documents', ticketing + 'sales-register', cashCustomers];
-const calendarBalances = ['operations/calendar'];
+const documents = [
+  ticketing + 'documents',
+  ticketing + 'sales-register',
+  ticketing + 'party-transfers',
+  ticketing + 'receipt-controls',
+  ticketing + 'receipt-losses',
+  ticketing + 'credits',
+  cashCustomers,
+];
+const calendarBalances = ['operations/calendar', 'business/expenses', 'business/controls'];
 const masterReads = {
   services: [
     'accounting/service-vouchers',
@@ -154,6 +169,8 @@ const masterReads = {
 export type MasterChange = keyof typeof masterReads;
 
 export function postingChange(path: string, posted = false) {
+  if (path === ticketing + 'party-transfers' || path === ticketing + 'credits')
+    return 'ticketPosting';
   if (!posted && !path.endsWith('/post')) return undefined;
   if (
     path === 'accounting/journal-workflows/direct' ||
@@ -187,9 +204,11 @@ export function invalidateResources(
   workspace: WorkspaceScope,
   families: readonly string[],
   target: ApiScope = workspace.scope,
+  refetchType: 'active' | 'none' = 'active',
 ) {
   const [root, actor, session] = companyPrefix(workspace);
   return client.invalidateQueries({
+    refetchType,
     queryKey: [
       root,
       actor,
@@ -219,6 +238,11 @@ export function refreshMasterReads(
 }
 
 export function changedReads(path: string, posted = false): string[] {
+  if (path.startsWith('business/controls') || path.startsWith('assets/register'))
+    return ['business/controls', 'operations/calendar', 'assets/register'];
+  if (path.startsWith('business/expenses')) return ['business/expenses', 'operations/calendar'];
+  if (path.startsWith('accounting/journal-workflows') && !posted && !postingChange(path, posted))
+    return ['accounting/journal-workflows', ...calendarBalances];
   const parts = path.split('/');
   const posting = postingChange(path, posted);
   if (path.startsWith(ticketing) || (path === ticketingRoot && posting === 'ticketPosting')) {

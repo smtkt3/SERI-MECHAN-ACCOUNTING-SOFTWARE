@@ -12,6 +12,14 @@ import { DatabaseLifecycleService } from '../../../../core/database/database-lif
 import type { ChequeRepository, ChequeScope } from '../application/cheque.service';
 
 const failures = {
+  CHEQUE_STATE: [
+    409,
+    'This action is unavailable for the current cheque status. Refresh the register.',
+  ],
+  CHEQUE_JOURNAL: [
+    422,
+    'Choose a matching posted bank journal for this cheque, or its posted reversal for a bounce.',
+  ],
   INSUFFICIENT_PERMISSIONS: [403, 'Your role cannot record this cheque entry.'],
   CHEQUE_FISCAL_YEAR: [422, 'Select a fiscal year that covers the entry date.'],
   CHEQUE_ACCOUNT: [422, 'Choose eligible and distinct posting accounts in the company currency.'],

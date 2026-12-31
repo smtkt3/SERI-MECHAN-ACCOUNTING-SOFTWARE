@@ -1,0 +1,180 @@
+-- Run only on network-disabled disposable restores of the two local profiles.
+-- Use the pre-installation snapshots or a restore where the active policy began before today.
+-- This test appends a new synthetic policy version for the current local business date.
+-- The approval subjects, permissions, refund terms and review thresholds are test-only.
+\set ON_ERROR_STOP on
+\set VERBOSITY default
+BEGIN;
+DO $$BEGIN
+ IF current_setting('listen_addresses')<>'' OR current_database() NOT IN ('seri_bd_development','qa_card_bd','erp_phase07_browser')
+ THEN RAISE EXCEPTION 'Use a disposable socket-only local copy'; END IF;
+END $$;
+SELECT current_database() IN ('seri_bd_development','qa_card_bd') AS bd \gset
+\if :bd
+SET LOCAL TIME ZONE 'Asia/Dhaka';
+\set ccy BDT
+\else
+SET LOCAL TIME ZONE 'Asia/Kuala_Lumpur';
+\set ccy MYR
+\endif
+SELECT current_date AS today, count(*) AS initial FROM accounting.journal_entries \gset
+SELECT m.tenant_id as t,m.company_id as c,m.user_id as actor,i.subject as sub,
+  v.policy_payload#>>'{ticketDirectSaleV1,branchIds,0}' AS branch,s.id AS source FROM platform.company_memberships m
+  join platform.external_identities i on m.user_id=i.user_id
+  join config.voucher_posting_rules vr on vr.company_id=m.company_id and vr.authority_ref='owner-managed-v1:'||m.user_id::text
+  join config.accounting_policy_versions v on v.company_id=m.company_id and v.status='approved'
+  join travel.ticket_master_entries s on s.company_id=m.company_id and s.kind='source' and v.policy_payload#>'{ticketDirectSaleV1,sources}' ? s.id::text
+  WHERE s.active AND (NOT :'bd'::boolean OR s.code='BD-TEST-SOURCE')
+    AND EXISTS(SELECT 1 FROM config.local_receipt_corrections k WHERE k.tenant_id=m.tenant_id AND k.company_id=m.company_id) AND accounting.workflow_actor_has(m.tenant_id,m.company_id,m.user_id,i.subject,'travel.ticketing.post') AND accounting.workflow_actor_has(m.tenant_id,m.company_id,m.user_id,i.subject,'accounting.journal.post') limit 1 \gset
+SELECT account_id as bank FROM config.ticketing_cash_accounts WHERE method='bank' LIMIT 1 \gset
+SELECT account_id as cash FROM config.ticketing_cash_accounts WHERE method='cash' LIMIT 1 \gset
+SELECT v.id AS basis,v.profile_id AS profile,v.policy_payload AS original FROM config.accounting_policy_versions v WHERE v.company_id=:'c' AND v.status='approved' AND v.effective_to IS NULL \gset
+SELECT gen_random_uuid() AS policy,gen_random_uuid() AS qa_role \gset
+SELECT CASE WHEN :'bd'::boolean THEN 'bd_voucher_reviewer' ELSE 'finance_controller' END AS reviewer_role \gset
+SELECT a.user_id AS reviewer,i.subject AS checker FROM platform.role_assignments a JOIN platform.roles r ON r.id=a.role_id
+ JOIN platform.external_identities i ON i.user_id=a.user_id WHERE a.company_id=:'c' AND a.status='active' AND r.code=:'reviewer_role' AND a.user_id<>:'actor' ORDER BY a.user_id LIMIT 1 \gset
+SELECT a.user_id AS reviewer2,i.subject AS checker2 FROM platform.role_assignments a JOIN platform.roles r ON r.id=a.role_id
+ JOIN platform.external_identities i ON i.user_id=a.user_id WHERE a.company_id=:'c' AND a.status='active' AND r.code=:'reviewer_role' AND a.user_id NOT IN (:'actor',:'reviewer') ORDER BY a.user_id LIMIT 1 \gset
+INSERT INTO platform.roles(id,tenant_id,code,name,scope_level,is_system,updated_at)
+ VALUES(:'qa_role',:'t','qa_multi_reviewer','Rehearsal ticket reviewer','company',false,now());
+INSERT INTO platform.role_permissions(role_id,permission_id) SELECT :'qa_role',id FROM platform.permissions
+ WHERE code IN ('travel.ticketing.read','travel.ticketing.approve','travel.ticketing.cost','travel.ticketing.post',
+ 'accounting.ledger.read','travel.ticketing.refund_company_sources','travel.ticketing.pay_company_items','accounting.journal.approve') AND is_implemented;
+INSERT INTO platform.role_assignments(id,tenant_id,user_id,role_id,scope_level,company_id,assigned_by_user_id,updated_at)
+ SELECT gen_random_uuid(),:'t',id,:'qa_role','company',:'c',:'actor',now() FROM platform.users WHERE id IN (:'reviewer',:'reviewer2');
+-- The local profiles have no approved refund terms. Version the synthetic basis only in this rollback.
+SELECT :'original'::jsonb AS payload \gset
+SELECT :'bd'::boolean AND NOT EXISTS (
+  SELECT FROM travel.ticket_master_entries s
+  JOIN config.accounting_policy_versions v ON v.company_id=s.company_id AND v.status='approved'
+  WHERE s.company_id=:'c' AND s.kind='source' AND s.active AND s.id<>:'source'
+    AND v.policy_payload#>'{ticketDirectSaleV1,sources}' ? s.id::text
+) AS needs_source \gset
+\if :needs_source
+\if :{?second_source}
+-- Allow the runner to supply the newly installed pair when replaying the earlier snapshot.
+\else
+SELECT gen_random_uuid() AS second_supplier,gen_random_uuid() AS second_source \gset
+\endif
+INSERT INTO travel.ticket_parties(id,tenant_id,company_id,kind,code,name,terms_days)
+VALUES(:'second_supplier',:'t',:'c','supplier','BD-TEST-SUPPLIER-2','Test · Dhaka ticket supplier 2',0);
+INSERT INTO travel.ticket_master_entries(id,tenant_id,company_id,kind,code,name,details,created_by,correlation,operation_id,fingerprint)
+VALUES (:'second_source',:'t',:'c','source','BD-TEST-SOURCE-2','Test · Dhaka ticket source 2',jsonb_build_object('supplierId',:'second_supplier'),:'actor','multi-booking',gen_random_uuid(),repeat('a',64));
+
+SELECT jsonb_set(:'original'::jsonb,ARRAY['ticketDirectSaleV1','sources',:'second_source'],jsonb_build_object('supplierId',:'second_supplier','reference','confirmed_ticket_digest_v1')) AS payload \gset
+\endif
+INSERT INTO accounting.accounts(id,tenant_id,company_id,code,name,classification,reporting_subcategory,normal_balance,is_posting_account,is_control_account,updated_at)
+ SELECT gen_random_uuid(),:'t',:'c',code,label,'income','operating_revenue','credit',true,false,now()
+ FROM (VALUES ('4981','QA fee'),('4982','QA penalty recovery')) a(code,label);
+SELECT id AS fee FROM accounting.accounts WHERE company_id=:'c' AND code='4981' \gset
+SELECT id AS recovery FROM accounting.accounts WHERE company_id=:'c' AND code='4982' \gset
+SELECT effective_from<current_date AS can_version FROM config.accounting_policy_versions WHERE id=:'basis' \gset
+\if :can_version
+\else
+DO $$BEGIN RAISE EXCEPTION 'The rehearsal needs an earlier policy start date. Restore a prior snapshot.';END$$;
+\endif
+UPDATE config.accounting_policy_versions SET status='superseded',effective_to=current_date-1,updated_at=now() WHERE id=:'basis' AND effective_from<current_date;
+INSERT INTO config.accounting_policy_versions(id,tenant_id,company_id,profile_id,policy_version,status,effective_from,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,approved_at,professional_approval_ref,updated_at,policy_payload)
+ SELECT :'policy',tenant_id,company_id,profile_id,policy_version+1,'approved',current_date,accounting_framework,base_currency_code,reporting_currency_code,monetary_rounding_mode,fx_rate_policy,principal_vs_agent_policy,created_by_user_id,approved_by_user_id,now(),'QA-MULTI-REFUND',now(),
+ :'payload'::jsonb||jsonb_build_object('ticketRefundV1',jsonb_build_object('recognition','evidenced_base_currency_settlement','taxTreatment','no_separate_tax_adjustment','approvalReference','ISOLATED-TEST','feeAccountId',:'fee','penaltyRecoveryAccountId',:'recovery'))
+ FROM config.accounting_policy_versions WHERE id=:'basis' AND status='superseded';
+UPDATE config.company_financial_profiles f SET policy_payload=v.policy_payload,current_policy_version=v.policy_version,version=f.version+1,updated_at=now()
+ FROM config.accounting_policy_versions v WHERE f.id=v.profile_id AND v.id=:'policy';
+INSERT INTO config.voucher_posting_rules(id,tenant_id,company_id,policy_version_id,effective_from,roles,kinds,accounts,authority_ref)
+ SELECT gen_random_uuid(),tenant_id,company_id,:'policy',current_date,roles,kinds,accounts,authority_ref FROM config.voucher_posting_rules
+ WHERE policy_version_id=:'basis' AND authority_ref='owner-managed-v1:'||:'actor' ORDER BY installed_at DESC LIMIT 1;
+SELECT coalesce((SELECT s.id FROM travel.ticket_master_entries s join config.accounting_policy_versions v on v.company_id=s.company_id and v.status='approved'
+  WHERE s.company_id=:'c' AND s.kind='source' AND s.active AND v.policy_payload#>'{ticketDirectSaleV1,sources}' ? s.id::text AND s.id<>:'source' LIMIT 1),:'source') AS other \gset
+-- Bind the disposable operator to the issuing branch. This also exercises the
+-- same branch restriction that applies to a staff member outside company view.
+INSERT INTO platform.branch_memberships(id,tenant_id,company_id,branch_id,company_membership_id,user_id,updated_at)
+  SELECT gen_random_uuid(),tenant_id,company_id,:'branch',id,user_id,now()
+  FROM platform.company_memberships WHERE (tenant_id,company_id,user_id)=(:'t',:'c',:'actor')
+  ON CONFLICT DO NOTHING;
+SET LOCAL ROLE erp_app_runtime;
+SET LOCAL app.current_scope_level='company';
+SET LOCAL app.current_tenant_id=:'t';
+SET LOCAL app.current_company_id=:'c';
+SET LOCAL app.current_actor_id=:'actor';
+SELECT travel.ticketing_read(:'sub','aal2','lookups',null,'{}') AS directory \gset
+SELECT jsonb_array_length(:'directory'::jsonb->'branches')=1 AND :'directory'::jsonb#>>'{branches,0,id}'=:'branch' AS assigned \gset
+\if :assigned
+\echo Staff lookup contains only assigned branch
+\else
+DO $BEGIN RAISE EXCEPTION 'Incorrect branch';END$;
+\endif
+
+select travel.ticketing_write(:'sub','aal2','create-check','party-create',null,jsonb_build_object('operationId',gen_random_uuid(),
+  'kind','direct','code','SVCFIXTURE','name','Service Example','termsDays',0,'phone','01700000000'))->>'id' as customer \gset
+
+-- The fixture supplies manual amounts, independent of the restored owner's preference.
+SELECT travel.receipt_pricing(:'sub','aal2','save',jsonb_build_object('operationId',gen_random_uuid(),'version',
+ (travel.receipt_pricing(:'sub','aal2','options','{}')->>'version')::int,'mode','manual','aitRate','0','aitBasis','off')) AS manual_option \gset
+SELECT finance.approval_settings(:'sub','aal2',jsonb_build_object('expectedRevision',0,'enabled',true,'rules',
+  jsonb_agg(jsonb_build_object('kind',k,'primaryId',:'reviewer','fallbackId',:'actor',
+    'secondId',:'reviewer2','secondFrom','1.00','escalateAfterHours',24,'emailEnabled',false))))->>'revision'
+ FROM unnest(ARRAY['payment','contra','journal','supplier_payment','supplier_correction','refund','supplier_bill']) k;
+
+SELECT jsonb_build_object('operationId',gen_random_uuid(),'recordReceipt',true,
+  'draft', jsonb_build_object('kind','sale','customerId',:'customer','branchId',:'branch','sourceId',:'source',
+    'accountingDate',:'today','businessDate',:'today','travelDate',(:'today'::date+1),'currency',:'ccy','pnr','GRP123',
+    'sector','KUL/DAC/KUL','purchaseSource','Test supplier','settlement','supplier_credit','issuedByStaff','Group tester',
+    'bookingType','GROUP','groupName','Winter tour','customerPhone','+60123456789','secondaryPhone','+8801712345678',
+    'extraBookings',jsonb_build_array(jsonb_build_object('sourceId',:'other','sector','DAC/KUL','pnr','TRP222','travelDate',(:'today'::date+10),'purchaseSource','Other')),
+    'lines',(SELECT jsonb_agg(jsonb_build_object('passenger','Passenger '||n,'bookingIndex',CASE WHEN n=1 THEN 0 ELSE 1 END,'ticketNumber',(9991000000000+n)::text,
+      'carrier','MH','issuer','999','category','adult','sell',(ARRAY['1000','900','600'])[n],'cost',(ARRAY['800','700','500'])[n],'supplierTax','0') ORDER BY n) FROM generate_series(1,3)n)),
+  'collectionPlan',jsonb_build_object('payments',jsonb_build_array(
+      jsonb_build_object('accountId',:'bank','method','bank','amount','1850.0000','currency',:'ccy','valueDate',:'today','reference','Test only'),
+      jsonb_build_object('accountId',:'cash','method','cash','amount','400.0000','currency',:'ccy','valueDate',:'today')))) AS booking \gset
+RESET ROLE;
+SELECT gen_random_uuid() AS card \gset
+INSERT INTO accounting.accounts(id,tenant_id,company_id,code,name,classification,reporting_subcategory,normal_balance,updated_at,
+ account_subtype,status,effective_from,is_posting_account)
+VALUES(:'card',:'t',:'c','2210088','QA purchase card','liability','current_liability','credit',now(),'credit_card','active',current_date,true);
+SET LOCAL ROLE erp_app_runtime;
+SELECT travel.ticketing_write(:'sub','aal2','qa','party-create',null,jsonb_build_object('operationId',gen_random_uuid(),
+  'kind','agent','code','AGENTQA','name','Example Agency','termsDays',7))->>'id' as agent \gset
+SELECT jsonb_set(:'booking','{draft,lines,0,ancillaries}',jsonb_build_array(
+ jsonb_build_object('service','Meal','cost','50','sell','70','agencyFee','0','purchaseSourceId',:'card','merchant','Test website'),
+ jsonb_build_object('service','Seat','cost','30','sell','35','agencyFee','0','purchaseSourceId',:'other'))) AS booking \gset
+\if :{?dedicated_controls}
+\ir party-controls-setup.psql
+\endif
+SELECT travel.ticketing_write(:'sub','aal2','qa','create',null,:'booking')->>'id' AS sale \gset
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT document_number AS original_number,journal_id AS original_journal FROM travel.ticket_documents WHERE id=:'sale' \gset
+SET CONSTRAINTS ALL DEFERRED;
+CREATE FUNCTION pg_temp.check_it(ok boolean,label text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'Rehearsal failed at %',label; END IF; END $$;
+
+-- Use the same scoped approval inbox and decision command as the API.
+CREATE FUNCTION pg_temp.review_task(subject text,source uuid,initial_state text,expected_state text)
+ RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE task uuid; view_data jsonb; payload jsonb; result jsonb; replay jsonb;
+BEGIN
+ SELECT (x->>'id')::uuid INTO STRICT task FROM jsonb_array_elements(
+  finance.payment_approval_inbox(subject,NULL)->'items') x WHERE x->>'sourceId'=source::text;
+ view_data:=finance.payment_approval_inbox(subject,task);
+ IF view_data->>'state' IS DISTINCT FROM initial_state OR view_data->>'journalId' IS NOT NULL THEN
+   RAISE EXCEPTION 'Unexpected initial approval state %',view_data->>'state'; END IF;
+ payload:=jsonb_build_object('operationId',gen_random_uuid(),'decision','approve','expectedVersion',view_data->'version','digest',view_data->>'digest');
+ IF expected_state='denied' THEN
+   BEGIN
+    PERFORM finance.decide_payment_approval(subject,'aal2','self-review',task,payload);
+    RAISE EXCEPTION 'Self approval accepted';
+   EXCEPTION WHEN insufficient_privilege THEN RETURN NULL; END;
+ END IF;
+ IF view_data->>'needsDecision' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Wrong reviewer'; END IF;
+ BEGIN
+   PERFORM finance.decide_payment_approval(subject,'missing','unverified',task,payload);
+   RAISE EXCEPTION 'Unverified approval accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ result:=finance.decide_payment_approval(subject,'aal2','qa-approval',task,payload);
+ IF result->>'state' IS DISTINCT FROM expected_state OR (result->>'journalId' IS NOT NULL)<>(expected_state='posted') THEN
+    RAISE EXCEPTION 'Approval % failed at %: %',view_data->>'kind', result->>'state',result->>'reason'; END IF;
+ replay:=finance.decide_payment_approval(subject,'aal2','qa-replay',task,payload);
+ IF (replay->>'state',replay->>'journalId') IS DISTINCT FROM (result->>'state',result->>'journalId')
+ THEN RAISE EXCEPTION 'Duplicate approval changed the posting';END IF;
+ RETURN (result->>'journalId')::uuid;
+END $$;

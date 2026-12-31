@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import type { WorkspaceScope } from './workspace';
 import {
   changedReads,
@@ -48,6 +48,31 @@ describe('private workspace reads', () => {
   beforeEach(() => {
     client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
   });
+  it('marks a departing editor stale without blocking a posted journal on another read', async () => {
+    const path = 'accounting/journal-workflows/direct';
+    const queryKey = companyReadKey(workspace, path, {}, true);
+    let reads = 0;
+    client.setQueryData(queryKey, 'initial');
+    const observer = new QueryObserver(client, {
+      queryKey,
+      queryFn: async () => {
+        reads++;
+        return 'fresh';
+      },
+      staleTime: Infinity,
+    });
+    const leave = observer.subscribe(() => undefined);
+    await invalidateResources(client, workspace, changedReads(path, true), scope, 'none');
+    expect(client.getQueryState(queryKey)?.isInvalidated).toBe(true);
+    expect(reads).toBe(0);
+    leave();
+    const revisit = observer.subscribe(() => undefined);
+    await observer.refetch({ cancelRefetch: false });
+    expect(client.getQueryData(queryKey)).toBe('fresh');
+    expect(reads).toBe(1);
+    revisit();
+  });
+
   it('retains only the same editor across verification, never permissions or different records', () => {
     const prior = { ...workspace, caps: { ...workspace.caps, mfaLevel: 'aal1' as const } };
     const path = 'travel/ticketing/vouchers/01937000-0000-7000-8001-000000000001';
@@ -152,6 +177,10 @@ describe('private workspace reads', () => {
     expect(changedReads('travel/ticketing/documents', true)).toContain(path);
   });
   it('refreshes the ledger, registers and calendar after a confirmed voucher', () => {
+    expect(changedReads('business/expenses')).toContain('operations/calendar');
+    expect(changedReads('accounting/journal-workflows/direct', true)).toContain(
+      'business/expenses',
+    );
     const path = 'accounting/journal-workflows/direct';
     expect(postingChange(path)).toBeUndefined();
     expect(postingChange(path, true)).toBe('voucherPosting');

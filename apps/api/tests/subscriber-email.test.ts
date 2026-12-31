@@ -109,6 +109,7 @@ describe('Malaysian subscriber invitation', () => {
     const verifyOwner = vi.fn<SubscriptionPort['verifyOwner']>();
     const recoverOwner = vi.fn<SubscriptionPort['recoverOwner']>();
     const repository: SubscriptionPort = {
+      workspace: vi.fn(),
       portal: vi.fn(),
       verifyOwner,
       recoverOwner,

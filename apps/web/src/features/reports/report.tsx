@@ -1,4 +1,7 @@
 'use client';
+import { TransactionBadge } from '@/shared/transaction-badge';
+import { transactionDescription } from '@erp/contracts';
+import { EmailAction } from '@/features/mail/mail-centre';
 import { SearchSelect } from '@/shared/search-select';
 import { useDebouncedValue } from '@/shared/use-debounced-value';
 import WorkspaceLink from '@/shared/workspace-link';
@@ -22,7 +25,7 @@ import {
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { ledgerPath } from '@/entities/workspace';
 import { ApiError } from '@/shared/api';
-import { accountingDay, exact, localDay } from '@/shared/format';
+import { accountingDay, groupedDigits, exact, localDay } from '@/shared/format';
 import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { Grid, type GridColumn } from '@/shared/table';
 import { AccountGroupReport } from './account-group-report';
@@ -247,7 +250,16 @@ export function Report({
             printLabel={
               kind === 'trial-balance' ? 'Print / Save PDF' : statement ? 'Date Print' : 'Print'
             }
-          />
+          >
+            {kind === 'trial-balance' && (
+              <EmailAction
+                kind="trial"
+                from={applied.from}
+                until={applied.to}
+                disabled={!report.canPrint || dirty}
+              />
+            )}
+          </ReportActions>
         </form>
         {statement && (
           <div className="actions panel-body report-shortcuts">
@@ -380,7 +392,11 @@ function JournalRows({ data, base }: { data: JournalRegister; base: string }) {
               </WorkspaceLink>
             ),
           },
-          { key: 'description', label: 'Description', render: (item) => item.description },
+          {
+            key: 'description',
+            label: 'Description',
+            render: (item) => transactionDescription(item),
+          },
           {
             key: 'day',
             label: 'Accounting date',
@@ -394,7 +410,7 @@ function JournalRows({ data, base }: { data: JournalRegister; base: string }) {
           {
             key: 'type',
             label: 'Type',
-            render: (item) => (item.reversesId ? 'Reversal' : 'Journal'),
+            render: (item) => <TransactionBadge kind={item} />,
           },
         ]}
       />
@@ -444,10 +460,7 @@ function AccountRows({ data, base }: { data: AccountLedgerReport; base: string }
             {
               key: 'type',
               label: 'Transaction type',
-              render: (item) =>
-                item.reversesId
-                  ? 'Reversal'
-                  : (item.sourceDocumentType?.replaceAll('_', ' ') ?? 'Journal'),
+              render: (item) => <TransactionBadge kind={item} />,
             },
             { key: 'narrative', label: 'Description', render: (item) => item.description ?? '—' },
             {
@@ -460,7 +473,7 @@ function AccountRows({ data, base }: { data: AccountLedgerReport; base: string }
               key: 'fx',
               label: 'Applied FX',
               amount: true,
-              render: (item) => exact(item.appliedRate),
+              render: (item) => groupedDigits(item.appliedRate),
             },
             {
               key: 'dr',

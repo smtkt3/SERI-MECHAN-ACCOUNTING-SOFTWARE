@@ -17,6 +17,7 @@ export class AuthDependencyFailure extends Error {
   constructor(
     readonly stage: 'password' | 'user' | 'refresh' | 'capacity' | 'sessions',
     readonly providerStatus?: number,
+    readonly rechecked = false,
   ) {
     super('Authentication service unavailable');
   }
@@ -54,7 +55,7 @@ export function recordFailure(status: number, code: string, error?: unknown) {
       status,
       code,
       elapsedMs: Math.round(performance.now() - record.started),
-      attempt: 1,
+      attempt: error instanceof AuthDependencyFailure && error.rechecked ? 2 : 1,
       networkCode,
       deadlineExceeded:
         error instanceof DOMException && error.name === 'TimeoutError' ? true : undefined,
@@ -68,6 +69,10 @@ export function recordFailure(status: number, code: string, error?: unknown) {
     'Workspace request failed',
   );
 }
+export function traceServerAction<T>(operation: string, run: () => Promise<T>) {
+  return trace.run({ id: randomUUID(), started: performance.now(), operation }, run);
+}
+
 export function traced<T extends unknown[]>(
   operation: string,
   handler: (request: Request, ...args: T) => Promise<Response>,

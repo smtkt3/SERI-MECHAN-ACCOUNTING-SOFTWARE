@@ -1,0 +1,81 @@
+-- Used by disposable MY/BD ledger fixtures, never a connected company's books.
+-- First exercise a direct decision, roll it back, then submit over a personal
+-- limit through the original two-reviewer flow and reconcile the same balances.
+SAVEPOINT direct_matrix;
+-- Test the exact boundary for both partial and full corrections. The refund
+-- fixture has a fixed effect of 800. The lower-cap review below is unchanged.
+\if :direct_refund
+\set test_cap 800.00
+\else
+SELECT (:'paid'::numeric)::numeric(20,2)::text AS test_cap \gset
+\endif
+-- Make the second test identity visible to the branch-scoped owner in this
+-- savepoint only. No real staff records are modified by the rehearsal.
+RESET ROLE;
+INSERT INTO platform.branch_memberships(id,tenant_id,company_id,branch_id,company_membership_id,user_id,updated_at)
+ SELECT gen_random_uuid(),tenant_id,company_id,:'branch',id,user_id,now()
+ FROM platform.company_memberships WHERE (tenant_id,company_id,user_id)=(:'t',:'c',:'reviewer')
+ ON CONFLICT DO NOTHING;
+SET LOCAL ROLE erp_app_runtime;
+SELECT jsonb_build_object('expectedRevision',1,'enabled',true,'mode','custom','rules',
+ jsonb_agg(jsonb_build_object('kind',k,'primaryId',:'reviewer','fallbackId',NULL,
+   'secondId',:'reviewer2','secondFrom','1.00','escalateAfterHours',24,'emailEnabled',false,
+   'notifyOwner',k=:'target_kind','staffRules',jsonb_build_array(
+     jsonb_build_object('staffId',:'actor','decision',CASE WHEN k=:'target_kind'
+       THEN jsonb_build_object('mode','limit','limit',:'test_cap','dailyLimit',:'test_cap') ELSE '{"mode":"review"}'::jsonb END),
+     jsonb_build_object('staffId',:'reviewer','decision','{"mode":"direct"}'::jsonb)))),
+ 'templates','[{"name":"All categories","decisions":{"refund":{"mode":"review"},"supplier_correction":{"mode":"review"}}}]'::jsonb) as matrix
+ FROM unnest(ARRAY['payment','contra','journal','supplier_payment','supplier_correction','refund','supplier_bill','sale','receipt','receive','advance','apply','ancillary','reissue']) k \gset
+SELECT finance.approval_settings(:'sub','aal2',:'matrix') AS new_config \gset
+RESET ROLE;
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT 1/((count(*)=14 AND bool_and(NOT finance.needs_review(x->>'kind',50,'[]')))::int)
+ FROM jsonb_array_elements(:'new_config'::jsonb->'rules') x;
+SET LOCAL app.current_actor_id=:'actor';
+SELECT 1/((finance.needs_review(:'target_kind',:'test_cap'::numeric+0.01,'[]') AND NOT finance.needs_review(:'target_kind',:'test_cap'::numeric,'[]'))::int);
+SET LOCAL ROLE erp_app_runtime;
+\if :direct_refund
+SELECT pg_temp.refund_ticket(:'sub',:'sale',2,'400','280','50','20','customer','80',:'cash',:'ap_control') as direct_id \gset
+RESET ROLE;
+SELECT journal_id AS direct_j,operation_id AS direct_op FROM travel.ticket_refund_revisions
+ WHERE refund_id=:'direct_id' AND status='posted' AND command_action='submit' \gset
+SELECT pg_temp.verify_balances(:'sale',:'num',0,800,920);
+SET LOCAL ROLE erp_app_runtime;
+SELECT travel.ticket_refund(:'sub','aal2','qa-replay','submit',:'direct_id',jsonb_build_object('operationId',:'direct_op','expectedVersion',1))->>'journalId' AS replay_j \gset
+\else
+SELECT gen_random_uuid() AS direct_op \gset
+\set direct_id :request_id
+SELECT travel.ticketing_write(:'sub','aal2','qa','submit',:'direct_id',jsonb_build_object('operationId',:'direct_op','expectedVersion',1))->>'journalId' AS direct_j \gset
+\if :{?direct_j}
+\else
+DO $ BEGIN RAISE EXCEPTION 'Missing journal at the direct correction limit'; END $;
+\endif
+SELECT travel.ticketing_write(:'sub','aal2','qa-replay','submit',:'direct_id',jsonb_build_object('operationId',:'direct_op','expectedVersion',1))->>'journalId' AS replay_j \gset
+RESET ROLE;
+SELECT 1/((travel.ticket_remaining(:'t',:'c',:'ap2',1200,current_date)=1200
+ AND (SELECT sum(base_debit) FROM accounting.journal_lines WHERE journal_id=:'direct_j')=:'paid'::numeric)::int);
+SET LOCAL ROLE erp_app_runtime;
+\endif
+SELECT 1/((:'direct_j'=:'replay_j')::int);
+SELECT 1/((finance.service_approval_inbox(:'sub',NULL)#>>'{directAlerts,0,journalId}'=:'direct_j'
+ AND finance.approval_archive(:'sub',NULL,NULL,false,'notified')#>>'{items,0,journalId}'=:'direct_j'
+ AND finance.approval_archive(:'sub',NULL,NULL,false,'direct')#>>'{items,0,maker}' IS NOT NULL
+ AND finance.approval_archive(:'sub',NULL,NULL,false,'all')#>>'{items,0,direct}'='true')::int);
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT 1/((NOT (finance.service_approval_inbox(:'checker',NULL)?'directAlerts')
+ AND finance.approval_archive(:'checker',NULL,NULL,false,'direct')->'items'='[]')::int);
+SET LOCAL app.current_actor_id=:'actor';
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT 1/((NOT EXISTS(SELECT FROM finance.payment_approval_requests WHERE source_id=:'direct_id')
+ AND (SELECT count(*) FROM audit.approval_usage WHERE journal_id=:'direct_j' AND maker=:'actor' AND kind=:'target_kind')=1
+ AND EXISTS(SELECT FROM audit.company_direct_decisions d JOIN accounting.posting_authorizations a ON d.authorization_id=a.id
+ JOIN accounting.journal_entries j ON j.authorization_id=a.id WHERE j.id=:'direct_j' AND a.approved_by_id IS NULL
+ AND d.actor_id=:'actor' AND d.category=:'target_kind' AND d.amount=(SELECT sum(base_debit) FROM accounting.journal_lines WHERE journal_id=j.id))
+ AND (SELECT sum(base_debit)=sum(base_credit) FROM accounting.journal_lines WHERE journal_id=:'direct_j'))::int);
+\echo :target_kind direct journal, exact effect, replay, history and private owner alert passed
+ROLLBACK TO direct_matrix;
+RELEASE SAVEPOINT direct_matrix;
+SELECT finance.approval_settings(:'sub','aal2',jsonb_build_object('expectedRevision',1,'enabled',true,'mode','custom',
+ 'rules',jsonb_agg(CASE WHEN r->>'kind'=:'target_kind' THEN jsonb_set(r#-'{staffRules,1}','{staffRules,0,decision,limit}','"0.01"')
+ ELSE r-'staffRules' END))) AS lower_cap FROM jsonb_array_elements(:'matrix'::jsonb->'rules') r \gset

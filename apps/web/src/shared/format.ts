@@ -1,3 +1,4 @@
+import { formatFixedDecimal, parseFinancialDecimal } from '@erp/financial-math';
 import { edition } from './edition';
 import { z } from 'zod';
 
@@ -13,7 +14,7 @@ export function visibleAmount(value: string | null | undefined) {
   return typeof value === 'string' ? exact(value) : '—';
 }
 
-export function exact(value: string) {
+export function groupedDigits(value: string) {
   const [integer, fractional] = value.split('.');
   return (
     (integer ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, ',') +
@@ -21,12 +22,32 @@ export function exact(value: string) {
   );
 }
 
-// Compact only redundant storage-scale zeros. Keep every significant decimal digit.
+// Two places are a display boundary only. Rates and persisted decimals stay exact.
+export function displayAmount(value: string) {
+  if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return value;
+  if (/^-?0(?:\.0+)?$/.test(value)) return '0.00';
+  // Aggregated totals may be wider than an individual MONEY column.
+  if (value.length > 75 || (value.split('.')[1]?.length ?? 0) > 10) return value;
+  const rounded = formatFixedDecimal(
+    parseFinancialDecimal(value, {
+      name: 'Display',
+      precision: 80,
+      scale: 10,
+      maxIntegerDigits: 70,
+      allowNegative: true,
+      allowZero: true,
+    }),
+    2,
+  );
+  return rounded === '-0.00' ? '0.00' : rounded;
+}
+
+export function exact(value: string) {
+  return groupedDigits(displayAmount(value));
+}
+
 export function summaryMoney(value: string, currency: string) {
-  if (currency !== edition.baseCurrency) return exact(value);
-  const [integer = '', fraction = ''] = value.split('.');
-  if (/[^0]/.test(fraction.slice(2))) return exact(value);
-  return exact(integer + '.' + fraction.padEnd(2, '0').slice(0, 2));
+  return currency === 'MYR' || currency === 'BDT' ? exact(value) : groupedDigits(value);
 }
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

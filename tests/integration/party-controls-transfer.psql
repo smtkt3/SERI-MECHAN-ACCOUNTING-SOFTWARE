@@ -1,0 +1,35 @@
+SELECT 1/(EXISTS(SELECT FROM accounting.journal_lines WHERE journal_id=:'original_journal' AND account_id=:'custom_ar' AND base_debit=2500)
+ AND EXISTS(SELECT FROM accounting.journal_lines WHERE journal_id=:'original_journal' AND account_id=:'custom_ap' AND base_credit>0))::int;
+SELECT gen_random_uuid() AS transfer_op \gset
+SET LOCAL ROLE erp_app_runtime;
+SELECT pg_temp.link_party(:'sub',:'party_ap',:'ap2') IS NOT NULL;
+SELECT (travel.ticketing_read(:'sub','aal2','party-transfers',null,'{}')->0->>'id') AS req \gset
+CREATE FUNCTION pg_temp.deny_own(sub text,req uuid) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+ PERFORM travel.ticketing_write(sub,'aal2','qa','party-transfer',NULL,jsonb_build_object('requestId',req,'operationId',gen_random_uuid(),'decision','approve'));
+ RAISE EXCEPTION 'Maker accepted';
+EXCEPTION WHEN insufficient_privilege THEN RETURN;
+END $$;
+SELECT pg_temp.deny_own(:'sub',:'req');
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT jsonb_build_object('requestId',:'req','operationId',:'transfer_op','decision','approve') AS decision \gset
+SELECT travel.ticketing_write(:'checker','aal2','qa','party-transfer',NULL,:'decision')->>'state';
+SELECT travel.ticketing_write(:'checker','aal2','qa','party-transfer',NULL,:'decision')->>'id' IS NOT NULL;
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SELECT 1/(count(*)=1 AND sum(l.base_credit)>0)::int FROM accounting.journal_entries j JOIN accounting.journal_lines l on l.journal_id=j.id WHERE j.source_document_id=:'req' AND l.account_id=:'ap2';
+SELECT 1/(coalesce(sum(base_credit-base_debit),0)=0)::int FROM accounting.journal_lines WHERE account_id=:'custom_ap';
+SELECT 1/(count(*)>0 AND bool_and(control_account_id=:'ap2'))::int FROM finance.current_ticket_open_items WHERE party_id=:'party_ap';
+SET CONSTRAINTS ALL DEFERRED;
+SET LOCAL app.current_actor_id=:'actor';
+SET LOCAL ROLE erp_app_runtime;
+SELECT pg_temp.link_party(:'sub',:'customer',NULL) IS NOT NULL;
+SELECT (travel.ticketing_read(:'sub','aal2','party-transfers',null,'{}')->0->>'id') AS req \gset
+SET LOCAL app.current_actor_id=:'reviewer';
+SELECT travel.ticketing_write(:'checker','aal2','qa','party-transfer',NULL,jsonb_build_object('requestId',:'req','operationId',gen_random_uuid(),'decision','approve'))->>'state';
+RESET ROLE;
+SELECT 1/(sum(base_debit-base_credit)=0)::int FROM accounting.journal_lines WHERE account_id=:'custom_ar';
+SELECT 1/(count(*)=1 AND sum(l.base_credit)=250)::int FROM accounting.journal_entries j JOIN accounting.journal_lines l on l.journal_id=j.id WHERE j.source_document_id=:'req' AND l.account_id=:'custom_ar';
+SELECT count(*) AS initial FROM accounting.journal_entries WHERE id NOT IN (SELECT journal_id FROM travel.ticket_documents WHERE id=:'sale' OR plan_sale_id=:'sale') \gset
+SET LOCAL app.current_actor_id=:'actor';
+\echo Transfer and replay verified

@@ -1,12 +1,15 @@
 'use client';
 
 import { createPortal } from 'react-dom';
+import { useEffect } from 'react';
+import { consumePrint, VerifyEvidence } from '../receive-money/tools';
 import { Printer } from 'lucide-react';
 import type { JournalDraft, JournalWorkflowSummary } from '@erp/contracts';
 import { Button } from '@erp/ui/button';
 import { useCompany, useCompanyQuery } from '@/entities/company-session';
 import { ledgerPath } from '@/entities/workspace';
 import { accountingDay, summaryMoney } from '@/shared/format';
+import { BrandEnd, usePrintBranding } from '@/shared/print-branding';
 import { StatementLetterhead } from '@/features/reports/statement-letterhead';
 import { useVoucherAccountNames } from './voucher-fields';
 import { type VoucherLedger, voucherPrintTotal } from './voucher-print-data';
@@ -29,8 +32,30 @@ export function PostedVoucherPrint({
   synthetic: boolean;
 }) {
   const { company } = useCompany();
+  const branding = usePrintBranding('voucher', journalId);
   const entry = useCompanyQuery<VoucherLedger>(ledgerPath + '/journals/' + journalId);
   const { labels, pending } = useVoucherAccountNames(true);
+  const ready =
+    !!entry.data &&
+    !pending &&
+    !entry.isFetching &&
+    !!voucherPrintTotal(workflow, entry.data) &&
+    draftLines.length === entry.data.lines.length &&
+    entry.data.lines.every(
+      (line, i) =>
+        draftLines[i]?.accountId === line.accountId && draftLines[i].direction === line.direction,
+    );
+  useEffect(() => {
+    if (!ready || (workflow.voucherKind !== 'receive' && workflow.voucherKind !== 'payment'))
+      return;
+    const frame = requestAnimationFrame(() => {
+      if (consumePrint('/workspace/' + company.tenantId + '/' + company.id, workflow.id))
+        window.print();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [ready, company.tenantId, company.id, workflow.id, workflow.voucherKind]);
   if (entry.error) {
     return (
       <Button variant="outline" onClick={() => void entry.refetch()}>
@@ -54,6 +79,7 @@ export function PostedVoucherPrint({
   const amount = (value: string) => summaryMoney(value, journal.baseCurrency);
   return (
     <>
+      {workflow.voucherKind === 'receive' && <VerifyEvidence reference={journal.description} />}
       <Button
         disabled={pending || entry.isFetching}
         onClick={() => {
@@ -65,7 +91,11 @@ export function PostedVoucherPrint({
       {!pending &&
         createPortal(
           <article className="posted-voucher-copy" aria-label="Posted voucher print copy">
-            <StatementLetterhead legalName={company.legalName} synthetic={synthetic} />
+            <StatementLetterhead
+              profile={branding.data}
+              legalName={company.legalName}
+              synthetic={synthetic}
+            />
             <header>
               <h1>{title}</h1>
               <strong>{journal.journalNumber}</strong>
@@ -119,6 +149,7 @@ export function PostedVoucherPrint({
               </tbody>
             </table>
             <p>Prepared by {preparedBy}</p>
+            <BrandEnd profile={branding.data} />
           </article>,
           document.body,
         )}

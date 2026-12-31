@@ -2,7 +2,7 @@
 
 These fixtures exercise the payroll database functions and the SQL behind the
 financial reports in isolated PostgreSQL restores. They never call a bank.
-The sample view in the synthetic workspace reads only the saved JSON result.
+The expected values are test-only and are never bundled with the application.
 
 ## Running the checks
 
@@ -45,3 +45,7 @@ statutory rate schedules.
 
 Actual bank reconciliation, payment provider integration and statutory rate
 validation are outside this rehearsal.
+
+## ADR-046 review routing
+
+Use an isolated restore with payroll table data excluded when the source already has payroll setup. The disposable fixture uses one additional reviewer role assignment inside the rolled-back transaction. September checks a return for correction and a fresh submission. October checks referral, an idempotent retry, blocked approval by the first reviewer and confirmation by the selected reviewer. November uses a single independent approval. The company register keeps four records, with employee amounts included only for the three posted runs. The report fixture also checks policy, decision and settlement tasks.

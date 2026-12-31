@@ -14,6 +14,23 @@ export const BankMatchSchema = z.strictObject({
     .min(1)
     .max(100),
 });
+export const BankReviewControlSchema = z.strictObject({
+  opening: MonetaryAmountStringSchema,
+  closing: MonetaryAmountStringSchema,
+  rows: z
+    .array(BankMatchSchema.omit({ lineIds: true }))
+    .min(1)
+    .max(2000),
+  note: z.string().trim().max(500),
+});
+const calculatedAmount = z.string().regex(/^-?(?:0|[1-9]\d*)(?:\.\d{1,4})?$/);
+export const BankReviewEvidenceSchema = BankReviewControlSchema.extend({
+  ledgerOpening: calculatedAmount,
+  ledgerClosing: calculatedAmount,
+  statementDifference: calculatedAmount,
+  adjustedDifference: calculatedAmount,
+  state: z.enum(['partial', 'reconciled']),
+});
 export const SaveBankReviewSchema = z
   .strictObject({
     statementHash: sha256,
@@ -23,6 +40,7 @@ export const SaveBankReviewSchema = z
     ledgerVersion,
     expectedRevision: z.number().int().min(0).max(2147483646),
     matches: z.array(BankMatchSchema).max(2000),
+    control: BankReviewControlSchema.optional(),
   })
   .superRefine((value, context) => {
     const fail = (path: string, message: string) => {
@@ -34,6 +52,24 @@ export const SaveBankReviewSchema = z
       fail('matches', 'A statement date is outside the selected period.');
     const rows = value.matches.map(({ rowHash }) => rowHash);
     const lines = value.matches.flatMap(({ lineIds }) => lineIds);
+    if (value.control) {
+      const data = new Map(value.control.rows.map((row) => [row.rowHash, row]));
+      if (data.size !== value.control.rows.length)
+        fail('control', 'Include each statement row exactly once.');
+      if (value.control.rows.some(({ date }) => date < value.from || date > value.to))
+        fail('control', 'A statement row falls outside the selected period.');
+      const canonical = (s: string) =>
+        s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
+      if (
+        value.matches.some((match) => {
+          const row = data.get(match.rowHash);
+          return (
+            !row || row.date !== match.date || canonical(row.amount) !== canonical(match.amount)
+          );
+        })
+      )
+        fail('control', 'Check the date and amount of every matched statement row.');
+    }
     if (
       new Set(rows).size !== rows.length ||
       new Set(lines).size !== lines.length ||
@@ -48,6 +84,7 @@ export const SaveBankReviewSchema = z
 export type BankMatch = z.infer<typeof BankMatchSchema>;
 export type SaveBankReview = z.infer<typeof SaveBankReviewSchema>;
 export interface BankReviewRevision {
+  control?: z.infer<typeof BankReviewEvidenceSchema>;
   id: string;
   revision: number;
   from: string;

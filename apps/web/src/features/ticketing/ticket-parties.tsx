@@ -25,6 +25,19 @@ import { Failure, Notice, PageHeading, Panel } from '@/shared/ui';
 import { TicketFeedback, ticketPath, routineEntryPath, useTicketCommand } from './ticketing-data';
 import { ApiError, erp } from '@/shared/api';
 import { PartyProfileFields, readProfile } from './party-profile-fields';
+import { CustomerDues } from './customer-dues';
+import { CreditAmount, CreditNotice, useCreditIndex } from './party-credits';
+import {
+  PartyAccountPicker,
+  SupplierPayablePicker,
+  newSupplierPayable,
+  controlName,
+} from './party-account';
+import { AgentDirectory } from './agent-directory';
+import { SupplierCentre, SupplierTotals } from './supplier-centre';
+import { CustomerCentre, CustomerDirectory, useCustomerAccess } from './customer-centre';
+import { AgentCentre } from './agent-centre';
+import { useCredits } from './party-credits';
 import { AgentAdvanceDrafts } from './agent-advance-drafts';
 import { PrintRegister } from '@/features/master-entry/controls';
 
@@ -45,24 +58,43 @@ const empty = (): PartyFields => ({
 export function TicketParties({
   base,
   agentsOnly = false,
+  synthetic = false,
   customersOnly = false,
   suppliersOnly = false,
 }: {
   base: string;
   agentsOnly?: boolean;
+  synthetic?: boolean;
   customersOnly?: boolean;
   suppliersOnly?: boolean;
 }) {
   const { generation, caps, company, scope, dirty } = useCompany();
+  const credit = useCreditIndex(!suppliersOnly);
   const edits = useEditorChanges(dirty);
   const searchParams = useSearchParams();
   const [search, setSearch] = useState(() =>
     customersOnly ? (searchParams.get('search') ?? '').slice(0, 80) : '',
   );
+  const canSeeCustomers = useCustomerAccess();
+  const fullCustomers = canSeeCustomers && customersOnly;
+  const customerId = fullCustomers ? searchParams.get('customer') : null;
+  const supplierId = suppliersOnly ? searchParams.get('supplier') : null;
+  const agentId = agentsOnly ? searchParams.get('agent') : null;
+  const creditData = useCredits(agentsOnly);
   const [selected, setSelected] = useState<TicketParty>();
+  const [showDues, setShowDues] = useState(false);
   const [advanceAgent, setAdvanceAgent] = useState<TicketParty>();
-  const [form, setForm] = useState<PartyFields>(empty);
-  const [open, setOpen] = useState(false);
+  const createDirect =
+    customersOnly &&
+    !customerId &&
+    searchParams.get('new') === 'walk-in' &&
+    caps.permissions.includes('travel.master.manage') &&
+    allowsSection(caps.sectionAccess, '/master-entry/customer', 'create');
+  const [form, setForm] = useState<PartyFields>(() =>
+    createDirect ? { ...empty(), kind: 'direct' } : empty(),
+  );
+  const [open, setOpen] = useState(createDirect);
+
   const [issue, setIssue] = useState('');
   const [privateProfile, setPrivateProfile] = useState<PartyProfileRecord>({
     version: 0,
@@ -70,7 +102,9 @@ export function TicketParties({
   });
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState<unknown>();
-  const openRequest = useRef<AbortController | undefined>(undefined);
+  const openRequest = useRef<AbortController | undefined>(
+    createDirect ? new AbortController() : undefined,
+  );
   const master = agentsOnly || customersOnly;
   const directory = master || suppliersOnly;
   const kind = suppliersOnly
@@ -80,10 +114,15 @@ export function TicketParties({
       : customersOnly
         ? 'direct'
         : undefined;
+  const creatingSupplier = open && !selected && form.kind === 'supplier';
   const partyQuery = useDebouncedValue(search.trim());
   const list = useCompanyQuery<TicketLookups>(ticketPath + '/lookups', {
-    ...(suppliersOnly && { supplierDirectory: 'true' }),
-    ...(partyQuery && { search: partyQuery }),
+    ...((directory || creatingSupplier) && { supplierDirectory: 'true' }),
+    ...(customerId || agentId || supplierId
+      ? { search: (searchParams.get('search') ?? '').slice(0, 80) }
+      : partyQuery
+        ? { search: partyQuery }
+        : {}),
   });
   const command = useTicketCommand(kind ? 'party-' + kind : 'party');
   const manage = caps.permissions.includes('travel.master.manage');
@@ -95,8 +134,24 @@ export function TicketParties({
     );
     linkedSources.set(source.supplierId, names);
   }
-  const payable = list.data?.supplierAccount;
-  const accountLabel = payable ? payable.code + ' · ' + payable.name : 'No active payable account';
+  const [control, setControl] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [confirmation, setConfirmation] = useState('');
+  const payable = creatingSupplier
+    ? newSupplierPayable(
+        list.data,
+        control,
+        manage &&
+          caps.permissions.includes('accounting.control_account.manage') &&
+          allowsSection(caps.sectionAccess, '/master-entry/supplier', 'create'),
+        caps.permissions.includes('accounting.account.create') &&
+          allowsSection(caps.sectionAccess, '/master-entry/account', 'create'),
+      )
+    : undefined;
+  const changed =
+    directory &&
+    !creatingSupplier &&
+    control !== (selected?.control?.dedicated ? selected.control.id : '');
   const page = suppliersOnly
     ? '/master-entry/supplier'
     : customersOnly
@@ -134,6 +189,8 @@ export function TicketParties({
     openRequest.current = request;
     setPrivateProfile({ version: 0, profile: {} });
     setProfileError(undefined);
+    setConfirmation('');
+    setControl(party?.control?.dedicated ? party.control.id : '');
     setSelected(party);
     setForm(
       party
@@ -155,13 +212,22 @@ export function TicketParties({
   }
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!command.verification.authorize(!master)) return;
+    if (payable && !payable.payload) return;
+    if (adding || !command.verification.authorize(!master || changed)) return;
     if (profileLoading || profileError) return;
     const editingRequest = openRequest.current;
     const values = new FormData(event.currentTarget);
     const profile = master ? readProfile(values, privateProfile.profile, agentsOnly) : undefined;
     const parsed = ticketPartySchema.omit({ operationId: true }).safeParse({
       kind: form.kind,
+      ...payable?.payload,
+      ...(changed && {
+        control: {
+          accountId: control || null,
+          previous: selected?.control?.id ?? list.data?.partyControls?.shared[form.kind]?.id,
+          reason: selected ? values.get('controlReason') : 'Initial dedicated account',
+        },
+      }),
       ...(selected && { code: selected.code }),
       name: form.name,
       termsDays: /^\d+$/.test(form.terms) ? Number(form.terms) : undefined,
@@ -185,8 +251,33 @@ export function TicketParties({
       { ...parsed.data, ...(master && selected && { id: selected.id }) },
       !master && selected ? 'PATCH' : 'POST',
     );
-    if (saved && openRequest.current === editingRequest) close();
+    if (saved && openRequest.current === editingRequest) {
+      if (payable)
+        setConfirmation(
+          payable.payload?.autoCreatePayable
+            ? 'Supplier and dedicated payable account created.'
+            : 'Supplier saved with the selected payable account.',
+        );
+      else if (changed)
+        setConfirmation(
+          saved.status === 'request'
+            ? 'Transfer sent to Approvals. The current account remains active.'
+            : 'Account assignment saved.',
+        );
+      close();
+    }
   }
+  const supplier = supplierId ? list.data?.suppliers.find((x) => x.id === supplierId) : undefined;
+  const direct = customerId
+    ? list.data?.customers.find((x) => x.id === customerId && x.kind === 'direct')
+    : undefined;
+  const focused = agentId
+    ? list.data?.customers.find((x) => x.kind === 'agent' && x.id === agentId)
+    : undefined;
+  const agentEdit = manage && allowsSection(caps.sectionAccess, page, 'edit');
+  const canCollect =
+    caps.permissions.includes('travel.ticketing.collect') &&
+    allowsSection(caps.sectionAccess, '/ticketing/new-receipt', 'create');
   async function deactivate(party: TicketParty) {
     if (!command.verification.authorize(!master)) return;
     if (window.confirm('Deactivate ' + party.code + ' for new business?')) {
@@ -200,52 +291,56 @@ export function TicketParties({
   }
   return (
     <div className={directory ? 'stack master-entry' : 'stack'}>
-      <PageHeading
-        icon={<Users size={21} />}
-        title={
-          suppliersOnly
-            ? 'Supplier Info'
-            : agentsOnly
-              ? 'Agent Info'
-              : customersOnly
-                ? 'Customer Info'
-                : 'Customers and suppliers'
-        }
-        subtitle={company.legalName}
-        actions={
-          <>
-            {suppliersOnly && allowsSection(caps.sectionAccess, '/master-entry/source', 'view') && (
-              <Button variant="outline" asChild>
-                <WorkspaceLink href={base + '/master-entry/source'}>Sources Info</WorkspaceLink>
-              </Button>
-            )}
-            {agentsOnly && (
-              <Button asChild variant="outline">
-                <WorkspaceLink href={base + '/ticket-parties'}>
-                  Customers and suppliers
-                </WorkspaceLink>
-              </Button>
-            )}
-            {manage && allowsSection(caps.sectionAccess, page, 'create') && (
-              <Button
-                onClick={() => {
-                  void edit();
-                }}
-              >
-                <Users size={16} />{' '}
-                {suppliersOnly
-                  ? 'New supplier'
-                  : agentsOnly
-                    ? 'Add agent'
-                    : customersOnly
-                      ? 'New customer'
-                      : 'New counterparty'}
-              </Button>
-            )}
-          </>
-        }
-      />
+      {!customerId && !agentId && !supplierId && (
+        <PageHeading
+          icon={<Users size={21} />}
+          title={
+            suppliersOnly
+              ? 'Supplier Management'
+              : agentsOnly
+                ? 'Agent Management'
+                : customersOnly
+                  ? 'Customer Management'
+                  : 'Customers and suppliers'
+          }
+          subtitle={company.legalName}
+          actions={
+            <>
+              {suppliersOnly &&
+                allowsSection(caps.sectionAccess, '/master-entry/source', 'view') && (
+                  <Button variant="outline" asChild>
+                    <WorkspaceLink href={base + '/master-entry/source'}>Sources Info</WorkspaceLink>
+                  </Button>
+                )}
+              {agentsOnly && (
+                <Button asChild variant="outline">
+                  <WorkspaceLink href={base + '/ticket-parties'}>
+                    Customers and suppliers
+                  </WorkspaceLink>
+                </Button>
+              )}
+              {manage && allowsSection(caps.sectionAccess, page, 'create') && (
+                <Button
+                  onClick={() => {
+                    void edit();
+                  }}
+                >
+                  <Users size={16} />{' '}
+                  {suppliersOnly
+                    ? 'New supplier'
+                    : agentsOnly
+                      ? 'Add agent'
+                      : customersOnly
+                        ? 'New customer'
+                        : 'New counterparty'}
+                </Button>
+              )}
+            </>
+          }
+        />
+      )}
       <TicketFeedback command={command} recover={close} />
+      {confirmation && <Notice title={confirmation} />}
       {command.error instanceof ApiError &&
         command.error.code === 'MASTER_PROFILE_UNAVAILABLE' &&
         command.error.detail && (
@@ -258,6 +353,25 @@ export function TicketParties({
           {issue}
         </Notice>
       )}
+      {customersOnly &&
+        !customerId &&
+        caps.permissions.includes('travel.ticketing.read') &&
+        allowsSection(caps.sectionAccess, '/ticketing', 'view') && (
+          <>
+            <div className="actions">
+              <Button
+                variant={showDues ? 'primary' : 'outline'}
+                aria-expanded={showDues}
+                onClick={() => {
+                  setShowDues(!showDues);
+                }}
+              >
+                Walk-in dues
+              </Button>
+            </div>
+            {showDues && <CustomerDues base={base} />}
+          </>
+        )}
       {open && (
         <div className={directory ? 'master-entry-controls' : undefined}>
           <Panel
@@ -278,6 +392,9 @@ export function TicketParties({
               {...(directory && edits.bind())}
               onSubmit={(event) => void save(event)}
             >
+              {selected && selected.kind !== 'supplier' && (
+                <CreditNotice base={base} partyId={selected.id} asOf="current" />
+              )}
               <div className="ticket-fields">
                 {!directory && (
                   <label>
@@ -286,6 +403,7 @@ export function TicketParties({
                       disabled={Boolean(selected)}
                       value={form.kind}
                       onChange={(event) => {
+                        setControl('');
                         setForm({ ...form, kind: event.target.value as PartyFields['kind'] });
                       }}
                     >
@@ -324,11 +442,24 @@ export function TicketParties({
                     }}
                   />
                 </label>
-                {suppliersOnly && (
-                  <label>
-                    Payable account
-                    <input readOnly value={accountLabel} />
-                  </label>
+                {payable ? (
+                  <SupplierPayablePicker
+                    selection={payable}
+                    choose={setControl}
+                    suggested={form.name}
+                  />
+                ) : (
+                  directory && (
+                    <PartyAccountPicker
+                      directory={list.data}
+                      party={selected}
+                      kind={form.kind}
+                      suggested={form.name}
+                      value={control}
+                      choose={setControl}
+                      lock={setAdding}
+                    />
+                  )
                 )}
                 {form.kind !== 'supplier' && (
                   <label>
@@ -388,6 +519,8 @@ export function TicketParties({
                   type="submit"
                   disabled={
                     command.working ||
+                    adding ||
+                    Boolean(payable && !payable.payload) ||
                     profileLoading ||
                     Boolean(profileError) ||
                     Boolean(command.pending && !command.pending.absent)
@@ -415,31 +548,33 @@ export function TicketParties({
           </Panel>
         </div>
       )}
-      <div className={directory ? 'master-entry-controls' : undefined}>
-        <Panel
-          title={
-            suppliersOnly
-              ? 'Find suppliers'
-              : agentsOnly
-                ? 'Find agents'
-                : customersOnly
-                  ? 'Find customers'
-                  : 'Find counterparties'
-          }
-        >
-          <div className="ticket-inset">
-            <label>
-              Search by code or name
-              <input
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                }}
-              />
-            </label>
-          </div>
-        </Panel>
-      </div>
+      {!fullCustomers && !agentId && !supplierId && (
+        <div className={directory ? 'master-entry-controls' : undefined}>
+          <Panel
+            title={
+              suppliersOnly
+                ? 'Find suppliers'
+                : agentsOnly
+                  ? 'Find agents'
+                  : customersOnly
+                    ? 'Find customers'
+                    : 'Find counterparties'
+            }
+          >
+            <div className="ticket-inset">
+              <label>
+                Search by code or name
+                <input
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                  }}
+                />
+              </label>
+            </div>
+          </Panel>
+        </div>
+      )}
       {list.error && <Failure error={list.error} />}
       {advanceAgent && (
         <AgentAdvanceDrafts
@@ -450,7 +585,110 @@ export function TicketParties({
           }}
         />
       )}
-      {list.data && (
+      {suppliersOnly && !supplierId && !open && <SupplierTotals />}
+      {supplierId &&
+        list.isSuccess &&
+        !open &&
+        (supplier ? (
+          <SupplierCentre
+            key={supplier.id + searchParams.toString()}
+            base={base}
+            party={supplier}
+            lookups={list.data}
+            synthetic={synthetic}
+            edit={
+              agentEdit
+                ? () => {
+                    void edit(supplier);
+                    window.scrollTo({ top: 0 });
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <Notice title="Supplier unavailable">
+            <WorkspaceLink className="text-link" href={base + page}>
+              Return to suppliers
+            </WorkspaceLink>
+          </Notice>
+        ))}
+      {agentsOnly &&
+        list.isSuccess &&
+        (agentId ? (
+          focused ? (
+            <AgentCentre
+              key={focused.id + searchParams.toString()}
+              party={focused}
+              base={base}
+              synthetic={synthetic}
+              back={base + page}
+              edit={
+                agentEdit
+                  ? () => {
+                      void edit(focused);
+                      window.scrollTo({ top: 0 });
+                    }
+                  : undefined
+              }
+              advance={() => {
+                setAdvanceAgent(focused);
+                window.scrollTo({ top: 0 });
+              }}
+            />
+          ) : (
+            <Notice title="Agent unavailable">
+              <WorkspaceLink className="text-link" href={base + page}>
+                Return to agents
+              </WorkspaceLink>
+            </Notice>
+          )
+        ) : (
+          <AgentDirectory
+            base={base}
+            agents={list.data.customers.filter((x) => x.kind === 'agent')}
+            edit={(p) => {
+              void edit(p);
+              window.scrollTo({ top: 0 });
+            }}
+            advance={setAdvanceAgent}
+            available={
+              creditData.isSuccess && creditData.data.canManage ? credit.parties : undefined
+            }
+            canEdit={agentEdit}
+            canCollect={canCollect}
+          />
+        ))}
+      {fullCustomers &&
+        !open &&
+        (customerId ? (
+          list.isSuccess &&
+          (direct ? (
+            <CustomerCentre
+              follow={searchParams.get('section') === 'follow'}
+              key={direct.id + searchParams.toString()}
+              party={direct}
+              synthetic={synthetic}
+              base={base}
+              edit={
+                agentEdit
+                  ? () => {
+                      void edit(direct);
+                      window.scrollTo({ top: 0 });
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            <Notice title="Customer unavailable">
+              <WorkspaceLink href={base + page} className="text-link">
+                Return to customers
+              </WorkspaceLink>
+            </Notice>
+          ))
+        ) : (
+          <CustomerDirectory base={base} initial={search} />
+        ))}
+      {!fullCustomers && !agentsOnly && !supplierId && list.data && (
         <Panel
           title={
             suppliersOnly
@@ -476,7 +714,10 @@ export function TicketParties({
                       <th>Payable account</th>
                     </>
                   ) : (
-                    <th>Type</th>
+                    <>
+                      <th>Type</th>
+                      <th>Receivable account</th>
+                    </>
                   )}
                   <th>Terms</th>
                   <th>State</th>
@@ -499,26 +740,72 @@ export function TicketParties({
                 ).map((p) => (
                   <tr key={p.id}>
                     <td>
-                      {p.name}
+                      {suppliersOnly ? (
+                        <WorkspaceLink
+                          className="text-link"
+                          href={
+                            base +
+                            page +
+                            '?supplier=' +
+                            p.id +
+                            '&search=' +
+                            encodeURIComponent(p.code)
+                          }
+                        >
+                          {p.name}
+                        </WorkspaceLink>
+                      ) : (
+                        p.name
+                      )}
                       <br />
                       <small>{p.code}</small>
                     </td>
                     {suppliersOnly ? (
                       <>
                         <td>{linkedSources.get(p.id)?.join(', ') ?? 'Unlinked'}</td>
-                        <td>{accountLabel}</td>
+                        <td>
+                          {controlName(p.control ?? list.data.supplierAccount)}
+                          {p.control?.pending && <small> · Transfer pending</small>}
+                        </td>
                       </>
                     ) : (
-                      <td>{p.kind === 'agent' ? 'B2B agent' : p.kind}</td>
+                      <>
+                        <td>{p.kind === 'agent' ? 'B2B agent' : p.kind}</td>
+                        <td>
+                          {controlName(p.control)}
+                          {p.control?.pending && <small> · Transfer pending</small>}
+                        </td>
+                      </>
                     )}
                     <td>{p.termsDays} days</td>
                     <td>{p.active ? 'Active' : 'Inactive'}</td>
-                    <td className="amount">{visibleAmount(p.outstanding)}</td>
+                    <td className="amount">
+                      {visibleAmount(p.outstanding)}
+                      {!suppliersOnly && (
+                        <CreditAmount base={base} party={p.id} amount={credit.parties.get(p.id)} />
+                      )}
+                    </td>
                     <td className="amount">
                       {visibleAmount(suppliersOnly ? p.overdue : p.creditLimit)}
                     </td>
                     <td>
                       <div className="actions">
+                        {suppliersOnly && (
+                          <WorkspaceLink
+                            className="text-link"
+                            aria-label={'Open ' + p.name}
+                            href={
+                              base +
+                              page +
+                              '?supplier=' +
+                              p.id +
+                              '&search=' +
+                              encodeURIComponent(p.code)
+                            }
+                          >
+                            Open
+                          </WorkspaceLink>
+                        )}
                         {suppliersOnly &&
                           p.active &&
                           caps.permissions.includes('travel.ticketing.pay') &&

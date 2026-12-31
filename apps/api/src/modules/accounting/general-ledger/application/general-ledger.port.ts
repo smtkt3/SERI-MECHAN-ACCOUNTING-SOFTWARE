@@ -42,6 +42,7 @@ export interface GeneralLedgerRepository {
   management(
     scope: ResolvedCompanyAccountingContext,
     query: LedgerManagementQuery,
+    includeBankReview?: boolean,
   ): Promise<LedgerManagementReport>;
   financialStatements(
     scope: ResolvedCompanyAccountingContext,

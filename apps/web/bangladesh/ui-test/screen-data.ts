@@ -1,6 +1,7 @@
 import { receiptOptions, lookups } from './reference-data';
 import {
   ticketSaleRegisterQuerySchema,
+  flightCommand,
   type TicketDashboard,
   type SalesInsightPeriod,
   type DebtCoverage,
@@ -63,6 +64,13 @@ export function screenData(
   query: Record<string, string> = {},
   body?: object,
 ): unknown {
+  if (method === 'POST' && path === 'local/mail') {
+    const cmd = flightCommand.safeParse(body);
+    if (!cmd.success || cmd.data.confirm) return undefined;
+    return {
+      flight: { asOf: cmd.data.asOf, currency, canVerify: false, rows: [], outstanding: '0' },
+    };
+  }
   if (method === 'POST' && path === 'travel/ticketing/sales-register') {
     const parsed = ticketSaleRegisterQuerySchema.safeParse(body);
     if (!parsed.success) return undefined;
@@ -286,10 +294,19 @@ export function screenData(
       };
     case 'travel/ticketing/lookups':
       return lookups;
+    case 'travel/ticketing/receipt-pricing':
+      return { version: 0, mode: 'manual', aitBasis: 'off', aitRate: '0' };
+    case 'travel/ticketing/commission-tax':
+      return { rows: [] };
     case 'travel/ticketing/masters/receipt-options':
       return receiptOptions;
     case 'travel/ticketing/masters':
-      return Object.values(receiptOptions)
+      return [
+        receiptOptions.sources,
+        receiptOptions.routes,
+        receiptOptions.sectors,
+        receiptOptions.carriers,
+      ]
         .flat()
         .filter((row) => !query.kind || row.kind === query.kind);
     case 'travel/ticketing/compare/sources':

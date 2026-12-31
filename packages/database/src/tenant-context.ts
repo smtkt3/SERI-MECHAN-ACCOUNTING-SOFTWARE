@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { Prisma } from './generated/prisma/client';
 
 export type DatabaseScopeLevel = 'tenant' | 'company' | 'branch';
 
@@ -104,6 +105,23 @@ export function resolveEffectiveDatabaseScopeLevel(
   return undefined;
 }
 
+/** One parameterised SET LOCAL projection for native and Prisma callers. */
+export function tenantScopeSettings(scope: DatabaseTenantScope): Prisma.Sql {
+  const effectiveScopeLevel = resolveEffectiveDatabaseScopeLevel(scope);
+  // Bind the complete verified scope in one round trip before any business
+  // query. set_config(..., true) stays local to this interactive transaction.
+  const settings = [Prisma.sql`set_config('app.current_tenant_id', ${scope.tenantId}, true)`];
+  if (effectiveScopeLevel !== undefined)
+    settings.push(Prisma.sql`set_config('app.current_scope_level', ${effectiveScopeLevel}, true)`);
+  if (scope.companyId !== undefined)
+    settings.push(Prisma.sql`set_config('app.current_company_id', ${scope.companyId}, true)`);
+  if (scope.branchId !== undefined)
+    settings.push(Prisma.sql`set_config('app.current_branch_id', ${scope.branchId}, true)`);
+  if (scope.actorId !== undefined)
+    settings.push(Prisma.sql`set_config('app.current_actor_id', ${scope.actorId}, true)`);
+  return Prisma.sql`SELECT ${Prisma.join(settings)}`;
+}
+
 export function validateTenantScope(scope: DatabaseTenantScope): void {
   resolveEffectiveDatabaseScopeLevel(scope);
 }
@@ -119,7 +137,7 @@ export async function withTenantTransaction<TResult>(
   callback: (client: PoolClient) => Promise<TResult>,
   options?: TenantTransactionOptions,
 ): Promise<TResult> {
-  const effectiveScopeLevel = resolveEffectiveDatabaseScopeLevel(scope);
+  const settings = tenantScopeSettings(scope);
 
   const client = await pool.connect();
   let destroyClient = false;
@@ -134,26 +152,7 @@ export async function withTenantTransaction<TResult>(
 
     let result: TResult;
     try {
-      await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [scope.tenantId]);
-      if (effectiveScopeLevel !== undefined) {
-        await client.query(`SELECT set_config('app.current_scope_level', $1, true)`, [
-          effectiveScopeLevel,
-        ]);
-      }
-      if (scope.companyId !== undefined) {
-        await client.query(`SELECT set_config('app.current_company_id', $1, true)`, [
-          scope.companyId,
-        ]);
-      }
-      if (scope.branchId !== undefined) {
-        await client.query(`SELECT set_config('app.current_branch_id', $1, true)`, [
-          scope.branchId,
-        ]);
-      }
-      if (scope.actorId !== undefined) {
-        await client.query(`SELECT set_config('app.current_actor_id', $1, true)`, [scope.actorId]);
-      }
-
+      await client.query(settings.text, [...settings.values]);
       result = await callback(client);
     } catch (businessOrQueryError) {
       try {

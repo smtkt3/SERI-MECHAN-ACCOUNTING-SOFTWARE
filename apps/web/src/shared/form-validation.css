@@ -1,0 +1,39 @@
+/* Keep error cues visible on compact tables, date overlays and both editions. */
+body :is(input, textarea, select)[aria-invalid='true'],
+body .accounting-date-control:has(> input[aria-invalid='true']) .accounting-date-caption,
+body .readable-choice > select[aria-invalid='true'] + .choice-face {
+  border-color: var(--error, #b42318) !important;
+  box-shadow: 0 0 0 1px var(--error, #b42318) !important;
+  background-color: color-mix(in srgb, var(--error, #b42318) 5%, var(--surface, white)) !important;
+  scroll-margin-block: 96px;
+}
+body :is(input, textarea, select)[aria-invalid='true']:focus-visible {
+  outline: 2px solid var(--error, #b42318);
+  outline-offset: 2px;
+}
+body .inline-field-error {
+  color: var(--error, #b42318);
+  display: block;
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 550;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  margin-block: 2px;
+  min-width: 0;
+}
+body :is(td, [role='cell'], label):has(.inline-field-error) {
+  height: auto;
+  overflow: visible;
+  align-self: start;
+}
+.ticket-sale-editor .ticket-sale-grid .sale-ticket-line:has(.inline-field-error) {
+  align-items: start;
+}
+body .sale-ticket-line [role='cell'] label .inline-field-error {
+  font-size: 11.5px;
+  line-height: 1.35;
+}

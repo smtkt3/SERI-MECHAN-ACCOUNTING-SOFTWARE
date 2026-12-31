@@ -1,0 +1,43 @@
+.brand-print-logo {
+  display: flex;
+  margin-bottom: 4px;
+}
+.brand-print-logo[data-position='right'] {
+  justify-content: flex-end;
+}
+.brand-print-logo img,
+.brand-sign img {
+  object-fit: contain;
+  display: block;
+  max-height: 15mm;
+  max-width: 50mm;
+}
+.brand-print-logo[data-size='compact'] img,
+.brand-print-end[data-size='compact'] img {
+  max-height: 10mm;
+  max-width: 34mm;
+}
+.brand-print-logo[data-size='large'] img,
+.brand-print-end[data-size='large'] img {
+  max-height: 20mm;
+  max-width: 54mm;
+}
+.brand-print-end {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #ced6e0;
+  font-size: 10pt;
+  break-inside: avoid;
+  overflow-wrap: anywhere;
+}
+.brand-sign {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  text-align: center;
+  align-items: center;
+}
+.brand-sign strong,
+.brand-sign small {
+  display: block;
+}

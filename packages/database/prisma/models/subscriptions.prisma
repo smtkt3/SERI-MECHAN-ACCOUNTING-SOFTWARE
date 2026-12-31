@@ -53,6 +53,8 @@ model Subscription {
   agreement SubscriptionPlan @relation(fields:[operatorId,plan], references:[operatorId,name], onDelete:Restrict, onUpdate: NoAction)
   history SubscriptionEvent[]
 
+  clientWorkspaceEvents ClientWorkspaceEvent[]
+
   @@map("subscriptions")
   @@schema("platform")
 }

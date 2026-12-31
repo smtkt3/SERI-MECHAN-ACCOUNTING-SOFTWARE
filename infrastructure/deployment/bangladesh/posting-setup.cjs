@@ -67,7 +67,7 @@ async function checkEmpty(db) {
   );
 }
 
-async function prepare(rt, { tenant: t, company: c, branch, uuid }, actor) {
+async function prepare(rt, { tenant: t, company: c, branch, uuid, secondSource }, actor, original) {
   const pair = [t, c];
   await scope(rt, t, c, actor);
   const anchor = await rt.query(
@@ -76,7 +76,7 @@ async function prepare(rt, { tenant: t, company: c, branch, uuid }, actor) {
  JOIN platform.company_editions e ON (e.tenant_id,e.company_id)=(co.tenant_id,co.id)
  WHERE (co.tenant_id,co.id,b.id)=($1,$2,$3) AND co.status='active' AND b.status='active'
  AND co.registration_number='DEV-BD-4868' AND co.code='BD-DAC' AND co.base_currency='BDT'
- AND co.timezone='Asia/Dhaka' AND e.edition='BD'`,
+ AND co.timezone='Asia/Dhaka' AND e.edition='BD' FOR SHARE OF co`,
     [t, c, branch],
   );
   assert.equal(anchor.rowCount, 1);
@@ -104,7 +104,7 @@ async function prepare(rt, { tenant: t, company: c, branch, uuid }, actor) {
   assert.equal(p.version, policy.policy_version);
   assert.deepEqual(p.payload, policy.policy_payload);
   const existing = policy.ref === marker;
-  assert.equal(p.version, existing ? 2 : 1);
+  assert(existing ? [2, 3].includes(p.version) : p.version === 1);
   assert.equal(
     (
       await rt.query(
@@ -126,14 +126,50 @@ async function prepare(rt, { tenant: t, company: c, branch, uuid }, actor) {
       a[key] = row.id;
     }
     const sources = Object.entries(p.payload.ticketDirectSaleV1.sources);
-    assert.equal(sources.length, 1);
-    return {
+    assert.equal(sources.length, p.version - 1);
+    const first = original?.id ?? sources[0][0];
+    const linked = p.payload.ticketDirectSaleV1.sources[first];
+    assert(linked && linked.reference === 'confirmed_ticket_digest_v1');
+    if (original) assert.equal(linked.supplierId, original.supplier);
+    const prepared = {
       id: policy.id,
       day: policy.start,
-      source: sources[0][0],
-      supplier: sources[0][1].supplierId,
+      source: first,
+      supplier: linked.supplierId,
       a,
     };
+    if (p.version === 3) {
+      const [source, link] = sources.find(([key]) => key !== first);
+      assert(
+        link.reference === 'confirmed_ticket_digest_v1' && link.supplierId !== linked.supplierId,
+      );
+      return { ...prepared, extra: { source, supplier: link.supplierId } };
+    }
+    if (!secondSource) return prepared;
+    assert(original && original.policy === policy.id && !original.second);
+    const source = uuid(),
+      supplier = uuid(),
+      id = uuid();
+    const payload = structuredClone(p.payload);
+    payload.ticketDirectSaleV1.sources[source] = {
+      supplierId: supplier,
+      reference: 'confirmed_ticket_digest_v1',
+    };
+    await publishPolicy(rt, {
+      t,
+      c,
+      actor,
+      day,
+      id,
+      policy,
+      p,
+      payload,
+      a,
+      source,
+      supplier,
+      uuid,
+    });
+    return { ...prepared, id, day, extra: { source, supplier } };
   }
   assert.equal(policy.ref, 'BD-LOCAL-PAYROLL-TEST');
   assert.deepEqual(p.payload, {});
@@ -183,6 +219,15 @@ async function prepare(rt, { tenant: t, company: c, branch, uuid }, actor) {
   };
   // Preserve the prior fixture, close its date range and version the synthetic
   // settings. Both test identities are inherited from the installed fixture.
+  await publishPolicy(rt, { t, c, actor, day, id, policy, p, payload, a, source, supplier, uuid });
+  return { id, day, source, supplier, a };
+}
+
+async function publishPolicy(
+  rt,
+  { t, c, actor, day, id, policy, p, payload, a, source, supplier, uuid },
+) {
+  assert(policy.start < day);
   assert.equal(
     (
       await rt.query(
@@ -199,15 +244,14 @@ async function prepare(rt, { tenant: t, company: c, branch, uuid }, actor) {
     [id, day, marker, payload, policy.id],
   );
   await rt.query(
-    'UPDATE config.company_financial_profiles SET policy_payload=$2,current_policy_version=2,version=version+1,updated_at=now() WHERE id=$1',
-    [p.id, payload],
+    'UPDATE config.company_financial_profiles SET policy_payload=$2,current_policy_version=$3,version=version+1,updated_at=now() WHERE id=$1',
+    [p.id, payload, p.version + 1],
   );
   await rt.query(
     `INSERT INTO audit.financial_configuration_events(id,tenant_id,company_id,actor_user_id,actor_subject,entity_type,entity_id,action,policy_version,new_values,reason,correlation_id)
- VALUES($1,$2,$3,$4,'local:bd-fixture-installer','test_policy',$5,'demo.posting_configuration.prepared',2,$6,'Owner requested local MY parity. Synthetic fixture only. No professional sign-off or live approval.',$7)`,
-    [uuid(), t, c, actor, id, { marker, source, supplier, accounts: a }, uuid()],
+ VALUES($1,$2,$3,$4,'local:bd-fixture-installer','test_policy',$5,'demo.posting_configuration.prepared',$8,$6,'Owner requested local ticket supplier configuration. Synthetic fixture only. No professional sign-off or live approval.',$7)`,
+    [uuid(), t, c, actor, id, { marker, source, supplier, accounts: a }, uuid(), p.version + 1],
   );
-  return { id, day, source, supplier, a };
 }
 
 // Use separate role-specific transactions. The runtime can prepare only the
@@ -240,11 +284,24 @@ async function installPosting(db, rt, opts) {
     );
     await checkEmpty(db);
     const prior = await db.query(
-      'SELECT * FROM config.voucher_posting_rules WHERE (tenant_id,company_id)=($1,$2)',
+      'SELECT * FROM config.voucher_posting_rules WHERE (tenant_id,company_id)=($1,$2) ORDER BY installed_at DESC,id DESC',
       [t, c],
     );
+    let original;
+    if (opts.secondSource) assert(prior.rowCount);
     if (prior.rowCount) {
-      assert.equal(prior.rowCount, 1);
+      assert(prior.rowCount <= 2);
+      const found = await db.query(
+        `SELECT s.id,p.id AS supplier,
+        EXISTS(SELECT FROM travel.ticket_parties WHERE code='BD-TEST-SUPPLIER-2') OR
+        EXISTS(SELECT FROM travel.ticket_master_entries WHERE kind='source' AND code='BD-TEST-SOURCE-2') AS second
+        FROM travel.ticket_master_entries s JOIN travel.ticket_parties p USING(tenant_id,company_id)
+        WHERE s.tenant_id=$1 AND s.company_id=$2 AND s.kind='source' AND s.active AND s.code='BD-TEST-SOURCE'
+          AND p.kind='supplier' AND p.active AND p.code='BD-TEST-SUPPLIER'`,
+        [t, c],
+      );
+      assert.equal(found.rowCount, 1);
+      original = { ...found.rows[0], policy: prior.rows[0].policy_version_id };
       assert.equal(prior.rows[0].authority_ref, 'owner-managed-v1:' + actor);
       assert.deepEqual(prior.rows[0].roles, [role]);
       assert.deepEqual(prior.rows[0].kinds, kinds);
@@ -262,7 +319,7 @@ async function installPosting(db, rt, opts) {
       }
     }
     await rt.query('BEGIN');
-    const { id, day, source, supplier, a } = await prepare(rt, opts, actor);
+    const { id, day, source, supplier, a, extra } = await prepare(rt, opts, actor, original);
     await rt.query('COMMIT');
     await scope(db, t, c, actor);
     await checkEmpty(db);
@@ -270,6 +327,41 @@ async function installPosting(db, rt, opts) {
     const mapped = Object.fromEntries(
       Object.entries(a).filter(([key]) => /^(hotel|incentive)/.test(key)),
     );
+    const extend = extra && prior.rows[0]?.policy_version_id !== id;
+    if (extend) {
+      assert.equal(prior.rowCount, 1);
+      assert.deepEqual(prior.rows[0].accounts, mapped);
+      assert(!original.second);
+      await db.query(
+        "INSERT INTO travel.ticket_parties(id,tenant_id,company_id,kind,code,name,terms_days) VALUES($1,$2,$3,'supplier','BD-TEST-SUPPLIER-2','Test · Dhaka ticket supplier 2',0)",
+        [extra.supplier, t, c],
+      );
+      await db.query(
+        `INSERT INTO travel.ticket_master_entries(id,tenant_id,company_id,kind,code,name,created_by,correlation,operation_id,fingerprint,details)
+          VALUES($1,$2,$3,'source','BD-TEST-SOURCE-2','Test · Dhaka ticket source 2',$4,$5,$6,$7,$8)`,
+        [
+          extra.source,
+          t,
+          c,
+          actor,
+          marker,
+          uuid(),
+          createHash('sha256')
+            .update(JSON.stringify([marker, extra.source, extra.supplier]))
+            .digest('hex'),
+          { supplierId: extra.supplier },
+        ],
+      );
+    }
+    if (extra) {
+      const checked = await db.query(
+        `SELECT s.id FROM travel.ticket_master_entries s JOIN travel.ticket_parties p USING(tenant_id,company_id)
+       WHERE s.tenant_id=$1 AND s.company_id=$2 AND s.kind='source' AND s.id=$3 AND s.active AND s.code='BD-TEST-SOURCE-2'
+       AND s.details->>'supplierId'=p.id::text AND p.kind='supplier' AND p.id=$4 AND p.active AND p.code='BD-TEST-SUPPLIER-2'`,
+        [t, c, extra.source, extra.supplier],
+      );
+      assert.equal(checked.rowCount, 1);
+    }
     if (!prior.rowCount) {
       await db.query(
         "INSERT INTO travel.ticket_parties(id,tenant_id,company_id,kind,code,name,terms_days) VALUES($1,$2,$3,'supplier','BD-TEST-SUPPLIER','Test · Dhaka ticket supplier',0)",
@@ -297,6 +389,8 @@ async function installPosting(db, rt, opts) {
           [uuid(), t, c, a[method], method, day],
         );
       }
+    }
+    if (!prior.rowCount || extend) {
       // Only the named local actor may initiate standalone customer receipts
       // and supplier payments. This is not the unreviewed HQ owner-policy mode.
       await db.query(
@@ -308,7 +402,7 @@ async function installPosting(db, rt, opts) {
       await db.query(
         `INSERT INTO audit.security_events(id,tenant_id,company_id,actor_subject,target_type,target_id,action,outcome,correlation_id,metadata)
        VALUES($1,$2,$3,'database:'||session_user,'test_policy',$4,'demo.posting_configuration.installed','success',$5,$6)`,
-        [uuid(), t, c, id, uuid(), { marker, role, kinds, actor }],
+        [uuid(), t, c, id, uuid(), { marker, role, kinds, actor, extra }],
       );
       await db.query("SELECT set_config('app.internal_privileged_tenant_id','',true)");
     } else {
@@ -354,7 +448,7 @@ async function installPosting(db, rt, opts) {
     await db.query('COMMIT');
     process.stdout.write(
       'BD synthetic setup ' +
-        (prior.rowCount ? 'verified unchanged' : 'installed') +
+        (extend ? 'installed second source' : prior.rowCount ? 'verified unchanged' : 'installed') +
         '. Approved test scope and all eight voucher choices verified. No documents posted.\n',
     );
   } catch (error) {

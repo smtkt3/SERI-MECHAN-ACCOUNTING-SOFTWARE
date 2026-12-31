@@ -1,4 +1,5 @@
 'use client';
+import { playFeedback } from '@/shared/sound-feedback';
 import WorkspaceLink from '@/shared/workspace-link';
 import { useState } from 'react';
 import type { TicketDashboard } from '@erp/contracts';
@@ -49,6 +50,7 @@ export function CashBreakdown({
     a.href = url;
     a.download = 'cash-bank-' + data.asOf + '.json';
     a.click();
+    playFeedback('exported');
     setTimeout(() => {
       URL.revokeObjectURL(url);
     }, 1000);

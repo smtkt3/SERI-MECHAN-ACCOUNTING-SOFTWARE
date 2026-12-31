@@ -9,6 +9,8 @@ export interface SearchOption {
   id: string;
   label: string;
   detail?: string;
+  /** Additional search term that is never rendered as part of the option. */
+  searchText?: string;
   group?: string;
   disabled?: boolean;
 }
@@ -85,7 +87,7 @@ export function SearchSelect({
         (option) =>
           onSearch !== undefined ||
           !term ||
-          [option.label, option.detail, option.group].some((part) =>
+          [option.label, option.detail, option.group, option.searchText].some((part) =>
             part?.toLocaleLowerCase().includes(term),
           ),
       );

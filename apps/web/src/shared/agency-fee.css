@@ -1,0 +1,64 @@
+.agency-fee-field {
+  min-width: 0;
+  position: relative;
+  display: grid;
+  gap: 3px;
+  align-self: start;
+}
+.agency-fee-field label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.agency-fee-field input {
+  width: 100%;
+  min-width: 0;
+  text-align: right;
+}
+.agency-fee-field .fee-mode {
+  position: absolute;
+  inset: 0 0 auto auto;
+  border: 0;
+  padding: 1px 4px;
+  line-height: 1.35;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--receipt-accent, #205a95);
+  background: var(--receipt-heading, #edf4fa);
+  border-radius: 4px;
+}
+.agency-fee-field button.fee-mode {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.agency-fee-field small {
+  font-size: 11px;
+  color: #9a470b;
+  line-height: 1.25;
+}
+.services .agency-fee-field {
+  flex: 1 1 125px;
+  align-self: flex-end;
+}
+.ticket-sale-editor .fee-compact .fee-mode {
+  position: static;
+  justify-self: end;
+  grid-row: 2;
+}
+.ticket-sale-editor .ticket-sale-grid .sale-ticket-line:has(.fee-compact) {
+  align-items: start;
+}
+.ticket-sale-editor .ticket-sale-grid .sale-ticket-line:has(.fee-compact) .sale-ticket-serial {
+  padding-top: 12px;
+}
+.ticket-sale-editor .ticket-rail-fields .agency-fee-field {
+  grid-column: 1 / -1;
+}
+.ticket-sale-editor .fee-compact {
+  align-self: start;
+}
+.receipt-service .agency-fee-field {
+  align-self: end;
+}

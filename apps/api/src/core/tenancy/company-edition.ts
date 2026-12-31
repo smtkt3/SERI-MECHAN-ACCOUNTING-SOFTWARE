@@ -3,6 +3,7 @@ import {
   COMPANY_ID_HEADER,
   TENANT_ID_HEADER,
   companyLocaleSchema,
+  controlAreaSchema,
   dhakaRecordOperation,
   dhakaStaffOperation,
   type CompanyEdition,
@@ -178,6 +179,7 @@ export function dhakaStaffDecision(
 }
 
 const routeParameters = {
+  area: controlAreaSchema,
   id,
   reviewId: id,
   revision: z.string().regex(/^[1-9][0-9]{0,9}$/),
@@ -207,7 +209,7 @@ export function dhakaRecordsDecision(
   const path = route
     .slice('/api/v1/'.length)
     .replace(
-      /:(id|view|action|revision|reviewId)\b/g,
+      /:(id|view|action|revision|reviewId|area)\b/g,
       (_, key: keyof typeof routeParameters) =>
         routeParameters[key].safeParse(params?.[key]).data ?? ':invalid',
     );
